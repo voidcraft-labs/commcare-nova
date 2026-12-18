@@ -82,6 +82,7 @@ import {
 	isOwnerOnlyCaseSearchConfig,
 	slugifyId,
 } from "@/lib/domain";
+import { unsortedTilePropertyHiddenFromResults } from "@/lib/domain/expression/detailRowScope";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import {
 	removeByUuid,
@@ -385,6 +386,15 @@ export function updateColumnMutation(
 		};
 	}
 	const nextColumn = { ...replacement, uuid: columnUuid };
+	// A field used only by Details must keep its stored tab when hidden.
+	// A Results-only field can have the same visibility after a hide.
+	if (
+		current.visibleInList === false &&
+		(current.visibleInDetail !== false || current.notOnList) &&
+		nextColumn.visibleInDetail === false &&
+		unsortedTilePropertyHiddenFromResults(mod.caseListConfig?.tile, nextColumn)
+	)
+		nextColumn.notOnList = true;
 	const mutations: Mutation[] = [];
 	if (!columnContentEqualIgnoringGranularSlots(current, nextColumn)) {
 		mutations.push({

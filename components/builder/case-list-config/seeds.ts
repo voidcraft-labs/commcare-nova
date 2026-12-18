@@ -25,6 +25,7 @@ import {
 	type ColumnSort,
 	type ColumnVia,
 	calculatedColumn,
+	columnKindAcceptsPropertyType,
 	DATE_FORMAT_PRESET_DEFINITIONS,
 	dateColumn,
 	effectiveDataType,
@@ -52,6 +53,7 @@ import {
 	propertyDisplayLabel,
 	propertyFallbackDisplayLabel,
 } from "@/lib/domain/propertyDisplay";
+import type { ColumnPropertyRow } from "./columnSources";
 import { isSearchableCaseProperty } from "./searchRequestProperties";
 import { newUuid } from "./uuid";
 import type { CaseDisplaySurface } from "./workspaceProjection";
@@ -235,6 +237,11 @@ export function seedCalculatedColumn(slots?: {
 }
 
 export interface ColumnPropertyContext {
+	/** The cases the same field reaches on the other rows of this column.
+	 * An open link can read an undeclared name but supplies no choice labels. */
+	readonly otherRows?: (
+		via: ColumnVia | undefined,
+	) => readonly ColumnPropertyRow[];
 	readonly platforms?: readonly Platform[];
 	/** The display that owns the sort before a change of kind. */
 	readonly currentKind?: ColumnKind;
@@ -258,6 +265,41 @@ export function savedFieldSortBlocksDisplay(
 	return sort?.savedFieldSort !== undefined && current !== target;
 }
 
+/** A single display setting applies to every row that reads the column.
+ * The worker's record has one owner regardless of the case on a row. */
+export function columnUsesChoice(
+	property: CaseListOrderProperty,
+	context: ColumnPropertyContext,
+	via?: ColumnVia,
+	readFrom?: "worker-record",
+): boolean {
+	const isChoice = (field: CaseListOrderProperty | undefined) =>
+		field?.data_type === "single_select" || field?.data_type === "multi_select";
+	return (
+		isChoice(property) ||
+		(!readFrom &&
+			(context
+				.otherRows?.(via)
+				.some((row) => isChoice(row.property(property.name))) ??
+				false))
+	);
+}
+
+/** The picker and the edit must agree about whether the new property
+ * would use a label expression on any screen. */
+export function plainColumnDisplay(
+	column: Extract<Column, { kind: "plain" }>,
+	property: CaseListOrderProperty,
+	context: ColumnPropertyContext,
+	via?: ColumnVia,
+	readFrom?: "worker-record",
+) {
+	if (!column.showChoice || columnUsesChoice(property, context, via, readFrom))
+		return column;
+	const { showChoice: _old, ...automatic } = column;
+	return automatic;
+}
+
 /** A displayed expression can read an authored property that HQ cannot keep
  * as a raw field. A link's explicit sort still names the raw property. */
 export function columnPropertyIssue(
@@ -265,7 +307,29 @@ export function columnPropertyIssue(
 	column: { readonly kind: ColumnKind; readonly showChoice?: "saved-value" },
 	context: ColumnPropertyContext,
 	via?: ColumnVia,
+	readFrom?: "worker-record",
 ) {
+	const native = hasColumnPropertyName(property);
+	if (context.otherRows && !readFrom) {
+		for (const row of context.otherRows(via)) {
+			const other = row.property(property.name);
+			if (
+				!other ||
+				!columnKindAcceptsPropertyType(column.kind, other.data_type) ||
+				(!native && !hqStoresColumnAsExpression(column, other)) ||
+				(via &&
+					context.searchIsEffective &&
+					hqStoresColumnAsExpression(column, other))
+			)
+				return "other-row" as const;
+			if (
+				context.sort?.savedFieldSort &&
+				column.kind !== "link" &&
+				hqStoresColumnAsExpression(column, other)
+			)
+				return "saved-field-sort" as const;
+		}
+	}
 	// Showing a hidden field or returning from a Search Only tile to rows
 	// makes a second saved sort name the displayed expression. A time
 	// interval or choice label can't serve as that key. A shown link
@@ -282,14 +346,19 @@ export function columnPropertyIssue(
 					hqStoresColumnAsExpression(column, property))))
 	)
 		return "saved-field-sort" as const;
-	if (hasColumnPropertyName(property)) return;
+	if (
+		via &&
+		context.searchIsEffective &&
+		hqStoresColumnAsExpression(column, property)
+	)
+		return "field" as const;
+	if (native) return;
 	if (
 		!hasAuthoredCasePropertyName(property) ||
 		!hqStoresColumnAsExpression(column, property) ||
 		context.needsRawField ||
 		context.detailOrderField ||
-		(column.kind === "link" && context.sort) ||
-		(via && context.searchIsEffective)
+		(column.kind === "link" && context.sort)
 	)
 		return "field" as const;
 	if (nameNeedsWebApps(property.name))

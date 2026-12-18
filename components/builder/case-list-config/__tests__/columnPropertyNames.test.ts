@@ -5,8 +5,15 @@ import {
 	editDoc,
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
+import { updateColumnMutation } from "@/lib/agent/blueprintHelpers";
+import {
+	ROUTE,
+	twoMenus,
+} from "@/lib/commcare/__tests__/menuFormRoutesFixture";
 import { expandDoc } from "@/lib/commcare/expander";
 import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
+import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+import { takeHistoryStep } from "@/lib/doc/__tests__/takeHistoryStep";
 import {
 	detailChoiceGuards,
 	planDetailTabGroups,
@@ -25,30 +32,44 @@ import {
 	mutationCommitVerdict,
 } from "@/lib/doc/commitVerdicts";
 import { withDetailFieldLayout } from "@/lib/doc/detailFieldVisibility";
+import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	addLanguageMutation,
 	heldLanguageWireCodes,
 } from "@/lib/doc/languageMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
-import { userFacingError } from "@/lib/doc/userFacingErrors";
+import { appliedBatch } from "@/lib/doc/mutations";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import {
+	type BlueprintDoc,
+	type Mutation,
+	mutationSchema,
+} from "@/lib/doc/types";
+import {
+	offeredChoiceRefusal,
+	userFacingError,
+} from "@/lib/doc/userFacingErrors";
 import {
 	type CaseType,
 	type Column,
 	calculatedColumn,
 	casePropertyOptionTranslationUnitId,
 	columnSort,
+	idMappingColumn,
+	idMappingEntry,
 	intervalColumn,
 	linkColumn,
 	plainColumn,
 	tileCell,
 	translationUnitsById,
 } from "@/lib/domain";
+import { casePropertyOf } from "@/lib/domain/caseTypes";
 import { type DetailTab, detailTabForColumn } from "@/lib/domain/detailTabs";
 import { eq, literal, prop, term } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
+import { isDeeplySettled } from "@/lib/domain/settled";
 import { nextColumnDisplay } from "../columnDisplayState";
 import {
 	type ColumnEditContext,
@@ -57,10 +78,15 @@ import {
 	columnCardSchemas,
 	resolveColumnProperty,
 } from "../columnEditorSchemas";
-import { columnEditorCaseType } from "../columnSources";
+import {
+	caseViewWorkerRecord,
+	columnEditorRows,
+	columnWithSource,
+} from "../columnSources";
 import { searchRequestProperties } from "../searchRequestProperties";
 import {
 	columnPropertyIssue,
+	plainColumnDisplay,
 	representedColumnProperties,
 	seedColumnForProperty,
 	seededColumnAddMutation,
@@ -69,6 +95,7 @@ import {
 import {
 	columnsAfterRuleSequence,
 	orderChoiceColumn,
+	orderChoiceLabel,
 	orderChoiceSources,
 } from "../sortPriority";
 import { planTileLayoutDisable } from "../tile/tileMutationPlan";
@@ -121,6 +148,26 @@ function sortedApp(
 }
 
 describe("property fields and Default order", () => {
+	it("orders by the displayed option on a menu that inherits its case type", () => {
+		const column = plainColumn(id, unicode, "District");
+		const config = resolveCaseListConfig({
+			columns: [column],
+			searchInputs: [],
+		});
+		const doc = editDoc(twoMenus(), (draft) => {
+			if (!draft.caseTypes) throw new Error("Missing patient");
+			draft.caseTypes[0].properties.push({
+				name: unicode,
+				label: proseText("District"),
+				data_type: "single_select",
+				options: [{ value: "north", label: proseText("North") }],
+			});
+			draft.modules[ROUTE].caseListConfig = config;
+		});
+		assertAdmittedDoc(doc);
+		sortedApp({ doc, moduleUuid: ROUTE, config }, column, true);
+	});
+
 	it("offers only native names for raw columns while Search keeps its own choices", () => {
 		const context = { caseTypes: [patient], currentCaseType: patient.name };
 		const offered = unrepresentedColumnProperties(caseListConfig([]), patient);
@@ -271,6 +318,211 @@ describe("property fields and Default order", () => {
 
 	it("offers the parent-only choice column in Default order", () => {
 		expect(orderChoiceSources([linked], child).saved).toEqual([linked]);
+	});
+
+	it.each([false, true])(
+		"checks competing parent sorts in one pass over the list (occupied %s)",
+		(occupied) => {
+			const count = 48;
+			const fields = Array.from({ length: count }, (_, i) =>
+				plainColumn(testUuid(`owner-name-${i}`), "case_name", `Parent ${i}`, {
+					via: [{ identifier: "parent" }],
+					...(occupied && i === 0 && { sort: columnSort("asc", 4) }),
+				}),
+			);
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				[child, parent],
+				resolveCaseListConfig({ columns: fields, searchInputs: [] }),
+			);
+			const sorted = config.columns.filter((column) => column.sort);
+			const { saved } = orderChoiceSources(
+				config.columns.filter((column) => !column.sort),
+				child,
+				sorted,
+			);
+			expect(saved).toHaveLength(count - Number(occupied));
+			// Count reads of the actual list independently of the work on a
+			// choice's own field. Checking an alias must not walk every sibling.
+			let reads = 0;
+			const measured = editDoc(doc, (draft) => {
+				const list = draft.modules[moduleUuid].caseListConfig;
+				if (!list) throw new Error("Missing list");
+				list.columns = new Proxy([...config.columns], {
+					get(target, key, receiver) {
+						if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+						return Reflect.get(target, key, receiver);
+					},
+				});
+			});
+			reads = 0;
+			const reasons = saved.map((column) =>
+				caseListOrderChoiceRefusal(measured, moduleUuid, {
+					...column,
+					sort: columnSort("asc", sorted.length),
+				}),
+			);
+			expect(reads).toBeGreaterThan(0);
+			expect(reads).toBeLessThan(20 * count);
+			for (const reason of reasons) {
+				if (occupied) expect(reason).toContain("Parent 0");
+				else expect(reason).toBeUndefined();
+			}
+			const changed = columnsAfterRuleSequence(config.columns, [
+				...sorted,
+				saved[saved.length - 1],
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				columnSnapshotBatchMutations(moduleUuid, config, changed),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok).toBe(!occupied);
+			if (!verdict.ok)
+				expect(reasons.at(-1)).toBe(offeredChoiceRefusal(verdict.findings));
+		},
+	);
+
+	it("compares an offered field with the first Results field, even in another stored order", () => {
+		const raw = plainColumn(id, native, "Site code");
+		const mapped = idMappingColumn(
+			testUuid("mapped-site"),
+			native,
+			"Site name",
+			[idMappingEntry("north", "North")],
+		);
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[patient],
+			resolveCaseListConfig({
+				columns: [raw, mapped],
+				listColumnOrder: [mapped.uuid, raw.uuid],
+				searchInputs: [],
+			}),
+		);
+		const reason = caseListOrderChoiceRefusal(doc, moduleUuid, {
+			...raw,
+			sort: columnSort("asc", 0),
+		});
+		const verdict = mutationCommitVerdict(
+			doc,
+			columnSnapshotBatchMutations(
+				moduleUuid,
+				config,
+				columnsAfterRuleSequence(config.columns, [raw]),
+			),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (verdict.ok) throw new Error("A raw order landed on the mapping");
+		expect(reason).toContain("Site name");
+		expect(reason).toBe(offeredChoiceRefusal(verdict.findings));
+	});
+
+	it.each([false, true])(
+		"allows separate positions for one expression only in a named tile (named %s)",
+		(named) => {
+			const expression = term(prop(patient.name, native));
+			const first = calculatedColumn(id, "First site", expression, {
+				sort: columnSort("asc", 4),
+			});
+			const second = calculatedColumn(
+				testUuid("second-site"),
+				"Second site",
+				expression,
+			);
+			const calculation = testUuid("by-name");
+			const slots = {
+				topLeftImage: testUuid("image-a"),
+				topLeftText: first.uuid,
+				topRightImage: testUuid("image-b"),
+				topRightText: second.uuid,
+				middleLeftImage: testUuid("image-c"),
+				middleLeftText: testUuid("text-c"),
+				middleRightImage: testUuid("image-d"),
+				middleRightText: testUuid("text-d"),
+				bottomLeftImage: testUuid("image-e"),
+				bottomLeftText: testUuid("text-e"),
+			};
+			const columns: Column[] = [first, second];
+			if (named)
+				for (const uuid of Object.values(slots))
+					if (uuid !== first.uuid && uuid !== second.uuid)
+						columns.push(plainColumn(uuid, "case_name", "Name"));
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				[patient],
+				resolveCaseListConfig({
+					columns,
+					searchInputs: [],
+					calculatedSorts: [
+						{
+							uuid: calculation,
+							expression: term(prop(patient.name, "case_name")),
+							direction: "asc",
+							priority: 0,
+						},
+					],
+					...(named && {
+						tile: { namedSlots: slots },
+						savedNamedTileSortRows: [first.uuid, calculation, first.uuid],
+					}),
+				}),
+			);
+			const reason = caseListOrderChoiceRefusal(doc, moduleUuid, {
+				...second,
+				sort: columnSort("asc", 2),
+			});
+			const next = columnsAfterRuleSequence(
+				config.columns,
+				[first, second],
+				new Map([
+					[first.uuid, 1],
+					[second.uuid, 2],
+				]),
+			);
+			const verdict = mutationCommitVerdict(
+				doc,
+				columnSnapshotBatchMutations(moduleUuid, config, next),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok).toBe(named);
+			expect(reason).toBe(
+				verdict.ok ? undefined : offeredChoiceRefusal(verdict.findings),
+			);
+		},
+	);
+
+	it("lets blank worker headers share one property index without freezing the editor's data", () => {
+		const properties = Array.from({ length: 64 }, (_, n) => ({
+			uuid: testUuid(`worker-${n}`),
+			slug: `area_${n}`,
+			label: `Area ${n}`,
+		}));
+		const record = caseViewWorkerRecord(properties);
+		// The name index is kept across calls only on a settled catalog.
+		expect(isDeeplySettled(record.properties)).toBe(true);
+		for (const property of properties) {
+			expect(casePropertyOf(record, property.slug)?.label).toEqual(
+				proseText(property.label),
+			);
+			expect(Object.isFrozen(property)).toBe(false);
+		}
+	});
+
+	it("names the source of identically labelled order choices", () => {
+		const names = [
+			plainColumn(id, "case_name", ""),
+			plainColumn(testUuid("parent-name"), "case_name", "", {
+				via: [{ identifier: "parent" }],
+			}),
+			plainColumn(testUuid("worker-name"), "case_name", "", {
+				readFrom: "worker-record",
+			}),
+		];
+		expect(
+			names.map((column) => orderChoiceLabel(column, "Case name")),
+		).toEqual([
+			"Case name",
+			"Case name (parent case)",
+			"Case name (worker’s record)",
+		]);
 	});
 
 	it("keeps the case, parent and worker choices separate when they share a name", () => {
@@ -519,9 +771,91 @@ describe("property fields and Default order", () => {
 		directChoice,
 	];
 
+	it("keeps the saved codes used on Visits without borrowing that display for a worker field", () => {
+		const display = {
+			...directChoice.display,
+			showChoice: "saved-value" as const,
+		};
+		const language = { name: "language", label: proseText("Language") };
+		const types = directChoice.caseTypes.map((type) => ({
+			...type,
+			properties: [
+				...type.properties,
+				type.name === child.name
+					? {
+							...language,
+							data_type: "multi_select" as const,
+							options: [{ value: "eng", label: proseText("English") }],
+						}
+					: { ...language, data_type: "text" as const },
+			],
+		}));
+		const { doc, moduleUuid } = admittedWorkspace(
+			types,
+			resolveCaseListConfig({
+				columns: [summaryName, visitName, display],
+				searchInputs: [],
+				detailTabs: [summary, visits(visitName)],
+			}),
+		);
+		const caseTypes = [...types, caseViewWorkerRecord([])];
+		const ctx = {
+			caseTypes,
+			...columnEditorRows(
+				doc,
+				moduleUuid,
+				parent.name,
+				"list",
+				display,
+				caseTypes,
+			),
+		};
+		for (const readFrom of [undefined, "worker-record"] as const) {
+			const property = resolveColumnProperty(
+				ctx,
+				language.name,
+				undefined,
+				readFrom,
+			);
+			if (!property) throw new Error("Missing language field");
+			const proposed = columnWithSource(
+				plainColumnDisplay(display, property, ctx, undefined, readFrom),
+				undefined,
+				language.name,
+				readFrom,
+			);
+			expect(
+				columnPropertyIssue(property, proposed, ctx, undefined, readFrom),
+			).toBeUndefined();
+			const saved = commitWorkspace(
+				doc,
+				columnSnapshotMutations(moduleUuid, display, proposed),
+			);
+			const column = saved.modules[moduleUuid].caseListConfig?.columns[2];
+			expect(column).toMatchObject({ field: language.name });
+			if (readFrom) {
+				expect(column).toHaveProperty("readFrom", readFrom);
+				expect(column).not.toHaveProperty("showChoice");
+			} else expect(column).toHaveProperty("showChoice", "saved-value");
+		}
+	});
+
 	it.each([directChoice, sharedLink])(
-		"starts the property picker on the displayed row ($screen)",
-		({ caseTypes, display }) => {
+		"keeps local wording and checks a property change on both screens ($screen)",
+		({ caseTypes: original, display }) => {
+			const detailType = display.via ? parent.name : child.name;
+			const only = { name: "visit_code", label: proseText("Visit code") };
+			const common = { name: "code", label: proseText("Code") };
+			const caseTypes = original.map((type) => ({
+				...type,
+				properties: [
+					...type.properties,
+					common,
+					...(type.name === detailType
+						? [only, area]
+						: [{ name: unicode, label: proseText("Saved value") }]),
+				],
+			}));
 			const { doc, moduleUuid } = admittedWorkspace(
 				caseTypes,
 				resolveCaseListConfig({
@@ -530,22 +864,146 @@ describe("property fields and Default order", () => {
 					detailTabs: [summary, visits(visitName)],
 				}),
 			);
-			const property = (surface: "list" | "detail") => {
-				const currentCaseType = columnEditorCaseType(
+			for (const surface of ["detail", "list"] as const) {
+				const ctx = {
+					caseTypes,
+					...columnEditorRows(
+						doc,
+						moduleUuid,
+						parent.name,
+						surface,
+						display,
+						caseTypes,
+					),
+				};
+				expect(resolveColumnProperty(ctx, display.field, display.via)).toEqual(
+					option(surface === "detail" ? "North clinic" : "North district"),
+				);
+				for (const name of [only.name, unicode, common.name]) {
+					const property = resolveColumnProperty(ctx, name, display.via);
+					if (!property) {
+						expect([surface, name]).toEqual(["list", only.name]);
+						continue;
+					}
+					const issue = columnPropertyIssue(
+						property,
+						display,
+						ctx,
+						display.via,
+					);
+					const verdict = mutationCommitVerdict(
+						doc,
+						columnSnapshotMutations(moduleUuid, display, {
+							...display,
+							field: name,
+						}),
+						LOOKUP_CONTEXT_UNAVAILABLE,
+					);
+					expect(verdict.ok).toBe(name === common.name);
+					expect(issue === undefined).toBe(verdict.ok);
+				}
+			}
+		},
+	);
+
+	it.each([
+		["open", false],
+		["different types", false],
+		["missing property", false],
+		["common date", true],
+		["one untyped owner", true],
+	] as const)(
+		"checks a linked date against the other screen's destinations (%s)",
+		(scope, allowed) => {
+			const opened = {
+				name: "date_opened",
+				label: proseText("Date opened"),
+				data_type: "datetime" as const,
+			};
+			const next = {
+				name: "next_visit",
+				label: proseText("Next visit"),
+				data_type: "date" as const,
+			};
+			const seed = seedColumnForProperty(opened, proseTemplateText);
+			if (seed.kind !== "date") throw new Error("Missing date display");
+			const display = { ...seed, uuid: id, via: linked.via };
+			// Visits reach a Patient on Details. Results start at that Patient
+			// and follow a separate parent link with the same name.
+			const patient: CaseType = { name: parent.name, properties: [next] };
+			const caseTypes: CaseType[] = [patient, child];
+			if (scope === "one untyped owner") {
+				patient.parent_type = household.name;
+				caseTypes.push({
+					name: household.name,
+					properties: [{ name: next.name, label: next.label }],
+				});
+			} else if (scope !== "open") {
+				patient.relations = ["clinic", household.name].map((targetType) => ({
+					identifier: "parent",
+					targetType,
+				}));
+				caseTypes.push(
+					{ name: "clinic", properties: [next] },
+					{
+						name: household.name,
+						properties:
+							scope === "missing property"
+								? []
+								: [
+										{
+											...next,
+											data_type: scope === "common date" ? "date" : "datetime",
+										},
+									],
+					},
+				);
+			}
+			const { doc, moduleUuid } = admittedWorkspace(
+				caseTypes,
+				resolveCaseListConfig({
+					columns: [summaryName, visitName, display],
+					searchInputs: [],
+					detailTabs: [summary, visits(visitName)],
+				}),
+			);
+			const catalog = caseTypes.map((type) => ({
+				...type,
+				properties: [...type.properties, opened],
+			}));
+			const ctx = {
+				caseTypes: catalog,
+				...columnEditorRows(
 					doc,
 					moduleUuid,
-					parent.name,
-					surface,
+					patient.name,
+					"detail",
 					display,
-				);
-				return resolveColumnProperty(
-					{ caseTypes, currentCaseType },
-					display.field,
-					display.via,
-				);
+					catalog,
+				),
 			};
-			expect(property("list")).toEqual(option("North district"));
-			expect(property("detail")).toEqual(option("North clinic"));
+			const property = resolveColumnProperty(ctx, next.name, display.via);
+			if (!property) throw new Error("Missing patient property");
+			const verdict = mutationCommitVerdict(
+				doc,
+				columnSnapshotMutations(moduleUuid, display, {
+					...display,
+					field: next.name,
+				}),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok).toBe(allowed);
+			if (!verdict.ok)
+				expect(verdict.findings.map((f) => f.code)).toContain(
+					"CASE_LIST_COLUMN_KIND_PROPERTY_TYPE_MISMATCH",
+				);
+			expect(columnPropertyIssue(property, display, ctx, display.via)).toBe(
+				allowed ? undefined : "other-row",
+			);
+			// All destinations, including an open one, have the standard date.
+			expect(
+				columnPropertyIssue(opened, display, ctx, display.via),
+			).toBeUndefined();
 		},
 	);
 
@@ -871,6 +1329,383 @@ describe("property fields and Default order", () => {
 		},
 	);
 
+	it.each([
+		[false, false],
+		[false, true],
+		[true, false],
+		[true, true],
+	])(
+		"checks a visible Visit field from Results before offering a tile sort (household site %s, removed %s)",
+		(hasSite, removed) => {
+			const site = { name: "site", label: proseText("Site") };
+			const types = records.map((type) => ({
+				...type,
+				properties: type.name === household.name && !hasSite ? [] : [site],
+			}));
+			const fromParent = plainColumn(
+				testUuid("visit-parent-site"),
+				"site",
+				"Patient site",
+				{
+					...(removed ? detailsOnly : { visibleInList: false }),
+					via: [{ identifier: "parent" }],
+				},
+			);
+			const workspace = admittedWorkspace(
+				types,
+				resolveCaseListConfig({
+					columns: [
+						plainColumn(id, "site", "Site", { tile: tileCell(0, 0, 12, 1) }),
+						visitName,
+						fromParent,
+					],
+					searchInputs: [],
+					tile: {},
+					detailTabs: [{ ...summary, startColumnUuid: id }, visits(visitName)],
+				}),
+			);
+			sortedApp(workspace, fromParent, hasSite);
+		},
+	);
+
+	it("recognizes a former first Visit field by its saved label during validation, rename and reveal", () => {
+		const display = plainColumn(id, "area", "Area", detailsOnly);
+		const { doc, moduleUuid } = admittedWorkspace(
+			[{ ...parent, properties: [] }, directChoice.caseTypes[1]],
+			resolveCaseListConfig({
+				columns: [summaryName, display, visitName],
+				searchInputs: [],
+				detailTabs: [summary, visits(display)],
+			}),
+		);
+		const translated = translatedDetails(doc, child.name, display.field);
+		// Earlier documents kept the hidden column just before the new
+		// first field on Visits, even with no matching Patient property.
+		const restored = editDoc(translated, (draft) => {
+			const list = draft.modules[moduleUuid].caseListConfig;
+			if (!list?.detailTabs) throw new Error("Missing Visits");
+			list.columns[1].visibleInDetail = false;
+			list.detailTabs[1].startColumnUuid = visitName.uuid;
+		});
+		const choices = detailChoiceGuards(restored, moduleUuid);
+		expect(choices.get(id)).toBe("former");
+		assertAdmittedDoc(restored);
+		const renamed = commitWorkspace(restored, [
+			{
+				kind: "renameCaseProperties",
+				renames: [{ caseType: child.name, from: "area", to: "visit_area" }],
+			},
+		]);
+		const config = renamed.modules[moduleUuid].caseListConfig;
+		if (!config) throw new Error("Missing Visits");
+		const guards = detailChoiceGuards(renamed, moduleUuid);
+		expect(resultsLinkDisabledReasons(config, guards).get(id)).toContain(
+			"Visits",
+		);
+		const hidden = config.columns[1];
+		const [shown] = showColumnOnDisplay([hidden], id, "detail");
+		const next = commitWorkspace(
+			renamed,
+			withDetailFieldLayout(
+				moduleUuid,
+				config,
+				columnSnapshotMutations(moduleUuid, hidden, shown),
+				guards,
+			),
+		);
+		const list = next.modules[moduleUuid].caseListConfig;
+		expect(detailTabForColumn(list, id)?.title).toBe("Visits");
+		expect(list?.columns[1]).toMatchObject({ field: "visit_area" });
+		expect(next.localization).toEqual(renamed.localization);
+	});
+
+	function visitTileField(
+		screen: "Details" | "Results" | "Default order" = "Details",
+	) {
+		const site = { name: "site", label: proseText("Site") };
+		const field = plainColumn(
+			id,
+			"site",
+			"Visit site",
+			screen === "Results"
+				? { visibleInDetail: false, tile: tileCell(0, 1, 12, 1) }
+				: {
+						visibleInList: false,
+						...(screen === "Default order" && {
+							visibleInDetail: false,
+							sort: columnSort("asc", 0),
+						}),
+					},
+		);
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[
+				{ ...parent, properties: [site] },
+				{ ...child, properties: [site, { ...site, name: "home_site" }] },
+			],
+			resolveCaseListConfig({
+				columns: [
+					{ ...summaryName, tile: tileCell(0, 0, 12, 1) },
+					visitName,
+					field,
+				],
+				tile: {},
+				searchInputs: [],
+				detailTabs: [summary, visits(visitName)],
+			}),
+		);
+		return { doc, moduleUuid, config, field };
+	}
+
+	it("keeps an unsorted tile field on Visits through hide, Patient rename and reveal", () => {
+		const { doc, moduleUuid, config, field } = visitTileField();
+		const plan = planColumnHide(moduleUuid, config, field, "detail");
+		expect(plan.disabledReason).toBeUndefined();
+		const update = updateColumnMutation(doc.modules[moduleUuid], id, {
+			...field,
+			visibleInDetail: false,
+		});
+		if ("error" in update) throw new Error(update.error);
+		expect(update.mutations).toEqual(
+			withDetailFieldLayout(moduleUuid, config, plan.mutations),
+		);
+		const hidden = commitWorkspace(doc, update.mutations);
+		const heldField = hidden.modules[moduleUuid].caseListConfig?.columns[2];
+		expect(heldField).toMatchObject({
+			visibleInDetail: false,
+			notOnList: true,
+		});
+		const undo = commitWorkspace(hidden, diffDocsToMutations(hidden, doc));
+		expect(toPersistableDoc(undo)).toEqual(toPersistableDoc(doc));
+		const renamed = commitWorkspace(hidden, [
+			{
+				kind: "renameCaseProperties",
+				renames: [{ caseType: parent.name, from: "site", to: "home_site" }],
+			},
+		]);
+		const saved = renamed.modules[moduleUuid].caseListConfig;
+		if (!saved) throw new Error("Missing Visits");
+		const held = saved.columns[2];
+		const [shown] = showColumnOnDisplay([held], id, "detail");
+		const next = commitWorkspace(
+			renamed,
+			withDetailFieldLayout(
+				moduleUuid,
+				saved,
+				columnSnapshotMutations(moduleUuid, held, shown),
+			),
+		);
+		const list = next.modules[moduleUuid].caseListConfig;
+		expect(detailTabForColumn(list, id)?.title).toBe("Visits");
+		expect(list?.columns[2]).toMatchObject({ field: "site" });
+	});
+
+	it("refuses a stale Details hide and protects either owner of an older hide", () => {
+		const { doc, moduleUuid } = visitTileField();
+		const stale: Mutation[] = [
+			{
+				kind: "updateColumn",
+				moduleUuid,
+				uuid: id,
+				visibilityPatch: { surface: "detail", visible: false },
+			},
+		];
+		const hide = mutationCommitVerdict(doc, stale, LOOKUP_CONTEXT_UNAVAILABLE);
+		if (hide.ok) throw new Error("A stale hide moved Site to Patient");
+		expect(hide.nextDoc).toBe(doc);
+		expect(userFacingError(hide.findings[0])).toMatch(/selected case.*Details/);
+
+		// Replaying the same committed change must keep its original meaning.
+		const old = appliedBatch(doc, stale).doc;
+		assertAdmittedDoc(old);
+		const site = old.modules[moduleUuid].caseListConfig?.columns[2];
+		expect(site?.visibleInDetail).toBe(false);
+		expect(site?.notOnList).toBeUndefined();
+		const renames = [parent, child].map(({ name }) => ({
+			caseType: name,
+			from: "site",
+			to: "location",
+		}));
+		for (const rename of renames) {
+			const result = mutationCommitVerdict(
+				old,
+				[{ kind: "renameCaseProperties", renames: [rename] }],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (result.ok) throw new Error("Guessed the owner of Site");
+			expect(result.nextDoc).toBe(old);
+			expect(userFacingError(result.findings[0])).toMatch(
+				/Visit site.*Clients.*Results or Details/,
+			);
+		}
+		const renamed = commitWorkspace(old, [
+			{ kind: "renameCaseProperties", renames },
+		]);
+		const field = (current: BlueprintDoc) =>
+			current.modules[moduleUuid].caseListConfig?.columns[2];
+		expect(field(renamed)).toMatchObject({ field: "location" });
+
+		// An earlier rename remains replayable. An active Results sort
+		// also identifies its owner, even without a saved tile cell.
+		const patientRename: Mutation[] = [
+			{ kind: "renameCaseProperties", renames: [renames[0]] },
+		];
+		expect(field(appliedBatch(old, patientRename).doc)).toMatchObject({
+			field: "location",
+		});
+		const sorted = commitWorkspace(old, [
+			{
+				kind: "updateColumn",
+				moduleUuid,
+				uuid: id,
+				sortPatch: columnSort("asc", 0),
+			},
+		]);
+		const sortedRename = commitWorkspace(sorted, patientRename);
+		const list = expandDoc(sortedRename).modules[0].case_details.short;
+		expect(list.sort_elements[0].field).toBe("location");
+	});
+
+	it.each(["Details", "Results", "Default order"] as const)(
+		"can undo and redo adding a hidden tile field to Visits (%s)",
+		(screen) => {
+			const { doc, moduleUuid, config, field } = visitTileField(screen);
+			// Replay a Details hide saved before the list state was recorded.
+			const initial =
+				screen === "Details"
+					? appliedBatch(doc, [
+							{
+								kind: "updateColumn",
+								moduleUuid,
+								uuid: id,
+								visibilityPatch: { surface: "detail", visible: false },
+							},
+						]).doc
+					: doc;
+			assertAdmittedDoc(initial);
+			const store = createBlueprintDocStore();
+			store.getState().load(toPersistableDoc(initial));
+			store.getState().startTracking();
+			const current = () => store.getState().doc;
+			function apply(batch: Mutation[]) {
+				const wire = batch.map((m) =>
+					mutationSchema.parse(JSON.parse(JSON.stringify(m))),
+				);
+				const result = mutationCommitVerdict(
+					current(),
+					wire,
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				if (!result.ok) throw new Error(JSON.stringify(result.findings));
+				store.getState().commitDoc(result.nextDoc, result.mutations);
+			}
+			if (screen === "Results") {
+				const hide = planColumnHide(moduleUuid, config, field, "list");
+				apply(withDetailFieldLayout(moduleUuid, config, hide.mutations));
+			}
+			const old = current();
+			const saved = old.modules[moduleUuid].caseListConfig;
+			if (!saved) throw new Error("Missing Visits");
+			const hidden = saved.columns[2];
+			expect(hidden.visibleInDetail).toBe(false);
+			expect(hidden.visibleInList).toBe(false);
+			expect(hidden.notOnList).toBeUndefined();
+			const [visible] = showColumnOnDisplay([hidden], id, "detail");
+			const reveal = withDetailFieldLayout(
+				moduleUuid,
+				saved,
+				columnSnapshotMutations(moduleUuid, hidden, visible),
+			);
+			const tool = updateColumnMutation(old.modules[moduleUuid], id, visible);
+			if ("error" in tool) throw new Error(tool.error);
+			expect(tool.mutations).toEqual(reveal);
+			apply(reveal);
+			const shown = current();
+			const list = shown.modules[moduleUuid].caseListConfig;
+			expect(detailTabForColumn(list, id)?.title).toBe("Visits");
+			expect(list?.columns[2].sort).toEqual(hidden.sort);
+			expect(list?.columns[2].notOnList).toBe(
+				screen === "Default order" ? undefined : true,
+			);
+
+			function step(action: "undo" | "redo", expected: BlueprintDoc) {
+				takeHistoryStep(store, action);
+				expect(toPersistableDoc(current())).toEqual(toPersistableDoc(expected));
+			}
+			step("undo", old);
+			if (screen === "Results") {
+				step("undo", initial);
+				step("redo", old);
+			}
+			step("redo", shown);
+		},
+	);
+
+	it("keeps a tile's order on the selected case when Visits owns hidden fields", () => {
+		const site = { name: "site", label: proseText("Site") };
+		const types = records.map((type) => ({ ...type, properties: [site] }));
+		const hidden = { ...detailsOnly, visibleInDetail: false } as const;
+		const local = plainColumn(id, "site", "Visit site", hidden);
+		const fromParent = plainColumn(
+			testUuid("parent-site"),
+			"site",
+			"Parent site",
+			{
+				...hidden,
+				via: [{ identifier: "parent" }],
+			},
+		);
+		const workspace = admittedWorkspace(
+			types,
+			resolveCaseListConfig({
+				columns: [
+					{ ...summaryName, tile: tileCell(0, 0, 12, 1) },
+					visitName,
+					local,
+					fromParent,
+				],
+				searchInputs: [],
+				tile: {},
+				detailTabs: [summary, visits(visitName)],
+			}),
+		);
+		const { config, moduleUuid, doc } = workspace;
+		const retained = resultsLinkDisabledReasons(config);
+		const choices = orderChoiceSources(config.columns, types[0], [], retained);
+		expect(choices.byProperty.has(site.name)).toBe(false);
+		expect(choices.properties).toContainEqual(site);
+		for (const column of [local, fromParent]) {
+			expect(choices.saved).toContainEqual(column);
+			expect(retained.get(column.uuid)).toContain("Visits");
+			const rule = {
+				...orderChoiceColumn(column, true),
+				sort: columnSort("asc", 0),
+			};
+			const verdict = mutationCommitVerdict(
+				doc,
+				columnSnapshotBatchMutations(
+					moduleUuid,
+					config,
+					columnsAfterRuleSequence(config.columns, [rule]),
+				),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toContainEqual(
+				expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+			);
+		}
+		const app = sortedApp(
+			workspace,
+			seedColumnForProperty(site, proseTemplateText, {
+				visibleInList: false,
+				visibleInDetail: false,
+			}),
+			true,
+		);
+		expect(app.modules[0].case_details.short.sort_elements[0].field).toBe(
+			"site",
+		);
+	});
+
 	it("renames a hidden field on its own records tab without renaming the selected case or worker field", () => {
 		const display = linkColumn(id, "site", "Visit site", "Open", detailsOnly);
 		const site = { name: "site", label: proseText("Site") };
@@ -1159,11 +1994,39 @@ describe("property fields and Default order", () => {
 				"detail",
 				detailChoiceGuards(current, moduleUuid),
 			);
-			const next = commitWorkspace(
+			const afterHide = commitWorkspace(
 				current,
 				withDetailFieldLayout(moduleUuid, config, hideDetails.mutations),
 			);
-			expect(next.localization?.translations.spa).toEqual(labels);
+			expect(afterHide.localization?.translations.spa).toEqual(labels);
+			if (rows) {
+				const list = afterHide.modules[moduleUuid].caseListConfig;
+				if (!list) throw new Error("Missing Details");
+				expect(list.columns[2].notOnList).toBe(true);
+				const plan = planTileLayoutDisable({
+					moduleUuid,
+					config: list,
+					choices: detailChoiceGuards(afterHide, moduleUuid),
+				});
+				if (!plan.ok) throw new Error(plan.reason);
+				const changed = commitWorkspace(afterHide, plan.mutations);
+				const result = changed.modules[moduleUuid].caseListConfig;
+				expect(result?.tile).toBeUndefined();
+				expect(result?.columns).toEqual(list.columns);
+				expect(result?.detailColumnOrder).toEqual(list.detailColumnOrder);
+				expect(changed.localization?.translations.spa).toEqual(labels);
+			}
+
+			// Earlier apps kept the hidden tile field on the list. Returning
+			// those apps to Rows must still protect the saved Visits labels.
+			const next = rows
+				? editDoc(afterHide, (draft) => {
+						const list = draft.modules[moduleUuid].caseListConfig;
+						if (!list) throw new Error("Missing Details");
+						delete list.columns[2].notOnList;
+					})
+				: afterHide;
+			assertAdmittedDoc(next);
 			const saved = next.modules[moduleUuid].caseListConfig;
 			if (!saved) throw new Error("Missing Details");
 			const hidden = saved.columns[2];

@@ -217,7 +217,7 @@ function checkingOrderedTargets<T>(apply: () => T): T | undefined {
 
 function orderedTargetGuard(): TargetGuard {
 	let assignments: ReturnType<typeof openingAssignmentsIn> | undefined;
-	return (current, mutation) => {
+	const check: TargetGuard = (current, mutation) => {
 		// Consecutive digest checks change only marks. Reuse their input
 		// indexes within this reduction and end the run at every other edit.
 		if (
@@ -244,6 +244,9 @@ function orderedTargetGuard(): TargetGuard {
 		assignments = undefined;
 		if (orderedTargetInvalid(current, mutation)) throw new InvalidTarget();
 	};
+	// Column owners and anchors were checked in order by the live sets.
+	// This guard checks other targets and never reads a column's position.
+	return Object.assign(check, { canGroupColumns: true as const });
 }
 
 /** Singleton ownership and derived choices depend on earlier edits. Read

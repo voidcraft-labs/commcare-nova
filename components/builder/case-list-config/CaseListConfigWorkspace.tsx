@@ -181,7 +181,7 @@ import {
 import { DetailCanvas } from "./canvas/DetailCanvas";
 import { SearchCanvas } from "./canvas/SearchCanvas";
 import { SearchConditionCanvas } from "./canvas/SearchConditionCanvas";
-import { columnEditorCaseType } from "./columnSources";
+import { columnEditorRows } from "./columnSources";
 import {
 	type CaseListConfigErrorAreas,
 	caseListConfigVerdicts,
@@ -1379,7 +1379,9 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		).find((candidate) => candidate.uuid === column.uuid);
 		if (shown === undefined) return;
 		if (surface === "list") {
-			const reason = resultsLinkDisabledReasons(config).get(column.uuid);
+			const reason = resultsLinkDisabledReasons(config, detailChoices).get(
+				column.uuid,
+			);
 			if (reason) {
 				setWorkspaceAnnouncement(reason);
 				return;
@@ -3096,13 +3098,8 @@ function resolveInspector(args: ResolveInspectorArgs): {
 							listVisibleCount={projection.listVisible.length}
 							caseTypes={args.caseTypes}
 							userProperties={args.userProperties}
-							currentCaseType={columnEditorCaseType(
-								args.docApi.getState().doc,
-								args.moduleUuid,
-								args.caseType,
-								surface,
-								column,
-							)}
+							doc={args.docApi.getState().doc}
+							listCaseType={args.caseType}
 							searchIsEffective={args.searchIsEffective}
 							tileOn={args.tileOn}
 							tileIssues={args.tileIssues.get(column.uuid) ?? NO_TILE_ISSUES}
@@ -3259,7 +3256,8 @@ function ColumnInspectorBody({
 	listVisibleCount,
 	caseTypes,
 	userProperties,
-	currentCaseType,
+	doc,
+	listCaseType,
 	searchIsEffective,
 	tileOn,
 	tileIssues,
@@ -3280,7 +3278,8 @@ function ColumnInspectorBody({
 	readonly listVisibleCount: number;
 	readonly caseTypes: ReturnType<typeof useEffectiveCaseTypes>;
 	readonly userProperties: ReturnType<typeof useUserProperties>;
-	readonly currentCaseType: string;
+	readonly doc: BlueprintDoc;
+	readonly listCaseType: string;
 	readonly searchIsEffective: boolean;
 	readonly tileOn: boolean;
 	readonly tileIssues: readonly string[];
@@ -3292,6 +3291,18 @@ function ColumnInspectorBody({
 	readonly onDelete: () => void;
 }) {
 	const canEdit = useCanEdit();
+	const rows = useMemo(
+		() =>
+			columnEditorRows(
+				doc,
+				moduleUuid,
+				listCaseType,
+				surface,
+				column,
+				caseTypes,
+			),
+		[doc, moduleUuid, listCaseType, surface, column, caseTypes],
+	);
 	const orderPlan = useCaseListOrderPlan(moduleUuid, config);
 	const listField = orderPlan?.fields.find(
 		(field) => field.column.uuid === column.uuid,
@@ -3362,7 +3373,7 @@ function ColumnInspectorBody({
 				detailOrderField={detailTabOrdersBy(config, column.uuid)}
 				caseTypes={caseTypes}
 				userProperties={userProperties}
-				currentCaseType={currentCaseType}
+				{...rows}
 				searchIsEffective={searchIsEffective}
 				ordersByMapping={
 					orderPlan !== undefined &&

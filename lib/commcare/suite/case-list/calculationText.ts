@@ -38,21 +38,29 @@ export function caseTextKeyVariants(
 		}
 	}
 	if (!occupied.size) return variants;
-	for (const { uuid } of texts) {
-		const prefixes = new Set<string>();
-		const key = caseTextWireKey(uuid);
-		for (const lexeme of occupied) {
-			let position = lexeme.indexOf(key);
-			while (position !== -1) {
-				prefixes.add("");
-				if (lexeme[position - 1] === "v") prefixes.add("v");
-				if (position >= NUMBERED_PREFIX_LENGTH)
-					prefixes.add(
-						lexeme.slice(position - NUMBERED_PREFIX_LENGTH, position),
-					);
-				position = lexeme.indexOf(key, position + key.length);
-			}
+	// A calculation can name many texts and contain many literals.
+	// Index occupied spellings once, using the fixed width of a wire key.
+	const prefix = "case_text_";
+	const width = caseTextWireKey(texts[0].uuid).length;
+	const byKey = new Map<string, Set<string>>();
+	for (const lexeme of occupied) {
+		for (
+			let pos = lexeme.indexOf(prefix);
+			pos !== -1;
+			pos = lexeme.indexOf(prefix, pos + prefix.length)
+		) {
+			const key = lexeme.slice(pos, pos + width);
+			const prefixes = byKey.get(key) ?? new Set<string>();
+			prefixes.add("");
+			if (lexeme[pos - 1] === "v") prefixes.add("v");
+			if (pos >= NUMBERED_PREFIX_LENGTH)
+				prefixes.add(lexeme.slice(pos - NUMBERED_PREFIX_LENGTH, pos));
+			byKey.set(key, prefixes);
 		}
+	}
+	for (const { uuid } of texts) {
+		const prefixes = byKey.get(caseTextWireKey(uuid));
+		if (!prefixes) continue;
 		let variant = 0;
 		while (prefixes.has(caseTextKeyPrefix(variant))) variant++;
 		if (variant) variants.set(uuid, variant);

@@ -170,6 +170,7 @@ LOOKUP_SESSION_COLUMN_DEFAULTS = {
 }
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
 COLUMN_CHOICE_WORDING = "column-choice-wording-rekeyed"
+UNUSED_TRANSLATIONS = "unused-translation-keys-removed"
 CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
 SEARCH_GROUP_WORDING_DUPLICATE_PATH = "/translations/*/identical_search_group_heading"
@@ -605,7 +606,8 @@ class Sites:
     - ``lookup_sessions``: a verified recovery of a device lookup or the added hidden field in a served
       list, by its observation pointer and the exact comparison the installed suites and walks established;
     - ``media``: each media resource of a built media suite by the media path it installs (``jr://file/...``);
-    - ``column_choice_wording``: the stored expressions and locale values on each side of a choice key move.
+    - ``column_choice_wording``: the stored expressions and overrides of a choice key move and the same
+      variables under both suite fields with each effective language's text.
     - ``search_groups``: one pair of legacy/current locale keys and its witnessed languages by actual source menu/row.
     - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
     - ``published_search_queries``: the final query wrappers by their menu, for changed validation tests.
@@ -1622,7 +1624,8 @@ def placed(document, register) -> dict[str, tuple[str, ...]]:
     kinds; on a corpus document whose saves in CommCare HQ are brought in, the changes of the next publish Nova's
     review of them lists (``corpus.Document.next_publish``). Unshown form media, legacy related case text,
     legacy Search wording, column choice wording and removed Search order suffixes use
-    places from the current reading. The other next-publish changes stand everywhere. None applies on any other document or control."""
+    places from the current reading. Unused translations also have exact places alongside a column choice move.
+    The other next-publish changes stand everywhere. None applies on any other document or control."""
     if getattr(document, "hq_authored", False):
         listed = dict(document.first_publish_places)
         by_id = {change.change: change for change in register}
@@ -1661,6 +1664,8 @@ def placed(document, register) -> dict[str, tuple[str, ...]]:
         SEARCH_ORDER_SUFFIX: "search_order_suffix_places",
         LOOKUP_SESSION_COLUMN: "lookup_session_column_places",
     }
+    if COLUMN_CHOICE_WORDING in getattr(document, "next_publish", ()):
+        exact_places[UNUSED_TRANSLATIONS] = "unused_translation_key_places"
     return {
         change_id: tuple(getattr(document, exact_places[change_id])) if change_id in exact_places else EVERYWHERE
         for change_id in getattr(document, "next_publish", ()) or ()
@@ -1758,7 +1763,16 @@ def holders(
         elif change.change == COLUMN_CHOICE_WORDING:
             from proof.checks import column_choice_wording
 
-            score = 1 + len(unescaped(difference.at)) if column_choice_wording.holds(difference, where, sites) else None
+            matches = column_choice_wording.holds(difference, where, sites, applying.get(UNUSED_TRANSLATIONS, ()))
+            score = 1 + len(unescaped(difference.at)) if matches else None
+        elif change.change == UNUSED_TRANSLATIONS and COLUMN_CHOICE_WORDING in applying:
+            from proof.checks import column_choice_wording
+
+            matches = column_choice_wording.unused_holds(difference, applying[COLUMN_CHOICE_WORDING], sites, where)
+            if matches is None:
+                score = _most_exact(where, located)
+            else:
+                score = 1 + len(unescaped(difference.at)) if matches else None
         elif change.change == CALCULATED_SORT_WORDING:
             from proof.checks import calculated_sort_wording
 
@@ -2144,12 +2158,13 @@ def _placed_in(output: Path, document: str) -> dict[str, tuple[str, ...]]:
             applying[change["id"]] = tuple(change.get("places") or ())
     saves = _held_file(output, document, "hq-side.json")
     if isinstance(saves, dict) and saves.get("republish") == "brings-in":
-        for change_id in saves.get("publishChanges") or ():
+        listed = saves.get("publishChanges") or ()
+        scoped = {UNSHOWN_MEDIA, LEGACY_SEARCH_GROUP_WORDING, COLUMN_CHOICE_WORDING, SEARCH_ORDER_SUFFIX}
+        if COLUMN_CHOICE_WORDING in listed:
+            scoped.add(UNUSED_TRANSLATIONS)
+        for change_id in listed:
             # Older replay evidence does not carry these exact places.
-            applying[change_id] = (
-                () if change_id in (UNSHOWN_MEDIA, LEGACY_SEARCH_GROUP_WORDING, COLUMN_CHOICE_WORDING, SEARCH_ORDER_SUFFIX)
-                else EVERYWHERE
-            )
+            applying[change_id] = () if change_id in scoped else EVERYWHERE
     return applying
 
 

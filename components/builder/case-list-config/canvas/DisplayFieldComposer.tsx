@@ -26,6 +26,7 @@ import {
 } from "@/components/builder/shared/useReorderableList";
 import { Button } from "@/components/shadcn/button";
 import { SimpleTooltip } from "@/components/shadcn/tooltip";
+import type { DetailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import {
 	type CaseListConfig,
@@ -307,6 +308,7 @@ export function AddInformationControl({
 	onCreateCalculated,
 	createDisabledReason,
 	results,
+	detailChoices,
 }: {
 	readonly surface: DisplaySurface;
 	readonly columns: readonly Column[];
@@ -322,6 +324,7 @@ export function AddInformationControl({
 	readonly createDisabledReason: string | undefined;
 	/** The Results layout and a hidden link's saved tab govern its return. */
 	readonly results?: CaseListConfig;
+	readonly detailChoices?: DetailChoiceGuards;
 }) {
 	const canEdit = useCanEdit();
 	const projectProse = useProseProjection();
@@ -389,7 +392,8 @@ export function AddInformationControl({
 					: "More case information",
 			),
 		);
-		const blocked = results && resultsLinkDisabledReasons(results);
+		const blocked =
+			results && resultsLinkDisabledReasons(results, detailChoices);
 		for (const column of columns) {
 			const broken = brokenColumns.has(column.uuid);
 			const property =
@@ -472,6 +476,7 @@ export function AddInformationControl({
 		repeatableProperties,
 		surface,
 		results,
+		detailChoices,
 	]);
 	const hasChoices =
 		columns.length > 0 ||

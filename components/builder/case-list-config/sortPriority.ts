@@ -24,6 +24,7 @@ export function orderChoiceSources(
 	unsorted: readonly Column[],
 	caseType: CaseType | undefined,
 	sorted: readonly Column[] = [],
+	retained?: ReadonlyMap<Uuid, string>,
 ) {
 	const sortedNames = new Set(
 		sorted.flatMap((column) =>
@@ -41,6 +42,9 @@ export function orderChoiceSources(
 			column.kind === "calculated" ||
 			column.via ||
 			column.readFrom ||
+			// A hidden field on a records tab cannot become a Results
+			// sort. Leave the selected case's own property available.
+			retained?.has(column.uuid) ||
 			!names.has(column.field)
 		) {
 			saved.push(column);
@@ -53,6 +57,18 @@ export function orderChoiceSources(
 	}
 	const properties = native.filter(({ name }) => !sortedNames.has(name));
 	return { properties, saved, byProperty };
+}
+
+/** Keep the source in the searchable label, the selected rule and its
+ * summary. The case, its parent and the worker can all have a Case name. */
+export function orderChoiceLabel(column: Column, label: string): string {
+	if (column.kind === "calculated") return label;
+	if (column.readFrom) return `${label} (worker’s record)`;
+	if (!column.via) return label;
+	if (column.via.length === 1 && column.via[0].identifier === "parent")
+		return `${label} (parent case)`;
+	const links = column.via.map((step) => step.identifier).join(", then ");
+	return `${label} (through ${links})`;
 }
 
 /**

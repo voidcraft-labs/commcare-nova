@@ -47,6 +47,7 @@ import { SimpleTooltip } from "@/components/shadcn/tooltip";
 import {
 	useCaseListOrderChoiceRefusal,
 	useCaseListOrderControls,
+	useDetailChoiceGuards,
 } from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
 import { useExpressionSlotContextBuilder } from "@/lib/doc/hooks/useExpressionSlotContext";
@@ -103,13 +104,17 @@ import {
 	columnsAfterRuleSequence,
 	columnsWithChoiceOrder,
 	orderChoiceColumn,
+	orderChoiceLabel,
 	orderChoiceSources,
 	orderingCalculationRow,
 	resolveSortedColumns,
 	ruleWithComparison,
 } from "./sortPriority";
 import { newUuid } from "./uuid";
-import { needsVisibleProperty } from "./workspaceProjection";
+import {
+	needsVisibleProperty,
+	resultsLinkDisabledReasons,
+} from "./workspaceProjection";
 
 export interface CaseOrderingComposerProps {
 	/** The module whose list this orders: the Add menu asks the gate's order
@@ -211,6 +216,7 @@ export function CaseOrderingComposer({
 	);
 	/* The Add control exists only in the expanded editor, so the document is
 	 * read for the menu only while it can open. */
+	const choicesByDetail = useDetailChoiceGuards(moduleUuid);
 	const orderChoiceRefusal = useCaseListOrderChoiceRefusal(
 		moduleUuid,
 		expanded && canEdit,
@@ -244,10 +250,12 @@ export function CaseOrderingComposer({
 	const orderChoices = useMemo<readonly SearchableChoice<OrderChoice>[]>(() => {
 		if (!expanded || !canEdit) return [];
 		const choices: SearchableChoice<OrderChoice>[] = [];
+		const retained = resultsLinkDisabledReasons(config, choicesByDetail);
 		const { properties, saved, byProperty } = orderChoiceSources(
 			unsorted,
 			caseType,
 			sorted,
+			retained,
 		);
 		const tiled = config.tile !== undefined;
 		const offered = (column: Column): Column =>
@@ -274,6 +282,7 @@ export function CaseOrderingComposer({
 			const disabledReason = withheld(column);
 			choices.push({
 				id: `property:${name}`,
+				searchText: `This case ${name}`,
 				label:
 					existing === undefined
 						? propertyDisplayLabel(property, projectProse)
@@ -286,10 +295,11 @@ export function CaseOrderingComposer({
 
 		for (const column of saved) {
 			const choice = offered(column);
-			const refusal = withheld(choice);
+			const owner = retained.get(column.uuid);
+			const refusal = owner ?? withheld(choice);
 			// A hidden expression can't turn on List search to take a sort.
 			const disabledReason =
-				refusal && choice.notOnList && needsVisibleProperty(choice)
+				!owner && refusal && choice.notOnList && needsVisibleProperty(choice)
 					? choice.kind === "link"
 						? "This link can’t be sorted by its property name. You can sort by a calculation that reads it."
 						: "You can add this information back to Results before sorting by it."
@@ -297,6 +307,7 @@ export function CaseOrderingComposer({
 			choices.push({
 				id: `saved:${column.uuid}`,
 				label: friendlyColumnLabel(column, sourceType(column), projectProse),
+				...(column.kind !== "calculated" && { searchText: column.field }),
 				detail:
 					column.kind === "calculated"
 						? "Calculated from case information"
@@ -313,7 +324,8 @@ export function CaseOrderingComposer({
 	}, [
 		canEdit,
 		caseType,
-		config.tile,
+		config,
+		choicesByDetail,
 		expanded,
 		orderChoiceRefusal,
 		sorted,
@@ -1456,12 +1468,15 @@ function friendlyColumnLabel(
 ): string {
 	if (column === undefined) return "the previous item";
 	const authored = column.header.trim();
-	if (authored.length > 0) return authored;
+	if (authored.length > 0) return orderChoiceLabel(column, authored);
 	if (!("field" in column)) return "Calculated value";
 	const property = caseType && casePropertyOf(caseType, column.field);
-	return property
-		? propertyDisplayLabel(property, project)
-		: propertyFallbackDisplayLabel(column.field);
+	return orderChoiceLabel(
+		column,
+		property
+			? propertyDisplayLabel(property, project)
+			: propertyFallbackDisplayLabel(column.field),
+	);
 }
 
 function CaseOrderingDragPreview({ label }: { readonly label: string }) {

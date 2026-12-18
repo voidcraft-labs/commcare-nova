@@ -349,6 +349,7 @@ interface PendingStandardReplacement {
 	readonly next: SimpleSearchInputDef;
 	readonly resultingMode: SearchInputMode["kind"];
 	readonly modeAdjustment?: string;
+	readonly propertyChange?: string;
 	readonly meaningfulDefaultRemoved: boolean;
 	/** The replacement can't search for blank, so Also find blank turns off. */
 	readonly searchForBlankRemoved: boolean;
@@ -1530,6 +1531,10 @@ function VisibleSearchInputEditor({
 			source: value,
 			next,
 			resultingMode,
+			...(recovered !== undefined &&
+				recovered !== propertyDef.name && {
+					propertyChange: `This field will search “${propertyDef.name}” instead of “${recovered}”.`,
+				}),
 			...(resultingMode === kind
 				? {}
 				: {
@@ -2768,7 +2773,9 @@ function standardReplacementConsequence(
 		return "The custom condition will be removed. You can undo this change.";
 	}
 	const match = SEARCH_MODE_LABELS[pending.resultingMode];
-	const modeAdjustment = pending.modeAdjustment ?? "";
+	const modeAdjustment = [pending.propertyChange, pending.modeAdjustment]
+		.filter(Boolean)
+		.join(" ");
 	const defaultConsequence = pending.meaningfulDefaultRemoved
 		? ` The starting value will also be removed because ${SEARCH_INPUT_TYPE_LABELS[pending.next.type]} can't use it.`
 		: "";

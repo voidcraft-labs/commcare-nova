@@ -183,6 +183,7 @@ import {
 import {
 	columnStoredAsExpression,
 	hqEnumPlaceholder,
+	hqExpressionField,
 } from "./orderPlanOptions";
 import {
 	resultCalculationChoice,
@@ -1980,11 +1981,44 @@ function buildCalculatedField(args: {
 		};
 		const variants = caseTextKeyVariants(calcXpath, column.texts);
 		const localizedXpath = bindCaseTextVariables(calcXpath, variants);
+		const stem = headerId.slice(0, -".header".length);
+		let localeVariants = variants;
+		if (
+			column.texts.length &&
+			ctx.optionLocaleStems &&
+			ctx.calculationDoc &&
+			menu
+		) {
+			const field = hqExpressionField(
+				column,
+				menu,
+				ctx.calculationDoc,
+				ctx.detailKind === "short" ? "results" : "details",
+				ctx.lookupNaming,
+				ctx.expressions,
+			);
+			localeVariants = caseTextKeyVariants(field, column.texts);
+			// A translated distance keeps the property as its field in HQ.
+			if (!source) {
+				const hq = storedColumnLocaleBase(
+					ctx.target,
+					ctx.detailKind,
+					ctx.moduleIndex,
+					serializeWire(field, { target: "hq-json", interpolation: "none" })
+						.text,
+					position,
+				);
+				if (hq !== stem) ctx.optionLocaleStems.set(stem, hq);
+			}
+		}
 		const names = column.texts.map((piece) => {
 			const name = keyAsVariable(
 				caseTextWireKey(piece.uuid, variants.get(piece.uuid)),
 			);
-			const id = `${headerId.replace(/\.header$/, "")}.enum.${name}`;
+			const localeName = keyAsVariable(
+				caseTextWireKey(piece.uuid, localeVariants.get(piece.uuid)),
+			);
+			const id = `${stem}.enum.${localeName}`;
 			strings[id] = piece.label;
 			translationUnits[id] = makeTranslationUnitId(
 				"column",

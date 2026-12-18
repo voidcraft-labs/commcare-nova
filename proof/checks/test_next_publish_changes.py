@@ -14,9 +14,7 @@ review never told the person of, a review that lists a change the publish does
 not make, and a row that names nothing the document shows. No register entry
 names ``changes``.
 
-A run whose documents hold none that brings its saves in (a sample, or
-documents named by hand) collects no item here: nothing applies, so nothing is
-judged.
+A sample with no such saves collects only the synthetic control below.
 """
 
 from __future__ import annotations
@@ -36,6 +34,21 @@ def _brought_in(params):
 BROUGHT_IN = _brought_in(cases.document_params())
 
 
+_SEARCH_CHANGES = {changes.SEARCH_ORDER_SUFFIX, changes.LEGACY_SEARCH_GROUP_WORDING}
+_BUILD_CHANGES = _SEARCH_CHANGES | {
+    changes.UNSHOWN_MEDIA, changes.COLUMN_CHOICE_WORDING, changes.CALCULATED_SORT_WORDING,
+}
+
+
+def _next_publish_sites(document, records, behavior_sites):
+    # A locale key can move with no Search or media change. Its proof needs both
+    # the saved and published sources and the pair of builds proof 2 compared.
+    if _BUILD_CHANGES.isdisjoint(document.next_publish):
+        return behavior_sites
+    return changes.merged_sites(proof2.document_sites(document, records), behavior_sites)
+
+
+
 if BROUGHT_IN:
 
     @pytest.mark.parametrize("document", BROUGHT_IN)
@@ -43,9 +56,7 @@ if BROUGHT_IN:
         document, hq, core_runner, editor_driver
     ):
         records = observations.records_for(document, core_runner, editor_driver=editor_driver)
-        scoped_search = not {changes.SEARCH_ORDER_SUFFIX, changes.LEGACY_SEARCH_GROUP_WORDING}.isdisjoint(
-            document.next_publish
-        )
+        scoped_search = not _SEARCH_CHANGES.isdisjoint(document.next_publish)
         behavior, behavior_sites = (
             proof3.document_behavior_and_sites(document, records)
             if scoped_search else (proof3.document_behavior(document, records), changes.NO_SITES)
@@ -56,10 +67,7 @@ if BROUGHT_IN:
             "proof3": behavior,
         }
         observed = readers.named()
-        sites = (
-            changes.merged_sites(proof2.document_sites(document, records), behavior_sites)
-            if scoped_search or changes.UNSHOWN_MEDIA in document.next_publish else changes.NO_SITES
-        )
+        sites = _next_publish_sites(document, records, behavior_sites)
         found = changes.differences(document, checked, readers=observed, sites=sites)
         applying = changes.placed(document, changes.load())
         try:
@@ -78,3 +86,56 @@ if BROUGHT_IN:
                 for difference in found
             ]
             raise AssertionError("\n".join([*lines, str(error)])) from error
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_a_column_wording_move_alone_is_seen_on_the_next_publish(empty):
+    import json
+    from types import SimpleNamespace
+
+    from proof.checks.test_column_choice_wording import CHANGE, NEW, OLD, ORIGINAL, PLACES, PUBLISHED, app
+    from proof.observe.outcome import BuildOutcome, outcome_record
+    from proof.observe.record import ConfigurationRecords, DocumentRecords
+
+    listed = (CHANGE, changes.UNUSED_TRANSLATIONS) if empty else (CHANGE,)
+    document = SimpleNamespace(
+        id="choices", kind="corpus", source="targeted:choices", exports=("hq",),
+        hq_side={"republish": "brings-in", "publishChanges": list(listed)},
+        next_publish=listed, column_choice_wording_places=PLACES,
+        unused_translation_key_places=(f"/app/translations/en/{OLD}", "/menu/0") if empty else (),
+    )
+    records = DocumentRecords(document.id, document.kind)
+
+    def state(label, field, key):
+        body = app(field, {key: "Actif"}, {key: ""} if empty and label == "saved" else {})
+        formula = field.replace("$nova_text_", "$knova_text_")
+        files = {
+            "suite.xml": (
+                '<suite><detail id="m0_case_short"><field/><field><template><text>'
+                f'<xpath function="{formula}"><variable name="knova_text_0000000000"><locale id="{key}"/>'
+                '</variable></xpath></text></template></field></detail></suite>'
+            ),
+            "default/app_strings.txt": f"{key}=Active\n",
+            "fr/app_strings.txt": f"{key}=Actif\n",
+        }
+        if empty:
+            files["en/app_strings.txt"] = f"{key}=Active\n"
+        build = outcome_record(BuildOutcome(label, 1, [], {}, files), records.blobs)
+        read = {"source": {"status": 200, "body": json.dumps(body)},
+                "currentVersion": {"status": 200}, "application": {"status": 200}}
+        return {"state": {"doc": records.blobs.put_json(body), "identities": {}, "build": build},
+                "apiReads": {label: read}}
+
+    a, b = state("saved", ORIGINAL, OLD), state("published", PUBLISHED, NEW)
+    aligned = {"aligned": b["state"]["build"],
+               "alignment": {"moduleIds": [], "formIds": [], "xmlns": [], "unmatched": []}}
+    records.configurations["hq"] = ConfigurationRecords("hq", {}, a=a, b=b, b_aligned=aligned)
+
+    rows = proof2.document_build_equivalence(document, records)
+    assert len(rows) == (7 if empty else 5)  # One suite reference and two keys in each effective language.
+    checked = {"proof1": [], "proof2": rows, "proof3": []}
+    sites = _next_publish_sites(document, records, changes.NO_SITES)
+    assert changes.declared(document, "proof2", rows, sites=sites) == (rows, set(listed))
+    assert changes.differences(document, checked, readers=(), sites=sites) == []
+    without = changes.differences(document, checked, readers=())
+    assert f"/{CHANGE}/unseen" in {difference.path for difference in without}

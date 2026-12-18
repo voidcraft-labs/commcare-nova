@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	anchorForIndex,
+	moveMembers,
 	predecessorOf,
 	sequenceMovesTo,
 	spliceAfter,
@@ -52,6 +53,27 @@ describe("sequenceMovesTo", () => {
 		for (const target of corpus) {
 			expect(reaches(ids, target), JSON.stringify(target)).toBe(true);
 			expect(reaches(target, ids), JSON.stringify(target)).toBe(true);
+			expect(moveMembers(ids, sequenceMovesTo(ids, target))).toEqual(target);
+		}
+	});
+	it("keeps repeated moves and stale anchors in replay order", () => {
+		const moves = [
+			{ uuid: "c", after: null },
+			{ uuid: "a", after: "c" },
+			{ uuid: "b", after: "gone" },
+			{ uuid: "c", after: "a" },
+			{ uuid: "b", after: "b" },
+			{ uuid: "a", after: "b" },
+		];
+		for (const ids of [
+			["a", "b", "c"],
+			["a", "b", "b", "c"],
+		]) {
+			const each = moves.reduce(
+				(order, { uuid, after }) => spliceAfter(order, uuid, after),
+				ids,
+			);
+			expect(moveMembers(ids, moves)).toEqual(each);
 		}
 	});
 });

@@ -7,12 +7,18 @@ import {
 } from "@/components/builder/inspector/inspectorChrome";
 import type { Column, ColumnVia } from "@/lib/domain";
 import { hasColumnPropertyName } from "@/lib/domain/casePropertyName";
+import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
 import {
 	type ColumnEditContext,
 	resolveColumnProperty,
 } from "../../columnEditorSchemas";
 import { columnWithSource } from "../../columnSources";
-import { columnPropertyIssue, SAVED_FIELD_SORT_REASON } from "../../seeds";
+import {
+	columnPropertyIssue,
+	columnUsesChoice,
+	plainColumnDisplay,
+	SAVED_FIELD_SORT_REASON,
+} from "../../seeds";
 import { ColumnFieldRow } from "./ColumnFieldRow";
 
 interface PlainColumnCardProps {
@@ -28,22 +34,23 @@ export function PlainColumnCard({
 	ctx,
 	errors,
 }: PlainColumnCardProps) {
-	const isChoice = (property: ReturnType<typeof resolveColumnProperty>) =>
-		property?.data_type === "single_select" ||
-		property?.data_type === "multi_select";
 	const { showChoice, ...automatic } = value;
 	const property = resolveColumnProperty(
 		ctx,
 		value.field,
 		value.via,
 		value.readFrom,
+	) ?? { name: value.field };
+	const labelIssue = columnPropertyIssue(
+		property,
+		automatic,
+		ctx,
+		value.via,
+		value.readFrom,
 	);
-	const labelBlocked =
-		property &&
-		columnPropertyIssue(property, automatic, ctx, value.via) ===
-			"saved-field-sort";
 	const canShowSavedValue =
-		hasColumnPropertyName({ name: value.field }) && isChoice(property);
+		hasColumnPropertyName(property) &&
+		columnUsesChoice(property, ctx, value.via, value.readFrom);
 	const setSource = (
 		via: ColumnVia | undefined,
 		field: string,
@@ -52,9 +59,18 @@ export function PlainColumnCard({
 	) =>
 		onChange(
 			columnWithSource(
-				isChoice(resolveColumnProperty(ctx, field, via, readFrom))
-					? value
-					: automatic,
+				plainColumnDisplay(
+					value,
+					propertiesReachedByColumn(
+						{ via, readFrom },
+						ctx.currentCaseType,
+						ctx.caseTypes,
+						field,
+					).find((candidate) => candidate.name === field) ?? { name: field },
+					ctx,
+					via,
+					readFrom,
+				),
 				via,
 				field,
 				readFrom,
@@ -64,12 +80,9 @@ export function PlainColumnCard({
 	return (
 		<div className="space-y-4">
 			<ColumnFieldRow
-				expressionField={{ column: value, context: ctx }}
-				via={value.via}
-				readFrom={value.readFrom}
-				showOwner={value.showOwner}
+				column={value}
+				context={ctx}
 				onSourceChange={setSource}
-				field={value.field}
 				onFieldChange={(field) =>
 					setSource(
 						value.via,
@@ -78,16 +91,20 @@ export function PlainColumnCard({
 						field === value.field ? value.showOwner : undefined,
 					)
 				}
-				header={value.header}
 				onHeaderChange={(header) => onChange({ ...value, header })}
 				errors={errors}
 			/>
 			{canShowSavedValue && (
 				<div>
 					<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>Show choices as</div>
-					{labelBlocked ? (
+					{labelIssue ? (
 						<InspectorHint>
-							Saved values are shown. {SAVED_FIELD_SORT_REASON}
+							Saved values are shown.{" "}
+							{labelIssue === "saved-field-sort"
+								? SAVED_FIELD_SORT_REASON
+								: value.via && ctx.searchIsEffective
+									? "Search results can’t show choice labels from a linked case."
+									: "Choice labels aren’t available for every case that uses this field."}
 						</InspectorHint>
 					) : (
 						<SegmentedRow

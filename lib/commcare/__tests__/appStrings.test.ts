@@ -188,6 +188,7 @@ function partsTable(
 		),
 		units: parts.appStringUnits,
 		imageLocales: parts.imageLocales,
+		optionLocaleStems: parts.optionLocaleStems,
 		wordingUnits: parts.wordingUnits,
 	};
 }

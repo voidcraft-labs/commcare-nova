@@ -45,6 +45,10 @@
 	"values": {
 		"patient/dob": [
 			"2000-01-01"
+		],
+		"patient/village": [
+			"north",
+			"south"
 		]
 	},
 	"userData": [],
