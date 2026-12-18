@@ -26,7 +26,10 @@ import {
 	linkTypesDependOnLayout,
 	type UnboundCaseConditions,
 } from "@/lib/domain/caseLinkOwners";
-import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
+import {
+	casePropertyShowsOptionLabels,
+	shortColumnDisplay,
+} from "@/lib/domain/caseListOrder";
 import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import {
 	CaseRelationCatalog,
@@ -45,6 +48,7 @@ import {
 	caseWriteValueField,
 } from "@/lib/domain/caseWriteViews";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
+import { detailTabOrdersBy } from "@/lib/domain/detailTabs";
 import {
 	effectiveCaseTypes,
 	materializableCaseTypes,
@@ -53,7 +57,7 @@ import { dateCoerce, formField, term } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
 import {
 	columnCaseScopes,
-	columnDisplayCaseType,
+	detailColumnCaseType,
 } from "@/lib/domain/expression/detailRowScope";
 import { formNodeGraph } from "@/lib/domain/expression/formNodes";
 import { formStructure } from "@/lib/domain/expression/formStructure";
@@ -107,7 +111,6 @@ import { planPlacements } from "../../placement";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { VELLUM_NS } from "../../xmlNamespaces";
 import { withCandidate } from "../candidate";
-import { columnShowsProperty } from "../caseList/columnIdentity";
 import { additionalListTypesOf } from "../caseList/sourceRecordTypes";
 import { defineClaims, take } from "../claims";
 import type { DraftApp, DraftForm, ReadContext } from "../context";
@@ -177,7 +180,7 @@ export function noteProperty(
 
 /** An index owned by one catalog construction. Order new entries once,
  * after collecting every writer, to avoid shifting the list on each insert. */
-function catalogEdit(catalog: Draft<Catalog>) {
+export function catalogEdit(catalog: Draft<Catalog>) {
 	type Row = Draft<CatalogType["properties"][number]>;
 	const types = new Map<string, Draft<CatalogType>>();
 	for (const type of catalog)
@@ -2660,35 +2663,45 @@ export function catalogAsRead(
 			const config = module?.caseListConfig;
 			if (caseType === undefined || !config) continue;
 			for (const column of config.columns) {
-				if (
-					column.kind !== "plain" ||
-					column.showChoice === "saved-value" ||
-					!columnShowsProperty(column, config)
-				)
+				if (column.kind !== "plain" || column.showChoice === "saved-value")
 					continue;
-				// A column read through a relation states the reached type's choices.
-				const owner = columnPropertyCaseType(
-					column,
-					columnDisplayCaseType(doc, module, column, caseType),
-					doc.caseTypes ?? [],
-				);
-				if (owner === undefined) continue;
-				const shown = casePropertyIn(effective, owner, column.field);
-				const entry = edit.property(owner, column.field);
-				if (shown === undefined || entry === undefined) continue;
-				if (!casePropertyShowsOptionLabels(shown)) continue;
-				const key = `${owner}\u0000${column.field}`;
+				// A shared field can show two distinct catalogs. Resolve its
+				// walk from each row that actually prints a label projection.
+				const origins: string[] = [];
+				if (shortColumnDisplay(config, column) === "visible")
+					origins.push(caseType);
 				if (
-					stated.has(key) ||
-					(entry.data_type !== undefined && entry.data_type !== shown.data_type)
-				)
-					continue;
-				stated.add(key);
-				entry.data_type = shown.data_type;
-				entry.options = (shown.options ?? []).map((option) => ({
-					value: option.value,
-					label: structuredClone(option.label) as never,
-				}));
+					column.visibleInDetail !== false &&
+					!detailTabOrdersBy(config, column.uuid)
+				) {
+					const row = detailColumnCaseType(doc, module, column, caseType);
+					if (row !== undefined && row !== origins[0]) origins.push(row);
+				}
+				for (const origin of origins) {
+					const owner = columnPropertyCaseType(
+						column,
+						origin,
+						doc.caseTypes ?? [],
+					);
+					if (owner === undefined) continue;
+					const key = `${owner}\u0000${column.field}`;
+					if (stated.has(key)) continue;
+					const shown = casePropertyIn(effective, owner, column.field);
+					const entry = edit.property(owner, column.field);
+					if (shown === undefined || entry === undefined) continue;
+					if (!casePropertyShowsOptionLabels(shown)) continue;
+					if (
+						entry.data_type !== undefined &&
+						entry.data_type !== shown.data_type
+					)
+						continue;
+					stated.add(key);
+					entry.data_type = shown.data_type;
+					entry.options = (shown.options ?? []).map((option) => ({
+						value: option.value,
+						label: structuredClone(option.label) as never,
+					}));
+				}
 			}
 		}
 	});

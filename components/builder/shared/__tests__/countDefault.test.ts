@@ -9,9 +9,11 @@ import {
 	checkExpression,
 	coalesce,
 	count,
+	double,
 	type Expression,
 	eq,
 	gt,
+	ifExpr,
 	input,
 	literal,
 	matchAll,
@@ -29,13 +31,17 @@ import {
 	hasCountableRelation,
 	searchAnswerCountOptions,
 } from "../cards/expression/CountCard";
+import { resolveExpressionType } from "../cards/reseed";
+import { planCoalesceEdit } from "../coalesceModel";
 import { expressionCardSchemas } from "../expressionEditorSchemas";
 import { changeFunction, functionFitsConstraint } from "../functionCallModel";
+import { planLiteralDraft } from "../literalDraft";
 import { logicalClauses, planLogicalGroupEdit } from "../logicalGroupModel";
 import { defaultExpressionForSlot } from "../primitives/ExpressionPicker";
 import { expressionFocusTitle } from "../RuleFocusContext";
 import { locateRuleNode, replaceRuleNodeAtPath } from "../ruleNavigation";
 import { constraintAdmitsType, LITERAL_SHAPE_TYPE } from "../termEditorModel";
+import { reorderByKeyboard } from "../useReorderableList";
 import { workbenchExpressionAdmission } from "../workbenchAdmission";
 
 const HOUSEHOLD: CaseType = { name: "household", properties: [] };
@@ -169,6 +175,9 @@ it("filters count options by supplier and matching use before checking the rule"
 			{ ...supplied, supplier: testUuid("earlier-search") },
 			{ ...other, matchingOnly: true },
 			first,
+			// Later declarations cannot overrule the first for a UUID.
+			other,
+			supplied,
 		],
 	);
 	expect(options).toEqual([
@@ -369,55 +378,210 @@ it.each(SEARCH_CHECKS)(
 	},
 );
 
-it.each(SEARCH_CHECKS)(
-	"keeps a restored case position numeric when switching between a fixed value and a count in %s",
-	(slot) => {
+const RESTORED_FILTERS = SEARCH_CHECKS.flatMap((slot) => {
+	const type = eq(
+		{ kind: "case-row-type" },
+		{ kind: "case-type", caseType: ORPHAN.name },
+	);
+	const selection: Expression = {
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			restoredPosition: 2,
+			where: [type],
+		},
+		value: { kind: "restored-property", name: "phone" },
+	};
+	return [
+		{
+			slot,
+			target: "case",
+			path: ["left", "count", "via", "cases", "where", 1],
+			rule: (filter: Expression) =>
+				gt(
+					count({ kind: "cases", source: "casedb", where: [type, filter] }),
+					literal(0),
+				),
+		},
+		{
+			slot,
+			target: "property",
+			path: ["left", "count", "via", "filtered-nodes", "where", 0],
+			rule: (filter: Expression) =>
+				gt(
+					count({ kind: "filtered-nodes", of: selection, where: [filter] }),
+					literal(0),
+				),
+		},
+	];
+});
+
+it.each(RESTORED_FILTERS)(
+	"keeps a restored $target position numeric when switching between a fixed value and a count in $slot",
+	({ slot, rule, path }) => {
 		const { context, total, accepts } = searchCheck(slot);
-		const type = eq(
-			{ kind: "case-row-type" },
-			{ kind: "case-type", caseType: ORPHAN.name },
-		);
-		const cases = (position: Expression) =>
-			gt(
-				count({ kind: "cases", source: "casedb", where: [type, position] }),
-				literal(0),
-			);
-		const path = ["left", "count", "via", "cases", "where", 1];
-		expect(accepts(cases(term(literal("2"))))).toBe(false);
-		for (const value of [term(literal(2)), total]) {
-			const saved = cases(value);
+		for (const value of [term(literal(1)), total]) {
+			const saved = rule(value);
 			expect(accepts(saved)).toBe(true);
 			const location = locateRuleNode(saved, path, context);
-			if (!location) throw new Error("Missing case position");
+			if (!location) throw new Error("Missing position");
 			const { constraint, presentation } = location;
-			expect(constraintAdmitsType(constraint, LITERAL_SHAPE_TYPE.text)).toBe(
-				false,
-			);
-			expect(constraintAdmitsType(constraint, LITERAL_SHAPE_TYPE.number)).toBe(
-				true,
-			);
-			const seed = defaultExpressionForSlot(
-				expressionCardSchemas.term,
-				context,
-				constraint,
-				presentation,
-			);
-			expect(seed).toEqual(term(literal(0)));
-			expect(
+			for (const [shape, type] of Object.entries(LITERAL_SHAPE_TYPE)) {
+				expect(constraintAdmitsType(constraint, type)).toBe(shape === "number");
+			}
+			const admit = (next: Expression) =>
 				workbenchExpressionAdmission(
 					saved,
 					path,
-					seed,
+					next,
 					context.expressionContext,
-				).admitted,
-			).toBe(true);
+				);
+			for (const invalid of ["2", true, null]) {
+				expect(admit(term(literal(invalid))).admitted).toBe(false);
+			}
+			const args = [context, constraint, presentation, admit] as const;
+			const seed =
+				value === total
+					? defaultExpressionForSlot(expressionCardSchemas.term, ...args)
+					: defaultExpressionForSlot(expressionCardSchemas.count, ...args);
+			expect(seed).toEqual(value === total ? term(literal(0)) : total);
+			expect(admit(seed).admitted).toBe(true);
 		}
 	},
 );
 
-it.each(SEARCH_CHECKS)(
-	"offers both numeric and Boolean functions on a restored case filter in %s",
-	(slot) => {
+it.each(RESTORED_FILTERS)(
+	"keeps a cleared restored $target position local until corrected in $slot",
+	({ slot, rule, path }) => {
+		const { context } = searchCheck(slot);
+		const value = literal(1);
+		const saved = rule(term(value));
+		const location = locateRuleNode(saved, path, context);
+		if (!location) throw new Error("Missing position");
+		const { nonEmpty } = location.constraint;
+		const plan = (draft: string) =>
+			planLiteralDraft({ value, draft, kind: "decimal", nonEmpty });
+		for (const draft of ["", "   "]) {
+			expect(plan(draft)).toEqual({
+				kind: "rejected",
+				reason: "Enter a number",
+			});
+		}
+		expect(plan("1")).toEqual({ kind: "unchanged" });
+		const edit = plan("2");
+		if (edit.kind !== "commit") throw new Error("Missing corrected position");
+		expect(edit.value).toEqual(literal(2));
+		expect(
+			workbenchExpressionAdmission(
+				saved,
+				path,
+				term(edit.value),
+				context.expressionContext,
+			).admitted,
+		).toBe(true);
+	},
+);
+
+it.each(RESTORED_FILTERS)(
+	"keeps a usable last fallback when removing or moving a restored $target position in $slot",
+	({ slot, rule, path }) => {
+		const { context, accepts } = searchCheck(slot);
+		const answer = input(testUuid("district"));
+		const first = ifExpr(
+			eq(answer, literal("17")),
+			term(literal(null)),
+			term(literal(1)),
+		);
+		const last = term(literal(2));
+		const initial = coalesce(first, last);
+		const saved = rule(initial);
+		expect(accepts(saved)).toBe(true);
+		const { expressionContext } = context;
+		const admit = (next: Expression) =>
+			workbenchExpressionAdmission(saved, path, next, expressionContext);
+		expect(
+			planCoalesceEdit(initial, { kind: "remove", index: 1 }, admit),
+		).toMatchObject({ admitted: false });
+		expect(
+			planCoalesceEdit(initial, { kind: "remove", index: 0 }, admit),
+		).toEqual({
+			admitted: true,
+			next: coalesce(last),
+			operation: { kind: "splice", index: 0, deleteCount: 1, insertCount: 0 },
+		});
+
+		// A constant supplies a value every time. A conversion of an
+		// answer can leave the new final blank reachable.
+		for (const fallback of [last, double(term(answer))]) {
+			const chain = coalesce(first, fallback);
+			expect(accepts(rule(chain))).toBe(true);
+			const move = reorderByKeyboard(chain.values, 0, "End");
+			if (!move) throw new Error("Missing fallback move");
+			const plan = planCoalesceEdit(chain, { kind: "move", ...move }, admit);
+			expect(plan?.admitted).toBe(fallback === last);
+			if (plan?.admitted) {
+				expect(plan.next).toEqual(coalesce(last, first));
+				expect(plan.operation).toEqual({
+					kind: "move",
+					fromIndex: 0,
+					toIndex: 1,
+				});
+			}
+		}
+	},
+);
+
+it.each(RESTORED_FILTERS)(
+	"appends a working numeric or yes/no fallback to a restored $target filter in $slot",
+	({ slot, rule, path }) => {
+		const { context, contains, accepts } = searchCheck(slot);
+		const district = term(input(testUuid("district")));
+		const region = term(input(testUuid("region")));
+		const numeric = coalesce(double(district), double(region));
+		const test = { ...contains, args: [region, term(literal("b"))] };
+		const logical = coalesce(contains, test);
+		for (const chain of [numeric, logical]) {
+			const saved = rule(chain);
+			expect(accepts(saved)).toBe(true);
+			const location = locateRuleNode(saved, path, context);
+			if (!location) throw new Error("Missing fallback list");
+			const admit = (next: Expression) =>
+				workbenchExpressionAdmission(
+					saved,
+					path,
+					next,
+					context.expressionContext,
+				);
+			const [first, second] = chain.values;
+			const blank = coalesce(first, second, term(literal(null)));
+			// Both numeric conversions can return NaN. A contains test
+			// supplies a value even when false, so it skips the final blank.
+			expect(admit(blank).admitted).toBe(chain === logical);
+			const plan = planCoalesceEdit(
+				chain,
+				{
+					kind: "append",
+					constraint: location.constraint,
+					valueTypes: chain.values.map((item) =>
+						resolveExpressionType(item, context),
+					),
+				},
+				admit,
+			);
+			const seed = chain === numeric ? term(literal(0)) : test;
+			expect(plan).toEqual({
+				admitted: true,
+				next: coalesce(first, second, seed),
+				operation: { kind: "splice", index: 2, deleteCount: 0, insertCount: 1 },
+			});
+		}
+	},
+);
+
+it.each(RESTORED_FILTERS)(
+	"offers both numeric and Boolean functions on a restored $target filter in $slot",
+	({ slot, rule, path }) => {
 		const { context, contains, accepts } = searchCheck(slot);
 		const answer = term(input(testUuid("district")));
 		const length: Expression = {
@@ -425,12 +589,6 @@ it.each(SEARCH_CHECKS)(
 			fn: "string-length",
 			args: [answer],
 		};
-		const rule = (filter: Expression) =>
-			gt(
-				count({ kind: "cases", source: "casedb", where: [filter] }),
-				literal(0),
-			);
-		const path = ["left", "count", "via", "cases", "where", 0];
 		const next = changeFunction(length, "contains");
 		expect(next).toEqual(contains);
 		for (const [from, to] of [
@@ -440,7 +598,7 @@ it.each(SEARCH_CHECKS)(
 			const saved = rule(from);
 			expect(accepts(saved)).toBe(true);
 			const location = locateRuleNode(saved, path, context);
-			if (!location) throw new Error("Missing case filter");
+			if (!location) throw new Error("Missing filter");
 			const candidate = changeFunction(from, to.fn);
 			expect(candidate).toEqual(to);
 			expect(
@@ -456,6 +614,21 @@ it.each(SEARCH_CHECKS)(
 				false,
 			);
 		}
+
+		// The function's own text argument remains editable.
+		const test = rule(contains);
+		const text = [...path, "call", "args", 1];
+		const argument = locateRuleNode(test, text, context);
+		if (!argument) throw new Error("Missing text argument");
+		expect(constraintAdmitsType(argument.constraint, "text")).toBe(true);
+		expect(
+			workbenchExpressionAdmission(
+				test,
+				text,
+				term(literal("north")),
+				context.expressionContext,
+			).admitted,
+		).toBe(true);
 
 		// Both alternatives must still agree on the result type.
 		const fallback = rule(
@@ -557,19 +730,14 @@ it.each(SEARCH_CHECKS)(
 				),
 			],
 		});
-		for (const filter of [
-			total,
-			deviceCount,
-			term(literal(1)),
-			term(literal("north")),
-		]) {
+		for (const filter of [total, deviceCount, term(literal(1))]) {
 			const saved = rule(filter);
 			expect(accepts(saved)).toBe(true);
 			expect(locateRuleNode(saved, property, context)).toMatchObject({
 				node: { family: "expression", value: filter },
 				currentCaseType: "",
 				canAddPeer: false,
-				constraint: { accepts: "any" },
+				constraint: { nonEmpty: true },
 			});
 			expect(
 				replaceRuleNodeAtPath(saved, property, {
@@ -586,6 +754,7 @@ it.each(SEARCH_CHECKS)(
 				context.expressionContext,
 			).admitted;
 		const other = count(term(input(testUuid("region"))));
+		expect(admitted(term(literal("north")))).toBe(false);
 		expect(admitted(eq({ kind: "choice-row-node" }, literal("555")))).toBe(
 			!required,
 		);

@@ -5,7 +5,6 @@ import { workerWording } from "@/lib/doc/localizationWorkspace";
 import {
 	assignedLocationUuids,
 	caseSelectionCardinality,
-	effectiveCaseSearchConfig,
 	orderedColumns,
 	orderedOrganizationLevels,
 	type Uuid,
@@ -93,7 +92,7 @@ import {
 	formEntryClaimChoices,
 	previewCaseChoiceOf,
 } from "../searchClaims";
-import { previewSearchClearOffered, searchAfterClear } from "../searchStanding";
+import { previewSearchClearOffered } from "../searchStanding";
 import { projectWorkerModule } from "../workerModule";
 import {
 	type AppTestContext,
@@ -133,7 +132,9 @@ import {
 import {
 	appTestEntrySearch,
 	appTestFormEntryRead,
+	appTestNeedsSearchAgain,
 	appTestRecords,
+	appTestSearchAfterClear,
 	appTestSearchWorld,
 	appTestStartingSearch,
 	offeredAppTestRows,
@@ -436,39 +437,27 @@ async function appTestFormContext(
 	};
 }
 
-function appTestClearOffered(
-	context: AppTestContext,
-	search: Awaited<ReturnType<typeof prepareAppTestRecords>>["search"],
-) {
-	return (
-		search.relevant &&
-		search.paneRefusal === undefined &&
-		previewSearchClearOffered({
-			platformClears: context.rules.searchClear,
-			searched: hasNonEmptyValue(search.inputValues),
-			typed: search.draftActive,
-		})
-	);
-}
-
-/** On desktop Web Apps the pane that searches after Clear stays beside
- * Results. An automatic selection has no such pane. */
-function appTestSearchAfterClear(
+function appTestClearControl(
 	context: AppTestContext,
 	screen: Extract<AppTestScreen, { kind: "records" }>,
+	search: Awaited<ReturnType<typeof prepareAppTestRecords>>["search"],
 ) {
-	const module = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
-	if (!module) return false;
-	const automaticSelection =
-		!screen.formEntry &&
-		module.caseListConfig?.selection?.autoSelect === true &&
-		appTestCanContinue(context, screen);
-	return searchAfterClear(
-		effectiveCaseSearchConfig(module)?.searchOnClear === true &&
-			!automaticSelection,
-		context.rules,
-		context.device.windowWidth,
-	);
+	if (!search.relevant || search.paneRefusal !== undefined) return;
+	// A previous submission can keep Clear on an open pane. It cannot
+	// supply an answer to clear after the worker chooses Search again.
+	const reopen = appTestNeedsSearchAgain(context, screen);
+	if (
+		!previewSearchClearOffered({
+			platformClears: context.rules.searchClear,
+			searched: !reopen && hasNonEmptyValue(search.inputValues),
+			typed: reopen ? search.openingActive : search.draftActive,
+		})
+	)
+		return;
+	const clear = runtimeMessage(context.language, "clearSearch");
+	return reopen
+		? `${runtimeMessage(context.language, "searchAgain")} → ${clear}`
+		: clear;
 }
 
 async function observeScreen(
@@ -479,7 +468,7 @@ async function observeScreen(
 ): Promise<{
 	state: AppTestSessionState;
 	observation: Observation;
-	canClearSearch?: boolean;
+	clearControl?: string;
 }> {
 	const screen = state.screen;
 	if (completedForm && completedForm.screen !== screen)
@@ -601,7 +590,7 @@ async function observeScreen(
 				},
 			};
 		case "records": {
-			const read = await appTestRecords(context, scope, state);
+			const read = await appTestRecords(context, scope, state, "observe");
 			const search = read.search;
 			const mod = projectWorkerModule(
 				context.doc,
@@ -618,7 +607,7 @@ async function observeScreen(
 			);
 			return {
 				state: read.state,
-				canClearSearch: appTestClearOffered(context, search),
+				clearControl: appTestClearControl(context, read.state.screen, search),
 				observation: {
 					screen: read.step,
 					worker,
@@ -851,7 +840,7 @@ async function observeAppTestWithEvaluation(
 			},
 		};
 	}
-	const { canClearSearch, ...result } = await observeScreen(
+	const { clearControl, ...result } = await observeScreen(
 		context,
 		scope,
 		state,
@@ -883,7 +872,7 @@ async function observeAppTestWithEvaluation(
 			| undefined;
 		if (search !== undefined && search.refusal === undefined)
 			actions.push("search");
-		if (canClearSearch) actions.push("clearSearch");
+		if (clearControl) actions.push("clearSearch");
 		if (screen.visibleList) {
 			if (!screen.partialFrame) actions.push("select");
 			actions.push("page");
@@ -978,6 +967,8 @@ async function observeAppTestWithEvaluation(
 									runtimeMessage(context.language, "search"),
 							],
 						];
+					if (action === "clearSearch" && clearControl)
+						return [[action, clearControl]];
 					const label =
 						action === "routeBack" || action === "pagePrevious"
 							? "back"
@@ -990,7 +981,6 @@ async function observeAppTestWithEvaluation(
 						label === "continue" ||
 						label === "next" ||
 						label === "submit" ||
-						label === "clearSearch" ||
 						label === "search"
 						? [[action, runtimeMessage(context.language, label)]]
 						: [];
@@ -2247,8 +2237,13 @@ async function advanceAppTestOnScreen(
 		case "clearSearch": {
 			if (screen.kind !== "records" || !context.rules.searchClear)
 				throw new AppTestActionError("This screen has no Clear button.");
-			const current = await prepareAppTestRecords(context, scope, state);
-			if (!appTestClearOffered(context, current.search))
+			const current = await prepareAppTestRecords(
+				context,
+				scope,
+				state,
+				"clearSearch",
+			);
+			if (!appTestClearControl(context, screen, current.search))
 				throw new AppTestActionError("This screen has no search to clear.");
 			const alsoSearch = appTestSearchAfterClear(context, screen);
 			const cleared = {
@@ -2291,26 +2286,7 @@ async function advanceAppTestOnScreen(
 			break;
 		}
 		case "search": {
-			// Where Results hides the pane the worker first presses Search
-			// again. Web Apps opens a fresh manager with null inputs
-			// (router.js menu:select, MenuSessionRunnerService.answerQueryPrompts).
-			// Other presses edit the widgets still on screen.
-			const start =
-				screen.kind === "records" &&
-				screen.visibleList === "results" &&
-				context.rules.searchAnswerSource === "widgets" &&
-				!appTestSearchAfterClear(context, screen)
-					? {
-							...state,
-							screen: {
-								...screen,
-								searchAnswers: undefined,
-								searchEntry: undefined,
-								dormantSearch: undefined,
-							},
-						}
-					: state;
-			const read = await appTestRecords(context, scope, start, action.answers);
+			const read = await appTestRecords(context, scope, state, action.answers);
 			next = read.state;
 			extra = {
 				completed:

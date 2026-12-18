@@ -390,8 +390,21 @@ multiple operands, `not` and the test of `if` convert a numeric count to
 boolean. A one-clause group prints its child alone and performs no conversion.
 When removing the other operand in the builder, keep a surviving answer
 count boolean with `> 0`. In a restored-case or property filter a bare
-count is valid and selects a position. Losing the conversion changes which
-cases or values reach the check.
+count is valid and selects a position. Each filter on the case, its
+property or a link in a Search requirement or check must yield a condition
+or a number. Core's `EvaluationContext.expandReferenceAccumulator` unpacks
+each test before checking its type. A text or date read alone drops the
+node, as does `literal(true())`, which prints as text. A comparison or
+`true()` supplies a boolean. Check each reachable result of a conditional
+in the filter. For example, both `1` and `session('drift')` have type
+`int`, but Core holds the latter as text. `numeric(session('drift'))`
+supplies a position. In `coalesce`, a later argument can supply the result
+only if all earlier arguments can be blank. Core keeps scalar booleans
+including false and finite counts including zero, even inside an `if`
+or `switch`. The function table marks calls that always return a finite
+number. Conversions such as `int` can return NaN, which Core skips. Keep
+the same rules for which calls a Search field can use. Its record rules
+exclude `cond`.
 
 HQ interpolates the dots in a Search requirement before it can supply
 a case. A property filter there can select by position, but cannot use

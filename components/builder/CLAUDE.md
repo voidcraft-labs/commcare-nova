@@ -1861,7 +1861,11 @@ Cross-workspace authoring surface for record expressions (the `Expression` union
 - A column card's **From** menu (`case-list-config/columnSources.ts`) offers the case itself, each case its declared links reach, and **Choose another link** / **Follow another link**, which types a link name the column walks through (HQ's detail field word: a letter first, then letters, digits, `_` and `-`). Where the walk reaches no single declared type, **Use a property by name** under Information from names the reached case's property directly.
 - A Search field's requirement and check offer **Count answers or cases**.
   The Count card lists available Search fields by label and stores their
-  identities. A saved count or `contains` test inside a logical group opens
+  identities. The source list checks the containing rule while open or
+  focused for typeahead. It checks one eligible answer, one case type and
+  the unfiltered case count separately. The chosen source passes the full
+  check again before its filters change.
+  A saved count or `contains` test inside a logical group opens
   the corresponding value editor at its own path. When removing a sibling
   leaves just a count, keep the condition as `count(...) > 0`. A bare
   number in a row or property filter selects a position. For a count of
@@ -1870,10 +1874,15 @@ Cross-workspace authoring surface for record expressions (the `Expression` union
   conditions on the resulting property. Editing a Search answer in either
   list keeps the source, position, property and every other condition.
   A numeric filter stays in the value editor when its source changes
-  from a Search answer count to a device case count and back. A restored
-  case filter can switch between a function that returns a number and
-  one that returns yes or no. A fixed position starts with a number.
-  Filters on a property can also use text.
+  from a Search answer count to a device case count and back. Filters on
+  restored cases and their properties accept a numeric position or a yes
+  or no test. Text can be compared inside a condition. A fixed position
+  starts with a number. Clearing it keeps the empty draft visible for
+  correction and leaves the saved number unchanged. A fallback list checks
+  each edit against the whole rule before staging a new row order. The
+  last value can supply a blank that earlier values would skip. Where
+  a position is required, a new numeric fallback starts at zero and a
+  yes or no fallback starts with a copy of the preceding test.
 - `PredicateWorkbench` takes a `rootLabel` naming what the whole rule is called on
   the owning surface (default `"Cases available"`). It is the root breadcrumb, the
   "Back to …" destination, and the screen-reader "Editing …" heading, so it must be

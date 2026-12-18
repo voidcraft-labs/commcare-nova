@@ -321,6 +321,12 @@ version you chose for that column. A menu that lists another menu’s forms
 can show the labels and sort by the codes, even if the other menu shows
 only the case name.
 
+Results and a tab showing child cases can use the same column with
+different labels. For example, a household and a visit can both have
+a **Status**. The household list shows the household’s choice labels.
+The **Visits** tab shows each visit’s labels, even when the saved codes
+are the same.
+
 ## Show information from a linked case
 
 A column can show information from another case, such as a household's
@@ -660,6 +666,12 @@ required in Web Apps when the worker has any active clinic cases. A Search can
 also read a value from a particular position in those cases. Preview uses the
 worker’s current restore order. A device with a different sync history can
 have a different order, so a position can refer to a different case.
+
+A check can also filter the values it reads from a case. A condition
+such as **Age is 17** keeps matching values. A number selects a position,
+starting at 1. Text alone won’t select a value. If you use a series of
+fallbacks, the last one needs to work even when every earlier value is
+blank. Nova checks this when you move or remove a fallback.
 
 **Address search** lets workers choose a place in Web Apps. A text field or
 a choice field can fill from part of that address. Its

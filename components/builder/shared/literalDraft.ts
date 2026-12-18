@@ -43,7 +43,7 @@ export function planLiteralDraft({
 		if (nonEmpty && draft === "")
 			return { kind: "rejected", reason: "Enter a value" };
 		next = draft;
-	} else if (kind === "decimal" && draft.trim() === "") {
+	} else if (kind === "decimal" && !nonEmpty && draft.trim() === "") {
 		next = null;
 	} else {
 		const parsed = finiteLiteralDraft(draft, kind === "int");

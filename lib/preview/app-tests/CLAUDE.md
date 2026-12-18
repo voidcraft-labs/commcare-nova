@@ -570,13 +570,17 @@ addresses when the prompt allows them through. Skip to results keeps those
 answers for calculations and sends no prompt filters. A worker pressing
 Search posts the widget values, which omit a cleared field and the picker.
 
-The Web Apps records screen offers `clearSearch` for an opening answer or a
-nonempty draft or submission. A hidden starting answer counts even with
+An open Web Apps Search pane offers `clearSearch` for an opening answer or
+a nonempty draft or submission. A hidden starting answer counts even with
 empty text, since a check can count that node before Web Apps posts
-anything. Clear empties visible and hidden fields and retires the previous
-result. A desktop Web Apps journey with `caseSearchConfig.searchOnClear`
-submits the cleared values through prompt validation. Android has no Clear
-action.
+anything. Where Results hides the pane, the journey offers **Search again
+→ Clear search** only for a starting answer. The manual screen uses fresh
+device readings. If that screen would refuse to open, the existing Results
+remain available without Clear. The last submission alone cannot supply
+an answer to clear. Clear empties visible and hidden fields and retires
+the previous result. A desktop Web Apps journey with
+`caseSearchConfig.searchOnClear` keeps the pane beside Results and submits
+the cleared values through prompt validation. Android has no Clear action.
 
 The records screen keeps which list the worker saw in `visibleList`.
 If Sync hides Search, the worker sees the local list again even after a

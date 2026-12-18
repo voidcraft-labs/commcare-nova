@@ -51,7 +51,7 @@ export function commonReachedPropertyType(
 
 // Resolve every column against the links in the exact catalog handed
 // to this projection. Those can include links inferred from the forms.
-const columnRelations = partAnswer(
+export const columnRelations = partAnswer(
 	"case links for property columns",
 	(types: readonly CaseType[]) => new CaseRelationCatalog(types).seal(),
 );

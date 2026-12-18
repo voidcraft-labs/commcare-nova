@@ -13,6 +13,7 @@ import {
 	menuEntriesAreAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { settledEditOf } from "@/lib/domain/settled";
@@ -39,10 +40,12 @@ import {
 import { searchResultsSnapshotFromInstance } from "../engine/searchResultsSnapshot";
 import {
 	recordsReadSearch,
+	type ServerSearchRequest,
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
 import { previewPlatformRules } from "../platform";
+import { searchAfterClear } from "../searchStanding";
 import type { WorkerListPurpose } from "../workerModule";
 import {
 	type AppTestContext,
@@ -52,6 +55,7 @@ import {
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
 import {
+	appTestCanContinue,
 	appTestFormOpening,
 	appTestParentRequestOf,
 	isCaseListMenuItemList,
@@ -308,6 +312,37 @@ function appTestRouteSearchAnswers(
 	return answers;
 }
 
+/** On desktop Web Apps the pane that searches after Clear stays beside
+ * Results. An automatic selection has no such pane. */
+export function appTestSearchAfterClear(
+	context: AppTestContext,
+	screen: RecordsScreen,
+) {
+	const module = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
+	if (!module) return false;
+	const automaticSelection =
+		!screen.formEntry &&
+		module.caseListConfig?.selection?.autoSelect === true &&
+		appTestCanContinue(context, screen);
+	return searchAfterClear(
+		effectiveCaseSearchConfig(module)?.searchOnClear === true &&
+			!automaticSelection,
+		context.rules,
+		context.device.windowWidth,
+	);
+}
+
+export function appTestNeedsSearchAgain(
+	context: AppTestContext,
+	screen: RecordsScreen,
+) {
+	return (
+		screen.visibleList === "results" &&
+		context.rules.searchAnswerSource === "widgets" &&
+		!appTestSearchAfterClear(context, screen)
+	);
+}
+
 /**
  * A records screen's search and the read its Results run, without the page
  * window (`engine/serverSearchRead.ts`). A search's form reads the same read
@@ -317,22 +352,33 @@ export async function prepareAppTestRecords(
 	context: AppTestContext,
 	scope: AppTestScope,
 	state: AppTestSessionState,
-	answers?: readonly { name: string; value: string }[],
+	press?: ServerSearchRequest["answers"] | "clearSearch" | "observe",
 ) {
 	const screen = state.screen;
 	if (screen.kind !== "records")
 		throw new AppTestActionError("Open a record list first.");
+	const reopen =
+		press !== undefined &&
+		press !== "observe" &&
+		appTestNeedsSearchAgain(context, screen);
+	const answers = typeof press === "string" ? undefined : press;
 	const registeredCaseId =
-		answers === undefined ? screen.registeredCaseId : undefined;
+		!reopen && answers === undefined ? screen.registeredCaseId : undefined;
 	const listsNoRow =
 		registeredCaseId !== undefined && screen.listsNoRow === true
 			? (true as const)
 			: undefined;
 	const world = appTestSearchWorld(context, scope, state);
-	// Sync can hide and later reveal Search on the same list. The evaluation
-	// restores a submission only when the action is relevant again.
-	const submitted = screen.searchAnswers ?? screen.dormantSearch?.submitted;
-	const entry = screen.searchEntry ?? screen.dormantSearch?.entry;
+	// Search and Clear both need Search again when Results hides the pane.
+	// Formplayer opens a fresh manager with null inputs in that case
+	// (MenuSessionRunnerService.answerQueryPrompts). Sync can restore an
+	// earlier submission only while the same Search still stands.
+	const submitted = reopen
+		? undefined
+		: (screen.searchAnswers ?? screen.dormantSearch?.submitted);
+	const entry = reopen
+		? undefined
+		: (screen.searchEntry ?? screen.dormantSearch?.entry);
 	/* The Search evaluation names its own reads' surfaces (the Search
 	 * action's condition the list's, the Search screen's the search's); what
 	 * is left is the Results read, the list's, as Preview shows it. */
@@ -348,6 +394,12 @@ export async function prepareAppTestRecords(
 					: { listPurpose: appTestListPurpose(context, screen) }),
 				submitted,
 				entry,
+				searchReopened: reopen,
+				checkSearchAgain:
+					press === "observe" &&
+					submitted !== undefined &&
+					context.rules.searchClear &&
+					!appTestSearchAfterClear(context, screen),
 				promptObservations: "capture",
 				answers,
 				registeredCaseId,
@@ -438,10 +490,10 @@ export async function appTestRecords(
 	context: AppTestContext,
 	scope: AppTestScope,
 	state: AppTestSessionState,
-	answers?: readonly { name: string; value: string }[],
+	press?: ServerSearchRequest["answers"] | "observe",
 	automaticMaximum?: number,
 ) {
-	const prepared = await prepareAppTestRecords(context, scope, state, answers);
+	const prepared = await prepareAppTestRecords(context, scope, state, press);
 	const { state: next, search, searched, read, refusal } = prepared;
 	const screen = next.screen;
 	const menu = context.doc.modules[screen.moduleUuid];

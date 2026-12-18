@@ -323,7 +323,9 @@ are described in `lib/doc/CLAUDE.md`.
 sizes for each way a document is held. `docs/architecture/whole-app-answers.md`
 records the dependencies and measurements.
 
-`columnPropertyScope` returns every known
+Direct property columns need no link index. For linked columns, the
+reader and the projection use `columnRelations` for the same settled
+catalog. `columnPropertyScope` returns every known
 destination and whether a hop can reach an unknown case. A unique destination
 supplies its property labels and options. An open link can read an existing
 property by its stored name. A missing row or property reads blank.

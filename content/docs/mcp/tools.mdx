@@ -462,16 +462,18 @@ cases from the same menu. During a form with expandable case information,
 Include `tabUuid` to choose a tab there, or send `expanded:false` to collapse it
 and return to the same form page.
 
-In Web Apps, `clearSearch` empties the fields, including hidden starting
-answers, even when a check stopped the first search. A rule can count a
-blank starting answer, so you can clear that answer too.
+In Web Apps, **Clear search** empties the Search fields, including
+hidden starting answers, even when a check stopped the first search.
+A rule can count a blank starting answer, so you can clear that answer too.
 It searches again only where the menu's `searchOnClear` applies, on a desktop
 Web Apps screen, and a required field left blank then stops that search without
 showing an error.
 
-When Results replaces the Search fields, another `search` action opens
-**Search again** with the starting answers. When the fields stay beside
-Results, the action edits the answers already on screen.
+When Results replaces the fields, another `search` action opens
+**Search again** with the starting answers. If those fields have a
+starting answer to clear, `clearSearch` offers **Search again → Clear search**.
+It opens the fields and clears their starting answers. When the fields
+stay beside Results, both actions use the answers already on screen.
 
 `continue_app_test` accepts `actions: [{sessionId?, action, expect?}, ...]` with up to eight
 ordered actions. Each produces its own step. Optional expectations can name the

@@ -104,6 +104,9 @@ export interface ServerSearchRequest {
 	readonly endpointCaseIds?: readonly string[];
 	/** A previous completed search, including its system-generated values. */
 	readonly submitted?: readonly { name: string; value: string }[];
+	/** Open Search again without launching the menu's default query. */
+	readonly searchReopened?: boolean;
+	readonly checkSearchAgain?: boolean;
 	readonly entry?: SearchEvaluationInput["entry"];
 	/** Omitted observes the screen; an empty array presses Search with defaults. */
 	readonly answers?: readonly { name: string; value: string }[];
@@ -231,6 +234,8 @@ export async function serverRecordsRead(
 			language: world.language,
 			viewerTimeZone: world.timeZone,
 			submitted: request.submitted,
+			searchReopened: request.searchReopened,
+			checkSearchAgain: request.checkSearchAgain,
 			entry: request.entry,
 			answers: request.answers,
 			submittedForChoice: request.submittedForChoice,
@@ -264,7 +269,7 @@ export async function serverRecordsRead(
 			workflow: search.workflow,
 			formsReadSearch: search.formsReadSearch,
 			searchRelevant: search.relevant,
-			searchReopened: request.entry?.cleared === true,
+			searchReopened: search.searchReopened,
 			hasSubmitted: false,
 			rules,
 		}) !== "search";

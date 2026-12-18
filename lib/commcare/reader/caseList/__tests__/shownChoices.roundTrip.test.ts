@@ -10,6 +10,7 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { localAppStringTable } from "@/lib/commcare/appStrings";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { withDetailFieldLayout } from "@/lib/doc/detailFieldVisibility";
@@ -24,6 +25,7 @@ import {
 	type TranslationUnitId,
 	translationUnitsById,
 } from "@/lib/domain";
+import { casePropertyIn } from "@/lib/domain/caseTypes";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import {
 	makeTranslationUnitId,
@@ -34,6 +36,7 @@ import { type ProseTemplate, proseText } from "@/lib/domain/prose";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { canonDocument } from "../../canon";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "../../index";
@@ -188,6 +191,7 @@ async function readBack(
 		await inputFor(
 			exportedBody(doc, modules === undefined ? {} : { modules }),
 			{
+				appStrings: (app) => localAppStringTable(app, []),
 				resolver: matchingResolver(
 					"app-1",
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
@@ -274,6 +278,171 @@ describe("a plain column over a property select questions write", () => {
 			"Sano",
 		);
 	}
+
+	it("reads both sets of labels when Patients and the Visits tab share one Status column", async () => {
+		const doc = sharedWithVisits(false);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const result = await readBack(doc, (modules) => {
+			expect(modules[0].case_details).toMatchObject({
+				short: {
+					columns: [
+						{
+							format: "translatable-enum",
+							enum: [
+								{ value: { en: "Well", es: "Sano" } },
+								{ value: { en: "Sick", es: "Sick" } },
+							],
+						},
+					],
+				},
+				long: {
+					columns: [
+						{ field: "name" },
+						{
+							format: "translatable-enum",
+							enum: [{ value: { en: "Complete", es: "Completa" } }],
+						},
+					],
+				},
+			});
+			return modules;
+		});
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		for (const app of [result.draft.doc, canonDocument(doc)]) {
+			const list = app.modules[doc.moduleOrder[0]].caseListConfig;
+			expect(list?.listColumnOrder).toEqual([COLUMN, testUuid("visit-name")]);
+			expect(list?.detailColumnOrder).toEqual([testUuid("visit-name"), COLUMN]);
+			expect(
+				casePropertyIn(app.caseTypes, "patient", "condition_level")?.options,
+			).toEqual([option("well", "Well"), option("sick", "Sick")]);
+			expect(
+				casePropertyIn(app.caseTypes, "visit", "condition_level")?.options,
+			).toEqual([option("well", "Complete")]);
+			expect(resolveTranslationUnitValue(app, "spa", patientResults)).toBe(
+				"Sano",
+			);
+			expect(resolveTranslationUnitValue(app, "spa", visitLabel)).toEqual(
+				proseText("Completa"),
+			);
+			expect(resolveTranslationUnitValue(app, "spa", visitDetails)).toBe(
+				"Visita completa",
+			);
+		}
+	});
+
+	it("keeps a hidden Results field from giving patients the visit choices", async () => {
+		const doc = editDoc(sharedWithVisits(false), (draft) => {
+			const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+			if (!list) throw new Error("Expected a patient list.");
+			list.columns[0].visibleInList = false;
+			delete list.columns[1].visibleInList;
+			delete list.columns[1].notOnList;
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const result = await readBack(doc);
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		for (const app of [result.draft.doc, canonDocument(doc)]) {
+			expect(
+				casePropertyIn(app.caseTypes, "patient", "condition_level")?.options,
+			).toEqual([option("well", "Well"), option("sick", "Sick")]);
+			expect(
+				casePropertyIn(app.caseTypes, "visit", "condition_level")?.options,
+			).toEqual([option("well", "Complete")]);
+			expect(resolveTranslationUnitValue(app, "spa", visitDetails)).toBe(
+				"Visita completa",
+			);
+		}
+	});
+
+	it.each(["ordinary Details", "Results"])(
+		"keeps the Visits tab's own choices when visits also appear on the list and %s shows patient labels",
+		async (screen) => {
+			const doc = editDoc(sharedWithVisits(false), (draft) => {
+				const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+				const visit = draft.caseTypes
+					?.find((type) => type.name === "visit")
+					?.properties.find((property) => property.name === "condition_level");
+				if (!list?.detailTabs || !visit?.options)
+					throw new Error("Expected a Visits tab with status choices.");
+				list.additionalCaseTypes = ["visit"];
+				// The same form can write either type. The saved values must
+				// agree, but the labels for those values can differ.
+				visit.options.push(option("sick", "Cancelled"));
+				if (screen === "Results") return;
+				// The first field is hidden on Results and the second is visible.
+				// Only the first Details tab supplies the patient's labels.
+				list.columns[0].visibleInList = false;
+				delete list.columns[1].visibleInList;
+				delete list.columns[1].notOnList;
+				const status = plainColumn(
+					testUuid("patient-status-only"),
+					"condition_level",
+					"Patient status",
+					{ visibleInList: false, notOnList: true },
+				);
+				list.columns.push(status);
+				list.listColumnOrder.push(status.uuid);
+				list.detailColumnOrder.unshift(status.uuid);
+				list.detailTabs.unshift({
+					uuid: testUuid("patient-details"),
+					title: "Patient",
+					startColumnUuid: status.uuid,
+				});
+			});
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const result = await readBack(doc, (modules) => {
+				expect(modules[0].search_config).toMatchObject({
+					additional_case_types: ["visit"],
+				});
+				return modules;
+			});
+			expect(result.defects).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			for (const app of [result.draft.doc, canonDocument(doc)]) {
+				const list = app.modules[doc.moduleOrder[0]].caseListConfig;
+				expect(list?.additionalCaseTypes).toEqual(["visit"]);
+				expect(
+					casePropertyIn(app.caseTypes, "patient", "condition_level")?.options,
+				).toEqual([option("well", "Well"), option("sick", "Sick")]);
+				expect(
+					casePropertyIn(app.caseTypes, "visit", "condition_level")?.options,
+				).toEqual([option("well", "Complete"), option("sick", "Cancelled")]);
+				expect(
+					resolveTranslationUnitValue(app, "spa", propertyUnit("well")),
+				).toEqual(proseText("Sano"));
+				expect(resolveTranslationUnitValue(app, "spa", visitLabel)).toEqual(
+					proseText("Completa"),
+				);
+				expect(resolveTranslationUnitValue(app, "spa", visitDetails)).toBe(
+					"Visita completa",
+				);
+			}
+		},
+	);
+
+	it("stops when two fields on the Visits tab disagree about a visit label", async () => {
+		const result = await readBack(sharedWithVisits(false), (modules) => {
+			const { long } = modules[0].case_details as {
+				long: { columns: { enum: { value: { es: string } }[] }[] };
+			};
+			const other = structuredClone(long.columns[1]);
+			other.enum[0].value.es = "Finalizada";
+			long.columns.push(other);
+			return modules;
+		});
+		expect(result.defects).toEqual([]);
+		expect(result.kind === "account" ? result.findings : []).toContainEqual(
+			expect.objectContaining({
+				code: "unrecognized",
+				detail: { name: "schema:MappingItem.value" },
+			}),
+		);
+	});
 
 	it("keeps visit labels dormant when the field orders the Visits tab", () => {
 		const doc = sharedWithVisits(true);

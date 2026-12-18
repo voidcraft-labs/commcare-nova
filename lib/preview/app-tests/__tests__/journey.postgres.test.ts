@@ -1701,7 +1701,7 @@ it.each([
 	["on", true, false],
 	["on with a required field", true, true],
 ] as const)(
-	"clears a completed search and refreshes its records only when enabled (%s)",
+	"offers Clear for a submitted name only while the Search pane stays beside Results (%s)",
 	async (_label, searchOnClear, required) => {
 		const doc = editDoc(noMatchesDoc(), (doc) => {
 			const mod = doc.modules[HOST_MODULE];
@@ -1721,59 +1721,54 @@ it.each([
 							: { ...input, required: {} },
 				);
 		});
-		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-		await h.seedAppWithBlueprint(doc, {
-			id: scope.appId,
-			owner: scope.actorUserId,
-			projectId: scope.projectId,
-		});
-		let current = await startAppTest(scope, {
-			requestId: "start",
-			expectedBlueprintSeq: 0,
-			input: {
-				purpose: "Clear a completed search",
-				scenario: {
-					records: [
-						{ id: "first", caseType: "patient", name: "Maya" },
-						{ id: "second", caseType: "patient", name: "Nia" },
-					],
-				},
-			},
-		});
-		const step = async (action: AppTestAction) => {
-			current = await continueAppTest(scope, {
-				testId: current.testId,
-				requestId: `step-${current.step}`,
-				expectedStep: current.step,
-				action,
-			});
-			return current.observation;
+		const { step, search } = await startPatientSearch(doc);
+		const typed = await search("Nia");
+		const oneMatch = {
+			screen: "results",
+			search: { answers: [{ name: "patient_name", value: "Nia" }] },
+			results: { rows: [{ case_id: "nia" }] },
 		};
-		await step({ kind: "menu", moduleUuid: HOST_MODULE });
-		const typed = await step({
-			kind: "search",
-			answers: [{ name: "patient_name", value: "Maya" }],
-		});
+		expect(typed).toMatchObject(oneMatch);
+		const allMatches = {
+			screen: "results",
+			completed: true,
+			search: { answers: [], errors: {} },
+			results: {
+				rows: expect.arrayContaining([
+					expect.objectContaining({ case_id: "maya-1" }),
+					expect.objectContaining({ case_id: "maya-2" }),
+					expect.objectContaining({ case_id: "nia" }),
+				]),
+			},
+		};
+		if (!searchOnClear) {
+			// Search again opens blank. The submitted name only belongs to
+			// Results, so even a direct Clear must leave that page intact.
+			expect(typed.actions).not.toContain("clearSearch");
+			expect(typed.controls).not.toHaveProperty("clearSearch");
+			expect(await step({ kind: "clearSearch" })).toMatchObject({
+				completed: false,
+				error: "This screen has no search to clear.",
+			});
+			expect(await step({ kind: "observe" })).toMatchObject(oneMatch);
+			expect(await step({ kind: "search", answers: [] })).toMatchObject(
+				allMatches,
+			);
+			return;
+		}
 		expect(typed).toMatchObject({
-			results: { rows: [expect.objectContaining({ case_name: "Maya" })] },
+			actions: expect.arrayContaining(["clearSearch"]),
+			controls: { clearSearch: "Clear search" },
 		});
 		const cleared = await step({ kind: "clearSearch" });
-		expect(cleared).toMatchObject({ search: { answers: [] } });
-		if (searchOnClear && !required) {
+		expect(cleared.actions).not.toContain("clearSearch");
+		if (required) {
 			expect(cleared).toMatchObject({
-				screen: "results",
-				results: {
-					rows: expect.arrayContaining([
-						expect.objectContaining({ case_name: "Maya" }),
-						expect.objectContaining({ case_name: "Nia" }),
-					]),
-				},
+				screen: "search",
+				search: { answers: [], errors: {} },
 			});
-		} else {
-			expect(cleared).toMatchObject({ screen: "search" });
 			expect(cleared.results).toBeUndefined();
-			expect(cleared).toMatchObject({ search: { answers: [], errors: {} } });
-		}
+		} else expect(cleared).toMatchObject(allMatches);
 	},
 );
 
@@ -1972,13 +1967,27 @@ it.each([
 		});
 		const found = await press();
 		expect(found).toMatchObject({ screen: "results", completed: true });
-		expect(found.actions).not.toContain("clearSearch");
 
 		// A press in the pane beside Results keeps the cleared widgets.
-		// Otherwise the only way to search is to open Search again.
+		// Search again instead restores the hidden answer, even a blank one.
 		if (searchOnClear) {
+			expect(found.actions).not.toContain("clearSearch");
 			await step({ kind: "home" });
 			await step({ kind: "menu", moduleUuid: HOST_MODULE });
+		} else {
+			expect(found).toMatchObject({
+				actions: expect.arrayContaining(["clearSearch"]),
+				controls: { clearSearch: "Search again → Clear search" },
+			});
+			expect(await step({ kind: "clearSearch" })).toMatchObject({
+				screen: "search",
+				completed: true,
+				search: { answers: [], errors: {} },
+			});
+			expect(await press()).toMatchObject({
+				screen: "results",
+				completed: true,
+			});
 		}
 		expect(await press()).toMatchObject(blocked);
 		await step({ kind: "finish" });
@@ -2043,6 +2052,10 @@ it("keeps Android on Search without Register or paging after zero matches", asyn
 	});
 	expect(empty.registration).toBeUndefined();
 	expect(empty.actions).not.toContain("clearSearch");
+	expect(await step({ kind: "clearSearch" })).toMatchObject({
+		completed: false,
+		error: "This screen has no Clear button.",
+	});
 	expect(empty.actions).not.toContain("form");
 	expect(empty.actions).not.toContain("page");
 	expect(await step({ kind: "form", formUuid: REGISTER_FORM })).toMatchObject({

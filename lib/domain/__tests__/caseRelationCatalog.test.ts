@@ -83,6 +83,14 @@ it.each([8, 64])(
 		};
 		const notes = vi.spyOn(CaseRelationCatalog.prototype, "note");
 		try {
+			// Direct property columns need no relation graph, even when
+			// the catalog contains a link for every menu.
+			for (let i = 0; i < size; i++)
+				expect(columnPropertyScope({}, `visit_${i}`, catalog)).toEqual({
+					types: [`visit_${i}`],
+					open: false,
+				});
+			expect(notes).not.toHaveBeenCalled();
 			for (let i = 0; i < size; i++)
 				expect(columnPropertyScope(column, `visit_${i}`, catalog)).toEqual({
 					types: ["site"],

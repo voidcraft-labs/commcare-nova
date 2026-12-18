@@ -10,7 +10,7 @@
  * related column that reads back as a plain one of the list's own type.
  */
 import { produce } from "immer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -23,6 +23,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
 import type { BlueprintDoc, Column, ColumnVia, Uuid } from "@/lib/domain";
+import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import {
 	columnSort,
 	dateColumn,
@@ -36,6 +37,13 @@ import {
 	plainColumn,
 } from "@/lib/domain/modules";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
+import {
+	readContext,
+	readerInput,
+	retainedSourceBody,
+	sourceFromBody,
+} from "../../__tests__/readerInput";
+import { readColumnVia } from "../details";
 import { codes, comparableList, listOf, readLists } from "./listReading";
 
 const uuid = (n: number) =>
@@ -160,6 +168,41 @@ function relationFindings(doc: BlueprintDoc) {
 		.filter((error) => error.code.startsWith("CASE_LIST_COLUMN"))
 		.map((error) => [error.code, error.details?.reason ?? null]);
 }
+
+it.each([8, 64])(
+	"reads %i related column paths without rebuilding the case links",
+	async (size) => {
+		const source = await sourceFromBody(
+			retainedSourceBody("navigation-base/app-source"),
+		);
+		const ctx = readContext(readerInput(source));
+		const { caseTypes } = buildDoc({
+			modules: [],
+			caseTypes: [
+				{ name: "site", properties: [] },
+				...Array.from({ length: size }, (_, i) => ({
+					name: `visit_${i}`,
+					parent_type: "site",
+					properties: [],
+				})),
+			],
+		});
+		ctx.writeDraft(() => {
+			ctx.draft.caseTypes = caseTypes;
+		});
+		const links = vi.spyOn(CaseRelationCatalog.prototype, "note");
+		try {
+			for (let i = 0; i < size; i++)
+				expect(readColumnVia(ctx, `visit_${i}`, ["parent"])).toEqual({
+					via: PARENT,
+					caseType: "site",
+				});
+			expect(links).toHaveBeenCalledTimes(size);
+		} finally {
+			links.mockRestore();
+		}
+	},
+);
 
 describe("the gate over a column read through a relation", () => {
 	it("admits a walk to the parent and to the grandparent", () => {

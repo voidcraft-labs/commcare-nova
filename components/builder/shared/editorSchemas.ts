@@ -292,13 +292,14 @@ export function isPredicateCardValue(
 	);
 }
 
-/** A restored case filter accepts a position or a yes/no test. Functions
- * can return a boolean, but yes/no literals resolve to text. A new fixed
- * value therefore starts with a number. */
-const RESTORED_CASE_TEST: SlotConstraint = {
+/** Both case and property filters need a position or a yes/no test.
+ * A function can return a boolean. A fixed position needs a number
+ * because yes/no literals and a cleared input both resolve to text. */
+const RESTORED_NODE_TEST: SlotConstraint = {
 	accepts: new Set(
 		ALL_RESOLVED_TYPES.filter((type) => isNumeric(type) || type === "boolean"),
 	),
+	nonEmpty: true,
 };
 
 /** Keep the card and the workbench on the same editor after replacement.
@@ -327,11 +328,9 @@ export function conditionValueUse(
 		(value.kind !== "if" || caseDatumTestAlwaysBoolean(value))
 	)
 		return;
-	// A projected property's filter can also use text.
 	return {
 		searchCheck,
-		constraint:
-			restoredFilter && source === "cases" ? RESTORED_CASE_TEST : undefined,
+		constraint: restoredFilter ? RESTORED_NODE_TEST : undefined,
 	};
 }
 

@@ -7,8 +7,19 @@
 // The isolated store is replaced by a controlled one whose search population
 // grows between steps; the session's own composition reads it.
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { editDoc } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store";
+import { lookupTableIdSchema, simpleSearchInputDef } from "@/lib/domain";
+import {
+	dateLiteral,
+	gt,
+	ifExpr,
+	literal,
+	term,
+	today,
+} from "@/lib/domain/expression";
 import {
 	instanceReadsDoc,
 	reads,
@@ -23,8 +34,10 @@ import {
 import { serverPreviewDevice } from "@/lib/preview/engine/previewDevice";
 import { previewAsMe } from "../../engine/identity";
 import { previewLookupData } from "../../engine/lookupEvaluation";
+import { evaluateSearchSnapshot } from "../../engine/searchEvaluation";
 import type { AppTestContext } from "../context";
 import { appTestHistoryEntry } from "../navigation";
+import { prepareAppTestRecords } from "../records";
 import { advanceAppTest } from "../run";
 import type { AppTestSessionState } from "../types";
 
@@ -59,6 +72,15 @@ function journey() {
 			return population.map((row) => ({ ...row }));
 		},
 		count: async () => population.length,
+		querySearchResults: async () => {
+			searchReads += 1;
+			return {
+				rows: population.map((row) => ({ ...row, calculated: {} })),
+				primaryCount: population.length,
+				totalRows: population.length,
+				offset: 0,
+			};
+		},
 		readFlatCloseSelection: async () => {
 			throw new Error("Unexpected flat close.");
 		},
@@ -149,6 +171,153 @@ function found(state: AppTestSessionState) {
 	if (state.screen.kind !== "form") throw new Error("The form closed.");
 	return state.screen.searchResults?.totalMatches;
 }
+
+it.each([991, 992])(
+	"checks Clear against the Search pane Web Apps opens at %i pixels",
+	async (windowWidth) => {
+		const { context, state, scope } = journey();
+		const doc = editDoc(context.doc, (draft) => {
+			draft.modules[reads.find].caseSearchConfig = {
+				formsReadSearch: true,
+				workflow: "skipToResults",
+				searchOnClear: true,
+			};
+		});
+		const submitted = [{ name: "district", value: "north" }];
+		const { search, read } = await prepareAppTestRecords(
+			{ ...context, doc, device: { ...context.device, windowWidth } },
+			scope,
+			{
+				...state,
+				screen: {
+					kind: "records",
+					moduleUuid: reads.find,
+					visibleList: "results",
+					searchAnswers: submitted,
+				},
+				history: [],
+			},
+			"clearSearch",
+		);
+		if (windowWidth === 991) {
+			// Search again opens blank and suppresses the automatic query.
+			expect(search.draftActive).toBe(false);
+			expect(search.submitted).toBeUndefined();
+			expect(read).toBeUndefined();
+		} else {
+			expect(search.draftActive).toBe(true);
+			expect(search.submitted).toEqual(submitted);
+		}
+	},
+);
+
+it.each([
+	{ offered: "Later", fields: 2, clear: true },
+	{ offered: "Earlier", fields: 2, clear: false },
+	// With one prompt, discarding its choice exhausts Core's opening passes.
+	{ offered: "Earlier", fields: 1, clear: false },
+])(
+	"checks Clear against today's choices ($offered, $fields fields)",
+	async ({ offered, fields, clear }) => {
+		const { context, state, scope, searchReads } = journey();
+		const doc = editDoc(context.doc, (draft) => {
+			const menu = draft.modules[reads.find];
+			menu.caseSearchConfig = {
+				formsReadSearch: true,
+				workflow: "skipToResults",
+			};
+			const list = menu.caseListConfig;
+			const district = list?.searchInputs?.[0];
+			if (!list || !district) throw new Error("Missing district prompt.");
+			const name = simpleSearchInputDef(
+				testUuid("starting-name"),
+				"case_name",
+				"Name",
+				"select",
+				"case_name",
+				{
+					options: {
+						kind: "restored-case-names",
+						tableId: lookupTableIdSchema.parse(
+							"0199abcd-deaf-7000-a000-000000000001",
+						),
+						caseType: "patient",
+					},
+					default: ifExpr(
+						gt(today(), dateLiteral("2000-01-01")),
+						term(literal("Later")),
+						term(literal("Earlier")),
+					),
+				},
+			);
+			list.searchInputs = fields === 1 ? [name] : [name, district];
+		});
+		const deviceCases = {
+			...state.deviceCases,
+			rows: state.deviceCases.rows.map((row) => ({
+				...row,
+				case_name: offered,
+			})),
+		};
+		// The held submission predates the cutoff. The App Test worker
+		// evaluates Search again on its own clock.
+		let previous: Awaited<ReturnType<typeof evaluateSearchSnapshot>>;
+		vi.useFakeTimers({ toFake: ["Date"], now: new Date(1999, 11, 31, 12) });
+		try {
+			previous = await evaluateSearchSnapshot(
+				doc,
+				{ moduleUuid: reads.find, promptObservations: "capture" },
+				{ ...context, cases: deviceCases },
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(previous.hasSubmitted).toBe(true);
+		expect(previous.displayedAnswers).toEqual(
+			offered === "Earlier" ? [{ name: "case_name", value: offered }] : [],
+		);
+		const observed = await advanceAppTest(
+			{ ...context, doc },
+			scope,
+			{
+				...state,
+				deviceCases,
+				history: [],
+				screen: {
+					kind: "records",
+					moduleUuid: reads.find,
+					visibleList: "results",
+					searchAnswers: previous.submitted,
+					searchEntry: {
+						draft: previous.draft,
+						errors: {},
+						defaultSearch: true,
+						responseReplaced: true,
+					},
+				},
+			},
+			{ kind: "observe" },
+		);
+		expect(observed.observation.screen).toBe("results");
+		expect(observed.state.screen).toMatchObject({
+			searchAnswers: previous.submitted,
+			searchEntry: { draft: previous.draft },
+		});
+		expect(searchReads()).toBe(1);
+		if (clear) {
+			expect(observed.observation.actions).toContain("clearSearch");
+			const cleared = await advanceAppTest(
+				{ ...context, doc },
+				scope,
+				observed.state,
+				{ kind: "clearSearch" },
+			);
+			expect(cleared.observation.screen).toBe("search");
+		} else {
+			expect(observed.observation.actions).not.toContain("clearSearch");
+		}
+	},
+);
 
 it("reads the search once for the whole entry, and again for a new one", async () => {
 	const { context, state, scope, grow, searchReads } = journey();

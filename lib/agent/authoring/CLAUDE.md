@@ -216,8 +216,11 @@ rather than becoming opaque text that renames cannot maintain.
 A Search check can filter a worker's restored records and can also
 filter the property it reads from each record. Row filters belong inside
 `cases`, `device-records` or `device-record-at`. Property filters follow
-the second argument of `row-value` in order. Both are node tests, where a
-number selects a position. Keep this extension local to restored cases.
+the second argument of `row-value` in order. In a Search requirement or
+check, each filter needs a condition or a numeric position. A check can
+compare `choice-value() = '17'` or `stored-property('ward') = 'east'`.
+HQ rewrites relative paths in requirements, so those reads are available
+only in checks. Keep this extension local to restored cases.
 Table and Search result projections take only the rows and their value.
 Within a property filter `choice-value()` reads the value. A
 `stored-property` or `record-attribute` reads from the owning case and

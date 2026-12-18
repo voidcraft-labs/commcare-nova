@@ -677,8 +677,13 @@ async function changePropertyPosition(
 
 	// A case count still selects a position. It must keep its editor both
 	// immediately after the switch and when opened again from the property.
-	await source.click();
-	await page.getByRole("option", { name: "patient", exact: true }).click();
+	if (required) {
+		// A closed picker still accepts keyboard selection.
+		await source.press("p");
+	} else {
+		await source.click();
+		await page.getByRole("option", { name: "patient", exact: true }).click();
+	}
 	await expect(source).toContainText("patient");
 	property.where[position] = {
 		kind: "count",
@@ -696,6 +701,31 @@ async function changePropertyPosition(
 		.click();
 	answer.via.term.searchInputUuid = expected[0].uuid;
 	property.where[position] = answer;
+	await expectSaved();
+
+	// A fixed position can replace a count. An incomplete edit stays in
+	// the input and leaves the working position on the saved check.
+	await page.getByRole("button", { name: "Change value type" }).click();
+	await page.getByRole("menuitem", { name: /^Value\b/ }).click();
+	await page.getByRole("button", { name: "Replace", exact: true }).click();
+	const number = page.getByRole("textbox", { name: "Number value" });
+	await number.fill("1");
+	await number.press("Tab");
+	property.where[position] = {
+		kind: "term",
+		term: { kind: "literal", value: 1 },
+	};
+	await expectSaved();
+	await number.clear();
+	await number.press("Tab");
+	await expect(number).toHaveAttribute("aria-invalid", "true");
+	await expect(number).toHaveValue("");
+	await expect(page.getByText("Enter a number", { exact: true })).toBeVisible();
+	await expectSaved();
+	await number.fill("2");
+	await number.press("Tab");
+	await expect(number).not.toHaveAttribute("aria-invalid", "true");
+	property.where[position].term.value = 2;
 	await expectSaved();
 }
 

@@ -85,11 +85,12 @@ import {
 	androidStartingRangeLabel,
 	webSearchRangeDraft,
 } from "./searchRangeAnswer";
-import { isRangeWithDefault } from "./searchRangeOpening";
+import { isRangeWithDefault, needsRangeOpening } from "./searchRangeOpening";
 import {
 	buildSearchRunState,
 	changeSearchRunDraft,
 	drawnSearchInputs,
+	initializeSearchRunState,
 	openSearchRunState,
 	refreshChoiceAnswers,
 	refreshSearchChoices,
@@ -125,6 +126,10 @@ export interface SearchEvaluationInput {
 	readonly sessionData?: Readonly<Record<string, string>>;
 	/** A previous completed search, including its system-generated values. */
 	submitted?: readonly { name: string; value: string }[];
+	/** Search again opens the manual screen even on a skip-to-results menu. */
+	readonly searchReopened?: boolean;
+	/** Results without a pane can offer Clear only through Search again. */
+	readonly checkSearchAgain?: boolean;
 	/** The current screen's draft and validation survive separate tool calls. */
 	entry?: {
 		/** A field edit or a posted validation replaced the opening response,
@@ -578,6 +583,7 @@ async function searchSnapshot(
 		relevant && input.entry ? Object.entries(input.entry.errors) : [],
 	);
 	const searchReopened =
+		input.searchReopened === true ||
 		input.entry?.cleared === true ||
 		(input.submitted === undefined && errors.size > 0);
 	/* The Search screen opens as Preview opens it (`openSearchRunState`),
@@ -633,51 +639,64 @@ async function searchSnapshot(
 			heldRanges.set(field.uuid, answer);
 		}
 	}
-	let opened = readPreviewScreen(() =>
-		openSearchRunState(
-			input.moduleUuid,
-			inputs,
-			session,
-			// The App Test still has the same screen open. Replay the
-			// device readings behind its defaults, even for a second
-			// press that the opening checks block before any widget post.
-			held && input.promptObservations === "capture" && !input.entry?.cleared
-				? { ...environment, promptObservations: held }
-				: environment,
-			heldRanges ?? input.openedRanges,
-			opensWidgets ? rules.searchChoiceOrder : undefined,
-			mod,
-		),
-	);
-	if (opened.kind === "read" && opened.value.checkOpening) {
-		try {
-			await opened.value.checkOpening(evaluateOnDevice);
-		} catch (error) {
-			const refusal = previewDataRefusalOf(error);
-			if (!refusal) throw error;
-			opened = { kind: "refused", refusal };
+	// With no widget post, the submission check below is the manager's
+	// only validation. Default Search still opens and ignores field errors.
+	const startRun: typeof openSearchRunState = replayFromStart
+		? initializeSearchRunState
+		: openSearchRunState;
+	const openScreen = async (mode: "current" | "searchAgain") => {
+		const fresh = mode === "searchAgain";
+		const showWidgets = fresh || opensWidgets;
+		// A resumed screen replays the device readings behind its defaults.
+		// Search again has neither that clock nor the previous range widgets.
+		const resume =
+			!fresh &&
+			held &&
+			input.promptObservations === "capture" &&
+			!input.entry?.cleared;
+		let opened = readPreviewScreen(() =>
+			startRun(
+				input.moduleUuid,
+				inputs,
+				session,
+				resume ? { ...environment, promptObservations: held } : environment,
+				fresh ? undefined : (heldRanges ?? input.openedRanges),
+				showWidgets ? rules.searchChoiceOrder : undefined,
+				mod,
+			),
+		);
+		if (opened.kind === "read" && opened.value.checkOpening) {
+			try {
+				await opened.value.checkOpening(evaluateOnDevice);
+			} catch (error) {
+				const refusal = previewDataRefusalOf(error);
+				if (!refusal) throw error;
+				opened = { kind: "refused", refusal };
+			}
 		}
-	}
-	if (
-		opened.kind === "read" &&
-		relevant &&
-		!replayFromStart &&
-		rules.searchRangeStartingValue === "date-picker"
-	) {
-		const widgets = webSearchOpeningState(inputs, opened.value);
-		opened = readPreviewScreen(() => {
-			// Automatic Results use the manager's defaults, including its address,
-			// without attempting to display the manual date picker.
-			if (!opensWidgets) return widgets;
-			const shown = webSearchRangeDraft(inputs, widgets.draft);
-			if (shown.unavailable)
-				throw new PreviewDataRefusal({
-					kind: "unreadable-starting-range",
-					...shown.unavailable,
-				});
-			return { ...widgets, draft: shown.draft };
-		});
-	}
+		if (
+			opened.kind === "read" &&
+			relevant &&
+			!replayFromStart &&
+			rules.searchRangeStartingValue === "date-picker"
+		) {
+			const widgets = webSearchOpeningState(inputs, opened.value);
+			opened = readPreviewScreen(() => {
+				// Automatic Results use the manager's defaults, including its
+				// address, without displaying the manual date picker.
+				if (!showWidgets) return widgets;
+				const shown = webSearchRangeDraft(inputs, widgets.draft);
+				if (shown.unavailable)
+					throw new PreviewDataRefusal({
+						kind: "unreadable-starting-range",
+						...shown.unavailable,
+					});
+				return { ...widgets, draft: shown.draft };
+			});
+		}
+		return opened;
+	};
+	const opened = await openScreen("current");
 	if (
 		opened.kind === "refused" &&
 		(initialStep !== "browse" ||
@@ -942,6 +961,29 @@ async function searchSnapshot(
 		rules.searchRangeStartingValue === "date-picker"
 			? webSearchRangeDraft(inputs, run.draft)
 			: undefined;
+	// Reuse the manager before draft restoration unless its held readings
+	// can change which choices survive opening. A refusal on Search again
+	// hides that Clear action without refusing the submitted Results.
+	const fresh =
+		input.checkSearchAgain &&
+		run.hasSubmitted &&
+		errors.size === 0 &&
+		(continuation?.some(({ name }) => isPromptObservation(name)) ||
+			inputs.some(
+				(field) =>
+					isRangeWithDefault(field) &&
+					!field.startingValueInactive &&
+					needsRangeOpening(field),
+			))
+			? await openScreen("searchAgain")
+			: undefined;
+	const opening =
+		!fresh &&
+		rules.searchClear &&
+		opened.kind === "read" &&
+		!display?.unavailable
+			? untouchedSearchAnswers(opened.value)
+			: undefined;
 	const visible = new Map(display?.draft ?? run.draft);
 	for (const key of visible.keys())
 		if (isPromptObservation(key) || isChoiceReading(key)) visible.delete(key);
@@ -1023,12 +1065,21 @@ async function searchSnapshot(
 		...(paneRefusal === undefined ? {} : { paneRefusal }),
 		/** The module's search workflow; undefined with no effective search. */
 		workflow,
+		searchReopened,
 		/** The menu's forms read the search (`moduleFormsReadSearch`). */
 		formsReadSearch,
 		hasSubmitted: run.hasSubmitted,
 		// A hidden starting answer can be active before its first widget
 		// post. Neither the displayed answers nor the saved draft includes it.
 		draftActive: searchDraftActive(run),
+		openingActive: fresh
+			? fresh.kind === "read" && searchDraftActive(fresh.value)
+			: opening !== undefined &&
+				inputs.some(
+					(field) =>
+						opening.has(field.name) ||
+						(isRangeWithDefault(field) && !field.startingValueInactive),
+				),
 		displayedAnswers: toCaller(visible),
 		draft,
 		responseReplaced: run.responseReplaced,

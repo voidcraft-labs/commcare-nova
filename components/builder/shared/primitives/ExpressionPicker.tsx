@@ -313,6 +313,7 @@ function ExpressionPickerBody({
 	const Component = schema.component as React.ComponentType<{
 		value: Expression;
 		onChange: (next: Expression) => void;
+		admitReplacement?: ExpressionPickerProps["admitReplacement"];
 		path: EditorPath;
 		constraint?: SlotConstraint;
 	}>;
@@ -587,6 +588,7 @@ function ExpressionPickerBody({
 			<Component
 				value={value}
 				onChange={onChange}
+				admitReplacement={admitReplacement}
 				path={path}
 				constraint={constraint}
 			/>

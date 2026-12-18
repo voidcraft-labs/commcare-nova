@@ -800,6 +800,75 @@ function inferCondition(
 	inferAt(expression, ctx, errors, path, "condition");
 }
 
+/** EvaluationContext.expandReferenceAccumulator unpacks each filter.
+ * A Boolean tests the node and a Double selects a position. Text,
+ * including a literal boolean printed as text, never selects a node. */
+function inferRestoredNodeTest(
+	test: Expression,
+	ctx: TypingContext,
+	errors: CheckError[],
+	path: CheckPath,
+	target: "case" | "property",
+): NodeType | undefined {
+	const before = errors.length;
+	const type = inferAt(test, ctx, errors, path);
+	if (!type) return;
+	const check = (
+		output: Expression,
+		at: CheckPath,
+		onPossibleBlank?: () => void,
+	) => {
+		// XpathCoalesceFunc always skips empty text before the last value.
+		if (
+			onPossibleBlank &&
+			(fixedChoiceText(output) === "" ||
+				(output.kind === "term" &&
+					output.term.kind === "literal" &&
+					output.term.value === null))
+		) {
+			onPossibleBlank();
+			return;
+		}
+		// A Search check reads each branch as a value in this same scope.
+		// Reuse that exact reading from the current walk. The first branch's
+		// data type can agree with a later one whose held class differs.
+		const result = output === test ? type : infer(output, ctx, "value").type;
+		// Core keeps false and zero. A numeric conversion can still return
+		// NaN, and a node holding a Boolean can be absent.
+		if (
+			onPossibleBlank &&
+			result?.held !== "boolean" &&
+			output.kind !== "count" &&
+			!(
+				output.kind === "call" && FUNCTION_REGISTRY.get(output.fn)?.finiteNumber
+			) &&
+			!clockAnswerAlwaysPresent(output)
+		)
+			onPossibleBlank();
+		if (
+			!result ||
+			result.held === "boolean" ||
+			result.held === "number" ||
+			holdsOneYesNo(result)
+		)
+			return;
+		errors.push({
+			...refusal(
+				"expected-value",
+				target === "case"
+					? "Use a condition or a numeric position to select these restored cases."
+					: "A filter on a restored value needs a condition or a numeric position.",
+			),
+			path: at,
+		});
+	};
+	if ("profile" in ctx && isSearchPromptConstraint(ctx.slot.slot)) {
+		if (errors.length === before)
+			visitOutputs(test, path, check, "restored-test");
+	} else check(test, path);
+	return type;
+}
+
 /** Core's logical operators and if() convert their tests to booleans.
  * QueryPrompt casts the final result, so a numeric field count may
  * stand as a test only where the enclosing operator converts it. */
@@ -4268,32 +4337,25 @@ function inferNode(
 					: scoped;
 			const whereTypes = (probe ? [] : expression.where).map((where, index) => {
 				const path = [expression.kind, "where", index] as const;
-				const type = inferAt(
+				if (workerCasePredicates)
+					return inferRestoredNodeTest(
+						where,
+						predicateScope,
+						errors,
+						path,
+						"case",
+					);
+				return inferAt(
 					where,
 					predicateScope,
 					errors,
 					path,
 					listCasePredicates
 						? "case-node-test"
-						: predicateScope.ruleSet === "record" && !workerCasePredicates
+						: predicateScope.ruleSet === "record"
 							? "condition"
 							: undefined,
 				);
-				if (
-					workerCasePredicates &&
-					type &&
-					type.held !== "boolean" &&
-					type.held !== "number" &&
-					!holdsOneYesNo(type)
-				)
-					errors.push({
-						...refusal(
-							"expected-value",
-							"Use a condition or a numeric position to select these restored cases.",
-						),
-						path,
-					});
-				return type;
 			});
 			if (
 				expression.kind === "cases" &&
@@ -4352,8 +4414,15 @@ function inferNode(
 				return undefined;
 			}
 			const scoped = withProjectedNode(ctx, expression.of);
-			for (const [index, predicate] of expression.where.entries())
-				inferAt(predicate, scoped, errors, ["filtered-nodes", "where", index]);
+			const restoredProperty =
+				isSearchPromptConstraint(ctx.slot.slot) &&
+				isWorkerRestoredCaseSelection(expression.of);
+			for (const [index, predicate] of expression.where.entries()) {
+				const path = ["filtered-nodes", "where", index] as const;
+				if (restoredProperty)
+					inferRestoredNodeTest(predicate, scoped, errors, path, "property");
+				else inferAt(predicate, scoped, errors, path);
+			}
 			return base;
 		}
 		case "project": {
@@ -8604,11 +8673,29 @@ export function visitAssignmentOutputs(
 	visit: (output: Expression, path: CheckPath) => void,
 	reachability: "all" | "reachable" | "clock" = "all",
 ): void {
-	const descend = (output: Expression, at: CheckPath) =>
-		visitAssignmentOutputs(output, [...path, ...at], visit, reachability);
+	visitOutputs(expression, path, visit, reachability);
+}
+
+/** For a restored Search filter, each nonfinal coalesce argument needs
+ * to know if any reachable result can be blank. Report that during the
+ * output walk so nested conditionals and fallbacks are visited once. */
+function visitOutputs(
+	expression: Expression,
+	path: CheckPath,
+	visit: (
+		output: Expression,
+		path: CheckPath,
+		onPossibleBlank?: () => void,
+	) => void,
+	reachability: "all" | "reachable" | "clock" | "restored-test",
+	onPossibleBlank?: () => void,
+): void {
+	const descend = (node: Expression, at: CheckPath, blank = onPossibleBlank) =>
+		visitOutputs(node, [...path, ...at], visit, reachability, blank);
 	const truth = (guard: Expression) => {
 		if (reachability === "all") return;
-		if (reachability === "clock") return calculationTruth(guard);
+		if (reachability === "clock" || reachability === "restored-test")
+			return calculationTruth(guard);
 		if (guard.kind === "match-all") return true;
 		if (guard.kind === "match-none") return false;
 	};
@@ -8621,18 +8708,38 @@ export function visitAssignmentOutputs(
 		}
 		case "switch":
 			for (let index = 0; index < expression.cases.length; index += 1) {
-				descend(expression.cases[index].then, [
-					"switch",
-					"cases",
-					index,
-					"then",
-				]);
+				const branch = expression.cases[index];
+				const chosen =
+					reachability === "restored-test"
+						? calculationTruth({
+								kind: "eq",
+								left: expression.on,
+								right: termExpression(branch.when),
+							})
+						: undefined;
+				if (chosen !== false)
+					descend(branch.then, ["switch", "cases", index, "then"]);
+				if (chosen === true) return;
 			}
 			descend(expression.fallback, ["switch", "fallback"]);
 			return;
 		case "coalesce":
 			for (let index = 0; index < expression.values.length; index += 1) {
 				const value = expression.values[index];
+				if (reachability === "restored-test") {
+					// The last argument supplies the result to the enclosing
+					// expression, including any outer coalesce.
+					if (index === expression.values.length - 1) {
+						descend(value, ["values", index]);
+						return;
+					}
+					let mayBeBlank = false;
+					descend(value, ["values", index], () => {
+						mayBeBlank = true;
+					});
+					if (!mayBeBlank) break;
+					continue;
+				}
 				if (
 					reachability === "all" ||
 					index === expression.values.length - 1 ||
@@ -8658,10 +8765,7 @@ export function visitAssignmentOutputs(
 			return;
 		case "call": {
 			const branches = branchArgumentIndices(expression);
-			if (branches.length === 0) {
-				visit(expression, path);
-				return;
-			}
+			if (branches.length === 0) break;
 			for (const index of branches) {
 				const guard =
 					expression.fn === "cond" && index !== expression.args.length - 1
@@ -8673,7 +8777,6 @@ export function visitAssignmentOutputs(
 			}
 			return;
 		}
-		default:
-			visit(expression, path);
 	}
+	visit(expression, path, onPossibleBlank);
 }

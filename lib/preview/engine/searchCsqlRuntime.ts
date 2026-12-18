@@ -821,26 +821,22 @@ function evalContext(
 	};
 }
 
-/** Each row's values out of the wire. */
-function rowValues(
-	wire: SearchCsqlRuntimeWire,
-	row: number,
-): CsqlRuntimeValues {
-	const prefix = rowKey(row, "");
-	const pick = <T>(record: Readonly<Record<string, T>>) =>
-		Object.fromEntries(
-			Object.entries(record).flatMap(([key, value]) =>
-				key.startsWith(prefix) ? [[key.slice(prefix.length), value]] : [],
-			),
-		) as Record<string, T>;
-	return {
-		segments: pick(wire.segments),
-		choices: pick(wire.choices),
-		...(Object.hasOwn(wire.choices, rowKey(row)) &&
-		wire.choices[rowKey(row)] === true
-			? { rejected: true }
-			: {}),
-	};
+/** Group the submitted pieces once. A bare row key is its rejection
+ * flag. Only the first colon separates a row from a position within it. */
+function piecesByRow<T>(pieces: Readonly<Record<string, T>>) {
+	const rows = new Map<string, Record<string, T>>();
+	for (const [key, value] of Object.entries(pieces)) {
+		const separator = key.indexOf(":");
+		if (separator < 0) continue;
+		const row = key.slice(0, separator);
+		let positions = rows.get(row);
+		if (!positions) {
+			positions = Object.create(null) as Record<string, T>;
+			rows.set(row, positions);
+		}
+		positions[key.slice(separator + 1)] = value;
+	}
+	return rows;
 }
 
 /** Whether a row's obligations hold: the exported search finds nothing. */
@@ -899,15 +895,24 @@ export function foldSearchCsql(
 		searchCsqlRejected(wire),
 	);
 	if (clauses === undefined) return UNRESTRICTED_SEARCH_CSQL;
+	const segments = piecesByRow(wire.segments);
+	const choices = piecesByRow(wire.choices);
 	let rows: { readsAnswers: boolean; folded: Expression }[];
 	try {
 		rows = clauses.flatMap((clause, row) => {
-			if (clause.source === "derived" && wire.choices[rowKey(row)] !== true)
-				return [];
+			const key = rowKey(row);
+			const rejected =
+				Object.hasOwn(wire.choices, key) && wire.choices[key] === true;
+			if (clause.source === "derived" && !rejected) return [];
+			const values: CsqlRuntimeValues = {
+				segments: segments.get(key) ?? {},
+				choices: choices.get(key) ?? {},
+				rejected,
+			};
 			return [
 				{
 					readsAnswers: expressionReferencesAnySearchInput(clause.expression),
-					folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
+					folded: foldCsqlRuntime(clause.expression, values, {
 						types: clause.context,
 					}),
 				},
