@@ -1,5 +1,5 @@
 diff --git a/components/builder/PublishDialogBody.tsx b/components/builder/PublishDialogBody.tsx
-index 78fa18228..b5cb7026b 100644
+index 78fa18228..1a8abd941 100644
 --- a/components/builder/PublishDialogBody.tsx
 +++ b/components/builder/PublishDialogBody.tsx
 @@ -130,7 +130,7 @@ import {
@@ -69,15 +69,17 @@ index 78fa18228..b5cb7026b 100644
  	const upsertView = useCallback(
  		(next: PublishedDeploymentView) => {
  			noteDeploymentRecordsChanged();
-@@ -1460,6 +1470,7 @@ export function PublishDialogBody({
+@@ -1460,6 +1470,9 @@ export function PublishDialogBody({
  					confirmationsNeeded: outcome.confirmationsNeeded,
  					resourceConflicts: outcome.resourceConflicts,
  					remoteChanges: outcome.remoteChanges,
-+					deploymentId: (outcome.deployment ?? selectedView)?.deployment.deployment.id ?? null,
++					deploymentId:
++						(outcome.deployment ?? selectedView)?.deployment.deployment.id ??
++						null,
  					webAppsChange: outcome.webAppsChange,
  					placementMoves: outcome.placementMoves,
  					installationProfileChoices: outcome.installationProfileChoices,
-@@ -2280,14 +2291,7 @@ export function PublishDialogBody({
+@@ -2280,14 +2293,7 @@ export function PublishDialogBody({
  																	server: connectionServer,
  																	domain: selectedDomain,
  																},
@@ -93,16 +95,19 @@ index 78fa18228..b5cb7026b 100644
  																canStop,
  																onSettled: handleHqChangesSettled,
  																onPublishOver: handleHqChangesPublishOver,
-@@ -3556,7 +3560,7 @@ function RemoteChangeChoice({
+@@ -3556,7 +3562,10 @@ function RemoteChangeChoice({
  	/** The project space the publish was refused on. */
  	domain: string;
  	/** What the panel reads and answers into; null with no connection to name the target. */
 -	panel: Omit<HqChangesPanelProps, "home" | "item" | "since"> | null;
-+	panel: Omit<HqChangesPanelProps, "home" | "item" | "since" | "remoteAppId"> | null;
++	panel: Omit<
++		HqChangesPanelProps,
++		"home" | "item" | "since" | "remoteAppId"
++	> | null;
  	/**
  	 * The way to leave CommCare HQ's version as it is; null with no connection
  	 * to name the target. The HQ app it stops is the one the refusal's app
-@@ -3665,6 +3669,7 @@ function RemoteChangeChoice({
+@@ -3665,6 +3674,7 @@ function RemoteChangeChoice({
  							<HqChangesPanel
  								key={change.observedDigest}
  								{...panel}
@@ -111,7 +116,7 @@ index 78fa18228..b5cb7026b 100644
  								since={change.since}
  								item={item}
 diff --git a/e2e/tests/browser/hq-changes.spec.ts b/e2e/tests/browser/hq-changes.spec.ts
-index 718f8b939..4e55b888e 100644
+index 718f8b939..165558652 100644
 --- a/e2e/tests/browser/hq-changes.spec.ts
 +++ b/e2e/tests/browser/hq-changes.spec.ts
 @@ -24,6 +24,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -130,24 +135,33 @@ index 718f8b939..4e55b888e 100644
  	STOP_PUBLISHING_HELPER,
  } from "@/lib/publish/stopPublishing";
  import { componentPeer } from "../../lib/componentPeer";
-@@ -409,6 +411,58 @@ function hqList(page: Page) {
+@@ -409,6 +411,85 @@ function hqList(page: Page) {
  	return page.getByRole("list", { name: HQ_CHANGES_HEADING, exact: true });
  }
  
-+test("an unanswered Stop in the changes panel stays on the reviewed HQ app while the mapping changes", async ({ page }) => {
++test("an unanswered Stop in the changes panel stays on the reviewed HQ app while the mapping changes", async ({
++	page,
++}) => {
 +	const routes = removableRoutes(page);
 +	const finishReading = Promise.withResolvers<void>();
 +	try {
 +		await answerNova(page, () => [recordView()]);
-+		await recorded(routes, "/api/commcare/upload", route =>
++		await recorded(routes, "/api/commcare/upload", (route) =>
 +			route.fulfill({ json: CHANGED_IN_HQ }),
 +		);
-+		await recorded(routes, "/api/commcare/changes/review", route =>
-+			fulfillStream(route, stream(changes({novaChanges:["The name of the app"]}))),
++		await recorded(routes, "/api/commcare/changes/review", (route) =>
++			fulfillStream(
++				route,
++				stream(changes({ novaChanges: ["The name of the app"] })),
++			),
 +		);
-+		const stops = await recorded(routes, "/publishing/stop", route => route.abort("failed"));
++		const stops = await recorded(routes, "/publishing/stop", (route) =>
++			route.abort("failed"),
++		);
 +		await publish(page);
-+		await page.getByRole("button", {name:STOP_PUBLISHING_ACTION,exact:true}).click();
++		await page
++			.getByRole("button", { name: STOP_PUBLISHING_ACTION, exact: true })
++			.click();
 +		const replacement = recordView({
 +			ids: ["lookup-session-column-added"],
 +			lookupSessionNotice: "2".repeat(64),
@@ -158,27 +172,45 @@ index 718f8b939..4e55b888e 100644
 +		await routes.route("**/publishing/read", async (route) => {
 +			reading = true;
 +			await finishReading.promise;
-+			await route.fulfill({ json: { success: true, data: [{
-+				...replacement,
-+				deployment: {
-+					...replacement.deployment,
-+					active: [{...appMapping(),remoteId:"replacement-app"}],
++			await route.fulfill({
++				json: {
++					success: true,
++					data: [
++						{
++							...replacement,
++							deployment: {
++								...replacement.deployment,
++								active: [{ ...appMapping(), remoteId: "replacement-app" }],
++							},
++						},
++					],
 +				},
-+			}] } });
++			});
 +		});
 +		const confirm = page.getByRole("alertdialog");
-+		const stop = confirm.getByRole("button", { name: STOP_PUBLISHING_CONFIRM, exact: true });
++		const stop = confirm.getByRole("button", {
++			name: STOP_PUBLISHING_CONFIRM,
++			exact: true,
++		});
 +		await stop.click();
 +		await expect.poll(() => reading).toBe(true);
-+		await expect(confirm.getByRole("alert")).toHaveText(STOP_PUBLISHING_UNANSWERED);
++		await expect(confirm.getByRole("alert")).toHaveText(
++			STOP_PUBLISHING_UNANSWERED,
++		);
 +		finishReading.resolve();
-+		await expect(page.getByText(FIRST_PUBLISH_SENTENCES["lookup-session-column-added"])).toBeAttached();
-+		await expect(confirm.getByRole("alert")).toHaveText(STOP_PUBLISHING_UNANSWERED);
++		await expect(
++			page.getByText(FIRST_PUBLISH_SENTENCES["lookup-session-column-added"]),
++		).toBeAttached();
++		await expect(confirm.getByRole("alert")).toHaveText(
++			STOP_PUBLISHING_UNANSWERED,
++		);
 +		await stop.click();
-+		await expect.poll(() => stops).toEqual([
-+			expect.objectContaining({hqAppId:APP_CHANGE.identity}),
-+			expect.objectContaining({hqAppId:APP_CHANGE.identity}),
-+		]);
++		await expect
++			.poll(() => stops)
++			.toEqual([
++				expect.objectContaining({ hqAppId: APP_CHANGE.identity }),
++				expect.objectContaining({ hqAppId: APP_CHANGE.identity }),
++			]);
 +		await expect(stop).toBeEnabled();
 +	} finally {
 +		finishReading.resolve();
@@ -190,58 +222,191 @@ index 718f8b939..4e55b888e 100644
  	page,
  }) => {
 diff --git a/e2e/tests/browser/publishing.spec.ts b/e2e/tests/browser/publishing.spec.ts
-index 40ab72120..89020294f 100644
+index 40ab72120..36a1bc917 100644
 --- a/e2e/tests/browser/publishing.spec.ts
 +++ b/e2e/tests/browser/publishing.spec.ts
-@@ -2651,7 +2651,8 @@ test("an unanswered Stop settles when a peer edit replaces its recovery read", a
+@@ -2651,90 +2651,105 @@ test("an unanswered Stop settles when a peer edit replaces its recovery read", a
  	});
  });
  
 -test("an unanswered Stop updates the Publishing card after the dialog moves to another project space", async ({
-+for (const closes of [false,true]) {
-+test(`an unanswered Stop updates the Publishing card after the dialog ${closes ? "closes" : "moves to another project space"}`, async ({
- 	page,
- }) => {
- 	let view = broughtInView();
-@@ -2703,19 +2704,26 @@ test("an unanswered Stop updates the Publishing card after the dialog moves to a
- 		await expect.poll(() => Boolean(recovery)).toBe(true);
- 		await confirm.getByRole("button", { name: STOP_PUBLISHING_CANCEL }).click();
- 		await expect(confirm).toHaveCount(0);
+-	page,
+-}) => {
+-	let view = broughtInView();
+-	await openSection(page, "admin", () => [view], "multi=true");
+-	const stop = page.getByRole("button", {
+-		name: STOP_PUBLISHING_ACTION,
+-		exact: true,
+-	});
+-	await expect(stop).toBeVisible();
+-	await page.route("**/publishing/download-targets", (route) =>
+-		route.fulfill({
+-			json: {
+-				success: true,
+-				data: { targets: [], heldFromHq: [], webAppsOnly: false },
+-			},
+-		}),
+-	);
+-	await page.route("**/publishing/compatibility?*", (route) => {
+-		const domain = new URL(route.request().url()).searchParams.get("domain");
+-		return route.fulfill({ json: { ok: true, report: report(domain ?? "") } });
+-	});
+-	await page.route("**/api/commcare/upload", (route) =>
+-		route.fulfill({ json: appChanged }),
+-	);
+-	await page.route("**/publishing/stop", (route) => route.abort("failed"));
+-	await page.getByRole("button", { name: "Open publish", exact: true }).click();
+-	await choose(page, "Project space", "Alpha");
+-	const upload = page.getByRole("button", { name: "Upload", exact: true });
+-	await upload.click();
+-	const dialog = page.getByRole("dialog", { name: "Publish app" });
+-	await dialog.getByRole("button", { name: STOP_PUBLISHING_ACTION }).click();
+-
+-	let recovery: import("@playwright/test").Route | undefined;
+-	await page.route(
+-		"**/publishing/read",
+-		(route) => {
+-			recovery = route;
+-		},
+-		{ times: 1 },
+-	);
+-	try {
+-		const confirm = page.getByRole("alertdialog");
+-		await confirm
+-			.getByRole("button", { name: STOP_PUBLISHING_CONFIRM, exact: true })
++for (const closes of [false, true]) {
++	test(`an unanswered Stop updates the Publishing card after the dialog ${closes ? "closes" : "moves to another project space"}`, async ({
++		page,
++	}) => {
++		let view = broughtInView();
++		await openSection(page, "admin", () => [view], "multi=true");
++		const stop = page.getByRole("button", {
++			name: STOP_PUBLISHING_ACTION,
++			exact: true,
++		});
++		await expect(stop).toBeVisible();
++		await page.route("**/publishing/download-targets", (route) =>
++			route.fulfill({
++				json: {
++					success: true,
++					data: { targets: [], heldFromHq: [], webAppsOnly: false },
++				},
++			}),
++		);
++		await page.route("**/publishing/compatibility?*", (route) => {
++			const domain = new URL(route.request().url()).searchParams.get("domain");
++			return route.fulfill({
++				json: { ok: true, report: report(domain ?? "") },
++			});
++		});
++		await page.route("**/api/commcare/upload", (route) =>
++			route.fulfill({ json: appChanged }),
++		);
++		await page.route("**/publishing/stop", (route) => route.abort("failed"));
++		await page
++			.getByRole("button", { name: "Open publish", exact: true })
+ 			.click();
+-		await expect(confirm.getByRole("alert")).toHaveText(
+-			STOP_PUBLISHING_UNANSWERED,
++		await choose(page, "Project space", "Alpha");
++		const upload = page.getByRole("button", { name: "Upload", exact: true });
++		await upload.click();
++		const dialog = page.getByRole("dialog", { name: "Publish app" });
++		await dialog.getByRole("button", { name: STOP_PUBLISHING_ACTION }).click();
++
++		let recovery: import("@playwright/test").Route | undefined;
++		await page.route(
++			"**/publishing/read",
++			(route) => {
++				recovery = route;
++			},
++			{ times: 1 },
+ 		);
+-		await expect.poll(() => Boolean(recovery)).toBe(true);
+-		await confirm.getByRole("button", { name: STOP_PUBLISHING_CANCEL }).click();
+-		await expect(confirm).toHaveCount(0);
 -		await dialog.getByRole("button", { name: "Back", exact: true }).click();
 -		await choose(page, "Project space", "Beta", false);
 -		await reviewDestination(page);
 -		await expect(upload).toBeDisabled();
-+		if (closes) {
-+			await page.keyboard.press("Escape");
-+			await expect(dialog).toHaveCount(0);
-+		} else {
-+			await dialog.getByRole("button", { name: "Back", exact: true }).click();
-+			await choose(page, "Project space", "Beta", false);
-+			await reviewDestination(page);
-+			await expect(upload).toBeDisabled();
-+		}
++		try {
++			const confirm = page.getByRole("alertdialog");
++			await confirm
++				.getByRole("button", { name: STOP_PUBLISHING_CONFIRM, exact: true })
++				.click();
++			await expect(confirm.getByRole("alert")).toHaveText(
++				STOP_PUBLISHING_UNANSWERED,
++			);
++			await expect.poll(() => Boolean(recovery)).toBe(true);
++			await confirm
++				.getByRole("button", { name: STOP_PUBLISHING_CANCEL })
++				.click();
++			await expect(confirm).toHaveCount(0);
++			if (closes) {
++				await page.keyboard.press("Escape");
++				await expect(dialog).toHaveCount(0);
++			} else {
++				await dialog.getByRole("button", { name: "Back", exact: true }).click();
++				await choose(page, "Project space", "Beta", false);
++				await reviewDestination(page);
++				await expect(upload).toBeDisabled();
++			}
  
- 		view = stoppedView();
- 		const read = recovery;
- 		recovery = undefined;
- 		await read?.fulfill({ json: { success: true, data: [view] } });
+-		view = stoppedView();
+-		const read = recovery;
+-		recovery = undefined;
+-		await read?.fulfill({ json: { success: true, data: [view] } });
 -		await expect(upload).toBeEnabled();
 -		await expect(dialog.getByText(/^Beta · /)).toBeVisible();
 -		await page.keyboard.press("Escape");
 -		await expect(dialog).toHaveCount(0);
-+		if (!closes) {
-+			await expect(upload).toBeEnabled();
-+			await expect(dialog.getByText(/^Beta · /)).toBeVisible();
-+			await page.keyboard.press("Escape");
-+			await expect(dialog).toHaveCount(0);
+-		const stopped = await cardDate(page, STOPPED_AT);
+-		await expect(
+-			page.getByRole("article").getByText(
+-				endedLine(
+-					{
+-						byName: "Ada Lovelace",
+-						reason: "stopped",
+-						heldByAnotherApp: false,
+-					},
+-					stopped,
++			view = stoppedView();
++			const read = recovery;
++			recovery = undefined;
++			await read?.fulfill({ json: { success: true, data: [view] } });
++			if (!closes) {
++				await expect(upload).toBeEnabled();
++				await expect(dialog.getByText(/^Beta · /)).toBeVisible();
++				await page.keyboard.press("Escape");
++				await expect(dialog).toHaveCount(0);
++			}
++			const stopped = await cardDate(page, STOPPED_AT);
++			await expect(
++				page.getByRole("article").getByText(
++					endedLine(
++						{
++							byName: "Ada Lovelace",
++							reason: "stopped",
++							heldByAnotherApp: false,
++						},
++						stopped,
++					),
++					{ exact: true },
+ 				),
+-				{ exact: true },
+-			),
+-		).toBeVisible();
+-		await expect(stop).toHaveCount(0);
+-	} finally {
+-		await recovery?.abort();
+-	}
+-});
++			).toBeVisible();
++			await expect(stop).toHaveCount(0);
++		} finally {
++			await recovery?.abort();
 +		}
- 		const stopped = await cardDate(page, STOPPED_AT);
- 		await expect(
- 			page.getByRole("article").getByText(
-@@ -2735,6 +2743,7 @@ test("an unanswered Stop updates the Publishing card after the dialog moves to a
- 		await recovery?.abort();
- 	}
- });
++	});
 +}
  
  test("a fresh review exposes compatibility failures while preserving refusal choices", async ({
@@ -260,3 +425,336 @@ index b079b3d8e..fd9dff35c 100644
  	"menus-and-case-lists/lookup-case-row-result-expression@web-apps": stated(
  		"case-list-android-lookup",
  	),
+diff --git a/proof/checks/test_manifest_value_classes.py b/proof/checks/test_manifest_value_classes.py
+index 68f5c94ce..3cee2bbdb 100644
+--- a/proof/checks/test_manifest_value_classes.py
++++ b/proof/checks/test_manifest_value_classes.py
+@@ -10937,10 +10937,13 @@ def _case_list_lookup_shapes():
+                 use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),
+                 standing=manifest_usage.HELD,
+             ),
++            # The flag cannot supply a case before selection. An unsupported
++            # global argument, by contrast, has no such relative-path refusal.
++            use(accepted, "lookup_extras", lookup_extras=[*dynamic, force],
++                standing=manifest_usage.REFUSED),
+             use(accepted, "lookup_extras", lookup_extras=[
+-                {"key": "mode", "value": "properties/mode"},
+-                {"key": "force_xpath_parsing", "value": "yes"},
+-            ]),
++                {"key": "mode", "value": "substring('hello', 1, 3)"}, force,
++            ], standing=manifest_usage.HELD_NEW),
+         ),
+         "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": (
+             use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),
+diff --git a/proof/corpus/__tests__/emitCorpus.test.ts b/proof/corpus/__tests__/emitCorpus.test.ts
+index f09a5c772..39b7e2566 100644
+--- a/proof/corpus/__tests__/emitCorpus.test.ts
++++ b/proof/corpus/__tests__/emitCorpus.test.ts
+@@ -1259,7 +1259,7 @@ describe("the hq-authored source", () => {
+ 		expect(at("restore.xml").toString("utf8")).toBe(CONTROLLED_RESTORE);
+ 	});
+ 
+-	it("refuses a hand-written expectation that opens a case list on A or B, which the lane's evaluate opens only on the local archive", async () => {
++	it("opens a case list on the named HQ builds and archive only, keeping the two sides of a publish separate", async () => {
+ 		const path = join(scratch, "hand", CONTROLLED_BASE, "expectations.json");
+ 		const kept = await readFile(path, "utf8");
+ 		const listed = {
+@@ -1273,18 +1273,16 @@ describe("the hq-authored source", () => {
+ 			await expect(
+ 				emit(join(scratch, "case-list-on-a"), [document], []),
+ 			).rejects.toThrow(
+-				/registration-list of navigation-base opens a case list on A and B/,
++				/registration-list of navigation-base opens a case list without naming its exports/,
+ 			);
+ 			await writeFile(
+ 				path,
+-				JSON.stringify([{ ...listed, exports: ["B", "local"] }]),
+-			);
+-			await expect(
+-				emit(join(scratch, "case-list-on-b"), [document], []),
+-			).rejects.toThrow(/opens a case list on B, and/);
+-			await writeFile(
+-				path,
+-				JSON.stringify([{ ...listed, exports: ["local"] }]),
++				JSON.stringify([
++					{ ...listed, id: "column:before", exports: ["A"] },
++					{ ...listed, id: "column:after", exports: ["B", "local"],
++						expect: [{ pointer: "/caseList/headers/0", value: "Full name" }] },
++					{ ...listed, exports: ["local"] },
++				]),
+ 			);
+ 			await emit(join(scratch, "case-list-local"), [document], []);
+ 			const written = JSON.parse(
+@@ -1294,11 +1292,15 @@ describe("the hq-authored source", () => {
+ 				),
+ 			);
+ 			expect(
+-				written.intent.map((one: { readonly id: string }) => one.id),
++				written.intent.map((one: { readonly id: string; readonly expect: {value: string}[] }) => [one.id, one.expect[0]?.value]),
+ 			).toEqual(
+-				document.hqAuthored?.declaration.runsOnlyOn === "web-apps"
+-					? []
+-					: ["registration-list@local"],
++				[
++					["column:before@A", "Name"],
++					["column:after@B", "Full name"],
++					...(document.hqAuthored?.declaration.runsOnlyOn === "web-apps"
++						? []
++						: [["column:after@local", "Full name"], ["registration-list@local", "Name"]]),
++				],
+ 			);
+ 		} finally {
+ 			await writeFile(path, kept);
+diff --git a/proof/corpus/entryWriter.ts b/proof/corpus/entryWriter.ts
+index 9661a419f..1f856c6de 100644
+--- a/proof/corpus/entryWriter.ts
++++ b/proof/corpus/entryWriter.ts
+@@ -930,13 +930,12 @@ async function handExpected(
+ 		}
+ 		const form = formAt(documentId, facts, expectation.form);
+ 		const states = expectation.exports ?? EXPECTATION_STATES;
+-		/* Core's evaluate opens a case list only on an installed archive, and
+-		 * the local export is the one the lane installs
+-		 * (`proof/observe/intent.py::expectations`). */
+-		const listed = states.filter((state) => state !== "local");
+-		if ("caseList" in expectation.request && listed.length > 0) {
++		// Core installs a list's archive for each named state, including HQ's
++		// builds for a before/after pair (proof/observe/intent.py). Require
++		// explicit states so an archive-only check cannot silently expand.
++		if ("caseList" in expectation.request && !expectation.exports) {
+ 			throw new Error(
+-				`The value expectation ${expectation.id} of ${documentId} opens a case list on ${listed.join(" and ")}, and a case list opens only on the local archive. Give it "exports": ["local"] in proof/matrix/hand/${documentId}/expectations.json.`,
++				`The value expectation ${expectation.id} of ${documentId} opens a case list without naming its exports in proof/matrix/hand/${documentId}/expectations.json.`,
+ 			);
+ 		}
+ 		for (const state of states) {
+diff --git a/proof/matrix/hand/hq-legacy-related-case-text/expectations.json b/proof/matrix/hand/hq-legacy-related-case-text/expectations.json
+index 1b292fed7..db6df21eb 100644
+--- a/proof/matrix/hand/hq-legacy-related-case-text/expectations.json
++++ b/proof/matrix/hand/hq-legacy-related-case-text/expectations.json
+@@ -53,5 +53,92 @@
+ 			}
+ 		],
+ 		"exports": ["local"]
++	},
++	{
++		"id": "lookup-session-column-added:before",
++		"entry": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
++		"form": {
++			"menu": 0,
++			"form": 0
++		},
++		"restore": "restore.xml",
++		"request": {
++			"session": {
++				"command": "m0-f0"
++			},
++			"caseList": {}
++		},
++		"expect": [
++			{
++				"pointer": "/caseList/rows/0/caseId",
++				"value": "patient-example"
++			},
++			{
++				"pointer": "/caseList/rows/0/fields",
++				"value": [
++					"Example patient",
++					""
++				]
++			},
++			{
++				"pointer": "/caseList/headers",
++				"value": [
++					"Name",
++					"Parent village"
++				]
++			}
++		],
++		"exports": [
++			"A"
++		]
++	},
++	{
++		"id": "lookup-session-column-added:after",
++		"entry": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
++		"form": {
++			"menu": 0,
++			"form": 0
++		},
++		"restore": "restore.xml",
++		"request": {
++			"session": {
++				"command": "m0-f0"
++			},
++			"caseList": {}
++		},
++		"expect": [
++			{
++				"pointer": "/caseList/rows/0/caseId",
++				"value": "patient-example"
++			},
++			{
++				"pointer": "/caseList/rows/0/fields",
++				"value": [
++					"Example patient",
++					"",
++					""
++				]
++			},
++			{
++				"pointer": "/caseList/headers",
++				"value": [
++					"Name",
++					"Parent village",
++					""
++				]
++			},
++			{
++				"pointer": "/caseList/headerWidths/2",
++				"value": "0"
++			},
++			{
++				"pointer": "/caseList/templateWidths/2",
++				"value": "0"
++			}
++		],
++		"exports": [
++			"B",
++			"local"
++		]
+ 	}
+ ]
+diff --git a/proof/matrix/test_expectations.py b/proof/matrix/test_expectations.py
+index 1b2e321c3..ff74e9ce3 100644
+--- a/proof/matrix/test_expectations.py
++++ b/proof/matrix/test_expectations.py
+@@ -19,14 +19,14 @@ each failing by base with what is missing:
+    catalog, and every property it writes is one the catalog gives the type
+    (what the app's forms write) or one a form of the app loads into a
+    question for it (a ``case_preload`` or an advanced load's ``preload``), so
+-   a hand restore cannot drift from its app; an expectation that opens a case
+-   list runs on the local archive alone, the only installed one;
++   a hand restore cannot drift from its app. A list runs on the local archive
++   alone or as a first-publish pair on the installed HQ builds and local archive;
+ 2. every form of the base has at least one expectation;
+ 3. every HELD entry the base exhibits whose claim sits in a form
+    (``form:<m>.<f>``) has an expectation naming it on that form;
+ 4. every HELD entry the base exhibits whose claim sits in the app's JSON under
+    a case list or a case detail has a ``caseList`` expectation naming it, run
+-   on the local archive alone, and the base is read under a declaration that
++   on the local archive, and the base is read under a declaration that
+    includes Android. Two Web Apps-only shapes use their own native list
+    observations: the unstated Visits filter and the 101-case flat close;
+ 5. every first-publish id of the base whose entry holds a ``proof3`` row in
+@@ -37,7 +37,7 @@ each failing by base with what is missing:
+    title, a menu's entry, a Web Apps home tile or a question's renamed image
+    URL, a case list's headers and offered sorts, or an Android install and its
+    missing-resource request.
+-   Core's evaluate cannot observe those on A (``_shows_a_value``);
++   Proof 3 compares those screen and request differences directly (``_shows_a_value``);
+ 6. a multi-select question an expression tests has an expectation answering
+    it with two choices;
+ 7. a base whose app holds more than one language is read under a declaration
+@@ -97,10 +97,8 @@ SEARCH_ANSWER = ("requests", "*", "answered")
+ # The last steps of a trace path that names a form step's title as Core read it from the form
+ # (``FormDef.getTitle``): the comparison keys a step's title by its screen, and a form's is ``title/form``.
+ FORM_TITLE = ("title", "form")
+-# A trace step's own key that names a screen no expectation opens on A: a menu's entries (``choices``,
+-# ``SessionOp.java``'s menu step), which Core's evaluate never shows, and a case list's headers (``headers``,
+-# ``SessionOp.java::describeList``), which it shows only where an expectation opens a case list, on the local
+-# archive alone (``proof/observe/intent.py``).
++# A trace step's own screen text. A header-only difference is checked by the
++# trace. A changed row still needs the list's value pair on all three builds.
+ SCREEN_ONLY = frozenset({"choices", "headers"})
+ 
+ # Core's form evaluation cannot see a missing Android install resource, a rendered menu icon, or the
+@@ -163,8 +161,8 @@ def _shows_a_value(row):
+     ``search-restates-list-filter``), the cases HQ's search answers it with (``search-restates-list-filter``, whose
+     restated filter narrows HQ's answer to the cases the list keeps) or a form's title (``form-titles-written``), is
+     shown before and after by proof 3's own comparison of A's trace with B's and the archive's, each side's
+-    reference, request, answer or title. Nor does it show a menu's entries, or a case list's headers on A
+-    (``SCREEN_ONLY``), so a change whose behavior is the text of a menu's entry (``text-spaces-dropped``) or of a
++    reference, request, answer or title. A change to screen text alone (``SCREEN_ONLY``), the text
++    of a menu's entry (``text-spaces-dropped``) or of a
+     list's header (``sort-by-entry-with-a-blank-name-dropped``) is shown so too, each side's text."""
+     if _native_screen_only(row):
+         return False
+@@ -342,6 +340,9 @@ def _pair_problems(expectations, changes):
+             problems.append(f"{change}:before runs on A alone and {change}:after on B and the archive")
+         if before.get("expect") == after.get("expect"):
+             problems.append(f"{change}:before and {change}:after expect the same values")
++        if any("caseList" in side.get("request", {}) for side in (before, after)):
++            if any(before.get(key) != after.get(key) for key in ("entry", "form", "restore", "request")):
++                problems.append(f"{change} must open the same list over the same cases before and after")
+     return problems
+ 
+ 
+@@ -428,6 +429,8 @@ def _problems(base, claim_log, held, proof3):
+     if problems:
+         return problems
+     expectations = json.loads((hand / "expectations.json").read_text(encoding="utf-8"))
++    changes = set(expected.get("firstPublish") or []) & proof3
++    paired = {f"{change}:{side}" for change in changes for side in ("before", "after")}
+ 
+     # 1. Each restore against the expectations that use it and the shared seed.
+     catalog = {entry["name"]: {prop["name"] for prop in entry["properties"]} for entry in seed["catalog"]}
+@@ -515,9 +518,8 @@ def _problems(base, claim_log, held, proof3):
+         exports = expectation.get("exports", list(EXPORTS))
+         if not set(exports) <= set(EXPORTS):
+             problems.append(f"{expectation.get('id')} runs at {exports}, and an expectation runs at {list(EXPORTS)}")
+-        elif "caseList" in (expectation.get("request") or {}) and exports != ["local"]:
+-            # A case list needs an installed archive (``proof/observe/intent.py`` refuses one on A or B).
+-            problems.append(f"{expectation.get('id')} opens a case list at {exports}, and a case list runs on local")
++        elif opens_list and exports != ["local"] and expectation.get("id") not in paired:
++            problems.append(f"{expectation.get('id')} opens a list outside local without a first-publish pair")
+ 
+     # 2. An expectation for every form.
+     on = {}
+@@ -554,7 +556,7 @@ def _problems(base, claim_log, held, proof3):
+                 for expectation in expectations
+                 if expectation.get("entry") == entry
+                 and "caseList" in (expectation.get("request") or {})
+-                and expectation.get("exports") == ["local"]
++                and "local" in (expectation.get("exports") or [])
+             ]
+             if not case_lists:
+                 problems.append(f"the held entry {entry}, claimed on a case list, has no caseList expectation on local")
+@@ -564,7 +566,7 @@ def _problems(base, claim_log, held, proof3):
+                 )
+ 
+     # 5. Every change a value can show, on all three exports.
+-    problems.extend(_pair_problems(expectations, set(expected.get("firstPublish") or []) & proof3))
++    problems.extend(_pair_problems(expectations, changes))
+ 
+     # 6. A multi-select an expression tests, answered with two choices.
+     for m, f, path in _multi_selects_tested(app):
+@@ -623,12 +625,8 @@ def test_a_change_shown_only_by_what_a_trace_read_or_a_search_sent_needs_no_valu
+ 
+ 
+ def test_a_change_shown_only_on_a_menu_or_a_lists_headers_needs_no_value_pair():
+-    """Rule 5 asks no value pair of a ``proof3`` row of a menu's entries or a case list's headers, which no
+-    expectation shows on A: Core's evaluate opens no menu, and opens a case list only on the local archive
+-    (``proof/observe/intent.py``). A question's own choices, inside a form's events, and a case detail's headers,
+-    inside the step's case detail, still ask one. The plausible failure: ``text-spaces-dropped`` asking hq-languages
+-    and ``sort-by-entry-with-a-blank-name-dropped`` asking hq-case-lists for a ``:before`` on A that no expectation can
+-    hold, or the exemption reaching a question's choice text."""
++    """Proof 3 compares the menu and list header text directly. Rule 5 still requires the value pair
++    for a question's choices, a case detail's headers and the fields of a list row."""
+ 
+     def row(path):
+         return {"check": "proof3", "artifact": "trace@B", "path": path}
+@@ -705,3 +703,13 @@ def test_a_before_and_after_pair_requires_the_republish_and_the_local_archive(mi
+     after = next(expectation for expectation in pair if expectation["id"] == f"{change}:after")
+     after["exports"].remove(missing)
+     assert _pair_problems(pair, [change]) == [f"{change}:before runs on A alone and {change}:after on B and the archive"]
++
++
++def test_a_list_pair_cannot_get_its_changed_row_from_a_different_list():
++    change = "lookup-session-column-added"
++    assert change in _proof3_changes()
++    pair = json.loads((HAND / "hq-legacy-related-case-text" / "expectations.json").read_text(encoding="utf-8"))
++    assert not _pair_problems(pair, [change])
++    after = next(expectation for expectation in pair if expectation["id"] == f"{change}:after")
++    after["request"]["session"]["command"] = "m1-f0"
++    assert _pair_problems(pair, [change]) == [f"{change} must open the same list over the same cases before and after"]
