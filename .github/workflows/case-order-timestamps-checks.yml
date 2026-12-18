@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "093b7f61ec241ae203d12f4f13d48bf7da0be666"
+          test "$(git write-tree)" = "7ae228e8086a0afca5d1e9c7ad5b88bd15239eb0"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,12 +74,12 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show a4aa047bf04b62f66e78a76dc8ac00e5a1ccbd36:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "2535663b859deb08ea9494441c638a7b1b31f9ee"
+          git show 3f1f3ca25b4ac258fd9578c8e3417d2d860b5f69:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "093b7f61ec241ae203d12f4f13d48bf7da0be666"
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a stable clock prefix|defers a clock replay limit|stops deferred Search calculations' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a blank guard and the conversion|defers a clock replay limit' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
