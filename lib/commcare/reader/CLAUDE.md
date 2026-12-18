@@ -851,6 +851,9 @@ A raw choice column and the localized label column over the same property have d
 A label projection supplies the property's catalog wording and choice order. When only raw columns
 use the property, its select writers still supply the choices in the catalog. The raw column
 continues to show the saved value after a label edit, an HQ column reorder or a reread.
+Where an entire stored XPath resolves to a native column (choice labels, an interval,
+a link or an attribute), each screen registers the syntax of its own field for accounting
+before the columns join. An ordinary property name contributes no XPath uses.
 
 A document holds a case list column's property and not the word its `field` stores it under,
 where CommCare HQ names the property by two (`name` or `case_name`, `date-opened` or

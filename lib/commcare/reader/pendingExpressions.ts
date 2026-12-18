@@ -42,10 +42,9 @@ export interface PendingExpression {
 	 *  when its whole test binds and its message is custom. The published
 	 *  request determines which clauses belong to the field's own rule. */
 	readonly deferClaims?: true;
-	/** The text is one Nova's emitter writes, which the reader recognized as its own and no slot
-	 *  holds (a Save to Case block's generated binds and setvalues): the expression stage binds
-	 *  nothing of it and claims each use its syntax makes, at the node it was read from, under the
-	 *  slot `ref` names for the form it stands in. */
+	/** No expression slot holds this text, for example a Save to Case block's generated binds
+	 *  or a column that shows a property's choice labels. The expression stage claims each use
+	 *  of its syntax at the source node in the context of `ref`, without binding the text. */
 	readonly usesOnly?: true;
 	/** A translated output has its own value and the same checking site as the source. */
 	readonly translatedOutput?: true;

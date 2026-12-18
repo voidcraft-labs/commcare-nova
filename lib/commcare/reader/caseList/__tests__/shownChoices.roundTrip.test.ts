@@ -1004,6 +1004,58 @@ describe("a plain column over a property select questions write", () => {
 		).toBe("Sano");
 	});
 
+	it("accounts for each stored choice formula and attribute without inventing a formula for a saved value", async () => {
+		const doc = editDoc(
+			patients([option("well", "Well"), option("sick", "Sick")], new Map()),
+			(doc) => {
+				const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+				if (!config) throw new Error("Expected the patient list.");
+				for (const column of [
+					plainColumn(testUuid("shown-id"), "case_id", "ID"),
+					plainColumn(testUuid("shown-value"), "condition_level", "Value", {
+						showChoice: "saved-value",
+					}),
+				]) {
+					config.columns.push(column);
+					config.listColumnOrder.push(column.uuid);
+					config.detailColumnOrder.push(column.uuid);
+				}
+			},
+		);
+		const outcome = readHqApp(
+			await inputFor(exportedBody(doc), {
+				appStrings: (app) => localAppStringTable(app, []),
+				recordDialect: recordDialectRoundTrip,
+			}),
+			{ claims: "full" },
+		);
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.kind).toBe("read");
+		if (outcome.kind !== "read") return;
+		const records = [...outcome.claims.records()];
+		for (const screen of ["short", "long"]) {
+			const uses = (index: number) =>
+				records
+					.filter(
+						(row) =>
+							row.where ===
+								`/modules/0/case_details/${screen}/columns/${index}/field` &&
+							(row.key?.startsWith("xpath-") || row.key?.startsWith("jr-fn:")),
+					)
+					.map((row) => row.key);
+			expect(uses(0)).toEqual(
+				expect.arrayContaining([
+					"jr-fn:if",
+					"xpath-expr:XPathVariableReference",
+					"xpath-token:VAR",
+					"xpath-expr:XPathEqExpr",
+				]),
+			);
+			expect(uses(1)).toContain("xpath-axis:AXIS_ATTRIBUTE");
+			expect(uses(2)).toEqual([]);
+		}
+	});
+
 	it("keeps the label and saved value columns' identities after HQ changes their order", async () => {
 		const raw = plainColumn(
 			testUuid("shown-raw"),

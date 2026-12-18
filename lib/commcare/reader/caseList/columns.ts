@@ -1840,6 +1840,29 @@ export function readDetailColumn(
 			column,
 			(key) => cellsRead || !(CELL_KEYS as readonly string[]).includes(key),
 		);
+	} else if (reading !== "dropped" && reading.column.kind !== "calculated") {
+		// A label, interval, link or attribute can recover a native column
+		// from an entire XPath. No expression slot remains to account for
+		// its syntax. Use the menu's row context without binding a filter,
+		// once per stored field, before List and Details can be joined.
+		const field = fieldOf(column);
+		if (field.xpath) {
+			ctx.pending.register(
+				{
+					ref: {
+						entity: "module",
+						uuid: module.uuid,
+						slot: "case_list_filter",
+					},
+					text: field.text,
+					mode: { target: "hq-json", interpolation: "none" },
+					place: column.place,
+					key: "schema:DetailColumn.field",
+					usesOnly: true,
+				},
+				{ json: column, key: "field" },
+			);
+		}
 	}
 	return reading;
 }

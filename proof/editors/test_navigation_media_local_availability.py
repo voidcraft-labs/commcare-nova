@@ -104,9 +104,9 @@ def test_navigation_translation_keeps_the_files_each_installation_holds(hq, edit
             "both": profile_payload("English and French", ["en", "fr"]),
         })
 
-        def observe(stage):
+        def observe(stage, expected_translations):
             app = operations.held_app(state, app_id)
-            assert app.translations["en"] == translations
+            assert app.translations["en"] == expected_translations
             assert app.modules[0].media_image["en"] == ORDINARY_IMAGE
             assert app.modules[0].media_audio["en"] == ORDINARY_AUDIO
             built = compare.build(state, app_id, record)
@@ -131,12 +131,18 @@ def test_navigation_translation_keeps_the_files_each_installation_holds(hq, edit
                 packages[profile] = {path: path.removeprefix("jr://file/") in files for path in OVERRIDES.values()}
             write_evidence(f"navigation-file-availability-{stage}", packages)
 
-        observe("hq-source")
+        observe("hq-source", translations)
         later_review = republish_linked_form(
             author, base, app_id, 0, 1, "/data/visit_note", f"navigation-files-{carrier}",
             capture_source=lambda source: write_evidence("navigation-file-reader-source", source),
         )
-        observe("nova-published-and-reopened")
+        # Spacing the first equality changes just the choice label's locale id.
+        # Every other entry, including both navigation paths, must stay put.
+        published = translations.copy()
+        new_key = case_lists.NORTH_KEY.replace("village'north'", "village  'north'")
+        assert new_key != case_lists.NORTH_KEY and new_key not in published
+        published[new_key] = published.pop(case_lists.NORTH_KEY)
+        observe("nova-published-and-reopened", published)
         later_review()
 
 

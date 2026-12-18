@@ -1134,10 +1134,7 @@ export function* readExpressionsSteps(
 
 	// 1. Scan, and declare the case properties binding will find.
 	const scanned = scanReads(
-		[
-			...pending.filter((registration) => registration.usesOnly !== true),
-			...scanOnly,
-		],
+		scanOnly.length === 0 ? pending : [...pending, ...scanOnly],
 		layout,
 		env,
 	);
