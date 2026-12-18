@@ -96,7 +96,7 @@ import {
 	compileRelationPath,
 	relationPathContextFrom,
 } from "./compileRelationPath";
-import { coreSortNumber } from "./coreSortNumber";
+import { coreNumber } from "./coreSortNumber";
 import type { Database } from "./database";
 import {
 	JSONB_READ_OPERATOR_FOR_DATA_TYPE,
@@ -258,6 +258,9 @@ export interface TermBindings {
 	 * not. Validated at the compile site, never trusted raw.
 	 */
 	viewerTimeZone?: string;
+	/** DateUtils measures days from the JVM's epoch. Formplayer's
+	 * JVM stays at UTC while the reader uses the browser's zone. */
+	dayNumberEpoch?: "utc" | "device-zone";
 	/** Confirmed destination clock for search-only reads. */
 	projectTimeZone?: string;
 
@@ -313,6 +316,9 @@ export interface TermCompileContext {
 	readonly listedCaseType?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
+	/** Additional columns that identify this evaluation of a draw inside
+	 * related cases and table rows. The current case is always the anchor. */
+	readonly drawRowKeys?: readonly string[];
 	/**
 	 * Restrict every walked `cases` row to one worker's restore — forwarded to
 	 * `compileRelationPath` through `relationPathContextFrom`. Absent means the
@@ -399,6 +405,15 @@ export interface TermCompileContext {
 	bindings: TermBindings;
 }
 
+/** A predicate on a related case evaluates again for each enclosing row,
+ * even when two listed cases reach the same related case. */
+export function nestedCaseAnchor(ctx: TermCompileContext, anchorAlias: string) {
+	return {
+		anchorAlias,
+		drawRowKeys: [...(ctx.drawRowKeys ?? []), `${ctx.anchorAlias}.case_id`],
+	};
+}
+
 /** The row an operand compiled under `ctx` reads: the aliases its SQL names
  *  and the relation and lookup rows it stands on. A shared operand is bound
  *  only where every arm compiled it at the predicate's own row, so the
@@ -451,6 +466,7 @@ export function recordQueryContextFor(
 	return recordQueryContext({
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		currentCaseType: ctx.currentCaseType,
+		caseRoot: ctx.reading === "search" ? undefined : ctx.reading,
 		lookupTables: new Map(
 			[...(ctx.lookupTableSchemas ?? [])].map(([tableId, columns]) => [
 				tableId as LookupTableId,
@@ -1303,7 +1319,7 @@ function compileSelfViaPropertyRef(args: {
 	return jsonbColumnRead({
 		types: ctx,
 		sourceAlias: anchorAlias,
-		viewerTimeZone: ctx.bindings.viewerTimeZone,
+		bindings: ctx.bindings,
 		reading: ctx.reading,
 		property,
 		dataType,
@@ -1412,7 +1428,7 @@ function compileNonSelfViaPropertyRef(args: {
 				: jsonbColumnRead({
 						sourceAlias: leafAlias,
 						types: ctx,
-						viewerTimeZone: ctx.bindings.viewerTimeZone,
+						bindings: ctx.bindings,
 						reading: ctx.reading,
 						property,
 						dataType,
@@ -1456,7 +1472,7 @@ function compileNonSelfViaPropertyRef(args: {
 function jsonbColumnRead(args: {
 	sourceAlias: string;
 	reading: CaseReading;
-	viewerTimeZone?: string;
+	bindings: TermBindings;
 	property: string;
 	dataType: CasePropertyDataType;
 	read?: PropertyRead;
@@ -1490,7 +1506,7 @@ function jsonbColumnRead(args: {
 		);
 		if (read === "stored-text") return text;
 		if (dataType === "int" || dataType === "decimal")
-			return compileDeviceCaseNumber(text, args.viewerTimeZone);
+			return compileDeviceCaseNumber(text, args.bindings);
 		const isOpaqueLeaf = property === "case-id" || property === "userid";
 		if (dataType === "multi_select") {
 			if (isOpaqueLeaf) return sql`to_jsonb(string_to_array(${text}, ' '))`;
@@ -1536,7 +1552,7 @@ function jsonbColumnRead(args: {
 	if (dataType === "int" || dataType === "decimal") {
 		// Numeric consumers see the restored text even when the declaration
 		// has changed. Keep Java's binary64 result for ordered comparisons.
-		return compileDeviceCaseNumber(jsonRead, args.viewerTimeZone);
+		return compileDeviceCaseNumber(jsonRead, args.bindings);
 	}
 	if (dataType === "datetime") return compileStoredInstant(jsonRead);
 	if (dataType === "multi_select")
@@ -1560,9 +1576,13 @@ function jsonbColumnRead(args: {
 
 function compileDeviceCaseNumber(
 	text: AliasableExpression<unknown>,
-	viewerTimeZone: string | undefined,
+	bindings: TermBindings,
 ): AliasableExpression<unknown> {
-	const [number] = coreSortNumber(text, "decimal", viewerTimeZone);
+	const number = coreNumber(
+		text,
+		bindings.viewerTimeZone,
+		bindings.dayNumberEpoch,
+	);
 	return sql`nullif(${number}, 'NaN'::double precision)`;
 }
 

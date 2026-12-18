@@ -40,18 +40,23 @@ export interface NamedTileOrderField {
 	readonly hasSort: boolean;
 }
 
+export interface NamedTileField {
+	readonly uuid: Uuid;
+	readonly element: Element;
+	/** Only a stored detail column can fill a position on the tile. */
+	readonly template?: {
+		readonly format: string;
+		readonly headerLocaleId?: string;
+	};
+	readonly sortKey?: string;
+}
+
 /** A named template has its own field order and headers. Its sort lookup
  * uses the displayed XPath of each source column, even if a different slot
  * displays the same value first (CaseTileHelper._populate_sort_elements_in_detail). */
 export function buildNamedTileFields(
 	slots: Record<NamedTileSlot, Uuid>,
-	fields: readonly {
-		uuid: Uuid;
-		element: Element;
-		format: string;
-		rawHeader?: string;
-		sortKey?: string;
-	}[],
+	fields: readonly NamedTileField[],
 ): {
 	readonly elements: Element[];
 	readonly workerFields: NamedTileOrderField[];
@@ -72,12 +77,16 @@ export function buildNamedTileFields(
 		);
 		return child(variable, "xpath") ?? value;
 	}
-	const byUuid = new Map(fields.map((field) => [field.uuid, field]));
+	const byUuid = new Map<Uuid, NamedTileField>();
 	const sorted = new Map<
 		string,
 		{ field: Element; sort: Element; column: Uuid }
 	>();
-	for (const { element, sortKey, uuid } of fields) {
+	for (const field of fields) {
+		const { element, sortKey, uuid } = field;
+		// CaseTileHelper selects from detail.columns. A generated sort
+		// field can share a link's UUID, but contributes only to sorting.
+		if (field.template) byUuid.set(uuid, field);
 		const sort = child(element, "sort");
 		const key = sortKey ?? expression(element)?.attribs.function;
 		if (!sort || key === undefined) continue;
@@ -99,24 +108,25 @@ export function buildNamedTileFields(
 	for (const slot of NAMED_TILE_SLOTS) {
 		const source = byUuid.get(slots[slot]);
 		const value = source && expression(source.element);
-		if (!source || !value)
+		if (!source?.template || !value)
 			throw new Error(
 				"Each position on the case tile needs a field with a value.",
 			);
 		const image = slot.endsWith("Image");
-		const locale =
-			source.rawHeader ??
-			child(child(child(source.element, "header"), "text"), "locale")?.attribs
-				.id;
-		const label = () => (locale ? [el("locale", { id: locale })] : []);
+		const { headerLocaleId, format } = source.template;
+		const label = () => {
+			if (!headerLocaleId)
+				throw new Error("Each text position on the case tile needs a header.");
+			return el("locale", { id: headerLocaleId });
+		};
 		const style = buildTileStyleBlock(namedTileCell(slot));
 		if (image) style.attribs["vert-align"] = "top";
 		const children = [
 			style,
-			el("header", {}, [el("text", {}, image ? [] : label())]),
-			el("template", { form: source.format }, [
+			el("header", {}, [el("text", {}, image ? [] : [label()])]),
+			el("template", { form: format }, [
 				el("text", {}, [
-					...(image ? [] : [...label(), text("\u2005")]),
+					...(image ? [] : [label(), text("\u2005")]),
 					value.cloneNode(true),
 				]),
 			]),
@@ -138,7 +148,7 @@ export function buildNamedTileFields(
 			column: source.uuid,
 			ruleColumn: sort?.column,
 			rank: rank(sort?.sort),
-			hasHeading: !image && locale !== undefined,
+			hasHeading: !image,
 			hasSort: sort !== undefined,
 		});
 	}

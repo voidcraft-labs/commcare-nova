@@ -297,6 +297,14 @@ const english = {
 	dataRefusalMenuTitle: "This menu doesn't open on a phone",
 	dataRefusalSearchTitle: "This search doesn't open on a phone",
 	dataRefusalListTitle: "This case list doesn't open on a phone",
+	dataRefusalFilterTitle: "Web Apps couldn’t filter these results",
+	dataRefusalListWaitTitle: "A calculation stopped this case list",
+	dataRefusalListReplayLimit:
+		"Nova reached its limit for repeating a calculation with a random wait. You can try fewer nested coalesce() calls around sleep(). This limit applies only in Preview and App Tests.",
+	dataRefusalNegativeListWait:
+		"A case list calculation has a negative wait time. You can check the first value in sleep() in the list filter or Default order.",
+	dataRefusalNegativeSortWait:
+		"A calculation in Default order has a negative wait time. You can change or clear the filter to see the list again.",
 	dataRefusalSubjectForm: "This form reads",
 	dataRefusalSubjectLinks: "This form's links read",
 	dataRefusalSubjectMenu: "This menu reads",
@@ -737,6 +745,14 @@ const spanish: Record<RuntimeMessage, string> = {
 	dataRefusalMenuTitle: "Este menú no se abre en un teléfono",
 	dataRefusalSearchTitle: "Esta búsqueda no se abre en un teléfono",
 	dataRefusalListTitle: "Esta lista de casos no se abre en un teléfono",
+	dataRefusalFilterTitle: "Web Apps no pudo filtrar estos resultados",
+	dataRefusalListWaitTitle: "Un cálculo detuvo esta lista de casos",
+	dataRefusalListReplayLimit:
+		"Nova alcanzó el límite de repeticiones de un cálculo con una espera aleatoria. Puede probar con menos llamadas anidadas a coalesce() alrededor de sleep(). Este límite solo se aplica en la vista previa y las pruebas de la aplicación.",
+	dataRefusalNegativeListWait:
+		"Un cálculo de la lista de casos tiene un tiempo de espera negativo. Puede revisar el primer valor de sleep() en el filtro de la lista o en el orden predeterminado.",
+	dataRefusalNegativeSortWait:
+		"Un cálculo del orden predeterminado tiene un tiempo de espera negativo. Puede cambiar o borrar el filtro para volver a ver la lista.",
 	dataRefusalSubjectForm: "Este formulario lee",
 	dataRefusalSubjectLinks: "Los enlaces de este formulario leen",
 	dataRefusalSubjectMenu: "Este menú lee",
@@ -968,7 +984,8 @@ export type DataRefusalSurface =
 	| PreviewDataRefusalStage
 	| "menu"
 	| "search"
-	| "list";
+	| "list"
+	| "filter";
 
 /** The names a data refusal's copy reads, resolved by the surface showing it. */
 export interface DataRefusalCopyNames {
@@ -987,6 +1004,7 @@ const DATA_REFUSAL_TITLE: Readonly<Record<DataRefusalSurface, RuntimeMessage>> =
 		menu: "dataRefusalMenuTitle",
 		search: "dataRefusalSearchTitle",
 		list: "dataRefusalListTitle",
+		filter: "dataRefusalFilterTitle",
 	};
 
 const DATA_REFUSAL_SUBJECT: Readonly<
@@ -997,6 +1015,7 @@ const DATA_REFUSAL_SUBJECT: Readonly<
 	menu: "dataRefusalSubjectMenu",
 	search: "dataRefusalSubjectSearch",
 	list: "dataRefusalSubjectList",
+	filter: "dataRefusalSubjectList",
 };
 
 /**
@@ -1049,6 +1068,18 @@ export function dataRefusalCopy(
 			return { title, body: body("dataRefusalCaseLocation") };
 		case "invalid-distance-center":
 			return { title, body: body("dataRefusalDistanceCenter") };
+		case "list-replay-limit":
+			return {
+				title: body("dataRefusalListWaitTitle"),
+				body: body("dataRefusalListReplayLimit"),
+			};
+		case "negative-list-wait":
+			return {
+				title: body("dataRefusalListWaitTitle"),
+				body: body("dataRefusalNegativeListWait"),
+			};
+		case "negative-sort-wait":
+			return { title, body: body("dataRefusalNegativeSortWait") };
 		case "uuid-length-over-limit":
 			return {
 				title: runtimeMessage(language, "uuidLengthTitle"),

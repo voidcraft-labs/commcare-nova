@@ -611,6 +611,7 @@ export interface ExpressionContext {
 	readonly platforms: readonly Platform[];
 }
 export type RecordQueryRowScope =
+	| CaseRowScope
 	| { readonly kind: "case"; readonly caseType?: string }
 	| {
 			readonly kind: "table";
@@ -909,6 +910,8 @@ function addStandardCaseProperties(
 export function recordQueryContext(input: {
 	readonly caseTypes: readonly CaseType[];
 	readonly currentCaseType?: string;
+	/** A device row can hold a calendar day where HQ compares instants. */
+	readonly caseRoot?: CaseRowScope["root"];
 	readonly lookupTables?: LookupTypeIndex;
 	readonly lookupTableId?: LookupTableId;
 	readonly locationRow?: boolean;
@@ -923,6 +926,7 @@ export function recordQueryContext(input: {
 }): RecordQueryContext {
 	const row: RecordQueryRowScope = {
 		kind: "case",
+		...(input.caseRoot === undefined ? {} : { root: input.caseRoot }),
 		...(input.currentCaseType === undefined
 			? {}
 			: { caseType: input.currentCaseType }),

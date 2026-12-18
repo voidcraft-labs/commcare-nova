@@ -18,6 +18,8 @@ import {
 	AbsentWorkerFieldError,
 	isInvalidCaseLocationError,
 	isInvalidDistanceCenterError,
+	isListReplayLimitError,
+	isNegativeListWaitError,
 	isUuidLengthOverLimitError,
 } from "@/lib/case-store";
 import {
@@ -39,6 +41,10 @@ export function serverPreviewDataRefusalOf(
 		return new PreviewDataRefusal({ kind: "invalid-case-location" });
 	if (isInvalidDistanceCenterError(error))
 		return new PreviewDataRefusal({ kind: "invalid-distance-center" });
+	if (isNegativeListWaitError(error))
+		return new PreviewDataRefusal({ kind: "negative-list-wait" });
+	if (isListReplayLimitError(error))
+		return new PreviewDataRefusal({ kind: "list-replay-limit" });
 	if (isUuidLengthOverLimitError(error))
 		return new PreviewDataRefusal({ kind: "uuid-length-over-limit" });
 	return previewDataRefusalOf(error);

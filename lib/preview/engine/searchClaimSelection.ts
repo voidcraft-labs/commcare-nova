@@ -18,7 +18,7 @@ import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext, previewMenuSourceOf } from "../menuProjection";
-import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
+import { runningCaseMembershipQuery } from "./caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./caseDataBindingTelemetry";
 import type { ClaimSearchedCasesResult } from "./caseDataBindingTypes";
 import {
@@ -226,7 +226,7 @@ async function selectionMembership(
 			throw new SearchChoiceUnavailable();
 	}
 	return {
-		query: runningCaseSelectionQuery(prepared.read),
+		query: runningCaseMembershipQuery(prepared.read),
 		caseIds: source.caseIds,
 		...(prior && { prerequisite: true, prerequisiteModule: source.moduleUuid }),
 	};

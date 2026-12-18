@@ -24,9 +24,11 @@ import {
 	eq,
 	isBlank,
 	literal,
+	lt,
 	prop,
 	tableColumn,
 	tableLookup,
+	term,
 } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
@@ -48,12 +50,13 @@ import { lookupXPathInstances } from "@/lib/preview/engine/xpathInstances";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
 import { compileExpression } from "../compileExpression";
 import type { LookupTableSchemas } from "../compileLookup";
-import { workerLookupSchemas } from "../compileLookup";
+import { compileLookupCollection, workerLookupSchemas } from "../compileLookup";
 import {
 	compilePredicate,
 	expressionContextFor,
 	type PredicateCompileContext,
 } from "../compilePredicate";
+import { SLEEP_NEGATIVE } from "../sleepWait";
 import { expect, makeCaseRow, test } from "./setup";
 
 const APP_ID = "app-lookup-compiler";
@@ -511,6 +514,112 @@ describe("compileLookup — round-trip — case-list predicate integration", () 
 			.execute();
 		expect(rows).toEqual([{ out: "north" }, { out: null }]);
 	});
+});
+
+test("evaluates worker lookup brackets in order when a wait can fail", async ({
+	db,
+}) => {
+	const { table, rows } = lookupAppFixture();
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: APP_ID,
+				project_id: PROJECT_ID,
+			}),
+		)
+		.execute();
+	const count = async (where: Expression[], restored = rows) => {
+		const ctx = expressionContextFor(
+			makeCtx(db, {
+				reading: "results",
+				lookupTableSchemas: workerLookupSchemas(PROJECT_ID, {
+					definitions: [table],
+					rowsByTable: new Map([[table.id, restored]]),
+				}),
+			}),
+		);
+		const expression = compileExpression(
+			{
+				kind: "count",
+				via: { kind: "table-rows", tableId: table.id, where },
+			},
+			ctx,
+		);
+		const result = await db
+			.selectFrom("cases as c")
+			.where("c.app_id", "=", APP_ID)
+			.select(expression.as("n"))
+			.executeTakeFirstOrThrow();
+		return Number(result.n);
+	};
+	const failing = eq(
+		{
+			kind: "call",
+			fn: "sleep",
+			args: [
+				term(literal(-1)),
+				term(tableColumn(table.id, table.columns[0].id)),
+			],
+		},
+		literal("x"),
+	);
+	const excludes = lt(literal(2), literal(1));
+	expect(await count([failing], [])).toBe(0);
+	expect(await count([excludes, failing])).toBe(0);
+	await expect(count([failing, excludes])).rejects.toMatchObject({
+		code: "22P02",
+		message: expect.stringContaining(SLEEP_NEGATIVE),
+	});
+});
+
+test("keeps held lookup draws by row ID and occurrence", async ({ db }) => {
+	const {
+		table,
+		rows: [north, south, east],
+	} = lookupAppFixture();
+	const draws = async (rows: LookupFixtureRow[]) => {
+		const context = expressionContextFor(
+			makeCtx(db, {
+				reading: "results",
+				lookupTableSchemas: workerLookupSchemas(PROJECT_ID, {
+					definitions: [table],
+					rowsByTable: new Map([[table.id, rows]]),
+				}),
+			}),
+		);
+		const { query, rowAlias, rowContext } = compileLookupCollection(
+			{ kind: "table-rows", tableId: table.id, where: [] },
+			{ ...context, nextSortDraw: () => "load:rule:0:" },
+		);
+		const draw = compileExpression(
+			{ kind: "call", fn: "uuid", args: [] },
+			rowContext,
+		);
+		const values = query
+			.select(sql.ref(`${rowAlias}.order_key`).as("ordinal"))
+			.select(draw.as("value"))
+			.as("draws");
+		const result = await db
+			.selectFrom(
+				sql<{ case_id: string }>`(select 'case'::text as case_id)`.as("c"),
+			)
+			.innerJoinLateral(values, (join) => join.onTrue())
+			.select("draws.value")
+			.orderBy("draws.ordinal")
+			.execute();
+		return result.map((row) => row.value);
+	};
+	const initial = await draws([north, north, south]);
+	const [first, second, other] = initial;
+	expect(new Set(initial).size).toBe(3);
+	expect(await draws([south, north, east, north])).toEqual([
+		other,
+		first,
+		expect.any(String),
+		second,
+	]);
+	expect(await draws([north])).toEqual([first]);
 });
 
 test.for([false, true])(

@@ -999,12 +999,15 @@ function moduleUses(
 				slotUse("case-list-icon-actions", target, slot("entryPointUuid")),
 			);
 		const cell = tileCellFor(column, list?.tile);
-		if (tileCellOnlyOnAndroid(column, cell)) {
-			const feature =
-				list?.tile?.namedSlots === undefined &&
-				tileCellIsGroupBody(cell, list?.tile?.grouping?.headerRows)
-					? "raw-grouped-tile-body-field"
-					: "raw-custom-tile-field";
+		if (
+			tileCellOnlyOnAndroid(column, cell, list?.tile?.namedSlots !== undefined)
+		) {
+			const feature = tileCellIsGroupBody(
+				cell,
+				list?.tile?.grouping?.headerRows,
+			)
+				? "raw-grouped-tile-body-field"
+				: "raw-custom-tile-field";
 			if (wanted(feature))
 				uses.push(
 					slotUse(

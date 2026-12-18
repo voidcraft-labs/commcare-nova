@@ -12,6 +12,7 @@ import { Kysely, PostgresDialect } from "kysely";
 import { Pool } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { rowsMatchingFilterText } from "@/components/preview/shared/listFilter";
 import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { buildSimpleBlueprint } from "@/lib/case-store/__tests__/fixtures/simpleBlueprint";
@@ -24,13 +25,17 @@ import {
 	type CaseListConfig,
 	type CasePropertyDataType,
 	calculatedColumn,
+	caseSortDistanceValue,
 	columnSort,
 	makeTranslationUnitId,
+	NAMED_TILE_SLOTS,
+	namedTileSlotsSchema,
 	plainColumn,
 	proseText,
 	type SortBlanks,
 	type SortDirection,
 	translationUnitsById,
+	workerDistanceColumn,
 	workerDistanceValueId,
 } from "@/lib/domain";
 import {
@@ -47,6 +52,13 @@ import {
 	CASEDB_READING,
 	SEARCH_READING,
 } from "@/lib/domain/expression/temporalType";
+import { projectProseTemplate } from "@/lib/domain/prose";
+import {
+	type CaseListSortChoice,
+	LIST_ORDER,
+	pickCaseListSort,
+} from "../../caseListSortMenu";
+import { previewPlatformRules } from "../../platform";
 import { readCaseData, readCases } from "../caseDataBindingHelpers";
 import {
 	previewCaseListOrderLocale,
@@ -786,6 +798,225 @@ it("shows Android kilometres rounded from metres and leaves an unavailable dista
 		["b-farther", ""],
 		["c-missing", ""],
 	]);
+});
+
+async function androidDistanceSearch(config: CaseListConfig) {
+	const doc = buildDoc({
+		appId: APP_ID,
+		caseTypes: [
+			{
+				name: CASE_TYPE,
+				properties: [
+					{ name: "case_name", label: proseText("Name") },
+					{
+						name: "location",
+						label: proseText("Location"),
+						data_type: "geopoint",
+					},
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				caseType: CASE_TYPE,
+				caseListMenuItem: {},
+				caseSearchConfig: {},
+				caseListConfig: config,
+			},
+		],
+	});
+	const store = makeStore();
+	const caseTypeSchemas = buildCaseTypeMap(doc);
+	await store.applySchemaChange({
+		appId: APP_ID,
+		caseType: CASE_TYPE,
+		caseTypeSchemas,
+	});
+	for (const [id, location] of [
+		["a-near", "0 0.001345 0 5"],
+		["b-far", "0 0.01 0 5"],
+		["z-missing", undefined],
+	] as const) {
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_type: CASE_TYPE,
+				case_id: id,
+				case_name: id,
+				status: "open",
+				properties: location ? { location } : {},
+			},
+		});
+	}
+	const order = previewCaseStoreOrder(
+		{ ...doc.modules[doc.moduleOrder[0]], caseType: CASE_TYPE },
+		doc,
+		config,
+		"eng",
+		LIST_ORDER,
+		"search",
+		"android",
+	);
+	const rules = previewPlatformRules("android");
+	const pick = (id: string, previous = LIST_ORDER) =>
+		pickCaseListSort(previous, id, order.plan, config.columns, rules.sortMenu);
+	const read = async (choice: CaseListSortChoice) => {
+		const result = await readCases(store, {
+			reading: SEARCH_READING,
+			tileGrouping: "flat",
+			appId: APP_ID,
+			caseType: CASE_TYPE,
+			caseTypeSchemas,
+			caseListConfig: config,
+			order: { ...order, choice },
+			bindings: { viewerLocation: "0 0 0 5" },
+			searchPopulation: {
+				heldBy: { ownerIds: ["owner-a"] },
+				request: { maximum: 500 },
+			},
+			page: { offset: 0, limit: 50 },
+		});
+		if (result.kind !== "rows") throw new Error(result.kind);
+		const matches = (text: string) =>
+			rowsMatchingFilterText(
+				config.columns,
+				result.rows,
+				text,
+				{
+					reading: "results",
+					calculatedTemporalTypes: new Map(),
+					caseProperties: order.caseProperties,
+					today: new Date("2026-05-06T12:00:00Z"),
+					projectProse: (template) => projectProseTemplate(template, doc).text,
+				},
+				order.plan,
+				{
+					optimizations: config.optimizations,
+					fuzzy: false,
+					rules,
+					edited: true,
+					imageReference: () => undefined,
+					sortChoice: choice,
+				},
+			).map(({ case_id }) => case_id);
+		return { rows: result.rows, matches };
+	};
+	return { pick, read, plan: order.plan };
+}
+
+it("filters Android Search results by metres before and after picking Distance", async () => {
+	const name = {
+		...calculatedColumn(NAME, "Name", term(prop(CASE_TYPE, "case_name"))),
+		loadBehavior: "defer" as const,
+	};
+	const { read, pick } = await androidDistanceSearch({
+		columns: [name, workerDistanceColumn(ORDERED, "location", "Distance")],
+		optimizations: true,
+		searchInputs: [],
+		listColumnOrder: [NAME, ORDERED],
+		detailColumnOrder: [NAME, ORDERED],
+		calculatedSorts: [
+			{
+				uuid: testUuid("by-id"),
+				expression: term(prop(CASE_TYPE, "case_id")),
+				direction: "desc",
+				priority: 0,
+			},
+		],
+	});
+	for (const choice of [LIST_ORDER, pick(ORDERED)]) {
+		const { rows, matches } = await read(choice);
+		const near = ["a-near", "0.1 km", "150"];
+		const far = ["b-far", "1.1 km", "1112"];
+		const missing = ["z-missing", "", "2147483647"];
+		expect(
+			rows.map(({ case_id, calculated }) => [
+				case_id,
+				calculated[workerDistanceValueId(ORDERED)],
+				calculated[caseSortDistanceValue(ORDERED)],
+			]),
+		).toEqual(
+			choice === LIST_ORDER ? [missing, far, near] : [near, far, missing],
+		);
+		expect(matches("150")).toEqual(["a-near"]);
+		expect(matches("2147483647")).toEqual(["z-missing"]);
+		expect(matches("km")).toEqual([]);
+	}
+});
+
+it("keeps a named slot's metres when a duplicate slot orders by its kilometres label", async () => {
+	const right = workerDistanceColumn(ORDERED, "location", "Right");
+	const left = workerDistanceColumn(testUuid("left"), "location", "Left");
+	const code = {
+		...calculatedColumn(NAME, "Code", term(prop(CASE_TYPE, "case_id")), {
+			sort: columnSort("desc", 0),
+		}),
+		loadBehavior: "defer" as const,
+	};
+	// The first column supplies the one surviving sort. The first tile
+	// slot to show the same distance takes it. Code keeps its own field.
+	const placed = NAMED_TILE_SLOTS.map((slot) =>
+		slot === "topLeftText"
+			? left
+			: slot === "topRightText"
+				? right
+				: plainColumn(testUuid(slot), "case_name", slot),
+	);
+	const columns = [right, ...placed.filter((c) => c !== right), code];
+	const { plan, pick, read } = await androidDistanceSearch({
+		columns,
+		optimizations: true,
+		searchInputs: [],
+		listColumnOrder: columns.map(({ uuid }) => uuid),
+		detailColumnOrder: columns.map(({ uuid }) => uuid),
+		tile: {
+			namedSlots: namedTileSlotsSchema.parse(
+				Object.fromEntries(
+					NAMED_TILE_SLOTS.map((slot, index) => [slot, placed[index].uuid]),
+				),
+			),
+		},
+	});
+	const metres = `tile:topLeftText:${left.uuid}`;
+	const label = `tile:topRightText:${right.uuid}`;
+	expect(plan.workerSortFields).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				id: metres,
+				ruleColumn: right.uuid,
+				hasSort: true,
+				rank: undefined,
+			}),
+			expect.objectContaining({ id: label, hasSort: false }),
+		]),
+	);
+	// Android retains earlier picks for ties. Exercise both orders of
+	// the two keys as well as the display pick alone.
+	for (const choice of [
+		pick(label),
+		pick(metres, pick(label)),
+		pick(label, pick(metres)),
+	]) {
+		const { rows, matches } = await read(choice);
+		expect(rows.map(({ case_id }) => case_id)).toEqual(
+			choice.picks[0].column === label
+				? ["z-missing", "a-near", "b-far"]
+				: ["a-near", "b-far", "z-missing"],
+		);
+		const near = rows.find(({ case_id }) => case_id === "a-near");
+		expect(near?.calculated).toMatchObject({
+			[workerDistanceValueId(left.uuid)]: "0.1 km",
+			[workerDistanceValueId(right.uuid)]: "0.1 km",
+			[caseSortDistanceValue(right.uuid)]: "150",
+		});
+		expect(near?.calculated).not.toHaveProperty(
+			caseSortDistanceValue(left.uuid),
+		);
+		expect(matches("150")).toEqual(["a-near"]);
+		expect(matches("2147483647")).toEqual(["z-missing"]);
+		expect(matches("km")).toEqual([]);
+	}
 });
 
 it("orders location text that an existing case holds in Core's numeric spellings", async () => {

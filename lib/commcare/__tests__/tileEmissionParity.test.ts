@@ -1,23 +1,215 @@
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
-import { editDoc } from "@/lib/__tests__/docHelpers";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
 import { summarizeBlueprint } from "@/lib/agent/summarizeBlueprint";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
+import { emitShortDetail } from "@/lib/commcare/suite/case-list/shortDetail";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { blueprintDocSchema, orderedColumns } from "@/lib/domain";
+import {
+	blueprintDocSchema,
+	type CaseListConfig,
+	calculatedColumn,
+	NAMED_TILE_SLOTS,
+	namedTileSlotsSchema,
+	orderedColumns,
+	plainColumn,
+	tileCell,
+} from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression/builders";
 import { splitTileGridByGroupHeader } from "@/lib/preview/caseTileGrouping";
 import { projectTileGrid } from "@/lib/preview/caseTileLayout";
 import { tileResultsColumns } from "@/lib/preview/caseTileRendering";
+import { caseListFilterLoading } from "@/lib/preview/engine/caseListFilterFields";
+import { previewWorkerCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
 import { previewPlatformRules } from "@/lib/preview/platform";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import { resultsTileScenarios, tileFixture } from "./tileFixture";
 import { onlyXml, readXmlEvidence, xmlChildren } from "./xmlEvidence";
 
+it.each(["named", "raw named", "Android only"] as const)(
+	"promotes loading only from a visible format in a %s tile",
+	(layout) => {
+		const code = {
+			...calculatedColumn(testUuid("tile-code"), "Code", term(literal("ABC"))),
+			loadBehavior: "cache-and-defer" as const,
+		};
+		const columns =
+			layout === "Android only"
+				? [
+						plainColumn(testUuid("name"), "case_name", "Name", {
+							tile: tileCell(0, 0, 6, 1),
+						}),
+						{ ...code, tile: tileCell(6, 0, 6, 1, { androidOnly: true }) },
+					]
+				: NAMED_TILE_SLOTS.map((slot) =>
+						slot === "topLeftText"
+							? code
+							: plainColumn(testUuid(slot), "case_name", slot),
+					);
+		const config: CaseListConfig = {
+			columns,
+			listColumnOrder: columns.map(({ uuid }) => uuid),
+			detailColumnOrder: columns.map(({ uuid }) => uuid),
+			searchInputs: [],
+			optimizations: true,
+			tile:
+				layout === "Android only"
+					? {}
+					: {
+							namedSlots: namedTileSlotsSchema.parse(
+								Object.fromEntries(
+									NAMED_TILE_SLOTS.map((slot, i) => [slot, columns[i].uuid]),
+								),
+							),
+							...(layout === "raw named" && {
+								rawSlots: ["topLeftText" as const],
+							}),
+						},
+		};
+		const doc = buildDoc({
+			caseTypes: [{ name: "visit", properties: [] }],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListMenuItem: {},
+					caseListConfig: config,
+				},
+			],
+		});
+		const mod = doc.modules[doc.moduleOrder[0]];
+		const detail = readXmlEvidence(
+			emitShortDetail({ doc, module: mod, moduleIndex: 0 }).xml,
+		);
+		const expected = layout === "named" ? "true" : undefined;
+		expect(detail.attributes.lazy_loading).toBe(expected);
+		expect(detail.attributes.cache_enabled).toBe(expected);
+		const fields = xmlChildren(detail, "field");
+		expect(fields).toHaveLength(columns.length);
+		for (const field of fields) {
+			expect(field.attributes.lazy_loading).toBeUndefined();
+			expect(field.attributes.cache_enabled).toBeUndefined();
+		}
+		const plan = previewWorkerCaseListOrderPlan(mod, doc, config);
+		const loading = (platform: "web-apps" | "android") =>
+			caseListFilterLoading(
+				plan,
+				config,
+				previewPlatformRules(platform).listFilter.sortTextWhen,
+			);
+		expect(loading("web-apps")?.cacheEnabled).toBe(
+			layout === "named" ? true : undefined,
+		);
+		expect(loading("android")).toBeUndefined();
+	},
+);
+
 /** Native HQ regeneration and Core SuiteParser replay use these same documents. */
 describe("delivered case tiles", () => {
+	it.each(["case", "search"] as const)(
+		"keeps the assigned link, raw value and overdue label on the named %s tile",
+		(target) => {
+			const doc = tileFixture("named-headings");
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const short = expandDoc(doc).modules[0].case_details.short;
+			expect(short.columns).toHaveLength(10);
+			expect(short.columns[3]).toMatchObject({
+				format: "markdown",
+				case_tile_field: "top_right_text",
+				useXpathExpression: true,
+			});
+			expect(short.columns[3].field).toContain("[Open](");
+			expect(short.columns[5]).toMatchObject({
+				format: "late-flag",
+				case_tile_field: "middle_left_text",
+			});
+			const emission = emitShortDetail({
+				doc,
+				module: doc.modules[doc.moduleOrder[0]],
+				moduleIndex: 0,
+				target,
+			});
+			const fields = xmlChildren(readXmlEvidence(emission.xml), "field");
+			expect(fields).toHaveLength(12);
+			const text = (index: number, part: string) =>
+				onlyXml(xmlChildren(onlyXml(xmlChildren(fields[index], part)), "text"));
+			const xpath = (index: number, part: string) =>
+				onlyXml(xmlChildren(text(index, part), "xpath")).attributes.function;
+			for (const [index, stem, title, format] of [
+				[1, "village_2", "Village", "invisible"],
+				[3, "calculated_property_4", "Site", "markdown"],
+				[5, "date-opened_6", "Due", "late-flag"],
+			] as const) {
+				const id = `m0.${target}_short.case_${stem}.header`;
+				expect(emission.strings[id]).toBe(title);
+				for (const part of ["header", "template"])
+					expect(
+						onlyXml(xmlChildren(text(index, part), "locale")).attributes.id,
+					).toBe(id);
+				expect(text(index, "template").text).toBe("\u2005");
+				expect(
+					onlyXml(xmlChildren(fields[index], "template")).attributes.form,
+				).toBe(format);
+			}
+			expect(xmlChildren(text(0, "template"), "locale")).toEqual([]);
+			expect(text(0, "template").text).toBe("");
+			expect(xpath(1, "template")).toBe("village");
+			expect(xpath(3, "template")).toContain("[Open](");
+			expect(xpath(3, "template")).toContain("visit_part_1");
+			expect(xmlChildren(fields[3], "sort")).toEqual([]);
+			// The two raw order fields have no position in the named grid.
+			for (const [index, property, order] of [
+				[10, "rank", "1"],
+				[11, "visit_part_1", "2"],
+			] as const) {
+				expect(xmlChildren(fields[index], "style")).toEqual([]);
+				expect(xpath(index, "template")).toBe(property);
+				expect(xpath(index, "sort")).toBe(property);
+				expect(
+					onlyXml(xmlChildren(fields[index], "sort")).attributes.order,
+				).toBe(order);
+			}
+		},
+	);
+
+	it("uses map and overdue headings only in the named text slots", () => {
+		const tiled = tileFixture("named-headings");
+		const ordinary = editDoc(tiled, (doc) => {
+			const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+			if (config) delete config.tile;
+		});
+		for (const doc of [tiled, ordinary]) {
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const emission = emitShortDetail({
+				doc,
+				module: doc.modules[doc.moduleOrder[0]],
+				moduleIndex: 0,
+			});
+			const fields = xmlChildren(readXmlEvidence(emission.xml), "field");
+			for (const [index, title] of [
+				[5, "Due"],
+				[7, "Location"],
+				[9, "Points"],
+			] as const) {
+				// Ordinary lists store the hidden rank before these columns.
+				const field = fields[doc === tiled ? index : index + 1];
+				for (const part of ["header", "template"]) {
+					const text = onlyXml(
+						xmlChildren(onlyXml(xmlChildren(field, part)), "text"),
+					);
+					const titles = xmlChildren(text, "locale").map(
+						(locale) => emission.strings[locale.attributes.id],
+					);
+					expect(titles).toEqual(doc === tiled ? [title] : []);
+				}
+			}
+		}
+	});
+
 	it.each([undefined, "case-type"] as const)(
 		"keeps a hyphenated connection in the group and its selected-case companion (%s)",
 		(key) => {

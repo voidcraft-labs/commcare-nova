@@ -211,6 +211,9 @@ import type {
  */
 export interface CaseListFieldEmission {
 	readonly element: Element;
+	/** The stored column's app string, even where an ordinary short
+	 * detail hides its header. Named tile text slots still read it. */
+	readonly headerLocaleId?: string;
 	readonly strings: Record<string, string>;
 	readonly translationUnits: Record<string, TranslationUnitId>;
 }
@@ -1789,6 +1792,7 @@ function buildColumnFieldBody(args: {
 
 	return {
 		element: el("field", {}, fieldChildren),
+		headerLocaleId,
 		strings: {
 			[headerLocaleId]: column.header,
 			...display.strings,
@@ -1935,6 +1939,7 @@ function buildCalculatedField(args: {
 			variables: variables(),
 		}));
 		return {
+			headerLocaleId: headerId,
 			element: el("field", {}, [
 				...tileStyleChildren(column, ctx),
 				buildHeaderBlock(headerId),
@@ -2069,6 +2074,7 @@ function buildExpressionField(args: {
 
 	return {
 		element: el("field", {}, fieldChildren),
+		headerLocaleId,
 		strings: { [headerLocaleId]: column.header },
 		translationUnits: {
 			[headerLocaleId]: makeTranslationUnitId("column", column.uuid, "header"),

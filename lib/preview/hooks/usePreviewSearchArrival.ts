@@ -9,6 +9,7 @@ import {
 	readCurrentPreviewSearchContexts,
 	readCurrentPreviewStandingSearches,
 	recordPreviewStandingSearches,
+	usePreviewHeldMenu,
 	usePreviewSearchContexts,
 	usePreviewStandingSearches,
 } from "@/lib/routing/useClientPath";
@@ -46,11 +47,14 @@ export function usePreviewSearchArrival(
 	const replay = usePreviewPlatformRules().searchReplay;
 	// A form can advance to a different list without changing its address.
 	const opening = usePreviewCaseTarget()?.opening;
-	/* History can return to another entry on the same screen (Back off a
-	 * list's held form menu onto the list), so the entry's record is an
-	 * arrival as well as the location. */
+	// The form menu and the list behind it can share both the URL and
+	// every Search record. Watch which one is showing. A menu keeps the
+	// chosen case while the list counts the replay only on its return.
+	const sessionId = usePreviewSessionId();
+	const held = usePreviewHeldMenu(sessionId);
+	const visibleList = held?.moduleUuid === listShown ? undefined : listShown;
 	const standingOnEntry = usePreviewStandingSearches();
-	const contextsOnEntry = usePreviewSearchContexts(usePreviewSessionId());
+	const contextsOnEntry = usePreviewSearchContexts(sessionId);
 	/* The history move the last arrival ran at, with the list it showed: a
 	 * run at the same move on the same screen is the entry's record rewritten
 	 * in place, no arrival, while the list coming on show at that move (its
@@ -69,7 +73,7 @@ export function usePreviewSearchArrival(
 			caseTarget: state.previewCaseTarget,
 			registrationEntry: state.previewCaseListRegistrationEntry,
 			parentCaseRequest: state.previewParentCaseRequest,
-			listShown,
+			listShown: visibleList,
 		});
 		if (screen === undefined) return;
 		const arrivedAt = `${readBuilderHistoryMove()} ${screen.listShown ?? ""} ${screen.formStep ?? ""}`;
@@ -95,12 +99,12 @@ export function usePreviewSearchArrival(
 	}, [
 		contextsOnEntry,
 		doc,
-		listShown,
 		loc,
 		mode,
 		opening,
 		replay,
 		session,
 		standingOnEntry,
+		visibleList,
 	]);
 }

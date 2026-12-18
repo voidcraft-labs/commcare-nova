@@ -11,10 +11,8 @@
  * `detail-order` gave `sleep` no cell), which this suite tells apart from an
  * otherwise identical control by the findings each candidate adds.
  *
- * A menu whose Search sends the list filter to CommCare HQ's case search,
- * and the order of such a menu, keep `sleep()` out: HQ's case search
- * registers no `sleep` (`csql-fn:*`), and a calculated sort with Search is
- * later work. Each refusal says which.
+ * A filter sent to CommCare HQ's case search keeps `sleep()` out.
+ * The device orders the results after HQ applies its own request order.
  */
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
@@ -159,18 +157,12 @@ describe("sleep() in a case list on a menu with Search", () => {
 		);
 	});
 
-	it("keeps it out of the order, and says why", () => {
-		expect(
-			added(
-				from,
-				withSort(from, AGE),
-				withSort(from, sleep(term(literal(250)), AGE)),
-			),
-		).toEqual([
-			expect.stringContaining(
-				"sleep() waits before it gives each case's value. Nova holds that in a list's order only on a menu without Search. You can remove it from this formula.",
-			),
-		]);
+	it.each([
+		sleep(term(literal(250)), AGE),
+		{ kind: "call", fn: "random", args: [] },
+		{ kind: "call", fn: "uuid", args: [term(literal(4))] },
+	] satisfies Expression[])("holds $fn in Default order", (expression) => {
+		expect(findings(from, withSort(from, expression))).toEqual([]);
 	});
 });
 
