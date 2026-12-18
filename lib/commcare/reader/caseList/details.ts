@@ -21,7 +21,6 @@ import { mappingIdentityAt } from "./mappingIdentity";
 import type { Draft } from "immer";
 import {
 	type BlueprintDoc,
-	type BlueprintDocShape,
 	type CaseListConfig,
 	type CaseListDeviceLookup,
 	type CaseProperty,
@@ -53,7 +52,9 @@ import {
 } from "@/lib/domain/caseRelations";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { literal, term } from "@/lib/domain/expression";
+import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
 import { CASE_TYPE_PATTERN } from "@/lib/domain/expression/types";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import {
 	CASE_LIST_LOOKUP_WORKER_FIELDS,
@@ -84,10 +85,13 @@ import {
 	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { chargeWork } from "../../workMeter";
+import { type FormSyntax, visitSyntax } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
+import { guardValue } from "../../xpath/wire/emptyRows";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
+import { searchInputInstance } from "../../xpath/wire/instances";
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import { indexTarget } from "../caseManagement/basicActions";
@@ -101,6 +105,7 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
+import { core, flat } from "../expressions/folds";
 import { detailSourceSpans } from "../fixtureRows";
 import {
 	holdText,
@@ -123,13 +128,26 @@ import { sourceInstallationSignatureOf } from "../menus/navMedia";
 import { pendingPlaceholder } from "../pendingExpressions";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sourceFactories } from "../sourceFactories";
-import { recordSyntaxKey, sameXPathText } from "../syntaxCompare";
+import {
+	recordComparison,
+	recordSyntaxKey,
+	sameXPathText,
+} from "../syntaxCompare";
 import { sharedFormSyntax } from "../syntaxRead";
 import type { SameStateRegister } from "../types";
 import { readMediaMap } from "../xform/media";
-import { storedColumnKind } from "./columnIdentity";
+import { storedColumnIdentity } from "./columnIdentity";
+import {
+	type ColumnMatch,
+	type ColumnTextOwners,
+	columnJoinPlan,
+	columnKey,
+	detailPartners,
+	joinedColumnTexts,
+} from "./columnJoin";
 import {
 	appCodes,
+	type ColumnExpressionSource,
 	type ColumnOptions,
 	type ColumnProposal,
 	type ColumnReading,
@@ -1077,6 +1095,9 @@ function tileRowMixesTabs(
 /** One Nova column the join made, before its identity is minted. */
 export interface JoinedColumn {
 	proposal: ColumnProposal;
+	/** Registrations of a Search result formula, its separately spelled
+	 * Details field, and the ordinary branch of a two-formula column. */
+	resultSources?: { result: number; detail?: number; ordinary?: number };
 	visibleInList?: false;
 	visibleInDetail?: false;
 	notOnList?: true;
@@ -1105,121 +1126,158 @@ export interface JoinedDetails {
 	readonly detailOrder: number[];
 }
 
-/** Two proposals of one Nova column: kind, field or expression tree, header in every language,
- *  and the kind's own slots. */
-function sameProposal(
-	a: ColumnProposal,
-	b: ColumnProposal,
+/** A join proposal only. Remove just the guard the writer puts around a
+ * named Search answer, including inside a larger calculation. Both original
+ * fields must still bind to one tree and print back at their own levels. */
+function withoutAnswerGuards(
+	text: string,
+	inputInstance: `search-input:${string}`,
+	syntax: FormSyntax,
+): string {
+	let result = "";
+	let from = 0;
+	visitSyntax(syntax, (node) => {
+		if (node.kind !== "call" || node.name !== "if" || node.args.length !== 3)
+			return;
+		const answer = node.args[1];
+		const test = flat(answer)?.steps[1]?.where[0];
+		if (!test) return;
+		const condition = core(test);
+		if (condition.kind !== "binary") return;
+		const name = literalText(condition.right, true);
+		if (name === undefined) return;
+		const read = w.instance(searchInputInstance(inputInstance), [
+			w.step("input"),
+			w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
+		]);
+		const guarded = hqXPathText(hqXPath(guardValue(read)));
+		if (!sameXPathText(text.slice(node.from, node.to), guarded)) return;
+		result += text.slice(from, node.from) + text.slice(answer.from, answer.to);
+		from = node.to;
+	});
+	return result + text.slice(from);
+}
+
+/** HQ can store different image paths to the same Project bytes on each
+ * screen. Other map entries and language keys must still agree. */
+function imagePaths(
+	proposal: ColumnProposal,
 	imagePathKey: (path: string) => string,
-): boolean {
-	const slots = (proposal: ColumnProposal) =>
-		recordFromEntries(
+) {
+	const entries = proposal.json.peek("enum");
+	if (!Array.isArray(entries)) return [];
+	return entries.map((entry) => {
+		if (!isJsonObject(entry) || !isJsonObject(entry.value)) return undefined;
+		return recordFromEntries(
+			Object.entries(entry.value).map(([code, value]) => [
+				code,
+				typeof value === "string" && value ? imagePathKey(value) : value,
+			]),
+		);
+	});
+}
+
+/** Normalize each spelling on its side of this join. The keys are only
+ * proposals. Registration still reads the two original sources and claims
+ * each guard at its own screen. */
+function proposalKeys(
+	side: "source" | "print",
+	imagePathKey: (path: string) => string,
+	inputInstance?: `search-input:${string}`,
+) {
+	const ordinary = new Map<string, string | undefined>();
+	const syntax = (text: string) => {
+		if (!ordinary.has(text))
+			ordinary.set(text, recordComparison(text, side)?.key);
+		return ordinary.get(text);
+	};
+	const results = new Map<string, readonly string[]>();
+	function resultKeys(text: string) {
+		const held = results.get(text);
+		if (held) return held;
+		// Exact spelling also joins before the syntax read diagnoses a bad
+		// formula. Never let two different unreadable formulas join.
+		const keys = [`text:${text}`];
+		const parsed = recordComparison(text, side);
+		if (parsed) {
+			keys.push(`tree:${parsed.key}`);
+			if (inputInstance && parsed.syntax) {
+				const bare = withoutAnswerGuards(text, inputInstance, parsed.syntax);
+				const key = bare === text ? parsed.key : syntax(bare);
+				if (key !== undefined) keys.push(`bare:${key}`);
+			}
+		}
+		results.set(text, keys);
+		return keys;
+	}
+
+	return (proposal: ColumnProposal, match: ReadonlySet<ColumnMatch>) => {
+		const keys: string[] = [];
+		// Omitted translations and empty header text compare alike.
+		const header = recordFromEntries(
+			Object.entries(proposal.header).filter(([, text]) => text !== ""),
+		);
+		const calculated = proposal.column.kind === "calculated";
+		const expression =
+			calculated && proposal.expression
+				? syntax(proposal.expression.text)
+				: undefined;
+		if (match.has("hidden") || match.has("named")) {
+			const field = calculated ? expression : fieldTextOf(proposal);
+			if (field !== undefined) {
+				if (match.has("named"))
+					keys.push(columnKey(["named", calculated, field]));
+				if (match.has("hidden"))
+					keys.push(columnKey(["hidden", calculated, field, header]));
+			}
+		}
+		if (!match.has("visible")) return keys;
+		const result = calculated ? proposal.resultFormula?.text : undefined;
+		// Only a Search-only calculation can omit its ordinary source.
+		if (
+			calculated &&
+			expression === undefined &&
+			(proposal.expression !== undefined || result === undefined)
+		)
+			return keys;
+		const conditions: Record<number, string> = {};
+		for (const [index, source] of proposal.conditions ?? []) {
+			const condition = syntax(source.text);
+			if (condition === undefined) return keys;
+			conditions[index] = condition;
+		}
+		const slots = recordFromEntries(
 			Object.entries(proposal.column).filter(
 				([key]) => key !== "header" && key !== "entryPointUuid",
 			),
 		);
-	const restA = slots(a);
-	const restB = slots(b);
-	// Two ordinary image maps can use equal Project bytes at different saved
-	// paths. HQ picks those paths independently for Results and Details.
-	if (a.column.kind === "image-map" && b.column.kind === "image-map") {
-		const paths = (proposal: ColumnProposal) => {
-			const entries = proposal.json.peek("enum");
-			return Array.isArray(entries)
-				? entries.map((entry) =>
-						isJsonObject(entry) && isJsonObject(entry.value)
-							? recordFromEntries(
-									Object.entries(entry.value).map(([code, value]) => [
-										code,
-										typeof value === "string" && value
-											? imagePathKey(value)
-											: value,
-									]),
-								)
-							: undefined,
-					)
-				: [];
-		};
-		if (!sameJson(paths(a), paths(b))) return false;
-	}
-	if (a.column.kind === "calculated" || b.column.kind === "calculated") {
-		if (
-			!sameJson(restA, restB) ||
-			!sameJson(a.textKeys ?? [], b.textKeys ?? [])
-		)
-			return false;
-		const ta = a.expression?.text;
-		const tb = b.expression?.text;
-		const resultA = a.resultFormula?.text;
-		const resultB = b.resultFormula?.text;
-		// A search-only calculation has no ordinary expression: its result
-		// formula alone is what both screens hold.
-		const searchOnly =
-			ta === undefined &&
-			tb === undefined &&
-			resultA !== undefined &&
-			resultB !== undefined;
-		if (
-			!searchOnly &&
-			(ta === undefined || tb === undefined || !sameXPathText(ta, tb))
-		)
-			return false;
-		if (
-			resultA !== resultB &&
-			(resultA === undefined ||
-				resultB === undefined ||
-				!sameXPathText(resultA, resultB))
-		)
-			return false;
-	} else if (!sameJson(restA, restB)) return false;
-	if ((a.conditions?.size ?? 0) !== (b.conditions?.size ?? 0)) return false;
-	for (const [index, source] of a.conditions ?? []) {
-		const twin = b.conditions?.get(index);
-		if (!twin || !sameXPathText(source.text, twin.text)) return false;
-	}
-	return sameHeader(a, b) && sameJson(a.texts, b.texts);
-}
-
-/** Whether two proposals hold the same header text in every language. */
-function sameHeader(a: ColumnProposal, b: ColumnProposal): boolean {
-	const languages = new Set([
-		...Object.keys(a.header),
-		...Object.keys(b.header),
-	]);
-	for (const language of languages)
-		if ((a.header[language] ?? "") !== (b.header[language] ?? "")) return false;
-	return true;
+		const base = columnKey({
+			header,
+			slots,
+			// A different row can store plain text under the same field
+			// name and header as this choice-label expression.
+			...(proposal.choices !== undefined && { choiceLabel: true }),
+			texts: proposal.texts,
+			conditions,
+			expression,
+			textKeys: calculated ? (proposal.textKeys ?? []) : undefined,
+			paths:
+				proposal.column.kind === "image-map"
+					? imagePaths(proposal, imagePathKey)
+					: undefined,
+		});
+		if (result === undefined) keys.push(base);
+		else {
+			for (const key of resultKeys(result)) keys.push(base + key);
+		}
+		return keys;
+	};
 }
 
 function fieldOf(proposal: ColumnProposal): string | undefined {
 	return "field" in proposal.column
 		? (proposal.column.field as string)
 		: undefined;
-}
-
-/** Whether a long column is over the field an `invisible` short column reads: one property, or,
- *  for a calculated field, one expression tree. */
-function sameHiddenField(
-	hidden: ColumnProposal,
-	candidate: ColumnProposal,
-): boolean {
-	if (
-		hidden.column.kind === "calculated" ||
-		candidate.column.kind === "calculated"
-	) {
-		const a = hidden.expression?.text;
-		const b = candidate.expression?.text;
-		return (
-			hidden.column.kind === candidate.column.kind &&
-			a !== undefined &&
-			b !== undefined &&
-			sameXPathText(a, b)
-		);
-	}
-	return (
-		fieldTextOf(candidate) !== undefined &&
-		fieldTextOf(candidate) === fieldTextOf(hidden)
-	);
 }
 
 /** A proposal's field as HQ stores it: its walk's indices and its property, joined by `/`. */
@@ -1303,6 +1361,7 @@ export function sortNamedInvisibleColumns(
 	};
 	const lastByText = new Map<string, unknown>();
 	for (const element of Array.isArray(elements) ? elements : []) {
+		chargeWork("visit", 1);
 		if (!isJsonObject(element) || typeof element.field !== "string") continue;
 		const calculated = CALCULATED_FIELD.exec(element.field);
 		const text =
@@ -1312,11 +1371,18 @@ export function sortNamedInvisibleColumns(
 		if (text !== undefined) lastByText.set(text, element.display);
 	}
 	const named = new Set<number>();
+	if (!lastByText.size) return named;
+	const firstByField = new Map<string, number>();
+	stored.forEach((column, index) => {
+		chargeWork("visit", 1);
+		const text = isJsonObject(column) ? column.field : undefined;
+		if (typeof text === "string" && !firstByField.has(text))
+			firstByField.set(text, index);
+	});
 	for (const [text, display] of lastByText) {
 		if (!displayNames(display)) continue;
-		const landing = stored.findIndex(
-			(column) => isJsonObject(column) && column.field === text,
-		);
+		const landing = firstByField.get(text);
+		if (landing === undefined) continue;
 		const column = stored[landing];
 		if (isJsonObject(column) && column.format === "invisible")
 			named.add(landing);
@@ -1340,29 +1406,25 @@ export function joinDetailColumns(
 	long: readonly (ColumnProposal | undefined)[],
 	named: ReadonlySet<number> = new Set(),
 	imagePathKey: (path: string) => string = (path) => path,
+	inputInstance?: `search-input:${string}`,
 ): JoinedDetails {
 	const columns: JoinedColumn[] = [];
 	const joinedLong = new Map<number, number>();
 	const listOrder: number[] = [];
+	const partners = detailPartners<ColumnProposal>(
+		short,
+		long,
+		(proposal, index) =>
+			proposal.invisible ? (named.has(index) ? "named" : "hidden") : "visible",
+		proposalKeys("source", imagePathKey, inputInstance),
+		proposalKeys("print", imagePathKey, inputInstance),
+	);
 	short.forEach((proposal, s) => {
 		if (proposal === undefined) return;
-		const first = (match: (candidate: ColumnProposal) => boolean) =>
-			long.findIndex(
-				(candidate, l) =>
-					candidate !== undefined && !joinedLong.has(l) && match(candidate),
-			);
-		// An `invisible` column carries its property and its header alone, so it joins the column
-		// over its property that holds its header, the column it is, and no other.
 		const sortNamed = proposal.invisible && named.has(s);
-		const partner = proposal.invisible
-			? first(
-					(candidate) =>
-						sameHiddenField(proposal, candidate) &&
-						(sortNamed || sameHeader(proposal, candidate)),
-				)
-			: first((candidate) => sameProposal(proposal, candidate, imagePathKey));
+		const partner = partners[s];
 		const index = columns.length;
-		if (partner === -1) {
+		if (partner === undefined) {
 			columns.push({
 				proposal,
 				...(proposal.invisible && { visibleInList: false as const }),
@@ -1404,14 +1466,6 @@ export function joinDetailColumns(
 	return { columns, listOrder, detailOrder };
 }
 
-/** A calculated column's `field`, or a mapping condition's `key`, in the detail its expression was not registered from: the same
- *  tree, so the expression stage's claim of the registration holds it too. */
-export interface ColumnFieldTwin {
-	readonly registration: number;
-	readonly site: { readonly json: JsonCursor; readonly key: string };
-	readonly place: HqPlace;
-}
-
 /** What the second pass compares for one menu's case list. */
 export interface CaseListReading {
 	readonly module: DraftModule;
@@ -1424,8 +1478,6 @@ export interface CaseListReading {
 	readonly joined: JoinedDetails;
 	/** The registration of the list filter, where the short detail holds one. */
 	readonly filter?: number;
-	/** The `field` of each calculated column's other detail, held by its registration's claim. */
-	readonly twins: readonly ColumnFieldTwin[];
 	/** Whether every column and key was read: false where a finding stands on the list. */
 	readonly whole: boolean;
 	/** The stored columns of each detail an inert row dropped, by index: no build writes them. */
@@ -2591,11 +2643,12 @@ export function readCaseDetails(
 			? (typeof search.instance_name === "string" && search.instance_name) ||
 				"inline"
 			: undefined;
-	const calculatedSearchInputInstance = autoLaunch
-		? inlineName === undefined
-			? "search-input:results"
-			: `search-input:results:${inlineName}`
-		: undefined;
+	const calculatedSearchInputInstance: `search-input:${string}` | undefined =
+		autoLaunch
+			? inlineName === undefined
+				? "search-input:results"
+				: `search-input:results:${inlineName}`
+			: undefined;
 	const caseList = module.json.peek("case_list");
 	const standaloneAndroidAnswers =
 		ctx.input.source.cloudcareEnabled === false &&
@@ -2731,6 +2784,7 @@ export function readCaseDetails(
 			short.peek("sort_elements"),
 		),
 		(path) => sourceInstallationSignatureOf(ctx, path),
+		calculatedSearchInputInstance,
 	);
 	const sort = readSortElements(ctx, module, short, joined, shortCursors, {
 		offersSearch: shared.offersSearch,
@@ -3239,9 +3293,12 @@ export function readCaseDetails(
 		if (detailed.length) config.detailTabs = detailed;
 	}
 	const named = applicationReading(ctx)?.languages.tagOf !== undefined;
-	const twins: ColumnFieldTwin[] = [];
 	joined.columns.forEach((column, index) => {
 		const uuid = uuids[index] as Uuid;
+		const other =
+			column.proposal.json === shortProposals[column.short ?? -1]?.json
+				? longProposals[column.long ?? -1]
+				: shortProposals[column.short ?? -1];
 		const built = {
 			...column.proposal.column,
 			uuid,
@@ -3257,6 +3314,23 @@ export function readCaseDetails(
 				tile: tile.cells.get(index),
 			}),
 		} as Column;
+		const keys = column.proposal.textKeys;
+		const calculationText = (text: string) =>
+			keys !== undefined &&
+			built.kind === "calculated" &&
+			built.texts !== undefined
+				? bindCalculationText(text, keys, built.texts)
+				: text;
+		const spellings = (
+			source: ColumnExpressionSource,
+			twin?: ColumnExpressionSource,
+		) => ({
+			text: calculationText(source.text),
+			...(twin &&
+				twin.text !== source.text && {
+					alsoText: calculationText(twin.text),
+				}),
+		});
 		if (built.kind === "image-map" || built.kind === "id-mapping") {
 			const counts = new Map<string, number>();
 			for (const [index, row] of built.mapping.entries()) {
@@ -3291,7 +3365,8 @@ export function readCaseDetails(
 					if (source !== undefined || row.when !== undefined || known)
 						row.uuid = matched;
 					if (source) {
-						const registration = ctx.pending.register(
+						const twin = other?.conditions?.get(index);
+						ctx.pending.register(
 							{
 								ref: {
 									entity: "module",
@@ -3299,25 +3374,20 @@ export function readCaseDetails(
 									slot: "case_list_mapping_condition",
 									member: { columnUuid: uuid, rowUuid: matched },
 								},
-								text: source.text,
+								...spellings(source, twin),
 								mode: source.mode,
 								place: source.place,
 								key: source.key,
 							},
 							source.at,
+							twin && twin.at.json !== source.at.json
+								? { alsoAt: twin.at }
+								: undefined,
 						);
-						const other =
-							column.proposal.json === shortProposals[column.short ?? -1]?.json
-								? longProposals[column.long ?? -1]
-								: shortProposals[column.short ?? -1];
-						const twin = other?.conditions?.get(index);
-						if (twin && twin.at.json !== source.at.json)
-							twins.push({ registration, site: twin.at, place: twin.place });
 					}
 				}
 			}
 		}
-		const keys = column.proposal.textKeys;
 		if (built.kind === "calculated" && keys !== undefined) {
 			const pieces: NonNullable<typeof built.texts> = [];
 			const owners = keys.map((key) =>
@@ -3345,67 +3415,63 @@ export function readCaseDetails(
 			}
 			built.texts = pieces;
 		}
-		const calculationText = (text: string) =>
-			keys !== undefined &&
-			built.kind === "calculated" &&
-			built.texts !== undefined
-				? bindCalculationText(text, keys, built.texts)
-				: text;
 		const resultFormula = column.proposal.resultFormula;
 		const expression = column.proposal.expression;
-		// The column's other detail holds the same tree (the join's equality), so its `field`
-		// is held as the registered one is.
-		const twin =
-			column.proposal.json === shortProposals[column.short ?? -1]?.json
-				? longProposals[column.long ?? -1]
-				: shortProposals[column.short ?? -1];
-		const twinOf = (registration: number) => {
-			if (twin !== undefined && twin.json !== column.proposal.json)
-				twins.push({
-					registration,
-					site: { json: twin.json, key: "field" },
-					place: twin.json.place,
-				});
-		};
 		if (built.kind === "calculated" && resultFormula !== undefined) {
-			// A search-only calculation is the whole field of each detail that shows it.
-			const physical =
-				expression === undefined
-					? screens.filter((_, i) =>
-							i === 0 ? column.short !== undefined : column.long !== undefined,
-						)
-					: [column.short !== undefined ? screens[0] : screens[1]];
-			const registration = ctx.pending.register(
-				{
-					suiteDetails: physical.flatMap((screen) => screen.ids),
-					suiteSources:
-						physical.length === 2
-							? both
-							: physical[0]?.reached
-								? physical[0].sources
-								: undefined,
-					ref: {
-						entity: "module",
-						uuid: module.uuid,
-						slot: "case_list_column_expression",
-						member: { columnUuid: uuid, branch: "search-result" },
+			const register = (
+				source: ColumnExpressionSource,
+				physical: typeof screens,
+				twin?: ColumnExpressionSource,
+			) =>
+				ctx.pending.register(
+					{
+						suiteDetails: physical.flatMap((screen) => screen.ids),
+						suiteSources:
+							physical.length === 2
+								? both
+								: physical[0]?.reached
+									? physical[0].sources
+									: undefined,
+						ref: {
+							entity: "module",
+							uuid: module.uuid,
+							slot: "case_list_column_expression",
+							member: { columnUuid: uuid, branch: "search-result" },
+						},
+						...spellings(source, twin),
+						mode: source.mode,
+						place: source.place,
+						key: source.key,
+						readerClaimed: true,
+						sharedSourceClasses: true,
 					},
-					text: calculationText(resultFormula.text),
-					mode: resultFormula.mode,
-					place: resultFormula.place,
-					key: resultFormula.key,
-					readerClaimed: true,
-					sharedSourceClasses: true,
-				},
-				resultFormula.at,
-			);
-			if (expression === undefined) twinOf(registration);
+					source.at,
+					twin && { alsoAt: twin.at },
+				);
+			// Equivalent spellings share a binding. Different answer guards need
+			// separate bindings to check what each screen changes on publication.
+			if (
+				other?.resultFormula &&
+				!sameXPathText(resultFormula.text, other.resultFormula.text)
+			) {
+				column.resultSources = {
+					result: register(resultFormula, [screens[0]]),
+					detail: register(other.resultFormula, [screens[1]]),
+				};
+			} else {
+				const physical = screens.filter((_, i) =>
+					i === 0 ? column.short !== undefined : column.long !== undefined,
+				);
+				column.resultSources = {
+					result: register(resultFormula, physical, other?.resultFormula),
+				};
+			}
 		}
 		if (built.kind === "calculated" && expression !== undefined) {
 			const physical = screens.filter((_, i) =>
 				i === 0 ? column.short !== undefined : column.long !== undefined,
 			);
-			const registration = ctx.pending.register(
+			const ordinary = ctx.pending.register(
 				{
 					suiteDetails: physical.flatMap((screen) => screen.ids),
 					suiteSources:
@@ -3420,7 +3486,7 @@ export function readCaseDetails(
 						slot: "case_list_column_expression",
 						member: { columnUuid: uuid },
 					},
-					text: calculationText(expression.text),
+					...spellings(expression, other?.expression),
 					mode: expression.mode,
 					place: expression.place,
 					key: expression.key,
@@ -3431,8 +3497,9 @@ export function readCaseDetails(
 					...(resultFormula !== undefined && { sharedSourceClasses: true }),
 				},
 				expression.at,
+				other?.expression && { alsoAt: other.expression.at },
 			);
-			twinOf(registration);
+			if (column.resultSources) column.resultSources.ordinary = ordinary;
 			(built as { expression: unknown }).expression =
 				pendingPlaceholder("value");
 		}
@@ -3556,7 +3623,6 @@ export function readCaseDetails(
 		uuids,
 		joined,
 		...(filter !== undefined && { filter }),
-		twins,
 		whole,
 		dropped,
 	});
@@ -3592,13 +3658,12 @@ export function columnsOffAScreenLast(doc: BlueprintDoc): BlueprintDoc {
 		);
 		const onDetail = (uuid: Uuid) =>
 			columns.get(uuid)?.visibleInDetail !== false;
+		const inListOrder = new Set(config.listColumnOrder);
+		const inDetailOrder = new Set(config.detailColumnOrder);
 		const list = [
 			...config.listColumnOrder.filter((uuid) => fields.has(uuid)),
 			...config.detailColumnOrder.filter(
-				(uuid) =>
-					!fields.has(uuid) &&
-					onDetail(uuid) &&
-					config.listColumnOrder.includes(uuid),
+				(uuid) => !fields.has(uuid) && onDetail(uuid) && inListOrder.has(uuid),
 			),
 			...config.listColumnOrder.filter(
 				(uuid) => !fields.has(uuid) && !onDetail(uuid),
@@ -3606,9 +3671,7 @@ export function columnsOffAScreenLast(doc: BlueprintDoc): BlueprintDoc {
 		];
 		const detail = [
 			...config.detailColumnOrder.filter(onDetail),
-			...list.filter(
-				(uuid) => !onDetail(uuid) && config.detailColumnOrder.includes(uuid),
-			),
+			...list.filter((uuid) => !onDetail(uuid) && inDetailOrder.has(uuid)),
 		];
 		if (
 			detail.join() !== config.detailColumnOrder.join() ||
@@ -3617,28 +3680,38 @@ export function columnsOffAScreenLast(doc: BlueprintDoc): BlueprintDoc {
 			next.set(moduleUuid, { list, detail });
 	}
 	if (next.size === 0) return doc;
+	const { remap } = joinedColumnTexts(doc);
+	const effectiveTypes = effectiveCaseTypes(doc);
 	return withCandidate(doc, (draft) => {
 		for (const [moduleUuid, { list, detail }] of next) {
 			const config = draft.modules[moduleUuid]?.caseListConfig;
-			if (config === undefined) continue;
-			const renamed = identitiesByListOrder(
-				config.columns,
-				config.listColumnOrder,
-				list,
+			const before = doc.modules[moduleUuid]?.caseListConfig;
+			if (config === undefined || before === undefined) continue;
+			const stored = doc.modules[moduleUuid];
+			const listType = menuWithInheritedCaseSettings(doc, moduleUuid)?.caseType;
+			const keys = new Map(
+				before.columns.map((column) => {
+					const origin = columnDisplayCaseType(doc, stored, column, listType);
+					const { kind, field } = storedColumnIdentity(
+						column,
+						origin,
+						effectiveTypes,
+						before,
+					);
+					return [column.uuid, JSON.stringify([kind, field])] as const;
+				}),
 			);
+			const renamed = identitiesByListOrder(keys, before.listColumnOrder, list);
 			config.listColumnOrder = list;
 			config.detailColumnOrder = detail;
-			renameColumns(draft, config, renamed);
+			if (renamed.size === 0) continue;
+			renameColumns(config, renamed);
+			const owners = new Map<Uuid, ColumnTextOwners>();
+			for (const { uuid } of before.columns)
+				owners.set(renamed.get(uuid) ?? uuid, { content: uuid, sort: uuid });
+			remap(draft, before.columns, owners);
 		}
 	});
-}
-
-/** The key a reading claims a column under, less its ordinal: its kind and its property. */
-function columnPairKey(column: Column): string {
-	return JSON.stringify([
-		column.kind,
-		column.kind === "calculated" ? "" : column.field,
-	]);
 }
 
 /**
@@ -3649,24 +3722,23 @@ function columnPairKey(column: Column): string {
  * column whose identity moves is named.
  */
 function identitiesByListOrder(
-	columns: readonly Column[],
+	keys: ReadonlyMap<Uuid, string>,
 	before: readonly Uuid[],
 	after: readonly Uuid[],
 ): ReadonlyMap<Uuid, Uuid> {
-	const byUuid = new Map(columns.map((column) => [column.uuid, column]));
 	const held = new Map<string, Uuid[]>();
 	for (const uuid of before) {
-		const column = byUuid.get(uuid);
-		if (column === undefined) continue;
-		const key = columnPairKey(column);
-		held.set(key, [...(held.get(key) ?? []), uuid]);
+		const key = keys.get(uuid);
+		if (key === undefined) continue;
+		const group = held.get(key);
+		if (group) group.push(uuid);
+		else held.set(key, [uuid]);
 	}
 	const seen = new Map<string, number>();
 	const renamed = new Map<Uuid, Uuid>();
 	for (const uuid of after) {
-		const column = byUuid.get(uuid);
-		if (column === undefined) continue;
-		const key = columnPairKey(column);
+		const key = keys.get(uuid);
+		if (key === undefined) continue;
 		const n = seen.get(key) ?? 0;
 		seen.set(key, n + 1);
 		const target = held.get(key)?.[n];
@@ -3732,118 +3804,20 @@ function remappedCaseTileRefs(
 	};
 }
 
-/** `config`'s columns renamed by `renamed` in the draft, in both orders and with the
- *  translations each one's print holds. */
+/** Rename a column everywhere the case list refers to it. */
 function renameColumns(
-	draft: Draft<BlueprintDocShape>,
 	config: Draft<CaseListConfig>,
 	renamed: ReadonlyMap<Uuid, Uuid>,
 ): void {
-	if (renamed.size === 0) return;
 	const rename = (uuid: Uuid) => renamed.get(uuid) ?? uuid;
 	Object.assign(config, remappedCaseTileRefs(config, rename, rename));
 	for (const column of config.columns) column.uuid = rename(column.uuid);
 	config.listColumnOrder = config.listColumnOrder.map(rename);
 	config.detailColumnOrder = config.detailColumnOrder.map(rename);
-	for (const tab of config.detailTabs ?? [])
+	for (const tab of config.detailTabs ?? []) {
 		tab.startColumnUuid = rename(tab.startColumnUuid);
-	for (const targets of Object.values(draft.localization?.translations ?? {})) {
-		if (targets === undefined) continue;
-		const moved: [string, unknown][] = [];
-		for (const [from, to] of renamed) {
-			const prefix = columnUnitPrefix(from);
-			for (const unit of Object.keys(targets) as TranslationUnitId[])
-				if (unit.startsWith(prefix)) {
-					moved.push([
-						`${columnUnitPrefix(to)}${unit.slice(prefix.length)}`,
-						targets[unit],
-					]);
-					delete targets[unit];
-				}
-		}
-		for (const [unit, entry] of moved)
-			(targets as Record<string, unknown>)[unit] = entry;
+		if (tab.orderFields) tab.orderFields = tab.orderFields.map(rename);
 	}
-}
-
-/** The prefix of every translation unit a column owns (its header, its text, its mappings'
- *  labels), which names the column by its uuid. */
-function columnUnitPrefix(uuid: Uuid): string {
-	return makeTranslationUnitId("column", uuid);
-}
-
-/** A column less what its print on the detail does not read: its identity, its order rule, its
- *  tile cell and its place on each screen. */
-function columnContent(column: Column): Record<string, unknown> {
-	const {
-		uuid: _uuid,
-		sort: _sort,
-		tile: _tile,
-		visibleInList: _visibleInList,
-		visibleInDetail: _visibleInDetail,
-		notOnList: _notOnList,
-		...rest
-	} = column as Column & Record<string, unknown>;
-	return rest;
-}
-
-/** What of a column its print on the detail reads: its content (`columnContent`) and the text
- *  each language holds for each of its translation units. */
-function detailPrintKey(column: Column, doc: BlueprintDoc): string {
-	const prefix = columnUnitPrefix(column.uuid);
-	const texts = Object.entries(doc.localization?.translations ?? {}).map(
-		([language, entries]) => [
-			language,
-			Object.entries(entries ?? {})
-				.filter(([unit]) => unit.startsWith(prefix))
-				.map(([unit, entry]) => [
-					unit.slice(prefix.length),
-					(entry as { readonly value?: unknown }).value,
-				])
-				.sort(([a], [b]) => (String(a) < String(b) ? -1 : 1)),
-		],
-	);
-	return JSON.stringify([columnContent(column), texts]);
-}
-
-/** The header a column prints in each app language: on Details its header's text map (a
- *  current translation, else the source), and in a column hidden from Results and from Details,
- *  whose `invisible` field carries it, its stored header in every language
- *  (`hqJson/caseList.ts::projectColumnForShortDetail`). */
-function headerTexts(
-	column: Column,
-	doc: BlueprintDoc,
-	onDetail: boolean,
-): Record<string, string> {
-	const languages = doc.localization?.languageOrder ?? ["source"];
-	const unit = makeTranslationUnitId("column", column.uuid, "header");
-	return recordFromEntries(
-		languages.map((language) => {
-			const entry = onDetail
-				? (
-						doc.localization?.translations?.[language] as
-							| Record<string, { readonly value?: unknown }>
-							| undefined
-					)?.[unit]
-				: undefined;
-			return [
-				language,
-				typeof entry?.value === "string" ? entry.value : column.header,
-			];
-		}),
-	);
-}
-
-/** Whether a long detail column is over the field a column hidden from Results reads, as the
- *  join asks it (`sameHiddenField`): one property, or for a calculated column one expression. */
-function overItsField(hidden: Column, candidate: Column): boolean {
-	if (hidden.kind === "calculated" || candidate.kind === "calculated")
-		return (
-			hidden.kind === "calculated" &&
-			candidate.kind === "calculated" &&
-			sameJson(hidden.expression, candidate.expression)
-		);
-	return columnFieldText(hidden) === columnFieldText(candidate);
 }
 
 /**
@@ -3906,162 +3880,50 @@ export function sortNamedHiddenColumnHeader(doc: BlueprintDoc): BlueprintDoc {
  * identity a re-read gives its key there (`identityMap.ts::reReadUuidOf`), its print's
  * translations with it. Two columns print the same column where they differ only in identity,
  * order rule, tile cell and place on each screen, and hold the same text in every language
- * (`detailPrintKey`). It reads the orders `columns-off-a-screen-last-in-its-order` gives.
+ * (`joinedColumnTexts`). It reads the orders `columns-off-a-screen-last-in-its-order` gives.
  */
 export function columnsJoinedAsRead(doc: BlueprintDoc): BlueprintDoc {
-	const effectiveTypes = effectiveCaseTypes(doc);
 	const next = new Map<
 		Uuid,
 		{
 			readonly config: CaseListConfig;
-			readonly units: ReadonlyMap<Uuid, Uuid>;
+			readonly units: ReadonlyMap<Uuid, ColumnTextOwners>;
 		}
 	>();
 	const reRead = reReadUuidOf(doc, DERIVED_WIRE_IDENTITY);
+	const { printKey, remap } = joinedColumnTexts(doc);
 	for (const moduleUuid of doc.moduleOrder) {
 		const config = doc.modules[moduleUuid]?.caseListConfig;
 		if (config === undefined) continue;
-		const columns = new Map(config.columns.map((one) => [one.uuid, one]));
-		const column = (uuid: Uuid) => columns.get(uuid) as Column;
-		const planned = caseListOrderPlan(config, [], {
-			mediaOn: false,
-			calculatedType: () => undefined,
-			expressionText: () => "",
-		}).fields;
-		const fieldSet = new Set(planned.map((field) => field.column.uuid));
-		// A hidden field whose rule names it in Sort by prints that name in its header's place, so
-		// it joins the first column over its property whatever that column's header.
-		const sortNamed = new Set(
-			planned.flatMap((field) =>
-				field.hidden && field.rule?.label !== undefined
-					? [field.column.uuid]
-					: [],
-			),
+		const plan = columnJoinPlan(
+			doc,
+			moduleUuid,
+			config,
+			DERIVED_WIRE_IDENTITY.moduleUniqueId(moduleUuid),
+			printKey,
 		);
-		const fields = config.listColumnOrder.filter(
-			(uuid) => fieldSet.has(uuid) && columns.has(uuid),
-		);
-		const long = config.detailColumnOrder.filter(
-			(uuid) => columns.has(uuid) && column(uuid).visibleInDetail !== false,
-		);
-		const joinedBy = new Map<Uuid, Uuid>();
-		const partnerOf = new Map<Uuid, Uuid>();
-		for (const short of fields) {
-			const own = column(short);
-			const hidden = own.visibleInList === false;
-			const key = hidden ? undefined : detailPrintKey(own, doc);
-			const free = (uuid: Uuid) => !joinedBy.has(uuid);
-			const partner = hidden
-				? long.find(
-						(uuid) =>
-							free(uuid) &&
-							overItsField(own, column(uuid)) &&
-							(sortNamed.has(short) ||
-								sameJson(
-									headerTexts(column(uuid), doc, true),
-									headerTexts(own, doc, own.visibleInDetail !== false),
-								)),
-					)
-				: long.find(
-						(uuid) => free(uuid) && detailPrintKey(column(uuid), doc) === key,
-					);
-			if (partner === undefined) continue;
-			joinedBy.set(partner, short);
-			partnerOf.set(short, partner);
-		}
-		const unchanged = fields.every(
-			(uuid) =>
-				partnerOf.get(uuid) ===
-				(column(uuid).visibleInDetail !== false ? uuid : undefined),
-		);
-		if (unchanged) continue;
-
-		// The list the join gives, each column with the uuid of the column whose print it holds.
-		const built: { column: Column; printOf: Uuid }[] = [];
-		for (const short of fields) {
-			const own = column(short);
-			const partner = partnerOf.get(short);
-			const printOf =
-				partner !== undefined && own.visibleInList === false ? partner : short;
-			built.push({
-				column: {
-					...columnContent(column(printOf)),
-					uuid: short,
-					...(own.sort !== undefined && { sort: own.sort }),
-					...(own.tile !== undefined && { tile: own.tile }),
-					...(own.visibleInList === false && { visibleInList: false }),
-					...(partner === undefined && { visibleInDetail: false }),
-				} as Column,
-				printOf,
+		if (!plan) continue;
+		const { joined, fields, long, rest, column } = plan;
+		const units = new Map<Uuid, ColumnTextOwners>();
+		const newLong = new Map<Uuid, Uuid>();
+		const named = joined.map(({ column: one, printOf, key, detail }) => {
+			const uuid = reRead(key);
+			if (detail !== undefined) newLong.set(detail, uuid);
+			units.set(uuid, {
+				content: printOf,
+				sort: one.sort === undefined ? undefined : one.uuid,
 			});
-		}
-		const longOnly = long.filter((uuid) => !joinedBy.has(uuid));
-		// A long detail column no field joined is off the list: one the short detail holds a field
-		// for, whose field joined another column, is read as its print alone; any other is read as
-		// it stands (off the list, or in a tile list a column hidden from Results whose order rule
-		// the reader lands on it).
-		for (const uuid of longOnly)
-			built.push({
-				column: fieldSet.has(uuid)
-					? ({
-							...columnContent(column(uuid)),
-							uuid,
-							visibleInList: false,
-							notOnList: true,
-						} as Column)
-					: column(uuid),
-				printOf: uuid,
-			});
-		// Every column the join reads (each field, each column on Details, joined or not) is
-		// rebuilt above; the rest (columns no screen shows, which an order rule alone carries)
-		// stand as they are.
-		const placed = new Set([...fields, ...long]);
-		const rest = config.listColumnOrder.filter(
-			(uuid) => !placed.has(uuid) && columns.has(uuid),
-		);
-
-		// Each built column's identity: the one a re-read gives its key, by kind, property and
-		// ordinal among equal pairs in its list order, as the reader claims it. A uuid of the
-		// document can stand twice among them (a field hidden from Results that joined another
-		// column, and its own column on Details that no field joined), so each is named by place.
-		const counts = new Map<string, number>();
-		const units = new Map<Uuid, Uuid>();
-		const module = doc.modules[moduleUuid];
-		const named = built.map(({ column: one, printOf }) => {
-			const field = (one as { field?: unknown }).field;
-			const property = typeof field === "string" ? field : "";
-			const kind = storedColumnKind(one, module?.caseType, effectiveTypes);
-			const pair = JSON.stringify([kind, property]);
-			const n = counts.get(pair) ?? 0;
-			counts.set(pair, n + 1);
-			const uuid = reRead(
-				externalKey.caseListColumn(
-					DERIVED_WIRE_IDENTITY.moduleUniqueId(module?.uuid ?? moduleUuid),
-					kind,
-					property,
-					n,
-				),
-			);
-			units.set(uuid, printOf);
 			return { ...one, uuid } as Column;
 		});
+		for (const uuid of rest)
+			if (!units.has(uuid)) units.set(uuid, { content: uuid, sort: uuid });
 		const shortAt = new Map(fields.map((uuid, index) => [uuid, index]));
-		const longAt = new Map(
-			longOnly.map((uuid, index) => [uuid, fields.length + index]),
-		);
 		const at = (index: number) => named[index]?.uuid as Uuid;
 		const list = [...named.map((one) => one.uuid), ...rest];
-		const onDetail = long.map((uuid) => {
-			const joined = joinedBy.get(uuid);
-			return joined !== undefined
-				? at(shortAt.get(joined) ?? -1)
-				: at(longAt.get(uuid) ?? -1);
-		});
-		const newLong = new Map(long.map((uuid, index) => [uuid, onDetail[index]]));
-		const detail = [
-			...onDetail,
-			...list.filter((uuid) => !onDetail.includes(uuid)),
-		];
+		const detailUuid = (uuid: Uuid) => newLong.get(uuid) ?? uuid;
+		const onDetail = long.map(detailUuid);
+		const shown = new Set(onDetail);
+		const detail = [...onDetail, ...list.filter((uuid) => !shown.has(uuid))];
 		next.set(moduleUuid, {
 			config: {
 				...config,
@@ -4071,7 +3933,7 @@ export function columnsJoinedAsRead(doc: BlueprintDoc): BlueprintDoc {
 						const index = shortAt.get(uuid);
 						return index === undefined ? uuid : at(index);
 					},
-					(uuid) => newLong.get(uuid) ?? uuid,
+					detailUuid,
 				),
 				columns: [...named, ...rest.map(column)],
 				listColumnOrder: list,
@@ -4079,9 +3941,10 @@ export function columnsJoinedAsRead(doc: BlueprintDoc): BlueprintDoc {
 				...(config.detailTabs && {
 					detailTabs: config.detailTabs.map((tab) => ({
 						...tab,
-						startColumnUuid:
-							onDetail[long.indexOf(tab.startColumnUuid)] ??
-							tab.startColumnUuid,
+						startColumnUuid: detailUuid(tab.startColumnUuid),
+						...(tab.orderFields && {
+							orderFields: tab.orderFields.map(detailUuid),
+						}),
 					})),
 				}),
 			},
@@ -4093,41 +3956,9 @@ export function columnsJoinedAsRead(doc: BlueprintDoc): BlueprintDoc {
 		for (const [moduleUuid, { config, units }] of next) {
 			const module = draft.modules[moduleUuid];
 			if (module === undefined) continue;
-			const before =
-				module.caseListConfig?.columns.map((one) => one.uuid) ?? [];
+			const before = doc.modules[moduleUuid]?.caseListConfig?.columns ?? [];
 			module.caseListConfig = structuredClone(config);
-			// Each column's translations follow its print: those of the column whose print it
-			// holds, under its own uuid; the units of a column whose print no column holds go.
-			for (const targets of Object.values(
-				draft.localization?.translations ?? {},
-			)) {
-				if (targets === undefined) continue;
-				const held = new Map<Uuid, [string, unknown][]>();
-				for (const uuid of before) {
-					const prefix = columnUnitPrefix(uuid);
-					const own: [string, unknown][] = [];
-					for (const unit of Object.keys(targets) as TranslationUnitId[])
-						if (unit.startsWith(prefix)) {
-							own.push([unit.slice(prefix.length), targets[unit]]);
-							delete targets[unit];
-						}
-					held.set(uuid, own);
-				}
-				for (const [uuid, printOf] of units)
-					for (const [suffix, entry] of held.get(printOf) ?? [])
-						(targets as Record<string, unknown>)[
-							`${columnUnitPrefix(uuid)}${suffix}`
-						] = structuredClone(entry);
-				for (const uuid of before)
-					if (
-						!units.has(uuid) &&
-						config.columns.some((one) => one.uuid === uuid)
-					)
-						for (const [suffix, entry] of held.get(uuid) ?? [])
-							(targets as Record<string, unknown>)[
-								`${columnUnitPrefix(uuid)}${suffix}`
-							] = structuredClone(entry);
-			}
+			remap(draft, before, units);
 		}
 	});
 }

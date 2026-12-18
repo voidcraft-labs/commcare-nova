@@ -47790,6 +47790,54 @@
 		}
 	},
 	{
+		"id": "hq-search/worker-group-choices-with-an-editor-table",
+		"base": "hq-search",
+		"entry": "case-search/queried-search-choice-rows",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/5/itemset",
+			"value": {
+				"doc_type": "Itemset",
+				"instance_id": "item-list:districts",
+				"nodeset": "instance('groups')/groups/group",
+				"label": "name",
+				"value": "@id",
+				"sort": "name"
+			}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/options/rows",
+				"value": { "kind": "worker-groups", "where": [] }
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/options/rowLabel",
+				"value": {
+					"kind": "term",
+					"term": { "kind": "worker-group-field", "field": "name" }
+				}
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/options/rowValue",
+				"value": {
+					"kind": "term",
+					"term": { "kind": "worker-group-field", "field": "id" }
+				}
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/5/options/rowSort",
+				"value": {
+					"kind": "term",
+					"term": { "kind": "worker-group-field", "field": "name" }
+				}
+			}
+		]
+	},
+	{
 		"id": "hq-search/choices-lookup-rows-are-a-wildcard",
 		"base": "hq-search",
 		"entry": "case-search/queried-search-choice-rows",
@@ -50792,6 +50840,52 @@
 				}
 			}
 		]
+	},
+	{
+		"id": "hq-search/checks-of-search-answers",
+		"base": "hq-search",
+		"entry": "case-search/validations-0-test-text",
+		"change": { "op": "named", "name": "checks_of_search_answers" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/rule/left/kind",
+				"value": "count"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/validation/message",
+				"value": "Enter a code or include blank codes"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/1/validation/rule/kind",
+				"value": "not"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/1/validation/message",
+				"value": "Use one kind of quotation mark"
+			}
+		]
+	},
+	{
+		"id": "hq-search/validation-joining-literals",
+		"base": "hq-search",
+		"entry": "case-search/required-or-validation-test-outside-what-nova-types",
+		"standing": "not-yet",
+		"place": { "kind": "search", "menu": 0, "name": "Clients" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1/validations",
+			"value": [
+				{
+					"doc_type": "Assertion",
+					"test": "join(' ', 'a', 'b') = 'a b'",
+					"text": { "en": "Check the village" }
+				}
+			]
+		}
 	},
 	{
 		"id": "hq-search/name-check-allows-both-quotes",
@@ -58283,6 +58377,52 @@
 	{
 		"id": "hq-search/filter-chosen-by-a-pattern-on-the-worker-name",
 		"base": "hq-search",
+		"entry": "case-search/clause-chosen-at-runtime-by-a-condition-over-session-worker",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "_xpath_query",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, '^a'), \"village = 'north'\", \"village = 'south'\")"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/kind",
+				"value": "matches-pattern"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/left/term/field",
+				"value": "username"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/pattern",
+				"value": "^a"
+			}
+		]
+	},
+	{
+		"id": "hq-search/filter-chosen-by-an-empty-pattern",
+		"base": "hq-search",
 		"entry": "case-search/xpath-query-condition-nova-s-checker-refuses",
 		"standing": "not-yet",
 		"place": {
@@ -58296,7 +58436,7 @@
 			"value": {
 				"property": "_xpath_query",
 				"doc_type": "DefaultCaseSearchProperty",
-				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, '^a'), \"village = 'north'\", \"village = 'south'\")"
+				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, ''), \"village = 'north'\", \"village = 'south'\")"
 			}
 		}
 	},

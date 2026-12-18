@@ -13,6 +13,9 @@ import {
 } from "@/lib/domain";
 import {
 	checkExpression,
+	count,
+	eq,
+	gt,
 	ifExpr,
 	inferRecordQuery,
 	literal,
@@ -59,7 +62,7 @@ import {
 	parseQueryValue,
 	type QueryBindings,
 } from "../queryExpressions";
-import { recordDialectRoundTrip } from "../recordRoundTrip";
+import { recordDialectRoundTrip, recordSlotScope } from "../recordRoundTrip";
 
 const knownIds = new Set<string>();
 const lookupIds = new Map<string, string>();
@@ -368,6 +371,8 @@ it("preserves authored values when a read result is submitted back as an edit", 
 		"0.00000012",
 		"9007199254740991",
 		"true()",
+		"cond(literal(true()), 'adult', 'child')",
+		"boolean(literal(false()))",
 		"null()",
 		"literal('2026-09-12', 'date')",
 		"literal('12:30:00', 'time')",
@@ -526,14 +531,301 @@ it("round-trips the current selected case ID and native row-presence guards", ()
 });
 
 it.each([
+	"count(#search/age) > 0",
+	"not(all(count(#search/age), contains(#search/age, 'a'), contains(#search/age, 'b')))",
+	"if(count(#search/age), true(), false())",
 	"contains(substring-before('North-Clinic', '-'), 'or')",
 	"text-starts-with(lower-case('NORTH'), 'no')",
 	"boolean(string-length('North'))",
+	"if(matches-pattern(session('username'), '^a'), #case/village = 'north', #case/village = 'south')",
+	"matches-pattern(session('username'), concat('^', #search/prefix))",
+	"matches-pattern(session('username'), literal(5))",
+	"matches-pattern(session('username'), literal(5, 'int'))",
 ])("round-trips the worker's Search condition %s", (source) => {
 	const condition = parseQueryPredicate(source, scope);
 	expect(parseQueryPredicate(printer.predicate(condition), scope)).toEqual(
 		condition,
 	);
+});
+
+const clientRow = eq(
+	{ kind: "case-row-type" },
+	{ kind: "case-type", caseType: "Client" },
+);
+const agePosition = count(term({ kind: "input", searchInputUuid: age.uuid }));
+
+function restoredRequirement(nodes: Expression) {
+	const when = gt(count(nodes), literal(0));
+	const phone = simpleSearchInputDef(
+		testUuid("phone"),
+		"phone",
+		"Phone",
+		"text",
+		"phone",
+		{ required: { when } },
+	);
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "Client",
+				properties: [
+					{ name: "age", data_type: "text", label: "Age" },
+					{ name: "phone", data_type: "text", label: "Phone" },
+				],
+			},
+		],
+		modules: [
+			{
+				uuid: previewModule,
+				name: "Clients",
+				caseType: "Client",
+				caseListConfig: {
+					...caseListConfig([{ field: "age", header: "Age" }]),
+					searchInputs: [age, phone],
+				},
+			},
+		],
+	});
+	const ref = {
+		entity: "module",
+		uuid: previewModule,
+		slot: "search_input_required_when",
+		member: { searchInputUuid: phone.uuid },
+	} as const;
+	const context = slotContext(doc, ref, new Map());
+	const bindings = recordSlotScope(doc, ref, new Map());
+	if (!context || !bindings) throw new Error("Missing Search requirement.");
+	return { doc, ref, when, context, bindings };
+}
+
+it.each([
+	["device-records(count(#search/age))", false, false],
+	["cases('Client', count(#search/age))", true, false],
+	["device-record-at('Client', 2, count(#search/age))", true, true],
+] as const)(
+	"round-trips a counted Search answer as a restored-case position in %s",
+	(selection, typed, positioned) => {
+		const { doc, ref, when, context, bindings } = restoredRequirement({
+			kind: "cases",
+			source: "casedb",
+			...(positioned && { restoredPosition: 2 }),
+			where: typed ? [clientRow, agePosition] : [agePosition],
+		});
+		expect(checkExpression(when, context).errors).toEqual([]);
+		expect(checkExpression(agePosition, context).errors).not.toEqual([]);
+		expect(recordDialectRoundTrip(doc, ref, when, new Map())).toBeUndefined();
+		const text = `(count(${selection}) > 0)`;
+		expect(queryPrinter(bindings).predicate(when)).toBe(text);
+		expect(parseQueryPredicate(text, bindings)).toEqual(when);
+	},
+);
+
+const restoredAge: Expression = {
+	kind: "project",
+	of: { kind: "cases", source: "casedb", first: true, where: [clientRow] },
+	value: { kind: "prop", caseType: "Client", property: "age" },
+};
+
+function checkRestoredProjection(nodes: Expression, source: string) {
+	const { doc, ref, when, context, bindings } = restoredRequirement(nodes);
+	expect(checkExpression(when, context).errors).toEqual([]);
+	expect(recordDialectRoundTrip(doc, ref, when, new Map())).toBeUndefined();
+	const text = `(count(${source}) > 0)`;
+	expect(queryPrinter(bindings).predicate(when)).toBe(text);
+	expect(parseQueryPredicate(text, bindings)).toEqual(when);
+}
+
+it.each([true, false])(
+	"keeps literal(%s()) distinct from a condition when editing a restored property filter",
+	(value) => {
+		const source = "row-value(device-record-at('Client', 1), #case/age";
+		checkRestoredProjection(
+			{
+				kind: "filtered-nodes",
+				of: restoredAge,
+				where: [term(literal(value))],
+			},
+			`${source}, literal(${value}()))`,
+		);
+		checkRestoredProjection(
+			{
+				kind: "filtered-nodes",
+				of: restoredAge,
+				where: [value ? { kind: "match-all" } : { kind: "match-none" }],
+			},
+			`${source}, ${value}())`,
+		);
+	},
+);
+
+it.each([
+	["count(#search/age)", [agePosition]],
+	[
+		"(choice-value() = '17'), count(#search/age)",
+		[eq({ kind: "choice-row-node" }, literal("17")), agePosition],
+	],
+] as const)(
+	"round-trips a counted Search answer as a restored-property position in %s",
+	(filters, where) => {
+		checkRestoredProjection(
+			{
+				kind: "filtered-nodes",
+				of: restoredAge,
+				where: [where[0], ...where.slice(1)],
+			},
+			`row-value(device-record-at('Client', 1), #case/age, ${filters})`,
+		);
+	},
+);
+
+it.each([
+	["device-records()", false],
+	["cases('Client')", true],
+] as const)("keeps an untyped standard property on %s", (rows, typed) => {
+	const projection: Expression = {
+		kind: "project",
+		of: { kind: "cases", source: "casedb", where: typed ? [clientRow] : [] },
+		value: { kind: "prop", property: "case_name" },
+	};
+	const args = `${rows}, record-property('case_name')`;
+	checkRestoredProjection(projection, `row-value(${args})`);
+	checkRestoredProjection(
+		{ kind: "filtered-nodes", of: projection, where: [term(literal(1))] },
+		`row-value(${args}, 1)`,
+	);
+});
+
+it("keeps the owner, current value and nested rows distinct in restored property filters", () => {
+	const ward = { kind: "restored-property", name: "ward" } as const;
+	const inner = count({
+		kind: "cases",
+		source: "casedb",
+		where: [eq(ward, literal("east"))],
+	});
+	checkRestoredProjection(
+		{
+			kind: "filtered-nodes",
+			of: {
+				kind: "project",
+				of: { kind: "cases", source: "casedb", first: true, where: [] },
+				value: { kind: "restored-property", name: "phone" },
+			},
+			where: [
+				eq({ kind: "choice-row-node" }, literal("")),
+				eq(
+					{
+						kind: "restored-property",
+						name: "case_type",
+						attribute: true,
+						parentRow: true,
+					},
+					literal("person"),
+				),
+				eq({ ...ward, parentRow: true }, literal("north")),
+				gt(inner, literal(0)),
+				agePosition,
+			],
+		},
+		[
+			"row-value(device-record-at(1), stored-property('phone')",
+			"(choice-value() = '')",
+			"(record-attribute('case_type') = 'person')",
+			"(stored-property('ward') = 'north')",
+			"(count(device-records((stored-property('ward') = 'east'))) > 0)",
+			"count(#search/age))",
+		].join(", "),
+	);
+	expect(() =>
+		printer.value({
+			kind: "filtered-nodes",
+			of: restoredAge,
+			where: [eq(ward, literal("east"))],
+		}),
+	).toThrow("This property needs its own restored case.");
+});
+
+it("keeps the target type and relationship on restored link filters", () => {
+	const link = "row-value(device-record-at(1), linked-record-id('parent')";
+	checkRestoredProjection(
+		{
+			kind: "filtered-nodes",
+			of: {
+				kind: "project",
+				of: { kind: "cases", source: "casedb", first: true, where: [] },
+				value: { kind: "case-index", identifier: "parent" },
+			},
+			where: [
+				eq(
+					{ kind: "choice-row-node", detail: "record-type" },
+					literal("household"),
+				),
+				eq(
+					{ kind: "choice-row-node", detail: "relationship" },
+					literal("child"),
+				),
+				agePosition,
+			],
+		},
+		[
+			link,
+			"(record-attribute('case_type') = 'household')",
+			"(record-attribute('relationship') = 'child')",
+			"count(#search/age))",
+		].join(", "),
+	);
+	const { bindings } = restoredRequirement(restoredAge);
+	expect(() =>
+		parseQueryValue(`${link}, stored-property('ward') = 'east')`, bindings),
+	).toThrow("A link filter can read the case_type or relationship attribute.");
+});
+
+it.each([
+	["table-rows('Districts')", "#row/code"],
+	["search-results('matches')", "record-id()"],
+] as const)("refuses restored property filters on %s", (rows, property) => {
+	const args = `${rows}, ${property}`;
+	const plain = parseQueryValue(`row-value(${args})`, scope);
+	expect(plain.kind).toBe("project");
+	expect(parseQueryValue(printer.value(plain), scope)).toEqual(plain);
+	expect(() => parseQueryValue(`row-value(${args}, 1)`, scope)).toThrow(
+		"Only restored cases can take property filters",
+	);
+	expect(() =>
+		printer.value({
+			kind: "filtered-nodes",
+			of: plain,
+			where: [agePosition],
+		}),
+	).toThrow("The saved filter has no record value spelling.");
+});
+
+it.each([
+	"'age'",
+	"#search/age",
+	"listed-case-property('age', 'Client')",
+	"property('Client', 'case_name', ancestor('parent'))",
+])("refuses invalid restored property paths such as %s", (property) => {
+	expect(() =>
+		parseQueryValue(`row-value(cases('Client'), ${property}, 1)`, scope),
+	).toThrow("Choose a property, attribute or link on the restored case");
+});
+
+it("keeps a written pattern with both quotes distinct from a calculation", () => {
+	for (const pattern of [
+		`^['"]`,
+		`'"`,
+		parseQueryValue(`concat('^[', "'", '"]')`, scope),
+		parseQueryValue(`concat('', "'", '"')`, scope),
+		parseQueryValue("concat('^a')", scope),
+		parseQueryValue("#search/pattern", scope),
+	]) {
+		const rule: Expression = {
+			kind: "matches-pattern",
+			left: parseQueryValue("session('username')", scope),
+			pattern,
+		};
+		expect(parseQueryPredicate(printer.predicate(rule), scope)).toEqual(rule);
+	}
 });
 
 it("round-trips positional counts on the worker's session context", () => {

@@ -107,6 +107,19 @@ export function detailTabForColumn(
 	return detailTabMembership(config).get(uuid);
 }
 
+const orderFields = partAnswer(
+	"detail tab order fields",
+	(fields: readonly Uuid[]) => new Set(fields),
+);
+
+export function detailTabOrdersBy(
+	config: CaseListConfig | undefined,
+	uuid: Uuid,
+): boolean {
+	const fields = detailTabForColumn(config, uuid)?.orderFields;
+	return fields !== undefined && orderFields(fields).has(uuid);
+}
+
 /** A native data tab uses its hidden fields to order rows. Only displayed,
  * unsorted, Details-only cells can observe a value when a worker opens them. */
 export function allowsDetailObservation(
@@ -118,7 +131,7 @@ export function allowsDetailObservation(
 		column.notOnList === true &&
 		column.visibleInDetail !== false &&
 		column.sort === undefined &&
-		!detailTabForColumn(config, column.uuid)?.orderFields?.includes(column.uuid)
+		!detailTabOrdersBy(config, column.uuid)
 	);
 }
 

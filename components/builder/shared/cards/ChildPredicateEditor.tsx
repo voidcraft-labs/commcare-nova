@@ -48,8 +48,6 @@ import {
 	or,
 	type SlotConstraint,
 } from "@/lib/domain/expression";
-import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
-import { caseDatumPositionAvailable } from "@/lib/domain/expression/typeChecker";
 import {
 	predicateEditContextFrom,
 	useEditorErrorsAt,
@@ -58,6 +56,7 @@ import {
 	WithExpressionContext,
 } from "../editorContext";
 import {
+	conditionValueUse,
 	isPredicateCardValue,
 	type PredicateCardKind,
 	type PredicateCardSchema,
@@ -110,11 +109,9 @@ interface ChildPredicateEditorProps {
 	 */
 	readonly dragHandleRef?: (el: HTMLElement | null) => void;
 	/**
-	 * The slot's type constraint: threaded for signature uniformity
-	 * with the Expression-side `ExpressionPicker`. A Expression has
-	 * no result type, so every clause recurses with `ANY_CONSTRAINT`
-	 * and predicate cards compute their own child constraints from
-	 * `useResolvedType` rather than reading the incoming one.
+	 * Predicate cards compute their own child constraints. A condition
+	 * rendered by the value picker uses the slot's constraint unless its
+	 * position in the expression requires a more specific one.
 	 */
 	readonly constraint?: SlotConstraint;
 }
@@ -158,7 +155,8 @@ export function PredicateFocusBoundary(props: ChildPredicateEditorProps) {
 	if (
 		isPredicateCardValue(value) &&
 		focus !== null &&
-		!pathsEqual(path, focus.activePath)
+		!pathsEqual(path, focus.activePath) &&
+		conditionValueUse(value, editContext.expressionContext, path) === undefined
 	) {
 		const schema = predicateCardSchemas[value.kind];
 		return (
@@ -198,22 +196,20 @@ export function PredicateFocusBoundary(props: ChildPredicateEditorProps) {
  */
 export function ChildPredicateEditor(props: ChildPredicateEditorProps) {
 	const { expressionContext } = usePredicateEditContext();
-	const caseDatum = caseDatumPositionAvailable(expressionContext);
-	if (
-		!isPredicateCardValue(props.value) ||
-		(caseDatum &&
-			props.value.kind === "if" &&
-			!caseDatumTestAlwaysBoolean(props.value))
-	) {
-		if (caseDatum) {
-			const { footerAction, ...editor } = props;
-			return (
-				<div className="space-y-2">
-					<ExpressionPicker {...editor} />
-					{footerAction}
-				</div>
-			);
-		}
+	const use = conditionValueUse(props.value, expressionContext, props.path);
+	if (use) {
+		const { footerAction, ...editor } = props;
+		return (
+			<div className="space-y-2">
+				<ExpressionPicker
+					{...editor}
+					constraint={use.constraint ?? editor.constraint}
+				/>
+				{footerAction}
+			</div>
+		);
+	}
+	if (!isPredicateCardValue(props.value)) {
 		return (
 			<p role="status" className="text-[13px] text-nova-text-muted">
 				This saved expression is not available in the condition editor.

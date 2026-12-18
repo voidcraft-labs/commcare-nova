@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Column } from "@/lib/domain";
+import { makeTranslationUnitId } from "@/lib/domain/localization";
 import {
 	columnSort,
 	idMappingColumn,
@@ -24,7 +25,9 @@ import {
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import { runValidation } from "../../../validator/runner";
+import { underMeter, WorkMeter } from "../../../workMeter";
 import { boundDoc } from "../../context";
+import { inSpanish } from "../../menus/__tests__/menuReading";
 import { rulesOnTheColumnsTheyLandOn } from "../order";
 import { patients, uuid } from "./fixtures";
 import { codes, emittedApp, listOf, readLists } from "./listReading";
@@ -54,6 +57,84 @@ async function exportedList(doc: BlueprintDoc): Promise<unknown> {
 	const app = await emittedApp(doc);
 	return app.modules.map((module) => module.case_details);
 }
+
+it("moves a translated Sort by name to the first hidden field and leaves both Details headers in place", async () => {
+	const first = plainColumn(uuid(2), "phone", "Home phone", {
+		visibleInList: false,
+	});
+	const later = plainColumn(uuid(3), "phone", "Other phone", {
+		visibleInList: false,
+		sort: columnSort("asc", 0, undefined, "Order by phone"),
+	});
+	const source = makeTranslationUnitId("column", later.uuid, "sort-label");
+	const target = makeTranslationUnitId("column", first.uuid, "sort-label");
+	const app = patients([
+		plainColumn(uuid(1), "case_name", "Name"),
+		first,
+		later,
+	]);
+	const doc = inSpanish(
+		produce(app, (draft) => {
+			// The declared type gets case_name by default and phone from Register.
+			draft.caseTypes = [{ name: "patient", properties: [] }];
+		}),
+		new Map([
+			[source, "Ordenar por teléfono"],
+			[makeTranslationUnitId("column", first.uuid, "header"), "Teléfono fijo"],
+			[makeTranslationUnitId("column", later.uuid, "header"), "Otro teléfono"],
+		]),
+	);
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const moved = rulesOnTheColumnsTheyLandOn(doc);
+	expect(docList(moved).columns[1].sort).toEqual(later.sort);
+	expect(docList(moved).columns[2].sort).toBeUndefined();
+	expect(moved.localization?.translations.spa[target]).toEqual(
+		doc.localization?.translations.spa[source],
+	);
+	expect(moved.localization?.translations.spa[source]).toBeUndefined();
+	expect(runValidation(moved, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const written = (await emittedApp(moved)).modules[0].case_details;
+	expect(written.short.columns[1].header).toMatchObject({
+		es: "Ordenar por teléfono",
+	});
+	expect(written.short.sort_elements[0].display).toMatchObject({
+		es: "Ordenar por teléfono",
+	});
+	expect([written]).toEqual(await exportedList(doc));
+	expect(rulesOnTheColumnsTheyLandOn(moved)).toBe(moved);
+});
+
+it("moves many translated sort rules in linear work", () => {
+	const work = (size: number) => {
+		const pairs = Array.from({ length: size }, (_, i) => [
+			plainColumn(uuid(2 * i + 2), `contact_${i}`, "Contact", {
+				visibleInList: false,
+			}),
+			plainColumn(uuid(2 * i + 3), `contact_${i}`, "Other", {
+				visibleInList: false,
+				sort: columnSort("asc", i, undefined, `Contact ${i}`),
+			}),
+		]);
+		const label = (column: Column) =>
+			makeTranslationUnitId("column", column.uuid, "sort-label");
+		const doc = inSpanish(
+			patients([plainColumn(uuid(1), "case_name", "Name"), ...pairs.flat()]),
+			new Map(pairs.map(([, later], i) => [label(later), `Contacto ${i}`])),
+		);
+		const meter = new WorkMeter({ limit: 100_000 });
+		const moved = underMeter(meter, () => rulesOnTheColumnsTheyLandOn(doc));
+		expect(moved.localization?.translations.spa).toEqual(
+			Object.fromEntries(
+				pairs.map(([first, later]) => [
+					label(first),
+					doc.localization?.translations.spa[label(later)],
+				]),
+			),
+		);
+		return meter.units;
+	};
+	expect(work(64)).toBeLessThanOrEqual(work(8) * 10);
+});
 
 for (const tiled of [false, true])
 	describe(`a rule on a hidden column after a shown one over its property, ${tiled ? "with" : "without"} a tile`, () => {

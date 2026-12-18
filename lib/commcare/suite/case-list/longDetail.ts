@@ -60,6 +60,7 @@ import {
 } from "@/lib/commcare/xpath/wire/instances";
 import {
 	type BlueprintDoc,
+	caseTypeIn,
 	effectiveCaseTypes,
 	type Module,
 	orderedColumns,
@@ -183,8 +184,7 @@ export function buildLongDetail(args: {
 
 	const config = mod.caseListConfig;
 	const caseTypes = effectiveCaseTypes(args.doc);
-	const caseProperties =
-		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [];
+	const caseProperties = caseTypeIn(caseTypes, mod.caseType)?.properties ?? [];
 	const ctx: CaseListEmitContext = {
 		searchResultModule: mod,
 		detailBindings: detailBindings(args.doc, mod),
@@ -292,8 +292,7 @@ export function buildLongDetail(args: {
 				...ctx,
 				...(child && {
 					caseType: child,
-					caseProperties:
-						caseTypes.find((type) => type.name === child)?.properties ?? [],
+					caseProperties: caseTypeIn(caseTypes, child)?.properties ?? [],
 				}),
 				...(directive && { sortByUuid: new Map([[column.uuid, directive]]) }),
 			},

@@ -1,11 +1,49 @@
 /** The documents the case list and search readers' tests read back: one menu of patients, a
  *  registration form that writes the properties its columns show, and the list given. */
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	f,
+	type ModuleSpec,
+} from "@/lib/__tests__/docHelpers";
 import type { Column, SearchInputDef, Uuid } from "@/lib/domain";
 import type { CaseListConfig, CaseSearchConfig } from "@/lib/domain/modules";
 
 export const uuid = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}` as Uuid;
+
+/** HQ offers a child tab only when a basic form adds that type of child.
+ * The child also needs a menu so Case Management can keep that action. */
+export function visitMenus(owner?: Uuid): ModuleSpec[] {
+	return [
+		{
+			uuid: owner,
+			name: "Add visits",
+			caseType: "patient",
+			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
+			forms: [
+				{
+					name: "Add visit",
+					type: "followup",
+					fields: [
+						f({
+							kind: "text",
+							id: "visit_name",
+							caseWrite: { caseType: "visit", property: "case_name" },
+						}),
+					],
+				},
+			],
+		},
+		{
+			name: "Visits",
+			caseType: "visit",
+			caseListMenuItem: {},
+			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
+			forms: [],
+		},
+	];
+}
 
 export function patients(
 	columns: Column[],
@@ -21,6 +59,7 @@ export function patients(
 				| "tile"
 				| "selection"
 				| "calculatedSorts"
+				| "optimizations"
 				| "contextAboveForm"
 				| "detailTile"
 				| "detailTabs"

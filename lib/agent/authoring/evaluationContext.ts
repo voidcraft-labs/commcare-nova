@@ -3,6 +3,7 @@ import {
 	readSearchAnswerKey,
 	searchDraftKey,
 	searchDraftPart,
+	writeSearchAnswerKey,
 } from "@/lib/preview/engine/searchDraftKeys";
 import { lookupAgentScope } from "../tools/shared/lookupScope";
 import "server-only";
@@ -37,7 +38,10 @@ import { readCases } from "@/lib/preview/engine/caseDataBindingHelpers";
 import { previewDataRefusalSubject } from "@/lib/preview/engine/dataRefusal";
 import { dateRangeInputErrors } from "@/lib/preview/engine/dateRangeInputValidation";
 import { entrySessionData } from "@/lib/preview/engine/entrySessionData";
-import { FormEvaluationInputError } from "@/lib/preview/engine/evaluateForm";
+import {
+	evaluateFormSearchDefaults,
+	FormEvaluationInputError,
+} from "@/lib/preview/engine/evaluateForm";
 import {
 	type EvaluationScenario,
 	evaluationScenarioCases,
@@ -61,10 +65,11 @@ import {
 	previewAppLanguage,
 	serverPreviewDevice,
 } from "@/lib/preview/engine/previewDevice";
+import { searchInputInstanceValues } from "@/lib/preview/engine/runtimeBindings";
 import {
-	openSearchRunState,
 	searchForBlankAnswerRefusal,
 	searchInputAnswerKeys,
+	undrawnSearchAnswerKeys,
 	undrawnSearchAnswerRefusal,
 	withHiddenValues,
 } from "@/lib/preview/engine/searchRunState";
@@ -425,12 +430,21 @@ function checkSuppliedSearchAnswers(
 	);
 	const rules = previewPlatformRules(device.platform);
 	const allowed = searchInputAnswerKeys(fields, rules);
+	const undrawn = undrawnSearchAnswerKeys(fields, rules);
 	for (const [key, value] of values) {
-		const blankRefusal = searchForBlankAnswerRefusal(fields, rules, key, value);
-		if (blankRefusal !== undefined)
-			throw new FormEvaluationInputError(blankRefusal);
-		const undrawn = undrawnSearchAnswerRefusal(fields, rules, key);
-		if (undrawn !== undefined) throw new FormEvaluationInputError(undrawn);
+		// The refusal helpers inspect the full prompt list for wording.
+		// Only ask for that work on an answer the screen cannot accept.
+		if (
+			searchDraftPart(key)?.part === "blank" &&
+			(!rules.searchForBlank || value !== "true")
+		) {
+			const refusal = searchForBlankAnswerRefusal(fields, rules, key, value);
+			if (refusal !== undefined) throw new FormEvaluationInputError(refusal);
+		}
+		if (undrawn.has(key)) {
+			const refusal = undrawnSearchAnswerRefusal(fields, rules, key);
+			if (refusal !== undefined) throw new FormEvaluationInputError(refusal);
+		}
 		if (rules.hiddenSearchField !== "editable" && hiddenNames.has(key))
 			throw new FormEvaluationInputError(
 				`Search answer ${key} is a hidden value: the search works it out when the worker searches, and the form reads that value. Leave it out of searchAnswers.`,
@@ -441,12 +455,11 @@ function checkSuppliedSearchAnswers(
 			);
 	}
 	for (const name of rangeNames) {
-		if (
-			values.has(searchDraftKey(name, "from")) !==
-			values.has(searchDraftKey(name, "to"))
-		)
+		const from = searchDraftKey(name, "from");
+		const to = searchDraftKey(name, "to");
+		if (values.has(from) !== values.has(to))
 			throw new FormEvaluationInputError(
-				`For ${name}, supply both ${name}:from and ${name}:to, or leave both out.`,
+				`For ${name}, supply both ${writeSearchAnswerKey(from, fieldNames)} and ${writeSearchAnswerKey(to, fieldNames)}, or leave both out.`,
 			);
 	}
 	const [error] = dateRangeInputErrors(fields, values).values();
@@ -458,22 +471,19 @@ function checkSuppliedSearchAnswers(
 }
 
 /**
- * The Search answers a form of a menu whose forms read the search reads: the
- * answers the check supplies (`FormEvaluationInput.searchAnswers`), or, where
- * it supplies none, each Search field's starting value, as the Search screen
- * fills its prompts and as Web Apps rebuilds a form opened with no search
- * behind it (`RemoteQuerySessionManager.initUserAnswers`). Web Apps supplies the hidden defaults.
- * Android permits a worker to replace or clear them. A
- * form of any other module reads none.
+ * A form that reads its menu's Search answers starts with Core's initialized
+ * prompts. Web Apps posts the supplied widgets together with its hidden
+ * values. Android edits individual answers in the initialized manager.
+ * Keep paired date bounds apart until the form builds its answer instance.
  */
-export function formsReadSearchFormAnswers(
+export async function formsReadSearchFormAnswers(
 	doc: BlueprintDoc,
 	form: EvaluatedForm,
 	world: Pick<
 		FormEvaluationContext,
 		"identity" | "device" | "cases" | "lookup"
 	>,
-): readonly { name: string; value: string }[] | undefined {
+): Promise<readonly { name: string; value: string }[] | undefined> {
 	const moduleUuid = moduleUuidOfForm(doc, form.formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
 	const supplied = checkSuppliedSearchAnswers(
@@ -487,34 +497,21 @@ export function formsReadSearchFormAnswers(
 		!moduleFormsReadSearch(module)
 	)
 		return undefined;
-	/* The form is reached only through its menu's Search screen, which opens
-	 * as Preview opens it (`openSearchRunState`, which Preview's form screen
-	 * reaches through `caseListRegistration.ts::readFormSearchAnswers`): a
-	 * starting value, hidden value, required condition or check that reads
-	 * data the worker's device lacks stops the search before the form, with
-	 * answers supplied or not. None of those slots can read a session datum
-	 * (`lib/domain/expression/context.ts::slotContext` gives datum supplies
-	 * only to the case list filter and an advanced field's condition), so
-	 * the screen opens over no case list step's datums. */
-	let defaults: ReturnType<typeof openSearchRunState>["defaults"];
-	let hidden: ReturnType<typeof openSearchRunState>["defaults"];
+	/* Core builds the query manager before accepting any supplied answers.
+	 * Finish its checks, including any that follow a worker pattern, before
+	 * the form can use those answers. */
+	const rules = previewPlatformRules(world.device.platform);
+	const manager = rules.searchAnswerSource === "manager";
+	let opening: Awaited<ReturnType<typeof evaluateFormSearchDefaults>>;
 	try {
-		const opened = openSearchRunState(
+		opening = await evaluateFormSearchDefaults(
+			doc,
 			moduleUuid,
-			module.caseListConfig?.searchInputs ?? [],
-			previewSessionValues(world.identity, world.device),
-			{
-				doc,
-				moduleUuid,
-				lookup: previewLookupData(world.lookup),
-				caseDatabase: world.cases,
-			},
+			world,
+			manager && supplied
+				? Array.from(supplied, ([name, value]) => ({ name, value }))
+				: undefined,
 		);
-		defaults = opened.defaults;
-		/* The device seeds each hidden prompt's value as it builds the Search
-		 * screen (`RemoteQuerySessionManager.initUserAnswers`), so the form
-		 * reads it whatever the worker answered. */
-		hidden = opened.resolveHidden();
 	} catch (error) {
 		throw searchRefusalInputError(
 			error,
@@ -525,27 +522,11 @@ export function formsReadSearchFormAnswers(
 			world.lookup,
 		);
 	}
-	const answered = supplied ?? defaults;
-	const unedited = new Map(hidden);
-	if (
-		previewPlatformRules(world.device.platform).hiddenSearchField ===
-			"editable" &&
-		form.searchAnswers !== undefined
-	) {
-		for (const field of module.caseListConfig?.searchInputs ?? []) {
-			const start = defaults.get(field.name);
-			if (
-				field.kind === "hidden" &&
-				start !== undefined &&
-				!answered.has(field.name)
-			)
-				unedited.set(field.name, start);
-		}
-	}
-	return [...withHiddenValues(answered, unedited)].map(([name, value]) => ({
-		name,
-		value,
-	}));
+	const answered = manager ? opening.answers : (supplied ?? opening.answers);
+	return Array.from(
+		withHiddenValues(answered, opening.hidden),
+		([name, value]) => ({ name, value }),
+	);
 }
 
 /**
@@ -597,6 +578,8 @@ export async function formSearchContext(
 ): Promise<Pick<FormEvaluationContext, "searchAnswers" | "searchResults">> {
 	const moduleUuid = moduleUuidOfForm(doc, form.formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
+	const asAnswers = (values: ReadonlyMap<string, string>) =>
+		Array.from(values, ([name, value]) => ({ name, value }));
 	if (
 		moduleUuid === undefined ||
 		!module ||
@@ -604,8 +587,20 @@ export async function formSearchContext(
 		!formSearchReads(doc, form.formUuid, moduleUuid).get(moduleUuid)
 			?.readsResults
 	) {
-		const searchAnswers = formsReadSearchFormAnswers(doc, form, world);
-		return searchAnswers === undefined ? {} : { searchAnswers };
+		const opening = form.searchAnswers === undefined;
+		const answers = await formsReadSearchFormAnswers(doc, form, world);
+		if (answers === undefined) return {};
+		const { searchAnswerSource } = previewPlatformRules(world.device.platform);
+		const inputs = module?.caseListConfig?.searchInputs ?? [];
+		const values = new Map(answers.map(({ name, value }) => [name, value]));
+		return {
+			searchAnswers: asAnswers(
+				searchInputInstanceValues(inputs, values, {
+					opening,
+					searchAnswerSource,
+				}),
+			),
+		};
 	}
 	checkSuppliedSearchAnswers(
 		form,
@@ -678,10 +673,11 @@ export async function formSearchContext(
 		throw new FormEvaluationInputError(
 			"The search before this form did not complete. Supply answers for each of its required inputs.",
 		);
+	const searchAnswers = asAnswers(search.expressionValues);
 	/* An unpublished workspace has no records, so its search finds none. */
 	if (world.store === undefined)
 		return {
-			searchAnswers: search.submitted,
+			searchAnswers,
 			searchResults: { rows: [], totalMatches: 0 },
 		};
 	const { store } = world;
@@ -692,5 +688,5 @@ export async function formSearchContext(
 		throw new FormEvaluationInputError(
 			"The search before this form did not complete. Supply searchAnswers for each of its required inputs.",
 		);
-	return { searchAnswers: search.submitted, searchResults: found };
+	return { searchAnswers, searchResults: found };
 }

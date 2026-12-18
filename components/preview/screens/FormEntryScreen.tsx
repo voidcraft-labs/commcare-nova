@@ -49,6 +49,10 @@ import {
 } from "@/lib/preview/engine/previousTask";
 import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
+import {
+	usePreviewLookupReload,
+	usePreviewLookupStatus,
+} from "@/lib/preview/engine/useLookupPreviewData";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { documentDigest } from "@/lib/preview/hooks/useDocumentDigest";
 import { usePreviewEntryAutoCases } from "@/lib/preview/hooks/usePreviewEntryAutoCases";
@@ -399,12 +403,17 @@ function ConfiguredFormEntry({
 	);
 	const returnSearch =
 		returnMenu === undefined ? undefined : standingSearches[returnMenu];
+	const { language, profileUuid } = useBuilderLanguage();
 	const startingRun = useRegistrationReturnSearch({
 		doc,
+		language,
+		profileUuid,
 		moduleUuid: returnMenu,
 		submission: returnSearch?.submission,
 	});
-	const searchFrames = useMemo(
+	const lookupFailed = usePreviewLookupStatus().kind === "error";
+	const retryLookup = usePreviewLookupReload();
+	const frames = useMemo(
 		() =>
 			formSearchFrames({
 				doc,
@@ -414,6 +423,7 @@ function ConfiguredFormEntry({
 				standingSearches,
 				returnMenu,
 				startingRun,
+				lookupFailed,
 			}),
 		[
 			doc,
@@ -423,8 +433,10 @@ function ConfiguredFormEntry({
 			standingSearches,
 			returnMenu,
 			startingRun,
+			lookupFailed,
 		],
 	);
+	const searchFrames = frames === "lookup-failed" ? null : frames;
 	const stored =
 		target?.opening?.binding.run === run &&
 		target.opening.binding.module === screen.moduleUuid &&
@@ -756,6 +768,8 @@ function ConfiguredFormEntry({
 							const mod = listed.menu;
 							if (starting.kind === "refused")
 								return { kind: "data-refused", reason: starting.reason };
+							if (starting.kind === "invalid-search")
+								return { kind: "error", message: starting.message };
 							if (starting.kind === "unavailable")
 								return {
 									kind: "error",
@@ -970,6 +984,15 @@ function ConfiguredFormEntry({
 	const failure =
 		choiceFailure?.result ??
 		(initial.state.kind !== "ready" ? initial.state : undefined);
+	if (!stored && frames === "lookup-failed")
+		return (
+			<div className="space-y-3 p-4">
+				<p role="alert">{runtimeMessage(language, "searchTableLoadFailed")}</p>
+				<Button onClick={retryLookup}>
+					{runtimeMessage(language, "tryAgain")}
+				</Button>
+			</div>
+		);
 	if (
 		failure?.kind === "record-unavailable" ||
 		failure?.kind === "record-not-selectable"

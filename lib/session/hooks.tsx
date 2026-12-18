@@ -300,6 +300,10 @@ export function usePreviewSessionId(): string {
 	return useBuilderSession((s) => s.previewSessionId);
 }
 
+export function usePreviewTaskId(): string {
+	return useBuilderSession((s) => s.previewTaskId);
+}
+
 export function usePreviewFrameChoices() {
 	return useBuilderSession((s) =>
 		s.previewFrameChoices?.session === s.previewSessionId

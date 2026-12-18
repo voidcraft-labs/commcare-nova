@@ -784,17 +784,6 @@ export function refusalDeferred(ctx: ReadContext, index: number): boolean {
 	return DEFERRED.get(ctx)?.has(index) === true;
 }
 
-/** Whether a refusal that waits for its registrar stands at `place`: a check that is skipped
- *  where a finding stands there skips where one will. */
-export function refusalDeferredAt(ctx: ReadContext, place: HqPlace): boolean {
-	const where = whereText(place);
-	const pending = ctx.pending.list();
-	return [...(DEFERRED.get(ctx)?.keys() ?? [])].some(
-		(index) =>
-			pending[index] !== undefined && whereText(pending[index].place) === where,
-	);
-}
-
 /**
  * Settles the refusal of the registration at `index` that waited for its registrar: with no
  * `instead`, the expression stage's claims and rows are applied as they were; with `instead`, a
@@ -1079,6 +1068,7 @@ export function applyExpressionReading(
 	const pending = ctx.pending.list();
 	const covered = new Map(readsOfRefusedInlineInstances(ctx, reading));
 	const missingChoiceSources = new Map<Uuid, Finding>();
+	const handedOffSources = new Set<number>();
 	// A refusal its registrar settles waits for it (`PendingExpression.deferRefusal`), and so do
 	// the claims of a tree its registrar may still read again (`PendingExpression.deferClaims`).
 	const deferred = new Map<number, (() => void)[]>();
@@ -1103,6 +1093,8 @@ export function applyExpressionReading(
 	};
 	for (const claim of reading.claims) {
 		if (claim.source < 0) continue;
+		if (claim.handOff ?? claim.refusal?.handOff)
+			handedOffSources.add(claim.source);
 		// A registrar can own the source field without owning the XPath uses
 		// inside it. Retain those uses and any reason why the tree failed to bind,
 		// but none inside a tree that expands a property name the field holds,
@@ -1129,9 +1121,16 @@ export function applyExpressionReading(
 			const source = missingChoiceSources.get(ref.uuid);
 			if (source !== undefined) covered.set(claim.source, source);
 		}
-		apply(claim.source, () =>
-			applyExpressionClaim(ctx, claim, ctx.pending.site(claim.source).at),
-		);
+		apply(claim.source, () => {
+			const { at, alsoAt } = ctx.pending.site(claim.source);
+			if (claim.occurrence !== "second") applyExpressionClaim(ctx, claim, at);
+			if (alsoAt !== undefined && claim.occurrence !== "first")
+				applyExpressionClaim(
+					ctx,
+					{ ...claim, place: alsoAt.json.place },
+					alsoAt,
+				);
+		});
 		if (
 			ref.entity === "field" &&
 			ref.slot === "choice_rows" &&
@@ -1201,11 +1200,7 @@ export function applyExpressionReading(
 			registration.readerClaimed !== true ||
 			reading.bound[index] !== undefined ||
 			covered.has(index) ||
-			reading.claims.some(
-				(claim) =>
-					claim.source === index &&
-					(claim.handOff ?? claim.refusal?.handOff) !== undefined,
-			) ||
+			handedOffSources.has(index) ||
 			findingAtOrAbove(ctx.accounting.findings(), registration.place) !==
 				undefined
 		)
@@ -1279,7 +1274,7 @@ export function recordExpressionRewrite(
 	source: number,
 	rewrite: Omit<ExpressionReading["rewrites"][number], "source">,
 ): void {
-	const at = ctx.pending.site(source).at;
+	const { at, alsoAt } = ctx.pending.site(source);
 	const registration = ctx.pending.list()[source];
 	ctx.facts.rewrites.push(
 		"json" in at
@@ -1291,6 +1286,12 @@ export function recordExpressionRewrite(
 					}
 				: rewrite,
 	);
+	if (alsoAt !== undefined)
+		ctx.facts.rewrites.push({
+			...rewrite,
+			place: alsoAt.json.place,
+			pointer: `${alsoAt.json.pointer}/${pointerToken(alsoAt.key)}`,
+		});
 }
 
 /** Try the compact condition against the actual form, table and case catalog.

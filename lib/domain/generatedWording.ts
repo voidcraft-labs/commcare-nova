@@ -1,16 +1,14 @@
 /** Worker wording belonging to one output of a control. The output identity
  * stays with the control even when several controls use the same starting text. */
 
-import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	type CaseMappingRow,
 	caseMappingRowUuid,
 	caseMappingTextUnit,
 } from "./caseMappingRows";
-import { columnPropertyCaseType } from "./columnRelation";
 import { walkExpressionNodes } from "./expression/walk";
-import { menuFormUuidsOf } from "./listedForms";
+import { menuFormUuidsOf, menuWithInheritedCaseSettings } from "./listedForms";
 import {
 	effectiveAppLocalization,
 	makeTranslationUnitId,
@@ -160,11 +158,20 @@ function containsDetailLanguage(
 	return found;
 }
 
+/** One column can show different choices on Results and on a tab of child
+ * cases. Retain the owner of each hidden output alongside the active ones. */
+export interface ColumnOptionOwners {
+	readonly results: string | undefined;
+	readonly details: string | undefined;
+	readonly owners: ReadonlySet<string | undefined>;
+}
+
 /** Inventory the independently configurable outputs at their owning controls.
  * A missing override follows its ordinary slot in the selected language. */
 export function generatedWordingUnits(
 	doc: BlueprintDoc,
 	ordinary: readonly TranslationUnit[],
+	optionOwners: ReadonlyMap<Uuid, ColumnOptionOwners>,
 ): WordingUnit[] {
 	const all = new Map(ordinary.map((unit) => [unit.id, unit]));
 	const byColumn = new Map<string, TranslationUnit[]>();
@@ -216,7 +223,6 @@ export function generatedWordingUnits(
 		});
 	};
 	const app = { kind: "app" } as const;
-	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
 
 	const localization = effectiveAppLocalization(doc.localization);
 	const readsDetailLanguage = Object.values(doc.modules).some(
@@ -274,7 +280,12 @@ export function generatedWordingUnits(
 				: makeTranslationUnitId("module", moduleUuid, "badge"),
 		);
 		const search = effectiveCaseSearchConfig(mod);
-		const noCases = !mod.caseListConfig && !mod.caseType;
+		const listCaseType = menuWithInheritedCaseSettings(
+			doc,
+			moduleUuid,
+			mod,
+		)?.caseType;
+		const noCases = !mod.caseListConfig && !listCaseType;
 		// A list's own text is the default its per-output wording follows.
 		const ownText = mod.caseListConfig;
 		add(
@@ -395,18 +406,15 @@ export function generatedWordingUnits(
 				moduleUuid,
 				columnUuid: column.uuid,
 			} as const;
-			if (column.kind === "plain" && column.via !== undefined)
-				relationTypes ??= caseTypesWithRelations(doc);
-			const propertyType =
-				column.kind === "plain"
-					? columnPropertyCaseType(
-							column,
-							mod.caseType,
-							column.via === undefined
-								? (doc.caseTypes ?? [])
-								: (relationTypes ?? []),
-						)
-					: undefined;
+			const options = optionOwners.get(column.uuid);
+			const slots = [...(byColumn.get(column.uuid) ?? [])];
+			if (column.kind === "plain" && options) {
+				for (const type of options.owners) {
+					if (type === undefined) continue;
+					const key = makeTranslationUnitId(type, column.field);
+					for (const option of byProperty.get(key) ?? []) slots.push(option);
+				}
+			}
 			if (column.kind === "image-map") {
 				for (const entry of column.mapping) {
 					for (const searchView of [false, true]) {
@@ -442,14 +450,6 @@ export function generatedWordingUnits(
 					}
 				}
 			}
-			const slots = [
-				...(byColumn.get(column.uuid) ?? []),
-				...(column.kind === "plain" && propertyType !== undefined
-					? (byProperty.get(
-							makeTranslationUnitId(propertyType, column.field),
-						) ?? [])
-					: []),
-			];
 			for (const base of slots) {
 				const source =
 					typeof base.source === "string"
@@ -460,6 +460,9 @@ export function generatedWordingUnits(
 					for (const detail of sort ? [false] : [false, true]) {
 						const role = columnWordingRole(searchView, detail);
 						const dormant =
+							(base.owner.kind === "case-property-option" &&
+								base.owner.caseType !==
+									(detail ? options?.details : options?.results)) ||
 							(searchView && (!search || search.formsReadSearch === true)) ||
 							(sort
 								? !columnSortLabelShows(column)

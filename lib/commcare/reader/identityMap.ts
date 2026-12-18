@@ -20,6 +20,7 @@ import { mappingIdentityAt } from "./caseList/mappingIdentity";
 import {
 	type BasicPlacement,
 	type BlueprintDoc,
+	type CaseListConfig,
 	type CaseOperation,
 	type CasePlacement,
 	type Column,
@@ -37,6 +38,7 @@ import {
 } from "@/lib/domain/caseMappingRows";
 import { detailTabMembership } from "@/lib/domain/detailTabs";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
 import {
 	type FormStructure,
 	formFieldPath,
@@ -46,6 +48,7 @@ import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { ownedFormSelections } from "@/lib/domain/formEntryCases";
 import { openingAssignmentSource } from "@/lib/domain/formOpeningAssignments";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	isDedicatedOwnerFilter,
 	moduleFormsReadSearch,
@@ -67,8 +70,8 @@ import { searchRowsWire } from "../suite/case-search/searchGroups";
 import { installationProfileKey, type WireIdentity } from "../wireIdentity";
 import { w } from "../xpath/wire/builders";
 import { serializeWire } from "../xpath/wire/serialize";
-import { calculatedAttributeField } from "./caseList/attributeColumns";
-import { storedColumnKind } from "./caseList/columnIdentity";
+import { storedColumnIdentity } from "./caseList/columnIdentity";
+import { columnJoinPlan, joinedColumnTexts } from "./caseList/columnJoin";
 import {
 	type CaseOperationPlaceKey,
 	type ExternalKey,
@@ -327,6 +330,34 @@ export function entriesAsPrinted(
 	);
 }
 
+/** A shared column can become two on read. Results keeps the authored UUID.
+ * Reserve the additional Details occurrence among the other long-only fields
+ * in their printed order, without giving a second UUID to the authored column.
+ * The tab is identified by the occurrence it actually shows. */
+function splitChoiceKeys(
+	doc: BlueprintDoc,
+	module: Module,
+	config: CaseListConfig,
+	uniqueId: string,
+	printKey: (column: Column) => string,
+) {
+	if (!config.detailTabs?.some((tab) => tab.rowSource)) return;
+	const plan = columnJoinPlan(doc, module.uuid, config, uniqueId, printKey);
+	if (!plan) return;
+	const reserved = new Map<string, Set<number>>();
+	const details = new Map<Uuid, ExternalKey>();
+	for (const { detail, key, extra, pair, n } of plan.joined) {
+		if (detail !== undefined) details.set(detail, key);
+		// A hidden field may have taken this long field already. Only a
+		// second occurrence actually left over by the join needs a slot.
+		if (!extra) continue;
+		const used = reserved.get(pair) ?? new Set<number>();
+		used.add(n);
+		reserved.set(pair, used);
+	}
+	return { details, reserved };
+}
+
 /**
  * Every entity of `doc` that has an external key, with that key, ordered by
  * `externalKeyText`.
@@ -366,6 +397,7 @@ export function externalIdentityMap(
 		);
 	}
 	const caseTypes = effectiveCaseTypes(doc);
+	const { printKey } = joinedColumnTexts(doc);
 	for (const module of Object.values(doc.modules)) {
 		const uniqueId = identity.moduleUniqueId(module.uuid);
 		add(externalKey.module(uniqueId), module.uuid);
@@ -404,6 +436,11 @@ export function externalIdentityMap(
 			);
 		const config = module.caseListConfig;
 		if (config !== undefined) {
+			const caseType = menuWithInheritedCaseSettings(
+				doc,
+				module.uuid,
+				module,
+			)?.caseType;
 			const extraOccurrences = new Map<string, number>();
 			for (const extra of config.deviceLookup?.extras ?? []) {
 				const ordinal = nextOrdinal(extraOccurrences, extra.name);
@@ -420,26 +457,31 @@ export function externalIdentityMap(
 			))
 				add(externalKey.caseListSort(uniqueId, key, ordinal), uuid);
 			const membership = config.detailTabs && detailTabMembership(config);
+			const split = splitChoiceKeys(doc, module, config, uniqueId, printKey);
 			const tabColumns = new Map<Uuid, ExternalKey[]>();
 			const columnCounts = new Map<string, number>();
 			for (const column of orderedColumns(config, "list")) {
 				// A calculated column that reads one attribute alone is read as the
 				// plain column over it (`caseList/attributeColumns.ts`).
-				const attribute = calculatedAttributeField(column, module.caseType);
-				const kind =
-					attribute === undefined
-						? storedColumnKind(column, module.caseType, caseTypes)
-						: "plain";
-				const field =
-					attribute ?? (column.kind === "calculated" ? "" : column.field);
-				const n = nextOrdinal(columnCounts, JSON.stringify([kind, field]));
+				const origin = columnDisplayCaseType(doc, module, column, caseType);
+				const { kind, field } = storedColumnIdentity(
+					column,
+					origin,
+					caseTypes,
+					config,
+				);
+				const pair = JSON.stringify([kind, field]);
+				let n = nextOrdinal(columnCounts, pair);
+				const reserved = split?.reserved.get(pair);
+				while (reserved?.has(n)) n = nextOrdinal(columnCounts, pair);
 				const key = externalKey.caseListColumn(uniqueId, kind, field, n);
 				add(key, column.uuid);
 				const tab = membership?.get(column.uuid);
 				if (tab !== undefined) {
+					const detailKey = split?.details.get(column.uuid) ?? key;
 					const group = tabColumns.get(tab.uuid);
-					if (group) group.push(key);
-					else tabColumns.set(tab.uuid, [key]);
+					if (group) group.push(detailKey);
+					else tabColumns.set(tab.uuid, [detailKey]);
 				}
 				if (column.kind === "calculated" && column.texts?.length) {
 					const namable =

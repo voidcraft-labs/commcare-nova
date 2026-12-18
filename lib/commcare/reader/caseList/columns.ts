@@ -22,6 +22,8 @@ import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
 import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
+import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { ColumnRecordSource } from "@/lib/domain/modules";
 import {
 	CASE_MAP_LAYER_KINDS,
@@ -567,22 +569,36 @@ export function imageMapFieldText(field: string): string {
 export function calculatedAttributeColumnsArePlain(
 	doc: BlueprintDoc,
 ): BlueprintDoc {
-	const holds = doc.moduleOrder.some((uuid) => {
+	const attributes = new Map<Uuid, string>();
+	for (const uuid of doc.moduleOrder) {
 		const module = doc.modules[uuid];
-		return (module?.caseListConfig?.columns ?? []).some(
-			(column) =>
-				calculatedAttributeField(column, module?.caseType) !== undefined,
-		);
-	});
-	if (!holds) return doc;
+		const config = module?.caseListConfig;
+		if (!config) continue;
+		const owner = menuWithInheritedCaseSettings(doc, uuid)?.caseType;
+		for (const column of config.columns) {
+			if (column.kind !== "calculated") continue;
+			const field = calculatedAttributeField(
+				column,
+				columnDisplayCaseType(doc, module, column, owner),
+				config,
+			);
+			if (field !== undefined) attributes.set(column.uuid, field);
+		}
+	}
+	if (attributes.size === 0) return doc;
 	return withCandidate(doc, (draft) => {
 		for (const module of Object.values(draft.modules)) {
 			const config = module.caseListConfig;
 			if (config === undefined) continue;
 			config.columns = config.columns.map((column) => {
-				const field = calculatedAttributeField(column, module.caseType);
+				const field = attributes.get(column.uuid);
 				if (field === undefined || column.kind !== "calculated") return column;
-				const { expression: _value, kind: _kind, ...rest } = column;
+				const {
+					expression: _value,
+					kind: _kind,
+					loadBehavior: _load,
+					...rest
+				} = column;
 				return { ...rest, kind: "plain", field } as Column;
 			});
 		}

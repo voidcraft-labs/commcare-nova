@@ -225,15 +225,17 @@ describe("searchInputValues wire bridge", () => {
 			["visit:from", "2025-01-02"],
 			["visit:to", "2025-03-04"],
 		]);
-		expect(searchInputInstanceValues([range], submitted, "tool")).toEqual(
-			new Map([["visit", "__range__2025-01-02__2025-03-04"]]),
-		);
+		expect(
+			searchInputInstanceValues([range], submitted, { tool: true }),
+		).toEqual(new Map([["visit", "__range__2025-01-02__2025-03-04"]]));
 		const both = new Map([
 			["visit:from", "worker note"],
 			["=from:visit", "2025-01-02"],
 			["visit:to", "2025-03-04"],
 		]);
-		expect(searchInputInstanceValues([range, note], both, "tool")).toEqual(
+		expect(
+			searchInputInstanceValues([range, note], both, { tool: true }),
+		).toEqual(
 			new Map([
 				["visit:from", "worker note"],
 				["visit", "__range__2025-01-02__2025-03-04"],

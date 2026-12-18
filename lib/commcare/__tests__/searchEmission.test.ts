@@ -12,23 +12,36 @@ import {
 	blueprintDocSchema,
 	NO_SEARCH_SCREEN_TITLE,
 	searchInputGroupLabelUnitId,
+	simpleSearchInputDef,
 	translationUnitsById,
 } from "@/lib/domain";
 import {
+	ancestorPath,
 	eq,
 	input,
 	isBlank,
 	literal,
 	prop,
+	relationStep,
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { compileCcz } from "../compiler";
 import { expandDoc } from "../expander";
+import { generatedSearchChecks } from "../generatedSearchWording";
+import { requiredProjectSpaceCapabilities } from "../projectSpaceCompatibility";
+import { canonDocument } from "../reader/canon";
+import {
+	moduleNamed,
+	readDoc,
+	readMenusOf,
+} from "../reader/menus/__tests__/menuReading";
 import { COMMCARE_SERVER_IDS, type CommCareServer } from "../servers";
 import { validateHqJson } from "../validator/hqJsonOracle";
 import { runValidation } from "../validator/runner";
 import { collectOracleInstanceRefs } from "../validator/suiteOracle";
+import { ROUTE, twoMenus } from "./menuFormRoutesFixture";
 import {
 	searchEmissionFixture,
 	searchEmissionScenarios,
@@ -67,6 +80,155 @@ const sessionRef = (id: string) =>
 const claimed = (id: string) =>
 	`count(instance('casedb')/casedb/case[@case_id = ${sessionRef(id)}])`;
 const claimUrl = "https://www.commcarehq.org/a/clinic/phone/claim-case/";
+
+const phoneField = testUuid("clinic-lookup");
+const startingDates = term(literal("2025-03-01 to 2025-03-31"));
+
+function listingSearchDoc() {
+	return editDoc(twoMenus(), (doc) => {
+		const patient = doc.caseTypes?.[0];
+		const list = doc.modules[ROUTE].caseListConfig;
+		if (!patient || !list) throw new Error("Expected a patient list.");
+		patient.properties.push(
+			{ name: "phone", label: proseText("Phone"), data_type: "text" },
+			{ name: "due", label: proseText("Due"), data_type: "date" },
+		);
+		list.searchInputs = [
+			simpleSearchInputDef(phoneField, "lookup", "Phone", "text", "phone"),
+			simpleSearchInputDef(
+				testUuid("clinic-due"),
+				"due",
+				"Due",
+				"date-range",
+				"due",
+				{
+					default: startingDates,
+				},
+			),
+		];
+	});
+}
+
+it.each([true, false])(
+	"checks related lookups for the listing menu's own derived Search (parent %s)",
+	(related) => {
+		const doc = editDoc(listingSearchDoc(), (draft) => {
+			const patient = draft.caseTypes?.[0];
+			const list = draft.modules[ROUTE].caseListConfig;
+			if (!patient || !list || !draft.caseTypes)
+				throw new Error("Expected a patient list.");
+			patient.parent_type = "household";
+			draft.caseTypes.push({
+				name: "household",
+				properties: [
+					{ name: "phone", label: proseText("Phone"), data_type: "text" },
+				],
+			});
+			list.searchInputs = [
+				simpleSearchInputDef(
+					phoneField,
+					"lookup",
+					"Phone",
+					"text",
+					"phone",
+					related
+						? { via: ancestorPath(relationStep("parent", "household")) }
+						: {},
+				),
+			];
+		});
+		const { hq } = exported(doc);
+		const [query] = hq.modules[0].search_config.default_properties;
+		expect(query.defaultValue).toContain("phone");
+		expect(query.defaultValue.includes("ancestor-exists(")).toBe(related);
+		expect(
+			requiredProjectSpaceCapabilities(doc).some(
+				({ id }) => id === "related-case-search",
+			),
+		).toBe(related);
+	},
+);
+
+it("keeps the listing menu's own Search match and guard in both exports", () => {
+	const doc = listingSearchDoc();
+	const { hq, suite } = exported(doc);
+	const [clinic, patients] = hq.modules;
+	expect(clinic.doc_type).toBe("ShadowModule");
+	expect(clinic).not.toHaveProperty("case_type");
+	expect(patients.search_config.properties).toEqual([]);
+	const search = clinic.search_config;
+	expect(search.default_properties).toMatchObject([
+		{
+			property: "_xpath_query",
+			defaultValue: expect.stringContaining("phone"),
+		},
+	]);
+	// The two linked Visit entry points also request a case claim.
+	const request = onlyXml(
+		xmlChildren(suite, "remote-request").filter(
+			(node) => one(node, "command").attributes.id === "search_command.m0",
+		),
+	);
+	const query = one(one(request, "session"), "query");
+	expect(xmlChildren(query, "data").map((node) => node.attributes)).toEqual([
+		{ key: "case_type", ref: "'patient'" },
+		{ key: "_xpath_query", ref: search.default_properties[0].defaultValue },
+	]);
+	const guard = generatedSearchChecks(doc, ROUTE).get(phoneField);
+	expect(guard?.text).toContain("single and double quotation marks");
+	const [lookup] = xmlChildren(query, "prompt");
+	expect(lookup.attributes).toMatchObject({ key: "lookup", exclude: "true()" });
+	expect(search.properties).toMatchObject([
+		{
+			name: "lookup",
+			exclude: true,
+			validations: [
+				{
+					test: one(lookup, "validation").attributes.test,
+					text: { en: guard?.text },
+				},
+			],
+		},
+		{ name: "due", input_: "daterange" },
+	]);
+});
+
+it.each(["first", "held"] as const)(
+	"keeps the listing menu's phone match and starting dates on a %s read",
+	async (mode) => {
+		const read = await readMenusOf(listingSearchDoc(), undefined, true, mode);
+		expect(read.outcome.defects).toEqual([]);
+		expect(read.findings).toEqual([]);
+		const doc = readDoc(read);
+		const clinic = moduleNamed(doc, "Clinic");
+		expect(clinic.caseType).toBeUndefined();
+		expect(clinic.formsFromMenu?.menuUuid).toBe(
+			moduleNamed(doc, "Patients").uuid,
+		);
+		expect(clinic.caseListConfig?.searchInputs).toMatchObject([
+			{ name: "lookup", kind: "simple", type: "text", property: "phone" },
+			{
+				name: "due",
+				kind: "simple",
+				type: "date-range",
+				property: "due",
+				default: startingDates,
+			},
+		]);
+		expect(
+			doc.caseTypes?.find((type) => type.name === "patient")?.properties,
+		).toContainEqual(
+			expect.objectContaining({ name: "due", data_type: "date" }),
+		);
+		expect(
+			doc.caseTypes?.find((type) => type.name === "patient")?.properties,
+		).toContainEqual(expect.objectContaining({ name: "phone" }));
+		expect(canonDocument(doc).caseTypes).toEqual(doc.caseTypes);
+		expect(expandDoc(doc).modules[0].search_config).toEqual(
+			read.app.modules[0].search_config,
+		);
+	},
+);
 
 it("keeps each query, its selection and its form answer under the supplying menu's name", () => {
 	const { suite, hq, zip } = exported(searchEmissionFixture("named-parent"));

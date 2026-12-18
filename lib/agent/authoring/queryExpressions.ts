@@ -10,6 +10,12 @@ import {
 } from "@/lib/domain/expression/distance";
 import { keepDeviceComparisons } from "@/lib/domain/expression/heldComparisons";
 import {
+	countedSearchAnswer,
+	isWorkerRestoredCaseQuery,
+	type RestoredPropertyFilter,
+	restoredPropertyNode,
+} from "@/lib/domain/expression/ruleSets";
+import {
 	parseSearchJson,
 	searchJsonLiteral,
 } from "@/lib/domain/expression/searchJson";
@@ -35,6 +41,7 @@ import {
 	type FormNodeRef,
 	isExpression,
 	isRelationPath,
+	isTerm,
 	type Literal,
 	literalSchema,
 	locationRowFieldSchema,
@@ -392,7 +399,11 @@ class NotAConditionError extends AuthoringInputError {
 	}
 }
 
-function compiler(bindings: QueryBindings, caseNodeTest = false) {
+function compiler(
+	bindings: QueryBindings,
+	caseNodeTest = false,
+	propertyFilter?: RestoredPropertyFilter,
+) {
 	/** A node test reads its text as a condition, and as a value where the
 	 *  text is no condition. When neither reading holds, the refusal that
 	 *  reaches the author is the one about the place that went wrong: the
@@ -425,7 +436,16 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 	}
 	const branch = caseNodeTest ? nodeTest : value;
-	const testOperand = caseNodeTest ? nodeTest : predicate;
+	// Logical operators accept a count of Search answers as a presence
+	// test. Keep the numeric operand intact for the owning slot's checker.
+	function testOperand(node: Node): ObjectValue {
+		if (caseNodeTest) return nodeTest(node);
+		if (isCall(node, "count")) {
+			const result = value(node);
+			if (isExpression(result) && countedSearchAnswer(result)) return result;
+		}
+		return predicate(node);
+	}
 	function searchScalarCall(
 		name: string,
 		args: readonly Node[],
@@ -462,9 +482,11 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			),
 		};
 	}
-	function caseBrackets(nodes: readonly Node[], scoped: QueryBindings) {
-		const rows = compiler(scoped, caseNodeTest);
-		return nodes.map(caseNodeTest ? rows.nodeTest : rows.predicate);
+	// A restored-case bracket can select by numeric position even when
+	// the outer Search requirement must return a boolean. The slot checker
+	// decides which tests are available at this site.
+	function restoredBrackets(nodes: readonly Node[], scoped: QueryBindings) {
+		return nodes.map(compiler(scoped, true).nodeTest);
 	}
 	function term(node: Node): ObjectValue {
 		if (node.kind === "reference")
@@ -701,12 +723,28 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 					...(args[1] && { caseType: string(args[1]) }),
 					...(name === "listed-case-property" && { listedCase: true }),
 				});
-			if (name === "stored-property" || name === "record-attribute")
+			if (name === "stored-property" || name === "record-attribute") {
+				const member = string(args[0]);
+				if (propertyFilter === "link") {
+					if (
+						name !== "record-attribute" ||
+						(member !== "case_type" && member !== "relationship")
+					)
+						throw new AuthoringInputError(
+							"A link filter can read the case_type or relationship attribute.",
+						);
+					return {
+						kind: "choice-row-node",
+						detail: member === "case_type" ? "record-type" : "relationship",
+					};
+				}
 				return termSchema.parse({
 					kind: "restored-property",
-					name: string(args[0]),
+					name: member,
+					...(propertyFilter === "property" && { parentRow: true }),
 					...(name === "record-attribute" && { attribute: true }),
 				});
+			}
 			if (name === "record-type") return { kind: "case-row-type" };
 			if (name === "linked-record-id") {
 				if (!bindings.currentCaseType && !bindings.deviceRecordRow)
@@ -1092,7 +1130,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			arity(name, args);
 			return {
 				kind: name,
-				cond: caseNodeTest ? nodeTest(args[0]) : predicate(args[0]),
+				cond: testOperand(args[0]),
 				// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
 				then: branch(args[1]),
 				else: branch(args[2]),
@@ -1138,6 +1176,10 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				throw new AuthoringInputError(
 					"The displayed case uses its own position without filters.",
 				);
+			const rows = compiler(
+				bindings.forDeviceRecords(guardedRecordType(filters)),
+				caseNodeTest,
+			);
 			return {
 				kind: "cases",
 				source: "search-results",
@@ -1146,10 +1188,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 				...(position === 1 && { first: true }),
 				...(position !== undefined &&
 					position > 1 && { restoredPosition: position }),
-				where: caseBrackets(
-					filters,
-					bindings.forDeviceRecords(guardedRecordType(filters)),
-				),
+				where: filters.map(caseNodeTest ? rows.nodeTest : rows.predicate),
 			};
 		}
 		if (name === "device-records") {
@@ -1157,7 +1196,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			return {
 				kind: "cases",
 				source: "casedb",
-				where: caseBrackets(
+				where: restoredBrackets(
 					args,
 					bindings.forDeviceRecords(guardedRecordType(args)),
 				),
@@ -1186,10 +1225,32 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 					row?.kind === "case" ? row.caseType : undefined,
 				);
 			}
-			return {
+			if (
+				args.length > 2 &&
+				(!isExpression(rows) || !isWorkerRestoredCaseQuery(rows))
+			)
+				throw new AuthoringInputError(
+					"Only restored cases can take property filters in row-value().",
+				);
+			const projection = {
 				kind: "project",
 				of: rows,
 				value: compiler(rowBindings).term(args[1]),
+			};
+			if (args.length === 2) return projection;
+			const filter = isTerm(projection.value)
+				? restoredPropertyNode(projection.value)
+				: undefined;
+			if (!filter)
+				throw new AuthoringInputError(
+					"Choose a property, attribute or link on the restored case to filter.",
+				);
+			// The property's own node is current here. Keep these tests in
+			// order, separate from the cases selected by the first argument.
+			return {
+				kind: "filtered-nodes",
+				of: projection,
+				where: args.slice(2).map(compiler(bindings, true, filter).nodeTest),
 			};
 		}
 		if (name === "count") {
@@ -1287,7 +1348,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 									},
 								},
 							]),
-					...caseBrackets(where, rows),
+					...restoredBrackets(where, rows),
 				],
 			};
 		}
@@ -1394,6 +1455,22 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			throw new AuthoringInputError("This argument needs a record property.");
 		return result;
 	}
+	/** A written pattern with both quotes uses literal(concat(...)).
+	 * A bare concat() is always a calculation, even over fixed pieces. */
+	function pattern(node: Node): string | ObjectValue {
+		if (node.kind === "literal" && typeof node.value === "string")
+			return node.value;
+		if (
+			node.kind === "call" &&
+			isCall(node, "literal") &&
+			node.args.length === 1
+		) {
+			const text = literalValue(node.args[0]);
+			if (typeof text === "string") return text;
+		}
+		return value(node);
+	}
+
 	function predicate(node: Node): ObjectValue {
 		if (node.kind === "literal" && typeof node.value === "boolean")
 			return { kind: node.value ? "match-all" : "match-none" };
@@ -1519,7 +1596,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 		if (name === "matches-pattern") {
 			arity(name, args);
-			return { kind: name, left: value(args[0]), pattern: string(args[1]) };
+			return { kind: name, left: value(args[0]), pattern: pattern(args[1]) };
 		}
 		if (name === "between") {
 			arity(name, args);
@@ -1597,7 +1674,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			arity(name, args);
 			return {
 				kind: name,
-				cond: predicate(args[0]),
+				cond: testOperand(args[0]),
 				// biome-ignore lint/suspicious/noThenProperty: Canonical AST data, never a callable thenable.
 				then: conditionBranch(node, args[1]),
 				else: conditionBranch(node, args[2]),

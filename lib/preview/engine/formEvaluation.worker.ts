@@ -7,10 +7,7 @@ import {
 	unreadableViewerTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
 import { settledCopyOf } from "@/lib/domain/settled";
-import {
-	evaluateInDeviceZone,
-	evaluateInIsolatedDeviceZone,
-} from "../xpath/coreDays";
+import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
 import {
 	evaluateAuthorizedFormOpeningSnapshot,
 	evaluateFormSnapshot,
@@ -21,9 +18,12 @@ import {
 	FormRefusedError,
 } from "./formEvaluationTypes";
 import { previewLookupData } from "./lookupEvaluation";
-import { openingSearchAnswers } from "./openingSearchAnswers";
 import { evaluatePostSubmissionSnapshot } from "./postSubmissionEvaluation";
-import { evaluateSearchSnapshot } from "./searchEvaluation";
+import {
+	evaluateFormSearchDefaultsSnapshot,
+	evaluateOpeningSearchSnapshot,
+	evaluateSearchSnapshot,
+} from "./searchEvaluation";
 import type { SubmissionReplayAllowance } from "./submissionReplayLimit";
 import { dataRefusalTransfer } from "./surfacedDataRefusal";
 import {
@@ -86,10 +86,10 @@ async function evaluated(job: EvaluationJob): Promise<unknown> {
 			);
 		case "opening-search-answers": {
 			const doc = arrived(job.input.doc);
-			return evaluateInDeviceZone(
+			return evaluateInIsolatedDeviceZone(
 				resolveDeviceTimeZone(job.input.viewerTimeZone) ?? "UTC",
 				() =>
-					openingSearchAnswers({
+					evaluateOpeningSearchSnapshot({
 						...job.input,
 						doc,
 						lookup: previewLookupData(job.input.lookup),
@@ -111,6 +111,12 @@ async function evaluated(job: EvaluationJob): Promise<unknown> {
 		}
 		case "search":
 			return evaluateWorkerSearch(arrived(job.doc), job.input, job.context);
+		case "form-search-defaults":
+			return evaluateFormSearchDefaultsSnapshot(
+				arrived(job.doc),
+				job.input,
+				job.context,
+			);
 		case "after-submit":
 			return evaluatePostSubmissionSnapshot(
 				arrived(job.doc),

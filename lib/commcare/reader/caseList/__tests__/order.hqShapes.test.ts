@@ -12,7 +12,7 @@
  */
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { type BlueprintDoc, type Column, proseText } from "@/lib/domain";
 import {
 	calculatedColumn,
@@ -27,6 +27,7 @@ import { namingFromHqPages } from "../../__tests__/hqPageNames";
 import { boundDoc } from "../../context";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
+import { implicitOrderRuleIsAbsent } from "../order";
 import { patients, uuid } from "./fixtures";
 import {
 	type AppJson,
@@ -696,8 +697,11 @@ describe("CommCare HQ's sort elements", () => {
 		});
 });
 
-/** One menu of patients whose registration saves `visits` from a whole-number question. */
-function withVisits(columns: Column[]): BlueprintDoc {
+/** One menu of patients whose form saves `visits` from a whole-number question. */
+function withVisits(
+	columns: Column[],
+	formType: "registration" | "followup" = "registration",
+): BlueprintDoc {
 	return buildDoc({
 		caseTypes: [
 			{
@@ -714,8 +718,8 @@ function withVisits(columns: Column[]): BlueprintDoc {
 				caseType: "patient",
 				forms: [
 					{
-						name: "Register",
-						type: "registration",
+						name: formType === "registration" ? "Register" : "Visit",
+						type: formType,
 						fields: [
 							f({
 								kind: "text",
@@ -736,13 +740,99 @@ function withVisits(columns: Column[]): BlueprintDoc {
 	});
 }
 
-/**
- * Contract: HQ's build compares a sort element's `plain`, `date` or `string` type, and its default
- * element, as text, where Nova's derived comparator over a whole-number property is a number, so
- * the two order `1, 10, 2` and `1, 2, 10`; such an element is a finding, except on a column whose
- * format sorts by its own type, which reads no element's type. The failure it catches: a list
- * read with no finding whose first publish reorders it.
- */
+function listedPatients(columns: Column[]): BlueprintDoc {
+	return produce(withVisits(columns, "followup"), (draft) => {
+		const owner = draft.modules[draft.moduleOrder[0]];
+		const route = uuid(3);
+		draft.modules[route] = {
+			uuid: route,
+			id: "clinic",
+			name: "Clinic",
+			formsFromMenu: { menuUuid: owner.uuid },
+			caseListConfig: owner.caseListConfig,
+		};
+		draft.formOrder[route] = [];
+		draft.moduleOrder.unshift(route);
+		owner.caseListConfig = caseListConfig([
+			{ field: "case_name", header: "Name" },
+		]);
+	});
+}
+
+describe("sorts on a menu listing another menu's forms", () => {
+	it.each(["explicit", "default"] as const)(
+		"keeps the %s text sort on the source form's integer property",
+		async (rule) => {
+			const doc = listedPatients([
+				plainColumn(
+					uuid(1),
+					"visits",
+					"Visits",
+					rule === "explicit"
+						? { sort: columnSort("asc", 0) }
+						: { visibleInList: false },
+				),
+				plainColumn(uuid(2), "case_name", "Name"),
+			]);
+			const reading = await readLists(doc, {
+				edit: (app) => {
+					const short = app.modules[0].case_details.short;
+					if (rule === "explicit") {
+						expect(short.sort_elements).toMatchObject([
+							{ field: "visits", type: "int" },
+						]);
+						short.sort_elements[0].type = "plain";
+					} else short.sort_elements = [];
+				},
+			});
+			expect(closedCodes(reading)).toEqual([]);
+			const read = boundDoc(reading.ctx);
+			const route = read.modules[read.moduleOrder[0]];
+			expect(route.caseType).toBeUndefined();
+			expect(route.formsFromMenu?.menuUuid).toBe(read.moduleOrder[1]);
+			expect(listOf(reading).columns[0]).toMatchObject({
+				field: "visits",
+				sort: { priority: 0, comparator: "text" },
+			});
+			const written = await emittedApp(read);
+			const { short } = written.modules[0].case_details;
+			expect(short.sort_elements).toMatchObject([
+				{ field: "visits", type: "plain" },
+			]);
+		},
+	);
+
+	it("declares the inherited property's date type and keeps its explicit sort after a hidden column", async () => {
+		const listing = listedPatients([
+			plainColumn(uuid(1), "case_name", "Name", { visibleInList: false }),
+			plainColumn(uuid(2), "seen", "Seen", { sort: columnSort("asc", 0) }),
+		]);
+		const doc = produce(listing, (draft) => {
+			draft.caseTypes?.[0].properties.push({
+				name: "seen",
+				label: proseText("Seen"),
+			});
+		});
+		const reading = await readLists(doc, {
+			edit: (app) => {
+				app.modules[0].case_details.short.sort_elements[0].type = "date";
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		const read = boundDoc(reading.ctx);
+		const patient = read.caseTypes?.find((type) => type.name === "patient");
+		const seen = patient?.properties.find((one) => one.name === "seen");
+		expect(seen?.data_type).toBe("date");
+		expect(implicitOrderRuleIsAbsent(read)).toBe(read);
+		const written = await emittedApp(read);
+		expect(written.modules[0].case_details.short.sort_elements).toMatchObject([
+			{ field: "seen", type: "date" },
+		]);
+	});
+});
+
+/** HQ's text comparison orders `1, 10, 2`. Preserve it when the property's
+ * whole-number type would otherwise make the first publish order `1, 2, 10`. */
 describe("a text comparison over a whole-number property", () => {
 	it("prints `int` for Nova's rule", async () => {
 		const doc = withVisits([

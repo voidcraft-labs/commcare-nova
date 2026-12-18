@@ -77,7 +77,6 @@ import type {
 import {
 	caseListOrderPlan,
 	caseListWordingUnitId,
-	casePropertyOptionOccurrence,
 	casePropertyOptionTranslationUnitId,
 	casePropertyShowsOptionLabels,
 	columnFieldText,
@@ -103,8 +102,9 @@ import {
 	caseMappingRowUuid,
 	caseMappingTextUnit,
 } from "@/lib/domain/caseMappingRows";
+import { casePropertyIn, caseTypeIn } from "@/lib/domain/caseTypes";
 import {
-	detailTabForColumn,
+	detailTabOrdersBy,
 	detailTabSearchChildType,
 	detailTabSpans,
 } from "@/lib/domain/detailTabs";
@@ -115,7 +115,9 @@ import {
 } from "@/lib/domain/expression";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { CalculatedSort } from "@/lib/domain/modules";
+import { casePropertyOptionOccurrences } from "@/lib/domain/translationUnits";
 import { type RewriteControl, rewriteWithheld } from "../emissionRewrites";
 import {
 	type ModuleExpressionContexts,
@@ -220,7 +222,6 @@ interface ColumnProjectionContext {
 	/** Whether the export carries a media manifest
 	 *  (`imageMapShowsImages`). */
 	readonly mediaOn: boolean;
-	readonly caseProperties: readonly CaseProperty[];
 	/** The effective catalog of every case type, where a column read through a
 	 *  relation finds the property it shows. */
 	readonly caseTypes: readonly CaseType[];
@@ -402,16 +403,16 @@ function projectColumnBody(
 
 	switch (column.kind) {
 		case "plain": {
-			const property = columnProperty(column, mod, ctx.caseTypes);
-			if (
-				propertyCaseType === undefined ||
-				column.showChoice === "saved-value" ||
-				property === undefined ||
-				!casePropertyShowsOptionLabels(property)
-			) {
+			if (propertyCaseType === undefined || column.showChoice === "saved-value")
 				return base;
-			}
+			const property = casePropertyIn(
+				ctx.caseTypes,
+				propertyCaseType,
+				column.field,
+			);
+			if (!property || !casePropertyShowsOptionLabels(property)) return base;
 			const options = property.options ?? [];
+			const occurrences = casePropertyOptionOccurrences(options);
 			return {
 				...base,
 				field: expressionField(),
@@ -424,7 +425,7 @@ function projectColumnBody(
 							propertyCaseType,
 							property.name,
 							option.value,
-							casePropertyOptionOccurrence(options, index),
+							occurrences[index],
 						),
 					),
 				})),
@@ -1508,7 +1509,7 @@ export interface CaseListHqProjection {
 }
 
 export function projectCaseListForHq(
-	mod: Module,
+	stored: Module,
 	doc: BlueprintDoc,
 	assets?: AssetManifest,
 	lookupNaming?: LookupWireNaming,
@@ -1519,19 +1520,23 @@ export function projectCaseListForHq(
 	projectSearchId?: number,
 ): CaseListHqProjection {
 	const localization = commCareLocalization(doc);
-	const caseListConfig = mod.caseListConfig;
+	// A listing's expressions, choice labels and Search compare properties
+	// of the source case type. Keep its own saved settings for the wire.
+	const mod = menuWithInheritedCaseSettings(doc, stored.uuid, stored) ?? stored;
+	const caseListConfig = stored.caseListConfig;
 	const caseSearchConfig = effectiveCaseSearchConfig(mod);
 	const expressions = moduleExpressionContexts(doc, mod.uuid, lookupNaming);
 	const caseTypes = effectiveCaseTypes(doc);
 	const caseProperties =
-		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [];
+		mod.caseType === undefined
+			? []
+			: (caseTypeIn(caseTypes, mod.caseType)?.properties ?? []);
 	const ctx: ColumnProjectionContext = {
 		mod,
 		doc,
 		localization,
 		...(assets !== undefined && { assets }),
 		mediaOn: assets !== undefined,
-		caseProperties,
 		caseTypes,
 		expressions,
 		...(lookupNaming !== undefined && { lookupNaming }),
@@ -1571,10 +1576,9 @@ export function projectCaseListForHq(
 	const lookupTypes = lookupTypeIndexFromNaming(lookupNaming);
 	const longColumns = longSourceColumns.map(
 		(column): WireDetailColumn<HqXPath> => {
-			const owner = detailTabForColumn(caseListConfig, column.uuid);
-			const row = detailColumnRowScope(doc, mod, column, lookupTypes);
+			const row = detailColumnRowScope(doc, stored, column, lookupTypes);
 			const child = row?.kind === "case" ? row.caseType : undefined;
-			if (owner?.orderFields?.includes(column.uuid)) {
+			if (detailTabOrdersBy(caseListConfig, column.uuid)) {
 				const field = detailTabOrderField(
 					column,
 					mod,
@@ -1595,15 +1599,7 @@ export function projectCaseListForHq(
 			}
 			return projectColumnToDetail(
 				column,
-				child
-					? {
-							...ctx,
-							mod: { ...mod, caseType: child },
-							caseProperties:
-								ctx.caseTypes.find((type) => type.name === child)?.properties ??
-								[],
-						}
-					: ctx,
+				child ? { ...ctx, mod: { ...mod, caseType: child } } : ctx,
 				"details",
 			);
 		},
@@ -1823,6 +1819,8 @@ export function projectCaseListForHq(
 		}
 	}
 
+	// HQ stores the listing menu's own Search. Its comparisons use the
+	// source menu's case type (ShadowModule.case_type).
 	const searchConfig = buildSearchConfigDocument(
 		caseSearchConfig,
 		caseListConfig,

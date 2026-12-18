@@ -15,38 +15,26 @@ import {
 } from "@/lib/domain";
 import { documentAnswerBy } from "@/lib/domain/answers";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
-import {
-	identityLookupWireNaming,
-	type LookupWireNaming,
-} from "./lookup/naming";
-import { composeModuleXPathQueryEmission } from "./suite/case-search/moduleXPathQuery";
+import type { LookupWireNaming } from "./lookup/naming";
+import { moduleSearchPromptValidations } from "./suite/case-search/moduleXPathQuery";
 import {
 	promptCheckText,
 	type SearchPromptText,
 } from "./suite/case-search/searchPrompts";
-import { buildRuntimeCsqlPromptValidations } from "./suite/case-search/xpathQuery";
 
-/** The generated check of each search input of `moduleUuid`, as the query
- *  compiler words it under `lookupNaming` (the identity naming where none is
- *  given). */
+/** A missing naming is a distinct cache key. The document alone can
+ * establish the prompt checks without choosing a lookup date spelling. */
 export function generatedSearchChecks(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	lookupNaming?: LookupWireNaming,
 ): ReadonlyMap<Uuid, SearchPromptText> {
-	return keptSearchChecks(
-		doc,
-		moduleUuid,
-		lookupNaming ?? identityLookupWireNaming(),
-	);
+	return keptSearchChecks(doc, moduleUuid, lookupNaming);
 }
 
-/** One per document, menu and naming. The naming is a key part by
- *  identity: a naming is made once over its definitions and never changes,
- *  and the identity naming is one object. */
 const keptSearchChecks = documentAnswerBy(
 	"generated search checks",
-	(moduleUuid: Uuid, lookupNaming: LookupWireNaming) => [
+	(moduleUuid: Uuid, lookupNaming: LookupWireNaming | undefined) => [
 		moduleUuid,
 		lookupNaming,
 	],
@@ -54,8 +42,10 @@ const keptSearchChecks = documentAnswerBy(
 		const values = new Map<Uuid, SearchPromptText>();
 		const inputs = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
 		if (inputs.length) {
-			const runtime = buildRuntimeCsqlPromptValidations(
-				composeModuleXPathQueryEmission(doc, moduleUuid, { lookupNaming }),
+			const runtime = moduleSearchPromptValidations(
+				doc,
+				moduleUuid,
+				lookupNaming,
 			);
 			for (const input of inputs) {
 				const text = promptCheckText(input, runtime.get(input.name));

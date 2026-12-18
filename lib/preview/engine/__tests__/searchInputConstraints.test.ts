@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import type { CaseRow } from "@/lib/case-store";
+import { w } from "@/lib/commcare/xpath/wire/builders";
+import {
+	caseDbInstance,
+	searchInputInstance,
+} from "@/lib/commcare/xpath/wire/instances";
 import type { SearchInputDef } from "@/lib/domain";
 import {
 	COMMCARE_SEARCH_INVALID_MESSAGE,
@@ -11,6 +16,7 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	and,
 	count,
 	eq,
 	gt,
@@ -19,6 +25,8 @@ import {
 	literal,
 	lte,
 	matchesPattern,
+	not,
+	or,
 	prop,
 	sessionContext,
 	term,
@@ -29,10 +37,17 @@ import {
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { toBoolean } from "../../xpath/coerce";
+import {
+	XPathInvalidPathError,
+	type XPathNode,
+} from "../../xpath/runtimeValues";
 import type { PreviewSearchSessionValues } from "../identity";
+import * as runtimeBindings from "../runtimeBindings";
+import { searchCheckEvaluation } from "../searchCheckEvaluation";
 import {
 	type SearchScreenXPath,
 	searchConstraintsReadRestoredCases,
+	searchScreenWorkerInstances,
 } from "../searchExpressionEvaluation";
 import {
 	readSearchScreenConditionsAtOpen,
@@ -41,6 +56,17 @@ import {
 	searchInputRequiredMarks,
 	searchInputRequiredMarksOnDevice,
 } from "../searchInputConstraints";
+import {
+	manualSearchSubmission,
+	searchInputSubmissionErrors,
+	searchInputSubmissionErrorsOnDevice,
+} from "../searchInputValidation";
+import {
+	openSearchRunState,
+	untouchedSearchAnswers,
+	webSearchOpeningState,
+} from "../searchRunState";
+import * as xpathInstances from "../xpathInstances";
 
 /** The worker's side of the device path: the printed text over the
  * instances it was sent with, through the real async Java Pattern evaluator. */
@@ -81,6 +107,212 @@ const ssn = simpleSearchInputDef(SSN, "ssn", "SSN", "text", "ssn", {
 	},
 });
 const INPUTS = [name, phone, ssn];
+
+describe("a Search check that counts answers", () => {
+	const answer = term(input(PHONE));
+	const hasPhone = gt(count(answer), literal(0));
+	const source = simpleSearchInputDef(
+		PHONE,
+		"phone",
+		"Phone",
+		"text",
+		"phone",
+		{
+			allowBlank: true,
+		},
+	);
+	const fields = [
+		source,
+		{
+			...name,
+			required: { when: hasPhone, message: "Please include a name." },
+			validation: { rule: hasPhone, message: "Please include a phone number." },
+		},
+	];
+	const environment = constraintEnvironment(fields);
+
+	it("counts an initialized or explicitly submitted blank and omits a cleared widget", () => {
+		const mark = (values: Map<string, string>, opening = false) =>
+			searchInputRequiredMarks(
+				WEB_APPS_RULES,
+				fields,
+				values,
+				SESSION,
+				opening ? { ...environment, openingSearch: true } : environment,
+			).get("name");
+		const cleared = new Map([["phone", ""]]);
+		const blank = new Map([
+			[runtimeBindings.searchForBlankKey("phone"), "true"],
+		]);
+		expect(mark(new Map())).toBe(false);
+		expect(mark(cleared, true)).toBe(true);
+		expect(mark(cleared)).toBe(false);
+		expect(mark(blank)).toBe(true);
+		expect(mark(new Map([["phone", "123"]]))).toBe(true);
+		for (const [answers, expected] of [
+			[blank, "Please include a name."],
+			[new Map([["name", "Ada"]]), "Please include a phone number."],
+			[new Map([...blank, ["name", "Ada"]]), undefined],
+		] as const) {
+			for (const rules of [WEB_APPS_RULES, ANDROID_RULES]) {
+				expect(
+					searchInputConstraintErrors(
+						rules,
+						fields,
+						answers,
+						SESSION,
+						environment,
+					).get("name"),
+				).toBe(rules === WEB_APPS_RULES ? expected : undefined);
+			}
+		}
+	});
+
+	it.each([
+		{ start: "Ada#,#Maya", shown: undefined, error: "Please add a name." },
+		{ start: "   ", shown: "   ", error: "Please add a name." },
+		{ start: `A'da#,#"Maya"`, shown: undefined, error: "quotation mark" },
+		{ start: " Ada ", shown: " Ada ", error: undefined },
+	])(
+		"checks the Web Apps widget and the original answer for '$start'",
+		async ({ start, shown, error }) => {
+			const prompts = [
+				{ ...source, default: term(literal("")) },
+				{
+					...name,
+					default: term(literal(start)),
+					required: { when: hasPhone, message: "Please add a name." },
+				},
+			];
+			const world = constraintEnvironment(prompts);
+			const config = world.doc.modules[world.moduleUuid].caseListConfig;
+			if (!config) throw new Error("Expected a Search screen");
+			const run = webSearchOpeningState(
+				prompts,
+				openSearchRunState("people", prompts, SESSION, world),
+			);
+			expect(run.draft.get("name")).toBe(shown);
+			for (const evaluateOnDevice of [undefined, evaluatePatternSource]) {
+				const result = await manualSearchSubmission(
+					WEB_APPS_RULES,
+					config,
+					"person",
+					run.widgetAnswers(run.draft),
+					SESSION,
+					world,
+					{ openingAnswers: untouchedSearchAnswers(run), evaluateOnDevice },
+				);
+				expect(result.openingBlocked).toBe(error !== undefined);
+				if (error) expect(result.errors.get("name")).toContain(error);
+				else expect(result.errors.size).toBe(0);
+			}
+		},
+	);
+
+	it("checks the posted answers after the opening check passes", async () => {
+		const config =
+			environment.doc.modules[environment.moduleUuid].caseListConfig;
+		if (!config) throw new Error("Expected a Search screen");
+		const posted = new Map([["name", "Ada"]]);
+		const result = await manualSearchSubmission(
+			WEB_APPS_RULES,
+			config,
+			"person",
+			posted,
+			SESSION,
+			environment,
+			{
+				openingAnswers: new Map([...posted, ["phone", ""]]),
+				evaluateOnDevice: evaluatePatternSource,
+			},
+		);
+		expect(result.openingBlocked).toBe(false);
+		expect(result.errors.get("name")).toBe("Please include a phone number.");
+	});
+
+	it("rechecks an answered field when Web Apps omits its untouched blank sibling", async () => {
+		const prompts = [
+			{ ...source, default: term(literal("")) },
+			{
+				...name,
+				default: term(literal("[a")),
+				required: {
+					when: or(
+						eq(count(answer), literal(1)),
+						matchesPattern(sessionContext("username"), term(input(NAME))),
+					),
+				},
+			},
+		];
+		const world = constraintEnvironment(prompts);
+		const config = world.doc.modules[world.moduleUuid].caseListConfig;
+		if (!config) throw new Error("Expected a Search screen");
+		const opened = openSearchRunState("people", prompts, SESSION, world);
+		await opened.checkOpening?.(evaluatePatternSource);
+		const run = webSearchOpeningState(prompts, opened);
+		const openingAnswers = untouchedSearchAnswers(run);
+		const posted = run.widgetAnswers(run.draft);
+		if (!openingAnswers) throw new Error("Expected untouched Search answers");
+		expect(openingAnswers.get("phone")).toBe("");
+		expect(posted.get("name")).toBe("[a");
+		expect(
+			runtimeBindings.searchInputInstanceValues(prompts, posted).has("phone"),
+		).toBe(false);
+		const openingErrors = await searchInputSubmissionErrorsOnDevice(
+			WEB_APPS_RULES,
+			config,
+			"person",
+			openingAnswers,
+			SESSION,
+			{ ...world, openingSearch: true },
+			{ widgetAnswers: posted, evaluateOnDevice: evaluatePatternSource },
+		);
+		expect(openingErrors.size).toBe(0);
+		const submit = (rules: typeof WEB_APPS_RULES) =>
+			manualSearchSubmission(rules, config, "person", posted, SESSION, world, {
+				openingAnswers,
+				evaluateOnDevice: evaluatePatternSource,
+			});
+		// Core's initial count short-circuits the malformed pattern. Only
+		// the Web Apps post evaluates the condition against a missing Phone.
+		await expect(submit(WEB_APPS_RULES)).rejects.toThrow(
+			"The regular expression is invalid.",
+		);
+		expect((await submit(ANDROID_RULES)).errors.size).toBe(0);
+	});
+
+	it("enforces an authored mixed-quote check on Web Apps only", async () => {
+		const message = "Please use one kind of quotation mark.";
+		const rule = not(
+			and(
+				count(answer),
+				{ kind: "call", fn: "contains", args: [answer, term(literal("'"))] },
+				{ kind: "call", fn: "contains", args: [answer, term(literal('"'))] },
+			),
+		);
+		const prompts = [{ ...source, validation: { rule, message } }];
+		const world = constraintEnvironment(prompts);
+		const config = world.doc.modules[world.moduleUuid].caseListConfig;
+		if (!config) throw new Error("Expected a Search screen");
+		for (const text of ["", "123", "a'b", 'a"b', `a'b"c`]) {
+			const values = new Map([["phone", text]]);
+			for (const rules of [WEB_APPS_RULES, ANDROID_RULES]) {
+				const errors = await searchInputSubmissionErrorsOnDevice(
+					rules,
+					config,
+					"person",
+					values,
+					SESSION,
+					world,
+					{ evaluateOnDevice: evaluatePatternSource },
+				);
+				expect(errors.get("phone")).toBe(
+					rules === WEB_APPS_RULES && text === `a'b"c` ? message : undefined,
+				);
+			}
+		}
+	});
+});
 
 it.each(["any type", "one type", "matching text"] as const)(
 	"checks required against restored cases (%s)",
@@ -174,7 +406,7 @@ it.each(["any type", "one type", "matching text"] as const)(
 	},
 );
 
-it("casts zero or one restored case node as false and reports a plural cast at Search entry", () => {
+it("casts zero or one restored case node as false and reports a plural cast at entry or submission", () => {
 	const fields: SearchInputDef[] = [
 		{
 			...name,
@@ -211,6 +443,15 @@ it("casts zero or one restored case node as false and reports a plural cast at S
 		readSearchScreenConditionsAtOpen(
 			fields,
 			values,
+			SESSION,
+			withRows([first, other]),
+		),
+	).toThrow("XPath nodeset has more than one node");
+	expect(() =>
+		searchInputConstraintErrors(
+			WEB_APPS_RULES,
+			fields,
+			new Map([["name", "Amina"]]),
 			SESSION,
 			withRows([first, other]),
 		),
@@ -831,6 +1072,246 @@ describe("hidden inputs on the Search screen", () => {
 		).toBe(false);
 	});
 
+	it("keeps an absent field distinct from an empty manager and preserves collection order", () => {
+		const fields = ["b", "a", "c"].map((key) =>
+			simpleSearchInputDef(testUuid(key), key, key, "text", "phone"),
+		);
+		const environment = constraintEnvironment(fields);
+		const instance = searchInputInstance("search-input:results");
+		const absent = w.instance(instance, [
+			w.step("input"),
+			w.step("field", [w.eq(w.context([w.attr("name")]), w.str("c"))]),
+		]);
+		// This raw read has no scalar guard. With no answers at all the
+		// path is invalid. Among other answers its empty selection is valid.
+		const blank = w.eq(w.call("string", [absent]), w.str(""));
+		const empty = searchCheckEvaluation(
+			fields,
+			new Map(),
+			SESSION,
+			environment,
+		);
+		expect(() => empty.evaluate(blank)).toThrow(XPathInvalidPathError);
+		const checks = searchCheckEvaluation(
+			fields,
+			new Map([
+				["b", "second"],
+				["a", "first"],
+			]),
+			SESSION,
+			environment,
+		);
+		expect(checks.evaluate(blank)).toBe(true);
+		const all = w.instance(instance, [w.step("input"), w.step("field")]);
+		const first = w.instance(instance, [
+			w.step("input"),
+			w.step("field", [w.num(1)]),
+		]);
+		expect(checks.evaluate(w.eq(w.call("count", [all]), w.num(2)))).toBe(true);
+		expect(checks.evaluate(w.eq(first, w.str("first")))).toBe(true);
+	});
+
+	it("keeps a named answer's sibling position inside a restored-case test", () => {
+		const fields = ["a", "b"].map((key) =>
+			simpleSearchInputDef(testUuid(key), key, key, "text", "phone"),
+		);
+		const second = w.instance(searchInputInstance("search-input:results"), [
+			w.step("input"),
+			w.step("field", [w.eq(w.context([w.attr("name")]), w.str("b"))]),
+		]);
+		const selected = w.instance(caseDbInstance(), [
+			w.step("casedb"),
+			w.step("case", [w.eq(w.call("position", [second]), w.num(1))]),
+		]);
+		const check = w.eq(w.call("count", [selected]), w.num(1));
+		const environment = {
+			...constraintEnvironment(fields),
+			caseDatabase: {
+				rows: [choiceRow("patient", "person", "Amina")],
+				indices: [],
+			},
+		};
+		const values = new Map([
+			["b", "two"],
+			["a", "one"],
+		]);
+		expect(
+			searchCheckEvaluation(fields, values, SESSION, environment).evaluate(
+				check,
+			),
+		).toBe(true);
+		values.delete("a");
+		expect(
+			searchCheckEvaluation(fields, values, SESSION, environment).evaluate(
+				check,
+			),
+		).toBe(false);
+	});
+
+	it("visits a bounded number of answer fields per generated opening check", () => {
+		function visits(size: number) {
+			const fields = Array.from({ length: size }, (_, index) =>
+				simpleSearchInputDef(
+					testUuid(`alias-${index}`),
+					`alias_${index}`,
+					`Phone ${index}`,
+					"text",
+					"phone",
+				),
+			);
+			const values = new Map(fields.map(({ name }) => [name, "123"] as const));
+			// Count the fields traversed by the emitted XPath, even when
+			// all checks share the same underlying answer instance.
+			const root = xpathInstances.searchInputXPathInstance(values).root();
+			const prototype = Object.getPrototypeOf(root) as XPathNode;
+			const children = prototype.children;
+			let visited = 0;
+			const read = vi.spyOn(prototype, "children").mockImplementation(function (
+				this: XPathNode,
+				name,
+			) {
+				const rows = children.call(this, name);
+				if (this.instanceId === "search-input:results" && this.name === "input")
+					visited += rows.length;
+				return rows;
+			});
+			try {
+				expect(
+					readSearchScreenConditionsAtOpen(
+						fields,
+						values,
+						SESSION,
+						constraintEnvironment(fields),
+					),
+				).toBeUndefined();
+				expect(visited).toBeGreaterThanOrEqual(size);
+				return visited;
+			} finally {
+				read.mockRestore();
+			}
+		}
+		expect(visits(32)).toBeLessThanOrEqual(4 * visits(8));
+	});
+
+	it("sends only the referenced answer fields to each pattern check", async () => {
+		const when = matchesPattern(input(NAME), "^Ada");
+		const prompts = Array.from({ length: 8 }, (_, index) =>
+			simpleSearchInputDef(
+				testUuid(`phone-pattern-${index}`),
+				`phone_${index}`,
+				`Phone ${index}`,
+				"text",
+				"phone",
+				{ required: { when } },
+			),
+		);
+		const fields = [name, ...prompts];
+		const values = new Map<string, string>(
+			prompts.map((prompt) => [prompt.name, "123"] as const),
+		);
+		values.set(name.name, "Ada");
+		const environment = constraintEnvironment(fields);
+		const sent: unknown[] = [];
+		const evaluateOnDevice = (xpath: SearchScreenXPath) => {
+			const { secondary } = searchScreenWorkerInstances(xpath);
+			const answers = secondary?.find(
+				({ id }) => id === "search-input:results",
+			);
+			sent.push(answers?.root.children[0].children.map((row) => row.value));
+			return evaluatePatternSource(xpath);
+		};
+		const open = readSearchScreenConditionsAtOpen(
+			fields,
+			values,
+			SESSION,
+			environment,
+		);
+		await open?.(evaluateOnDevice);
+		expect(sent).toEqual(prompts.map(() => ["Ada"]));
+		sent.length = 0;
+		const marks = await searchInputRequiredMarksOnDevice(
+			WEB_APPS_RULES,
+			fields,
+			values,
+			SESSION,
+			environment,
+			{ evaluateOnDevice },
+		);
+		expect([...marks.values()]).toEqual(prompts.map(() => true));
+		expect(sent).toEqual(prompts.map(() => ["Ada"]));
+	});
+
+	it.each([8, 64])(
+		"builds one answer instance per pass for %i prompts and sees the next edit",
+		(size) => {
+			const strict = eq(input(SEARCH_MODE), literal("strict"));
+			const prompts = Array.from({ length: size }, (_, index) =>
+				simpleSearchInputDef(
+					testUuid(`phone-check-${index}`),
+					`number_${index}`,
+					`Number ${index}`,
+					"text",
+					"phone",
+					{
+						required: { when: strict },
+						validation: { rule: strict, message: "Use strict search" },
+					},
+				),
+			);
+			const fields = [mode, ...prompts];
+			const environment = constraintEnvironment(fields);
+			const config =
+				environment.doc.modules[environment.moduleUuid].caseListConfig;
+			if (!config) throw new Error("Missing search configuration");
+			const values = new Map<string, string>(
+				prompts.map((prompt) => [prompt.name, "123"] as const),
+			);
+			values.set(mode.name, "strict");
+			const project = vi.spyOn(runtimeBindings, "searchInputInstanceValues");
+			const trees = vi.spyOn(xpathInstances, "searchScreenXPathInstances");
+			try {
+				expect(
+					readSearchScreenConditionsAtOpen(
+						fields,
+						values,
+						SESSION,
+						environment,
+					),
+				).toBeUndefined();
+				expect(project).toHaveBeenCalledTimes(1);
+				expect(trees).toHaveBeenCalledTimes(1);
+				const marks = searchInputRequiredMarks(
+					WEB_APPS_RULES,
+					fields,
+					values,
+					SESSION,
+					environment,
+				);
+				expect([...marks.values()]).toEqual(prompts.map(() => true));
+				expect(project).toHaveBeenCalledTimes(2);
+				expect(trees).toHaveBeenCalledTimes(2);
+
+				values.set(mode.name, "loose");
+				const errors = searchInputSubmissionErrors(
+					WEB_APPS_RULES,
+					config,
+					"person",
+					values,
+					SESSION,
+					environment,
+				);
+				expect([...errors.values()]).toEqual(
+					prompts.map(() => "Use strict search"),
+				);
+				expect(project).toHaveBeenCalledTimes(3);
+				expect(trees).toHaveBeenCalledTimes(3);
+			} finally {
+				trees.mockRestore();
+				project.mockRestore();
+			}
+		},
+	);
+
 	it("never raises a constraint for the hidden input itself", () => {
 		const marks = searchInputRequiredMarks(
 			WEB_APPS_RULES,
@@ -840,6 +1321,91 @@ describe("hidden inputs on the Search screen", () => {
 			constraintEnvironment([mode, strictPhone]),
 		);
 		expect(marks.has("search_mode")).toBe(false);
+	});
+
+	it("sends only the trees each pattern reads at opening and on a field change", async () => {
+		const worker = matchesPattern(sessionContext("username"), "^ash");
+		const answer = matchesPattern(input(NAME), "^Ada");
+		const fields = [
+			{ ...name, required: { when: worker } },
+			{ ...phone, required: { when: answer } },
+			{ ...ssn, required: { when: and(worker, answer) } },
+		];
+		const environment = constraintEnvironment(fields);
+		const values = new Map([["name", "Ada"]]);
+		const sent: (string | null)[][] = [];
+		const evaluateOnDevice = (xpath: SearchScreenXPath) => {
+			const { secondary } = searchScreenWorkerInstances(xpath);
+			sent.push((secondary ?? []).map(({ id }) => id).sort());
+			return evaluatePatternSource(xpath);
+		};
+		const expected = [
+			["commcaresession"],
+			["search-input:results"],
+			["commcaresession", "search-input:results"],
+		];
+		const open = readSearchScreenConditionsAtOpen(
+			fields,
+			values,
+			SESSION,
+			environment,
+		);
+		await open?.(evaluateOnDevice);
+		expect(sent).toEqual(expected);
+		sent.length = 0;
+		const marks = await searchInputRequiredMarksOnDevice(
+			WEB_APPS_RULES,
+			fields,
+			values,
+			SESSION,
+			environment,
+			{ evaluateOnDevice },
+		);
+		expect([...marks.values()]).toEqual([true, true, true]);
+		expect(sent).toEqual(expected);
+	});
+
+	it("shares restored cases across pattern checks and omits them from unrelated checks", async () => {
+		const strict = matchesPattern(input(SEARCH_MODE), "^strict$");
+		const empty = eq(
+			count({ kind: "cases", source: "casedb", where: [] }),
+			literal(0),
+		);
+		const fields = [
+			mode,
+			{ ...name, required: { when: and(strict, empty) } },
+			{ ...phone, required: { when: strict } },
+			{ ...ssn, required: { when: and(strict, empty) } },
+		];
+		const requests: SearchScreenXPath[] = [];
+		const marks = await searchInputRequiredMarksOnDevice(
+			WEB_APPS_RULES,
+			fields,
+			new Map(),
+			SESSION,
+			{
+				...constraintEnvironment(fields),
+				caseDatabase: { rows: [], indices: [] },
+			},
+			{
+				evaluateOnDevice: (xpath) => {
+					requests.push(xpath);
+					return evaluatePatternSource(xpath);
+				},
+			},
+		);
+		expect([...marks]).toEqual([
+			["name", true],
+			["phone", true],
+			["ssn", true],
+		]);
+		const [first, middle, last] = requests.map(({ instances }) => instances);
+		expect(first.has("casedb")).toBe(true);
+		expect(middle.has("casedb")).toBe(false);
+		expect(last.get("casedb")).toBe(first.get("casedb"));
+		expect(middle.get("search-input:results")).toBe(
+			first.get("search-input:results"),
+		);
 	});
 });
 

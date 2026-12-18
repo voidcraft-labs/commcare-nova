@@ -10,6 +10,12 @@ import { describe, expect, it } from "vitest";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import {
+	underMeter,
+	WorkCancelled,
+	WorkLimitReached,
+	WorkMeter,
+} from "@/lib/commcare/workMeter";
+import {
 	type CaseListConfig,
 	type CaseType,
 	proseText,
@@ -36,6 +42,7 @@ import type { Expression } from "@/lib/domain/expression/types";
 import { advancedSearchInputDef } from "@/lib/domain/modules";
 import {
 	composeXPathQueryClauses,
+	inspectXPathQueryChecks,
 	xpathQueryUsesRelatedLookup,
 } from "../xpathQuery";
 
@@ -127,7 +134,7 @@ describe("xpathQueryUsesRelatedLookup", () => {
 	});
 });
 
-describe("the order of a search's rows", () => {
+describe("composing and inspecting a search's rows", () => {
 	const REGION = "11111111-1111-4111-8111-111111111111" as Uuid;
 	const NOTE = "22222222-2222-4222-8222-222222222222" as Uuid;
 	const regionIs = (value: string) =>
@@ -137,7 +144,7 @@ describe("the order of a search's rows", () => {
 		eq(prop("patient", "region"), input(REGION)),
 	);
 
-	function rowsOf(config: CaseListConfig): readonly Expression[] {
+	function contextsOf(config: CaseListConfig) {
 		const doc = buildDoc({
 			caseTypes,
 			modules: [
@@ -150,12 +157,12 @@ describe("the order of a search's rows", () => {
 				},
 			],
 		});
+		return moduleExpressionContexts(doc, doc.moduleOrder[0]);
+	}
+
+	function rowsOf(config: CaseListConfig): readonly Expression[] {
 		return (
-			composeXPathQueryClauses(
-				config,
-				"patient",
-				moduleExpressionContexts(doc, doc.moduleOrder[0]),
-			) ?? []
+			composeXPathQueryClauses(config, "patient", contextsOf(config)) ?? []
 		).map((clause) => clause.expression);
 	}
 
@@ -166,6 +173,44 @@ describe("the order of a search's rows", () => {
 		filter: regionIs("north"),
 		searchInputs: [],
 	};
+
+	it.each([
+		["limit", { limit: 0 }, WorkLimitReached],
+		[
+			"cancellation",
+			{ limit: Infinity, signal: AbortSignal.abort() },
+			WorkCancelled,
+		],
+	] as const)(
+		"stops inspecting Search at the first meter stop (%s)",
+		(_, options, stop) => {
+			const meter = new WorkMeter(options);
+			let readsAfterStop = 0;
+			const prompt = advancedSearchInputDef(
+				REGION,
+				"region",
+				"Region",
+				"text",
+				answered,
+			);
+			const predicate = {
+				...answered,
+				get kind(): typeof answered.kind {
+					if (meter.stopped) readsAfterStop++;
+					return answered.kind;
+				},
+			};
+			const config = { ...base, searchInputs: [{ ...prompt, predicate }] };
+			const contexts = contextsOf(config);
+			const inspect = () =>
+				inspectXPathQueryChecks(config, "patient", contexts);
+			expect(inspect()?.runtimeRejections.length).toBeGreaterThan(0);
+			// Printing the quote guard stops the reader. Trying to infer a missing
+			// lookup type would walk the predicate again before rethrowing the stop.
+			expect(() => underMeter(meter, inspect)).toThrow(stop);
+			expect(readsAfterStop).toBe(0);
+		},
+	);
 
 	it("writes each field's conjunct that reads no field with the search condition's rows, ahead of every field's", () => {
 		const fields: CaseListConfig = {

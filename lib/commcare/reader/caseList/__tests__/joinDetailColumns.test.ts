@@ -6,9 +6,15 @@
  * shown on the list, or written into the list as a hidden field a worker's filter then matches.
  */
 import { describe, expect, it } from "vitest";
+import { literal, term } from "@/lib/domain/expression";
 import { columnSort, plainColumn, tileCell } from "@/lib/domain/modules";
+import { underMeter, WorkLimitReached, WorkMeter } from "../../../workMeter";
 import type { ColumnProposal } from "../columns";
-import { joinDetailColumns } from "../details";
+import {
+	columnsJoinedAsRead,
+	joinDetailColumns,
+	sortNamedInvisibleColumns,
+} from "../details";
 import { patients, uuid } from "./fixtures";
 import { codes, comparableList, listOf, readLists } from "./listReading";
 
@@ -26,7 +32,171 @@ function proposal(
 	};
 }
 
+const instance = "search-input:results:inline";
+const answers = `instance('${instance}')/input/field`;
+const village = `${answers}[@name = 'village']`;
+const guarded = `if(count(${answers}) > 0, ${village}, '')`;
+
+function resultColumn(text: string): ColumnProposal {
+	const base = proposal("", "Location");
+	const expression = term(literal(""));
+	return {
+		...base,
+		column: {
+			kind: "calculated",
+			header: "Location",
+			expression,
+			searchResultCalculation: { expression, searchOnly: true },
+		},
+		resultFormula: {
+			text,
+			at: { json: base.json, key: "field" },
+			mode: { target: "hq-json", interpolation: "none" },
+			place: { kind: "case-list", menu: 0, name: "Patients" },
+			key: "schema:DetailColumn.field",
+		},
+	};
+}
+
 describe("joinDetailColumns", () => {
+	it("keeps work linear for disjoint Search formulas under one heading", () => {
+		const work = (size: number) => {
+			const padding = "x".repeat(1000);
+			const screen = (side: string) =>
+				Array.from({ length: size }, (_, i) =>
+					resultColumn(`concat('${padding}${side}${i}', ${village})`),
+				);
+			const short = screen("list");
+			const long = screen("detail");
+			const meter = new WorkMeter({ limit: 1_000_000 });
+			const joined = underMeter(meter, () =>
+				joinDetailColumns(short, long, undefined, undefined, instance),
+			);
+			expect(joined.columns).toHaveLength(size * 2);
+			expect(meter.syntaxReads).toBeGreaterThan(0);
+			expect(meter.syntaxReads).toBeLessThanOrEqual(size * 4);
+			return meter.units;
+		};
+		const small = work(10);
+		expect(work(80)).toBeLessThanOrEqual(small * 10);
+	});
+
+	it("keeps work linear for repeated candidates shared by visible and hidden columns", () => {
+		const work = (size: number) => {
+			const short: ColumnProposal[] = [];
+			const long: ColumnProposal[] = [];
+			const named = new Set<number>();
+			const partners: number[] = [];
+			for (let i = 0; i < size; i++) {
+				long.push(proposal("notes", "Phone"));
+				const start = long.length;
+				long.push(
+					proposal("phone", "Phone"),
+					proposal("phone", "Phone"),
+					proposal("phone", "Office"),
+				);
+				short.push(
+					proposal("phone", "Office", true),
+					proposal("phone", "Phone"),
+					proposal("phone", "Name in Sort by", true),
+				);
+				named.add(short.length - 1);
+				partners.push(start + 2, start, start + 1);
+			}
+			const meter = new WorkMeter({ limit: 100_000 });
+			const joined = underMeter(meter, () =>
+				joinDetailColumns(short, long, named),
+			);
+			const matched = joined.columns.slice(0, short.length);
+			const rest = joined.columns.slice(short.length);
+			expect(matched.map((one) => one.long)).toEqual(partners);
+			expect(rest).toHaveLength(size);
+			expect(rest.every((one) => one.notOnList)).toBe(true);
+			return meter.units;
+		};
+		expect(work(64)).toBeLessThanOrEqual(work(8) * 10);
+	});
+
+	it("takes the first free Details column across exact, equivalent and guarded spellings", () => {
+		const long = [
+			resultColumn(`concat("A", ${guarded})`),
+			resultColumn(`concat('A', ${village})`),
+			resultColumn(`concat("A", ${village})`),
+		];
+		const short = [long[1], long[0], long[1], long[0]];
+		const joined = joinDetailColumns(
+			short,
+			long,
+			undefined,
+			undefined,
+			instance,
+		);
+		expect(joined.columns.map((one) => one.long)).toEqual([0, 1, 2, undefined]);
+		expect(joined.columns[0].proposal).toBe(short[0]);
+		expect(joinDetailColumns(short, long).columns[0].long).toBe(1);
+	});
+
+	it("keeps the source side of cond normalization and rejects unlike broken formulas", () => {
+		const conditional = resultColumn("cond(true(), 'yes', 'no')");
+		const printed = resultColumn("if(true(), 'yes', 'no')");
+		const joined = joinDetailColumns(
+			[printed, conditional, resultColumn("bad(")],
+			[conditional, printed, resultColumn("broken(")],
+		);
+		expect(joined.columns.map((one) => one.long)).toEqual([1, 0, undefined, 2]);
+	});
+
+	it("keeps work linear for named invisible sorts and lands each on its first field", () => {
+		let reads = 0;
+		const columns = Array.from({ length: 64 }, (_, i) => ({
+			get field() {
+				reads++;
+				return `p${i}`;
+			},
+			format: "invisible",
+		}));
+		const sorts = columns.map((_, i) => ({
+			field: `p${i}`,
+			display: { en: `Pick ${i}` },
+		}));
+		const named = sortNamedInvisibleColumns(
+			[...columns, columns[0]],
+			[...sorts, { field: "p1", display: { en: "" } }],
+		);
+		expect([...named]).toEqual(columns.flatMap((_, i) => (i === 1 ? [] : [i])));
+		expect(reads).toBeLessThanOrEqual(columns.length * 3);
+	});
+
+	it("keeps work linear for a re-read with reversed hidden columns over the same field", () => {
+		const work = (size: number) => {
+			const columns = [
+				plainColumn(uuid(1), "case_name", "Name"),
+				...Array.from({ length: size }, (_, i) =>
+					plainColumn(uuid(i + 2), "phone", `Phone ${i}`, {
+						visibleInList: false,
+					}),
+				),
+			];
+			const doc = patients(columns, {
+				detailOrder: columns.map(({ uuid }) => uuid).reverse(),
+			});
+			const meter = new WorkMeter({ limit: 100_000 });
+			expect(underMeter(meter, () => columnsJoinedAsRead(doc))).toBe(doc);
+			return meter.units;
+		};
+		expect(work(64)).toBeLessThanOrEqual(work(8) * 10);
+	});
+
+	it("honors the work limit even when every candidate has a different heading", () => {
+		const fields = ["name", "age", "address"];
+		const short = fields.map((field) => proposal(field, `Result ${field}`));
+		const long = fields.map((field) => proposal(field, `Detail ${field}`));
+		const meter = new WorkMeter({ limit: 8 });
+		expect(() =>
+			underMeter(meter, () => joinDetailColumns(short, long)),
+		).toThrow(WorkLimitReached);
+	});
+
 	it("joins equal columns, hides a list-only one from the detail and keeps a detail-only one off the list", () => {
 		const joined = joinDetailColumns(
 			[proposal("case_name", "Name"), proposal("notes", "Notes")],

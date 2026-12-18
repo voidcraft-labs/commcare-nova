@@ -110,6 +110,7 @@
 
 import { caseMappingComparison } from "./caseMappingRows";
 import type { CasePropertyDataType } from "./casePropertyTypes";
+import { caseDeclarationNamed } from "./caseTypes";
 import type { ScalarType } from "./expression/typeChecker";
 import {
 	type CalculatedSort,
@@ -233,7 +234,7 @@ export interface CaseListShortField {
 	readonly column: Column;
 	/** 0-based index in the stored short detail. */
 	readonly position: number;
-	/** `visibleInList === false`. */
+	/** The short detail prints an invisible field, including raw tile slots. */
 	readonly hidden: boolean;
 	readonly wire: "property" | "expression";
 	/** The text HQ joins an order rule by: the column's HQ `field`. */
@@ -420,6 +421,19 @@ export function distanceComparisonAdmits(
 	);
 }
 
+function orderProperty(
+	column: Extract<Column, { field: string }>,
+	caseProperties: readonly CaseListOrderProperty[],
+	options: Pick<CaseListOrderOptions, "relatedProperties">,
+) {
+	return caseDeclarationNamed(
+		column.via === undefined
+			? caseProperties
+			: options.relatedProperties?.(column.via),
+		column.field,
+	);
+}
+
 /**
  * The type of the value a column orders by when its rule compares by
  * distance: a calculation's inferred type, a date or interval column's date,
@@ -433,12 +447,7 @@ export function caseListColumnValueType(
 ): ScalarType | undefined {
 	if (column.kind === "calculated") return options.calculatedType(column);
 	if (column.kind === "date" || column.kind === "interval") return "date";
-	const properties =
-		column.via === undefined
-			? caseProperties
-			: (options.relatedProperties?.(column.via) ?? []);
-	return properties.find((property) => property.name === column.field)
-		?.data_type;
+	return orderProperty(column, caseProperties, options)?.data_type;
 }
 
 /**
@@ -645,6 +654,31 @@ interface Pending {
 	readonly savedFieldSort?: NonNullable<ColumnSort["savedFieldSort"]>;
 }
 
+/** Whether the short detail carries a column's format, only the hidden
+ * field used by ordering, or no field at all. */
+export function shortColumnDisplay(
+	config: CaseListConfig,
+	column: Column,
+): "visible" | "hidden" | "absent" {
+	if (!columnOnList(column)) return "absent";
+	const tile = config.tile;
+	if (tile) {
+		if (
+			!tile.namedSlots &&
+			column.tile?.androidOnly === true &&
+			column.visibleInList !== false
+		)
+			return "hidden";
+		if (tile.rawSlots?.some((slot) => tile.namedSlots?.[slot] === column.uuid))
+			return "hidden";
+	}
+	return column.visibleInList !== false
+		? "visible"
+		: tile
+			? "absent"
+			: "hidden";
+}
+
 /**
  * The plan of one case list: its short detail's fields in stored order, the
  * carriers HQ appends, and every authored rule with where it lands.
@@ -661,13 +695,9 @@ export function caseListOrderPlan(
 ): CaseListOrderPlan {
 	/** The property a column shows, from the catalog of the case its walk reaches. */
 	const propertyOf = (column: Extract<Column, { field: string }>) =>
-		(column.via === undefined
-			? caseProperties
-			: (options.relatedProperties?.(column.via) ?? [])
-		).find((property) => property.name === column.field);
+		orderProperty(column, caseProperties, options);
 	const dataTypeOf = (column: Extract<Column, { field: string }>) =>
 		propertyOf(column)?.data_type;
-	const tiled = config.tile !== undefined;
 	const results = orderedColumns(config, "list");
 
 	const propertyJoin = (column: Column, property: string) =>
@@ -676,19 +706,9 @@ export function caseListOrderPlan(
 	// Rules 1 to 3: the fields, their wire class, join text and resting key.
 	const fields: FieldDraft[] = [];
 	for (const column of results) {
-		if (!columnOnList(column)) continue;
-		const placedOnlyOnAndroid =
-			tiled &&
-			!config.tile?.namedSlots &&
-			column.tile?.androidOnly === true &&
-			column.visibleInList !== false;
-		const rawNamed = !!config.tile?.rawSlots?.some(
-			(slot) => config.tile?.namedSlots?.[slot] === column.uuid,
-		);
-		const hidden =
-			column.visibleInList === false || placedOnlyOnAndroid || rawNamed;
-		if (tiled && hidden && !placedOnlyOnAndroid && !rawNamed) continue;
-		fields.push(fieldDraft(column, fields.length, hidden));
+		const display = shortColumnDisplay(config, column);
+		if (display !== "absent")
+			fields.push(fieldDraft(column, fields.length, display === "hidden"));
 	}
 
 	function fieldDraft(

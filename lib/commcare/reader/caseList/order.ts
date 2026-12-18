@@ -14,6 +14,7 @@ import {
 import type { CasePropertyDataType } from "@/lib/domain/casePropertyTypes";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import {
 	type CalculatedSort,
@@ -26,10 +27,17 @@ import {
 	sortBlanks,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import {
+	canonicalSearchAnswerColumn,
+	readsOnlySearchAnswers,
+} from "@/lib/domain/searchResultDetail";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { LookupWireNaming } from "../../lookup/naming";
-import { caseListOrderOptions } from "../../suite/case-list/orderPlanOptions";
-import { rethrowWorkStop } from "../../workMeter";
+import {
+	caseListOrderOptions,
+	moduleCaseListOrderPlan,
+} from "../../suite/case-list/orderPlanOptions";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
 import {
 	type Claim,
@@ -40,10 +48,12 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
+import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { pythonBlank } from "../heldText";
 import { externalKey } from "../identity";
-import { isJsonObject, type JsonCursor } from "../jsonCursor";
+import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
+import type { ReadProjectionInputs } from "../projectionInputs";
 import { recordSyntaxKey, sameXPathText } from "../syntaxCompare";
 import {
 	appCodes,
@@ -61,6 +71,7 @@ import {
 	translatedTexts,
 } from "./columns";
 import {
+	type CaseListReading,
 	displayNames,
 	type JoinedColumn,
 	type JoinedDetails,
@@ -1083,6 +1094,93 @@ export function readSortElements(
 	};
 }
 
+/**
+ * HQ gives a positional sort to the first short column with the named field's
+ * exact text. A guard withheld for the source comparison can make two fields
+ * identical on publish. Check the actual order plan, including rules that
+ * another rule would replace, before accepting that rewrite.
+ */
+export function refuseMovedCalculationSorts(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	reading: CaseListReading,
+	stored: readonly {
+		readonly column: Readonly<Record<string, unknown>>;
+		readonly index: number;
+	}[],
+	inputs: ReadProjectionInputs,
+): void {
+	const mod = menuWithInheritedCaseSettings(doc, reading.module.uuid);
+	// HQ's default is the first field. No earlier column can take it.
+	if (!mod || reading.sort.defaulted || stored.length < 2) return;
+	// A conditional can also acquire a guard around an ordinary session
+	// read. Its new field text can coincide with an earlier column's.
+	const calculations = new Map(
+		mod.caseListConfig?.columns.flatMap((column) =>
+			column.sort && column.kind === "calculated"
+				? [
+						[
+							column.uuid,
+							{ expression: column.expression, priority: column.sort.priority },
+						] as const,
+					]
+				: [],
+		),
+	);
+	if (!calculations.size) return;
+	const plan = moduleCaseListOrderPlan(
+		mod,
+		doc,
+		inputs.assets !== undefined,
+		inputs.lookupNaming,
+		inputs.identity.columnFieldWord,
+	);
+	const first = new Map<unknown, number>();
+	for (const [position, { column }] of stored.entries())
+		if (!first.has(column.field)) first.set(column.field, position);
+	// In HQ's positional pass the last distinct key for a text wins, in
+	// first-insertion order. A named tile can retain the other rows too.
+	const source = objectMembers(reading.short.peek("columns"));
+	const winner = new Map<unknown, string>();
+	for (const key of new Set(
+		reading.sort.sources.map((row) => row.peek("field")),
+	)) {
+		if (typeof key !== "string") continue;
+		const match = CALCULATED_FIELD.exec(key);
+		if (!match) continue;
+		const index = Number(match[1]);
+		winner.set(source?.[index]?.field, key);
+	}
+	for (const { column, element, landsOn } of plan.authored) {
+		if (element.kind !== "positional") continue;
+		const calculation = calculations.get(column);
+		if (!calculation) continue;
+		// readSortElements can rebind the rule to the first matching
+		// column. Its new position need not be the one HQ named.
+		const saved = reading.sort.kept[calculation.priority];
+		const key = reading.sort.sources[saved]?.peek("field");
+		if (typeof key !== "string") continue;
+		const match = CALCULATED_FIELD.exec(key);
+		if (!match) continue;
+		const named = Number(match[1]);
+		const text = source?.[named]?.field;
+		const before = winner.get(text) === key ? first.get(text) : undefined;
+		if (before === landsOn) continue;
+		ctx.accounting.findingAt(
+			EXPRESSION_CLAIMS[
+				"usexpathexpression-field-xpath-outside-valueexpression"
+			],
+			reading.short.place,
+			`${reading.short.pointer}/columns/${named}/field`,
+			{
+				reason: readsOnlySearchAnswers(calculation.expression)
+					? "search-answer-sort-placement"
+					: "calculated-sort-placement",
+			},
+		);
+	}
+}
+
 /** Keep a native comparison which the final writer types do not imply.
  * Both a hidden carrier and a displayed field can receive a rule. The
  * order plan identifies its landing, while priority identifies its author.
@@ -1102,17 +1200,23 @@ export function retainSortComparisons(
 		reading.textual.size === 0
 	)
 		return doc;
-	const mod = doc.modules[moduleUuid];
-	const config = mod?.caseListConfig;
+	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
+	const config = doc.modules[moduleUuid]?.caseListConfig;
 	if (!mod || !config) return doc;
 	const properties =
 		effectiveCaseTypes(doc).find((type) => type.name === mod.caseType)
 			?.properties ?? [];
-	const plan = caseListOrderPlan(
-		config,
-		properties,
-		caseListOrderOptions(mod, doc, mediaOn, lookupNaming),
-	);
+	const options = caseListOrderOptions(mod, doc, mediaOn, lookupNaming);
+	const plan = caseListOrderPlan(config, properties, {
+		...options,
+		// A sorted Search answer will move to the ordinary calculation.
+		// Type that formula here. The slot itself must wait until we know
+		// whether the saved rule is implicit and will be removed.
+		calculatedType: (column) =>
+			options.calculatedType(
+				canonicalSearchAnswerColumn(mod, column) ?? column,
+			),
+	});
 	const comparisonByColumn = new Map(
 		plan.authored.map(({ column, comparison }) => [column, comparison]),
 	);
@@ -1239,8 +1343,8 @@ export function dateSortDeclarations(
 	readonly dataType: CasePropertyDataType;
 }[] {
 	if (sort.dates.size === 0) return [];
-	const mod = doc.modules[moduleUuid];
-	const config = mod?.caseListConfig;
+	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
+	const config = doc.modules[moduleUuid]?.caseListConfig;
 	const caseType = mod?.caseType;
 	if (mod === undefined || config === undefined || caseType === undefined)
 		return [];
@@ -1338,8 +1442,8 @@ export function implicitRuleColumn(
 	moduleUuid: Uuid,
 	mediaOn: boolean,
 ): { readonly column: Uuid; readonly dated: boolean } | undefined {
-	const mod = doc.modules[moduleUuid];
-	const config = mod?.caseListConfig;
+	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
+	const config = doc.modules[moduleUuid]?.caseListConfig;
 	if (mod === undefined || config === undefined) return undefined;
 	const sorted = config.columns.filter((column) => column.sort !== undefined);
 	const only = sorted[0];
@@ -1429,7 +1533,8 @@ export function implicitOrderRuleIsAbsent(doc: BlueprintDoc): BlueprintDoc {
  * admits on another column (a later column over the same property, or a column hidden from
  * Results over the property a shown field orders by) orders by the same key
  * (`sortPropertyOwnership.ts`) and prints the element the landing field's own rule prints, so the
- * document returned holds each such rule on the column it lands on. A positional element,
+ * document returned holds each such rule on the column it lands on. The rule's Sort by name
+ * follows it in every language, while the two Details headers stay put. A positional element,
  * `_cc_calculated_<n>`, names the position of the column its rule is authored on (rule 4), so
  * the two placements print two exports: the row leaves that rule where it is, and the reader
  * reads it on column `n` (`readSortElements`). In a tile list a column hidden from Results that
@@ -1437,11 +1542,11 @@ export function implicitOrderRuleIsAbsent(doc: BlueprintDoc): BlueprintDoc {
  * which follows this choice).
  */
 export function rulesOnTheColumnsTheyLandOn(doc: BlueprintDoc): BlueprintDoc {
-	const moves: { module: Uuid; from: Uuid; to: Uuid }[] = [];
+	const moves: { module: Uuid; from: number; to: number }[] = [];
 	const types = effectiveCaseTypes(doc);
 	for (const moduleUuid of doc.moduleOrder) {
-		const mod = doc.modules[moduleUuid];
-		const config = mod?.caseListConfig;
+		const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
+		const config = doc.modules[moduleUuid]?.caseListConfig;
 		if (
 			mod === undefined ||
 			config === undefined ||
@@ -1461,29 +1566,42 @@ export function rulesOnTheColumnsTheyLandOn(doc: BlueprintDoc): BlueprintDoc {
 			rethrowWorkStop(error);
 			continue;
 		}
+		const positions = new Map(
+			config.columns.map((column, index) => [column.uuid, index]),
+		);
+		chargeWork("visit", config.columns.length + plan.authored.length);
 		for (const rule of plan.authored) {
 			if (typeof rule.landsOn !== "number") continue;
 			// The landing field's rule is this rule: its element is this rule's element.
 			const landing = plan.fields[rule.landsOn];
-			const to = landing?.column;
-			if (
-				to !== undefined &&
-				to.uuid !== rule.column &&
-				landing?.rule?.element.kind === "property"
-			)
-				moves.push({ module: moduleUuid, from: rule.column, to: to.uuid });
+			if (landing?.rule?.element.kind !== "property") continue;
+			const from = positions.get(rule.column);
+			const to = positions.get(landing.column.uuid);
+			if (from !== undefined && to !== undefined && from !== to)
+				moves.push({ module: moduleUuid, from, to });
 		}
 	}
 	if (moves.length === 0) return doc;
+	const languages = Object.keys(doc.localization?.translations ?? {});
 	return withCandidate(doc, (draft) => {
 		for (const move of moves) {
-			const config = draft.modules[move.module]?.caseListConfig;
-			const from = config?.columns.find((column) => column.uuid === move.from);
-			const to = config?.columns.find((column) => column.uuid === move.to);
-			if (config === undefined || from === undefined || to === undefined)
-				continue;
+			const columns = draft.modules[move.module].caseListConfig?.columns;
+			if (!columns) continue;
+			const from = columns[move.from];
+			const to = columns[move.to];
 			to.sort = from.sort;
 			delete from.sort;
+			if (to.sort?.label === undefined || !languages.length) continue;
+			const source = makeTranslationUnitId("column", from.uuid, "sort-label");
+			const target = makeTranslationUnitId("column", to.uuid, "sort-label");
+			for (const language of languages) {
+				chargeWork("visit", 1);
+				const entry = doc.localization?.translations[language]?.[source];
+				const entries = draft.localization?.translations[language];
+				if (!entry || !entries) continue;
+				entries[target] = structuredClone(entry);
+				delete entries[source];
+			}
 		}
 	});
 }
@@ -1533,7 +1651,7 @@ export function orderPrioritiesAsRead(doc: BlueprintDoc): BlueprintDoc {
 				a.priority - b.priority || a.position - b.position || a.index - b.index,
 		);
 		const menuRanks = new Map<Uuid, number>();
-		const mod = doc.modules[moduleUuid];
+		const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 		if (
 			mod &&
 			config.columns.some((column) => column.sort?.menuPosition !== undefined)

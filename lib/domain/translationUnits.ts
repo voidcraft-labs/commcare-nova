@@ -13,9 +13,13 @@ import type {
 	BlueprintDocShape,
 	CaseProperty,
 } from "./blueprint";
+import { shortColumnDisplay } from "./caseListOrder";
 import { caseMappingTextUnit } from "./caseMappingRows";
+import { casePropertyIn } from "./caseTypes";
 import { columnPropertyCaseType } from "./columnRelation";
+import { detailTabMembership, detailTabOrdersBy } from "./detailTabs";
 import { effectiveCaseTypes } from "./effectiveCaseTypes";
+import { detailColumnCaseType } from "./expression/detailRowScope";
 import type { ItextUnit, ProseSlotRef } from "./expression/types";
 import { FIELD_ITEXT_SLOTS } from "./expression/types";
 import { formOfField } from "./fieldForm";
@@ -23,6 +27,7 @@ import type { Field } from "./fields";
 import { isContainer, isDeviceCaseOptionsSource } from "./fields";
 import { DEFAULT_FORM_SUBMIT_LABEL } from "./formSubmitLabel";
 import {
+	type ColumnOptionOwners,
 	type GeneratedWording,
 	generatedWordingId,
 	generatedWordingUnits,
@@ -32,6 +37,7 @@ import {
 	type LabelTextSlot,
 	labelTextOf,
 } from "./labelForms";
+import { menuWithInheritedCaseSettings } from "./listedForms";
 import {
 	effectiveAppLocalization,
 	type LanguageTag,
@@ -47,6 +53,7 @@ import {
 import { collectAssetRefs } from "./mediaRefs";
 import {
 	type CalculatedSort,
+	type CaseListConfig,
 	caseListColumnTextShows,
 	columnSortLabelShows,
 	effectiveCaseSearchConfig,
@@ -236,7 +243,7 @@ export interface TranslationUnit {
 	readonly valueKind: "text" | "prose";
 	readonly role: TranslationUnitRole;
 	readonly generated?: GeneratedWording;
-	/** The author can restore this wording by naming its calculation again. */
+	/** The owner remains, but its current display does not use this wording. */
 	readonly dormant?: true;
 	readonly source: LocalizedValue;
 	readonly sourceFingerprint: string;
@@ -616,18 +623,6 @@ export function fieldTranslationUnit(
 	return out.find((unit) => unit.id === unitId);
 }
 
-/** A case property with its effective type: declared, else its writers' (`effectiveCaseTypes`),
- *  the type the case list's projection reads when it writes a select property's labels. */
-function caseProperty(
-	doc: BlueprintDoc,
-	caseType: string | undefined,
-	property: string,
-): CaseProperty | undefined {
-	return effectiveCaseTypes(doc)
-		.find((candidate) => candidate.name === caseType)
-		?.properties.find((candidate) => candidate.name === property);
-}
-
 /**
  * Stable identity for one occurrence of a case-property option value.
  *
@@ -653,6 +648,18 @@ export function casePropertyOptionTranslationUnitId(
 			);
 }
 
+/** All same-value ordinals in catalog order, in one pass for a whole list. */
+export function casePropertyOptionOccurrences(
+	options: readonly { readonly value: string }[],
+): number[] {
+	const counts = new Map<string, number>();
+	return options.map(({ value }) => {
+		const occurrence = counts.get(value) ?? 0;
+		counts.set(value, occurrence + 1);
+		return occurrence;
+	});
+}
+
 /** Zero-based ordinal among options carrying the same stored value. */
 export function casePropertyOptionOccurrence(
 	options: readonly { readonly value: string }[],
@@ -675,7 +682,7 @@ function addCasePropertyOptionUnits(
 	property: CaseProperty,
 	seen: Set<TranslationUnitId>,
 	out: TranslationUnit[],
-	caseType: string = module.caseType ?? "",
+	caseType: string,
 ): void {
 	if (
 		property.data_type !== "single_select" &&
@@ -683,8 +690,9 @@ function addCasePropertyOptionUnits(
 	)
 		return;
 	const options = property.options ?? [];
+	const occurrences = casePropertyOptionOccurrences(options);
 	for (const [index, option] of options.entries()) {
-		const occurrence = casePropertyOptionOccurrence(options, index);
+		const occurrence = occurrences[index];
 		const id = casePropertyOptionTranslationUnitId(
 			caseType,
 			property.name,
@@ -722,6 +730,22 @@ function addCasePropertyOptionUnits(
 	}
 }
 
+/** A hidden field has no tab on the device. Showing it again uses the
+ * preceding field's tab, or the first tab at the top (withDetailFieldLayout).
+ * Use its anchor for the row scope without making the field visible. */
+function hiddenDetailAnchors(list: CaseListConfig) {
+	const anchors = new Map<Uuid, Uuid>();
+	let anchor = list.detailTabs?.[0]?.startColumnUuid;
+	if (!anchor) return anchors;
+	const membership = detailTabMembership(list);
+	for (const uuid of list.detailColumnOrder) {
+		const tab = membership.get(uuid);
+		if (tab) anchor = tab.startColumnUuid;
+		else anchors.set(uuid, anchor);
+	}
+	return anchors;
+}
+
 /** Deterministic source-order inventory of every localizable static string. */
 export function collectTranslationUnits(
 	doc: BlueprintDoc,
@@ -746,9 +770,11 @@ export function collectTranslationUnits(
 		for (const property of type.properties)
 			if (property.options?.length) optionNames.add(property.name);
 	const seenCaseOptions = new Set<TranslationUnitId>();
+	let effectiveTypes: ReturnType<typeof effectiveCaseTypes> | undefined;
 	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
 	const dormantBases: TranslationUnit[] = [];
 	const dormantCaseOptions = new Set<TranslationUnitId>();
+	const optionOwners = new Map<Uuid, ColumnOptionOwners>();
 	let hasSearchInputs = false;
 	let needsDefaultRequiredMessage = false;
 
@@ -969,6 +995,9 @@ export function collectTranslationUnits(
 				}),
 			);
 		}
+		const listing =
+			menuWithInheritedCaseSettings(doc, moduleUuid, module) ?? module;
+		let anchors: ReturnType<typeof hiddenDetailAnchors> | undefined;
 		for (const column of list?.columns ?? []) {
 			// A sort rule's name in the list's Sort by menu, on a column hidden
 			// from Results, whether or not Details shows the column.
@@ -1102,28 +1131,71 @@ export function collectTranslationUnits(
 					}),
 				);
 			}
-			if (
-				column.kind === "plain" &&
-				column.showChoice !== "saved-value" &&
-				optionNames.has(column.field)
-			) {
+			if (list && column.kind === "plain" && optionNames.has(column.field)) {
 				// A column read through a relation shows the options of the case
 				// its walk reaches.
 				if (column.via !== undefined)
 					relationTypes ??= caseTypesWithRelations(doc);
-				const caseType = columnPropertyCaseType(
-					column,
-					module.caseType,
-					relationTypes ?? doc.caseTypes ?? [],
+				const types = relationTypes ?? doc.caseTypes ?? [];
+				const results = columnPropertyCaseType(column, listing.caseType, types);
+				// A saved-value column previously had outputs for the menu
+				// case's labels when another column supplied their wording.
+				if (column.showChoice === "saved-value") {
+					if (module.caseType !== undefined)
+						optionOwners.set(column.uuid, {
+							results: undefined,
+							details: undefined,
+							owners: new Set([results]),
+						});
+					continue;
+				}
+				let row = column.uuid;
+				if (column.visibleInDetail === false && list.detailTabs) {
+					anchors ??= hiddenDetailAnchors(list);
+					row = anchors.get(column.uuid) ?? row;
+				}
+				const origin = detailColumnCaseType(
+					doc,
+					module,
+					{ uuid: row },
+					listing.caseType,
 				);
-				const property = caseProperty(doc, caseType, column.field);
-				if (property !== undefined && caseType !== undefined) {
+				const details =
+					origin === listing.caseType
+						? results
+						: columnPropertyCaseType(column, origin, types);
+				// A tab's order field is present but invisible. Its label
+				// may still be shown on Results or by another column.
+				const outputs: ColumnOptionOwners = {
+					results:
+						shortColumnDisplay(list, column) === "visible"
+							? results
+							: undefined,
+					details:
+						column.visibleInDetail !== false &&
+						!detailTabOrdersBy(list, column.uuid)
+							? details
+							: undefined,
+					owners: new Set([results, details]),
+				};
+				optionOwners.set(column.uuid, outputs);
+				for (const caseType of outputs.owners) {
+					if (caseType === undefined) continue;
+					const active =
+						caseType === outputs.results || caseType === outputs.details;
+					effectiveTypes ??= effectiveCaseTypes(doc);
+					const property = casePropertyIn(
+						effectiveTypes,
+						caseType,
+						column.field,
+					);
+					if (property === undefined) continue;
 					addCasePropertyOptionUnits(
 						doc,
-						module,
+						listing,
 						property,
-						visible ? seenCaseOptions : dormantCaseOptions,
-						columnUnits,
+						active ? seenCaseOptions : dormantCaseOptions,
+						active ? out : dormantBases,
 						caseType,
 					);
 				}
@@ -1329,7 +1401,16 @@ export function collectTranslationUnits(
 		);
 	}
 
-	out.push(...generatedWordingUnits(doc, [...dormantBases, ...out]).map(unit));
+	for (const option of dormantBases)
+		if (
+			option.owner.kind === "case-property-option" &&
+			!seenCaseOptions.has(option.id) &&
+			hasSavedWording(option.id)
+		)
+			out.push({ ...option, dormant: true });
+	const bases = [...dormantBases, ...out];
+	for (const generated of generatedWordingUnits(doc, bases, optionOwners))
+		out.push(unit(generated));
 	// A generated original lives outside the ordinary source property. Edits
 	// to it invalidate source-dependent drafts and open review forms alike.
 	const originals = doc.localization?.generatedSourceWording;

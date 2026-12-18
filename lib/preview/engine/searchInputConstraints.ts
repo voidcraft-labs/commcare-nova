@@ -4,9 +4,8 @@
 // the worker's draft exactly as CommCare's query screen evaluates them
 // (`RemoteQuerySessionManager.validateUserAnswers`):
 //
-//   - REQUIRED fires only when the answer is blank. An unconditional
-//     requirement always fires on blank; a conditional one fires on blank
-//     when its `when` predicate holds against the sibling answers.
+//   - REQUIRED is evaluated for every prompt, even one with an answer.
+//     Only a missing answer can trigger the required message.
 //   - VALIDATION (the check) is skipped when the answer is blank and fires
 //     when its rule evaluates false against the answer and its siblings.
 //
@@ -29,7 +28,10 @@
 
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { workerPromptCheck } from "@/lib/commcare/generatedSearchWording";
+import { promptValidationTests } from "@/lib/commcare/suite/case-search/searchPrompts";
+import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
+	type Module,
 	type SearchInputDef,
 	searchInputRequiredMessage,
 	searchInputValidationMessage,
@@ -44,6 +46,7 @@ import {
 import { readsSearchConstraintCaseQuery } from "@/lib/domain/expression/ruleSets";
 import type { LanguageTag } from "@/lib/domain/localization";
 import type { PreviewPlatformRules } from "../platform";
+import { PreviewDataRefusal, previewDataRefusalOf } from "./dataRefusal";
 import type { PreviewSearchSessionValues } from "./identity";
 import { predicateLookupsCovered } from "./lookupEvaluation";
 import {
@@ -51,10 +54,17 @@ import {
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
 import {
+	searchCheckEvaluation,
+	searchPromptGuards,
+} from "./searchCheckEvaluation";
+import { previewSearchChecks } from "./searchCsqlRuntime";
+import {
 	emitPreviewSearchPredicate,
 	evaluatePreviewSearchPredicate,
 	type PreviewSearchEnvironment,
 	type SearchScreenXPath,
+	searchScreenTree,
+	withSeededHiddenValues,
 } from "./searchExpressionEvaluation";
 
 /** The platform's rule for a Search field's required condition and checks:
@@ -65,6 +75,11 @@ type SearchFieldCheckRules = Pick<PreviewPlatformRules, "searchFieldChecks">;
 
 export interface SearchInputConstraintOptions {
 	readonly language?: LanguageTag;
+	/** Checks already judged as part of the prompt's combined assertion. */
+	readonly guardedPrompts?: ReadonlySet<string>;
+	/** Web Apps also checks the required flag against the widget's encoded
+	 * answer. The predicates still read the response's answer instance. */
+	readonly widgetAnswers?: SearchInputValues;
 	/**
 	 * Evaluate only constraints whose predicates read no authenticated session
 	 * data. The server action uses this pass before it has resolved the worker,
@@ -87,8 +102,8 @@ export interface SearchInputConstraintDeviceOptions
 
 /**
  * Per-prompt required / check errors over the draft, keyed by the prompt's
- * wire name. At most one message per prompt: required wins over the check,
- * because the check never runs on a blank answer. Pattern-bearing
+ * wire name. At most one message per prompt. A server error takes priority
+ * over a missing required widget (`query.js::getError`). Pattern-bearing
  * constraints are left unjudged here.
  */
 export function searchInputConstraintErrors(
@@ -98,33 +113,24 @@ export function searchInputConstraintErrors(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 	options?: SearchInputConstraintOptions,
+	instancesFor?: ReturnType<typeof searchCheckEvaluation>["instancesFor"],
 ): ReadonlyMap<string, string> {
 	if (!rules.searchFieldChecks) return new Map();
-	const judge = constraintJudge(
+	const checksFor = searchConstraintsByPrompt(
 		searchInputs,
 		values,
 		session,
 		environment,
 		options,
+		"synchronous",
+		instancesFor,
 	);
 	const errors = new Map<string, string>();
-	for (const check of constraintChecks(searchInputs, values)) {
-		if (errors.has(check.name)) continue;
-		if (
-			check.fires(judge(check.predicate, check.searchInputUuid, check.slot))
-		) {
-			errors.set(
-				check.name,
-				check.slot === "search_input_validation_rule" && options?.language
-					? (workerPromptCheck(
-							environment.doc,
-							environment.moduleUuid,
-							check.searchInputUuid,
-							options.language,
-						) ?? check.message)
-					: check.message,
-			);
-		}
+	for (const input of searchInputs) {
+		const checks = checksFor(input);
+		let step = checks.next();
+		while (!step.done) step = checks.next(undefined);
+		if (step.value !== undefined) errors.set(input.name, step.value);
 	}
 	return errors;
 }
@@ -141,59 +147,72 @@ export async function searchInputConstraintErrorsOnDevice(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 	options: SearchInputConstraintDeviceOptions,
+	instancesFor?: ReturnType<typeof searchCheckEvaluation>["instancesFor"],
 ): Promise<ReadonlyMap<string, string>> {
 	if (!rules.searchFieldChecks) return new Map();
+	const checksFor = searchConstraintsByPrompt(
+		searchInputs,
+		values,
+		session,
+		environment,
+		options,
+		"device",
+		instancesFor,
+	);
+	const errors = new Map<string, string>();
+	for (const input of searchInputs) {
+		const checks = checksFor(input);
+		let step = checks.next();
+		while (!step.done)
+			step = checks.next(await options.evaluateOnDevice(step.value));
+		if (step.value !== undefined) errors.set(input.name, step.value);
+	}
+	return errors;
+}
+
+/** Project the answers once. Submission can judge a prompt's required
+ * condition immediately before its combined assertion, without judging
+ * the authored part of that assertion separately. */
+export function searchConstraintsByPrompt(
+	searchInputs: readonly SearchInputDef[],
+	values: SearchInputValues,
+	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
+	options: SearchInputConstraintOptions | undefined,
+	mode: "synchronous" | "device",
+	instancesFor?: ReturnType<typeof searchCheckEvaluation>["instancesFor"],
+) {
 	const judge = constraintJudge(
 		searchInputs,
 		values,
 		session,
 		environment,
 		options,
+		instancesFor,
+		mode,
 	);
-	const errors = new Map<string, string>();
-	for (const check of constraintChecks(searchInputs, values)) {
-		if (errors.has(check.name)) continue;
-		let holds: boolean | undefined;
-		if (
-			check.predicate !== undefined &&
-			expressionUsesPattern(check.predicate)
-		) {
-			holds = judgeable(check.predicate, environment, options)
-				? await options.evaluateOnDevice(
-						emitPreviewSearchPredicate(
-							check.predicate,
-							moduleExpressionContexts(
-								environment.doc,
-								environment.moduleUuid,
-								environment.lookup?.naming,
-							)({
-								slot: check.slot,
-								member: { searchInputUuid: check.searchInputUuid },
-							}),
-							environment,
-							searchInputs,
-							session,
-							values,
-						),
-					)
-				: undefined;
-		} else {
-			holds = judge(check.predicate, check.searchInputUuid, check.slot);
-		}
-		if (check.fires(holds))
-			errors.set(
-				check.name,
+	const checksFor = constraintChecks(searchInputs, values, options);
+	return function* (
+		input: SearchInputDef,
+		guarded = false,
+	): Generator<SearchScreenXPath, string | undefined, boolean | undefined> {
+		let message: string | undefined;
+		for (const check of checksFor(input, guarded)) {
+			const result = judge(check.predicate, input.uuid, check.slot);
+			const holds = typeof result === "object" ? yield result : result;
+			if (!check.fires(holds)) continue;
+			message =
 				check.slot === "search_input_validation_rule" && options?.language
 					? (workerPromptCheck(
 							environment.doc,
 							environment.moduleUuid,
-							check.searchInputUuid,
+							input.uuid,
 							options.language,
 						) ?? check.message)
-					: check.message,
-			);
-	}
-	return errors;
+					: check.message;
+		}
+		return message;
+	};
 }
 
 /**
@@ -224,12 +243,11 @@ export function searchInputRequiredMarks(
 	const marks = new Map<string, boolean | undefined>();
 	for (const input of searchInputs) {
 		if (input.kind === "hidden" || input.required === undefined) continue;
-		marks.set(
-			input.name,
+		const required =
 			input.required.when === undefined
 				? true
-				: judge(input.required.when, input.uuid, "search_input_required_when"),
-		);
+				: judge(input.required.when, input.uuid, "search_input_required_when");
+		marks.set(input.name, typeof required === "boolean" ? required : undefined);
 	}
 	return marks;
 }
@@ -250,6 +268,12 @@ export async function searchInputRequiredMarksOnDevice(
 ): Promise<ReadonlyMap<string, boolean>> {
 	const marks = new Map<string, boolean>();
 	if (!rules.searchFieldChecks) return marks;
+	const { instancesFor } = searchCheckEvaluation(
+		searchInputs,
+		values,
+		session,
+		environment,
+	);
 	for (const input of searchInputs) {
 		if (input.kind === "hidden") continue;
 		const when = input.required?.when;
@@ -272,6 +296,7 @@ export async function searchInputRequiredMarksOnDevice(
 					searchInputs,
 					session,
 					values,
+					instancesFor,
 				),
 			),
 		);
@@ -279,115 +304,203 @@ export async function searchInputRequiredMarksOnDevice(
 	return marks;
 }
 
-/**
- * Read the Search screen's conditions as it opens, as Core's query manager
- * reads them whatever the platform does with the verdicts
- * (`RemoteQuerySessionManager.java`: its constructor runs
- * `validateUserAnswers`, which Formplayer reaches through
- * `QueryScreen.init` and Android through
- * `QueryRequestActivity.initRemoteQuerySessionManager`): every visible
- * prompt's required condition, and the check of each prompt its starting
- * value answers. A read of data the device lacks (a place key of a worker
- * assigned nowhere) throws Core's refusal, which stops the screen on both
- * platforms, though Android shows no mark and checks no answer. A
- * pattern-bearing condition, and one whose lookup carriers the held
- * snapshot does not cover, is left unread here.
- */
+export type SearchOpeningCheck = (
+	evaluate: SearchInputConstraintDeviceOptions["evaluateOnDevice"],
+) => Promise<void>;
+
+/** Core's query manager evaluates each requirement and each answered
+ * prompt's full assertion on both platforms, before drawing any widgets.
+ * A false assertion records a field error, so the screen still opens.
+ * A failed evaluation stops it, even on Android. Keep the emitted AND
+ * order, including imported checks that place a guard before a pattern. */
 export function readSearchScreenConditionsAtOpen(
 	searchInputs: readonly SearchInputDef[],
 	startingValues: SearchInputValues,
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
-): void {
-	const judge = constraintJudge(
+	menu: Module | undefined = environment.doc.modules[environment.moduleUuid],
+): SearchOpeningCheck | undefined {
+	if (!searchInputs.length) return;
+	const opening = { ...environment, openingSearch: true as const };
+	const values = withSeededHiddenValues(
 		searchInputs,
 		startingValues,
 		session,
-		environment,
-		undefined,
+		opening,
 	);
-	const answers = withSearchInputExpressionValues(searchInputs, startingValues);
-	for (const input of searchInputs) {
-		if (input.kind === "hidden") continue;
-		judge(input.required?.when, input.uuid, "search_input_required_when");
-		if ((answers.get(input.name) ?? "") !== "")
-			judge(input.validation?.rule, input.uuid, "search_input_validation_rule");
+	const evaluation = searchCheckEvaluation(
+		searchInputs,
+		values,
+		session,
+		opening,
+	);
+	const { answers } = evaluation;
+	const contexts = moduleExpressionContexts(
+		environment.doc,
+		environment.moduleUuid,
+		environment.lookup?.naming,
+	);
+	const config = menu?.caseListConfig;
+	const emission =
+		config && answers.size
+			? previewSearchChecks(
+					environment.doc,
+					environment.moduleUuid,
+					config,
+					menu?.caseType,
+					environment.lookup,
+				)
+			: undefined;
+	const prompts = emission ? searchPromptGuards(emission) : undefined;
+
+	function* reads(): Generator<
+		{ input: SearchInputDef; xpath: SearchScreenXPath },
+		void,
+		boolean
+	> {
+		for (const input of searchInputs) {
+			const tree = (predicate: Expression, slot: ConstraintCheck["slot"]) =>
+				searchScreenTree(
+					predicate,
+					contexts({ slot, member: { searchInputUuid: input.uuid } }),
+					session,
+					environment.lookup,
+				);
+			const check = (test: WireExpr) =>
+				evaluation.evaluate(test, prompts?.rejections.get(test));
+			const when = input.kind !== "hidden" && input.required?.when;
+			if (when && judgeable(when, opening, undefined)) {
+				const result = check(tree(when, "search_input_required_when"));
+				if (typeof result === "object") yield { input, xpath: result };
+			}
+			if (!answers.get(input.name)) continue;
+			const rule = input.kind !== "hidden" && input.validation?.rule;
+			if (rule && !judgeable(rule, opening, undefined)) continue;
+			const authored = rule
+				? tree(rule, "search_input_validation_rule")
+				: undefined;
+			for (const test of promptValidationTests(
+				input,
+				prompts?.guards.get(input.name),
+				authored,
+			)) {
+				const result = check(test);
+				const holds =
+					typeof result === "object" ? yield { input, xpath: result } : result;
+				if (!holds) break;
+			}
+		}
 	}
+
+	const initial = reads();
+	const first = initial.next();
+	if (first.done) return;
+	// Each subscription owns its cursor. An obsolete screen can stop
+	// sending checks without changing the next opening's answers.
+	let resume = true;
+	return async (evaluate) => {
+		const checks = resume ? initial : reads();
+		let step = resume ? first : checks.next();
+		resume = false;
+		while (!step.done) {
+			const { input, xpath } = step.value;
+			let holds: boolean;
+			try {
+				holds = await evaluate(xpath);
+			} catch (error) {
+				throw (
+					previewDataRefusalOf(error) ??
+					new PreviewDataRefusal({
+						kind: "search-opening-check",
+						input: input.label || input.name,
+					})
+				);
+			}
+			step = checks.next(holds);
+		}
+	};
 }
 
 /** One constraint to judge: which prompt, what it says, and how the
  *  predicate's verdict decides it. `predicate` is absent for an
  *  unconditional requirement, which fires on a blank answer outright. */
 interface ConstraintCheck {
-	readonly searchInputUuid: Uuid;
 	readonly slot: "search_input_required_when" | "search_input_validation_rule";
-	readonly name: string;
 	readonly message: string;
 	readonly predicate: Expression | undefined;
 	readonly fires: (holds: boolean | undefined) => boolean;
 }
 
-/** The checks the draft raises, in prompt order: at most one per prompt,
- *  the required side on a blank answer and the check on a nonblank one. */
+/** Core evaluates each required condition before testing whether the
+ * answer is present. A failing expression can stop an answered prompt.
+ * Web Apps also checks a missing or whitespace-only widget, accepting
+ * an explicitly encoded "" from Search for blank. A validation error
+ * takes precedence over that widget error (`query.js::getError`). */
 function constraintChecks(
 	searchInputs: readonly SearchInputDef[],
 	values: SearchInputValues,
-): readonly ConstraintCheck[] {
+	options?: SearchInputConstraintOptions,
+) {
 	const expressionValues = withSearchInputExpressionValues(
 		searchInputs,
 		values,
 	);
-	const checks: ConstraintCheck[] = [];
-	for (const input of searchInputs) {
-		if (input.kind === "hidden" || input.kind === "address") continue;
+	const widgetAnswers = options?.widgetAnswers;
+	const widgets =
+		widgetAnswers === values
+			? expressionValues
+			: widgetAnswers &&
+				withSearchInputExpressionValues(searchInputs, widgetAnswers);
+	return (
+		input: SearchInputDef,
+		guarded: boolean,
+	): readonly ConstraintCheck[] => {
+		if (input.kind === "hidden" || input.kind === "address") return [];
+		const checks: ConstraintCheck[] = [];
 		const answer = expressionValues.get(input.name) ?? "";
-		if (answer === "") {
-			const required = requiredCheck(input);
-			if (required !== undefined) checks.push(required);
-			continue;
+		const widget = widgets?.get(input.name);
+		const missingWidget =
+			widgets !== undefined &&
+			(widget === undefined || (widget !== "" && widget.trim() === ""));
+		const required = requiredCheck(input, answer === "" || missingWidget);
+		if (required !== undefined) checks.push(required);
+		if (
+			answer !== "" &&
+			input.validation !== undefined &&
+			!guarded &&
+			!options?.guardedPrompts?.has(input.name)
+		) {
+			checks.push({
+				slot: "search_input_validation_rule",
+				message: searchInputValidationMessage(input) ?? "",
+				predicate: input.validation.rule,
+				fires: (holds) => holds === false,
+			});
 		}
-		if (input.validation === undefined) continue;
-		checks.push({
-			searchInputUuid: input.uuid,
-			slot: "search_input_validation_rule",
-			name: input.name,
-			message: searchInputValidationMessage(input) ?? "",
-			predicate: input.validation.rule,
-			fires: (holds) => holds === false,
-		});
-	}
-	return checks;
+		return checks;
+	};
 }
 
 function requiredCheck(
 	input: VisibleSearchInputDef,
+	missing: boolean,
 ): ConstraintCheck | undefined {
 	const message = searchInputRequiredMessage(input);
 	if (message === undefined || input.required === undefined) return undefined;
 	const when = input.required.when;
-	return when === undefined
-		? {
-				searchInputUuid: input.uuid,
-				slot: "search_input_required_when",
-				name: input.name,
-				message,
-				predicate: undefined,
-				fires: () => true,
-			}
-		: {
-				searchInputUuid: input.uuid,
-				slot: "search_input_required_when",
-				name: input.name,
-				message,
-				predicate: when,
-				fires: (holds) => holds === true,
-			};
+	if (!missing && when === undefined) return undefined;
+	return {
+		slot: "search_input_required_when",
+		message,
+		predicate: when,
+		fires: (holds) => missing && (when === undefined || holds === true),
+	};
 }
 
 /**
- * The scalar-thread verdict. `undefined` means "cannot be judged here": a
- * session read before the worker is resolved, a lookup carrier whose rows
- * this caller does not hold, or a pattern this thread has no engine for.
+ * Return the scalar verdict or a pattern to judge on the device. A session
+ * read before the worker is resolved, missing lookup rows, or a pattern
+ * without an engine leaves the condition unjudged.
  */
 function constraintJudge(
 	searchInputs: readonly SearchInputDef[],
@@ -395,11 +508,18 @@ function constraintJudge(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 	options: SearchInputConstraintOptions | undefined,
+	instancesFor = searchCheckEvaluation(
+		searchInputs,
+		values,
+		session,
+		environment,
+	).instancesFor,
+	mode: "synchronous" | "device" = "synchronous",
 ): (
 	predicate: Expression | undefined,
 	inputUuid: Uuid,
 	slot: ConstraintCheck["slot"],
-) => boolean | undefined {
+) => boolean | SearchScreenXPath | undefined {
 	const contexts = moduleExpressionContexts(
 		environment.doc,
 		environment.moduleUuid,
@@ -408,19 +528,24 @@ function constraintJudge(
 	return (predicate, inputUuid, slot) => {
 		if (predicate === undefined) return undefined;
 		if (!judgeable(predicate, environment, options)) return undefined;
-		if (expressionUsesPattern(predicate)) return undefined;
-		return evaluatePreviewSearchPredicate(
+		const pattern = expressionUsesPattern(predicate);
+		if (pattern && mode === "synchronous") return undefined;
+		const evaluate = pattern
+			? emitPreviewSearchPredicate
+			: evaluatePreviewSearchPredicate;
+		return evaluate(
 			predicate,
 			contexts({ slot, member: { searchInputUuid: inputUuid } }),
 			environment,
 			searchInputs,
 			session,
 			values,
+			instancesFor,
 		);
 	};
 }
 
-function judgeable(
+export function judgeable(
 	predicate: Expression,
 	environment: PreviewSearchEnvironment,
 	options: SearchInputConstraintOptions | undefined,

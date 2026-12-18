@@ -1,10 +1,9 @@
 /**
  * The case list stages: every menu's two details read into its case list
  * (`readCaseLists`), and accepted over the bound document by the production
- * projection (`settleCaseLists`): one call of
- * `hqJson/caseList.ts::projectCaseListForHq` per menu, whose short and long
- * details, sort elements, filter and tile keys must equal the stored ones
- * after the inert claims and the same-state rows.
+ * projection (`settleCaseLists`). The short and long details, sort elements,
+ * filter and tile keys of `hqJson/caseList.ts::projectCaseListForHq` must
+ * equal the stored ones after the inert claims and the same-state rows.
  */
 
 import type {
@@ -15,18 +14,11 @@ import type {
 	Module,
 	Uuid,
 } from "@/lib/domain";
-/**
- * The case list stages: every menu's two details read into its case list
- * (`readCaseLists`), and accepted over the bound document by the production
- * projection (`settleCaseLists`): one call of
- * `hqJson/caseList.ts::projectCaseListForHq` per menu, whose short and long
- * details, sort elements, filter and tile keys must equal the stored ones
- * after the inert claims and the same-state rows.
- */
 import { caseContextLine } from "@/lib/domain/caseFormContext";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	columnFieldText,
 	defaultSortBlanks,
@@ -77,7 +69,7 @@ import {
 } from "../jsonCursor";
 import { handedOff, type PendingExpression } from "../pendingExpressions";
 import { keptMediaPaths, readProjectionInputs } from "../projectionInputs";
-import { applyExpressionClaim, provisionalDocument } from "../provisional";
+import { provisionalDocument } from "../provisional";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sameXPathText } from "../syntaxCompare";
 import { ATTRIBUTE_PROPERTIES } from "./attributeColumns";
@@ -111,6 +103,7 @@ import {
 	CALCULATED_FIELD,
 	implicitRuleColumn,
 	ORDER_CLAIMS,
+	refuseMovedCalculationSorts,
 	retainSortComparisons,
 } from "./order";
 import { withReadTexts } from "./readTexts";
@@ -763,10 +756,17 @@ function caseListPlace(
  * `search_config`; its clause in the filter prints as an export prints it, since nothing reads
  * that clause as a slot of its own.
  */
-function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
+function heldListLevels(
+	ctx: ReadContext,
+	mod: Module,
+	columns: ReadonlyMap<string, Column>,
+	movedAnswers: ReadonlySet<Uuid>,
+	otherScreen: ReadonlySet<number>,
+): CaseListRewrites {
 	const held = new Map<string, { tree: Expression; level: PrintLevel }>();
 	const registrations = ctx.pending.list();
 	for (const index of ctx.pending.of("module", mod.uuid)) {
+		if (otherScreen.has(index)) continue;
 		const ref = (registrations[index] as PendingExpression).ref;
 		const { expression, level } = ctx.pending.outcome(index);
 		if (expression === undefined || level === undefined) continue;
@@ -788,6 +788,19 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 		});
 	}
 	if (held.size === 0) return {};
+	const sorts = new Map(
+		mod.caseListConfig?.calculatedSorts?.map((rule) => [rule.uuid, rule]),
+	);
+	const tabs = new Map(
+		mod.caseListConfig?.detailTabs?.map((tab) => [tab.uuid, tab]),
+	);
+	const conditions = new Map<string, Expression>();
+	for (const column of columns.values()) {
+		if (column.kind !== "id-mapping" && column.kind !== "image-map") continue;
+		for (const row of column.mapping)
+			if (row.uuid && row.when)
+				conditions.set(`${column.uuid}/${row.uuid}`, row.when);
+	}
 	const at = (key: string, tree: Expression | undefined) => {
 		const one = held.get(key);
 		return one !== undefined && tree !== undefined && sameJson(tree, one.tree)
@@ -796,38 +809,34 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 	};
 	return {
 		mapping: (uuid, rowUuid) => {
-			const column = mod.caseListConfig?.columns.find((c) => c.uuid === uuid);
-			const when =
-				column && (column.kind === "id-mapping" || column.kind === "image-map")
-					? column.mapping.find((row) => row.uuid === rowUuid)?.when
-					: undefined;
+			const when = conditions.get(`${uuid}/${rowUuid}`);
 			return levelControl(
 				at(`case_list_mapping_condition/${uuid}/${rowUuid}`, when),
 			);
 		},
 		sort: (uuid) => {
-			const rule = mod.caseListConfig?.calculatedSorts?.find(
-				(one) => one.uuid === uuid,
-			);
+			const rule = sorts.get(uuid);
 			return levelControl(
 				at(`case_list_sort_expression/${uuid}`, rule?.expression),
 			);
 		},
 		column: (columnUuid, branch) => {
-			const column = mod.caseListConfig?.columns.find(
-				(one) => one.uuid === columnUuid,
-			);
+			const column = columns.get(columnUuid);
 			if (column?.kind !== "calculated") return undefined;
-			return branch === "search-result"
-				? levelControl(
-						at(
-							`case_list_column_expression/${columnUuid}/search-result`,
-							column.searchResultCalculation?.expression,
-						),
-					)
-				: levelControl(
-						at(`case_list_column_expression/${columnUuid}`, column.expression),
-					);
+			// Only canonicalSearchAnswerColumn can move a single formula
+			// between these slots. A genuine two-formula column keeps each
+			// slot's own spelling, even when the expressions happen to agree.
+			const result = branch === "search-result";
+			const fromResult = movedAnswers.has(column.uuid) ? !result : result;
+			const key = `case_list_column_expression/${columnUuid}`;
+			return levelControl(
+				at(
+					fromResult ? `${key}/search-result` : key,
+					result
+						? column.searchResultCalculation?.expression
+						: column.expression,
+				),
+			);
 		},
 		filter: () =>
 			levelControl(at("case_list_filter", mod.caseListConfig?.filter)),
@@ -835,14 +844,11 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 			levelControl(
 				at(
 					`case_detail_tab_condition/${uuid}`,
-					mod.caseListConfig?.detailTabs?.find((tab) => tab.uuid === uuid)
-						?.displayCondition,
+					tabs.get(uuid)?.displayCondition,
 				),
 			),
 		tabFilter: (uuid) => {
-			const rows = mod.caseListConfig?.detailTabs?.find(
-				(tab) => tab.uuid === uuid,
-			)?.rowSource;
+			const rows = tabs.get(uuid)?.rowSource;
 			return levelControl(
 				at(
 					`case_detail_tab_filter/${uuid}`,
@@ -868,25 +874,33 @@ function listDifference(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	mod: Module,
+	columns: ReadonlyMap<string, Column>,
 	reading: CaseListReading,
+	movedAnswers: ReadonlySet<Uuid>,
+	separate: { short: ReadonlySet<number>; long: ReadonlySet<number> },
 	ownerRefused: DraftModule | undefined,
 ): string | undefined {
 	const inputs = readProjectionInputs(ctx);
-	const projected = projectCaseListForHq(
-		mod,
-		withReadTexts(doc, ctx.translations),
-		inputs.assets,
-		inputs.lookupNaming,
-		undefined,
-		heldListLevels(ctx, mod),
-		undefined,
-		(uuid) =>
-			ctx.draft.modules.find((menu) => menu.uuid === uuid)?.uniqueId ??
-			String(uuid),
-	);
-	const pair = printed(projected.caseDetails) as {
-		short: JsonObject;
-		long: JsonObject;
+	const project = (otherScreen: ReadonlySet<number>) =>
+		projectCaseListForHq(
+			mod,
+			withReadTexts(doc, ctx.translations),
+			inputs.assets,
+			inputs.lookupNaming,
+			undefined,
+			heldListLevels(ctx, mod, columns, movedAnswers, otherScreen),
+			undefined,
+			(uuid) =>
+				ctx.draft.modules.find((menu) => menu.uuid === uuid)?.uniqueId ??
+				String(uuid),
+		).caseDetails;
+	// Both screens print the same column. Only distinct original spellings
+	// need a second projection with their own withheld rewrites.
+	const results = project(separate.long);
+	const details = separate.short.size ? project(separate.short) : results;
+	const pair = {
+		short: printed(results.short) as JsonObject,
+		long: printed(details.long) as JsonObject,
 	};
 	const codes = appCodes(ctx);
 	if (
@@ -986,13 +1000,17 @@ function listDifference(
 	const longOurs = objects(pair.long.columns);
 	const tile = mod.caseListConfig?.tile !== undefined;
 	if (longStored.length !== longOurs.length) return "schema:Detail.columns";
+	// The join can put a field at different positions on each screen.
+	// Resolve those positions once, including when a listing owns the fields.
+	const byLong = new Map<number, number>();
+	const byShort = new Map<number, number>();
+	for (const [joined, field] of reading.joined.columns.entries()) {
+		if (field.long !== undefined) byLong.set(field.long, joined);
+		if (field.short !== undefined) byShort.set(field.short, joined);
+	}
 	for (const [position, { column, index }] of longStored.entries()) {
-		const joined = reading.joined.columns.findIndex(
-			(one) => one.long === index,
-		);
-		const held = mod.caseListConfig?.columns.find(
-			(one) => one.uuid === reading.uuids[joined],
-		);
+		const joined = byLong.get(index) ?? -1;
+		const held = columns.get(reading.uuids[joined]);
 		const branch =
 			held?.kind === "calculated" ? held.searchResultDetail : undefined;
 		const parsed = reading.joined.columns[joined]?.proposal.resultDetailText;
@@ -1034,12 +1052,8 @@ function listDifference(
 	)
 		return "schema:Detail.columns";
 	for (const [position, { column, index }] of shortStored.entries()) {
-		const joined = reading.joined.columns.findIndex(
-			(one) => one.short === index,
-		);
-		const held = mod.caseListConfig?.columns.find(
-			(one) => one.uuid === reading.uuids[joined],
-		);
+		const joined = byShort.get(index) ?? -1;
+		const held = columns.get(reading.uuids[joined]);
 		const key = columnDifference(
 			codes,
 			sourceCode(ctx),
@@ -1062,6 +1076,7 @@ function listDifference(
 				return "schema:DetailColumn.case_tile_field";
 		}
 	}
+	refuseMovedCalculationSorts(ctx, doc, reading, shortStored, inputs);
 	const sortKey = sortDifference(
 		ctx,
 		reading,
@@ -1450,25 +1465,6 @@ export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {
 }
 
 export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
-	// A calculated column shown on both screens is registered from one detail; the other
-	// detail's `field` holds the same tree (the join's equality), so the expression stage's
-	// claim of the registration holds it too, handed off as the registration's is (a table the
-	// catalog lacks is project data's one finding).
-	const registrations = ctx.pending.list();
-	for (const reading of caseListReadings(ctx).values())
-		for (const twin of reading.twins) {
-			const outcome = ctx.pending.outcome(twin.registration);
-			// A reader-claimed tree's claims are its registrar's; one the stage held no tree for
-			// stands under the stage's claim at both details.
-			if (
-				registrations[twin.registration]?.readerClaimed === true &&
-				outcome.expression !== undefined
-			)
-				continue;
-			const claim = outcome.claim;
-			if (claim !== undefined)
-				applyExpressionClaim(ctx, { ...claim, place: twin.place }, twin.site);
-		}
 	if (ctx.doc === undefined) return;
 	const early = EARLY_SORT_DECLARATIONS.get(ctx) ?? [];
 	// Case Management can withdraw either a sort's own hint or a previous
@@ -1494,7 +1490,12 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		});
 	for (const module of app.modules) {
 		const reading = caseListReadings(ctx).get(module.uuid);
-		const caseType = ctx.doc.modules[module.uuid]?.caseType;
+		// A menu listing another menu's forms still owns both details and
+		// their sort rules. Only the source carries the type after binding.
+		const caseType = menuWithInheritedCaseSettings(
+			ctx.doc,
+			module.uuid,
+		)?.caseType;
 		if (reading === undefined || caseType === undefined || !reading.whole)
 			continue;
 		ctx.doc = declareNumericSorts(ctx.doc, caseType, reading, withdrawn);
@@ -1514,66 +1515,62 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			inputs.lookupNaming,
 		);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
-		ctx.doc = settleSearchAnswerColumns(ctx.doc, module.uuid);
-		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
-		const resultBindings = new Set<string>();
-		for (const i of ctx.pending.of("module", module.uuid)) {
-			const next = registrations[i];
+		const movedAnswers = settleSearchAnswerColumns(ctx, module.uuid);
+		const columns = new Map<string, Column>(
+			ctx.doc.modules[module.uuid]?.caseListConfig?.columns.map((column) => [
+				column.uuid,
+				column,
+			]),
+		);
+		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading, columns);
+		const separate = { short: new Set<number>(), long: new Set<number>() };
+		for (const joined of reading.joined.columns) {
+			if (!joined.resultSources) continue;
+			const { result, detail, ordinary } = joined.resultSources;
+			const tree = ctx.pending.outcome(result).expression;
 			if (
-				next.ref.entity !== "module" ||
-				next.ref.slot !== "case_list_column_expression"
+				tree === undefined ||
+				(ordinary !== undefined &&
+					ctx.pending.outcome(ordinary).expression === undefined)
 			)
 				continue;
-			if (ctx.pending.outcome(i).expression !== undefined)
-				resultBindings.add(
-					JSON.stringify([
-						next.ref.member.columnUuid,
-						next.ref.member.branch ?? null,
-					]),
-				);
-		}
-		for (const [index, joined] of reading.joined.columns.entries()) {
-			if (!joined.proposal.resultFormula) continue;
-			const uuid = reading.uuids[index];
-			if (
-				!resultBindings.has(JSON.stringify([uuid, "search-result"])) ||
-				(joined.proposal.expression !== undefined &&
-					!resultBindings.has(JSON.stringify([uuid, null])))
-			)
-				continue;
+			if (detail !== undefined) {
+				const site = ctx.pending.site(detail).at;
+				if (
+					!("json" in site) ||
+					!sameJson(tree, ctx.pending.outcome(detail).expression)
+				)
+					continue;
+				separate.short.add(result);
+				separate.long.add(detail);
+				site.json.take("field", COLUMN_CLAIMS.searchResultCalculation, String)
+					.value;
+			}
 			joined.proposal.json.take(
 				"field",
 				COLUMN_CLAIMS.searchResultCalculation,
 				String,
 			).value;
 			// A search-only calculation shown on both details: the other detail's field.
-			for (const twin of reading.twins) {
-				const ref = registrations[twin.registration]?.ref;
-				if (
-					ref?.entity === "module" &&
-					ref.slot === "case_list_column_expression" &&
-					ref.member.columnUuid === uuid &&
-					ref.member.branch === "search-result"
-				)
-					twin.site.json.take(
-						"field",
-						COLUMN_CLAIMS.searchResultCalculation,
-						String,
-					).value;
-			}
+			ctx.pending
+				.site(result)
+				.alsoAt?.json.take(
+					"field",
+					COLUMN_CLAIMS.searchResultCalculation,
+					String,
+				).value;
 		}
 
 		const doc = ctx.doc;
 		const mod = doc.modules[module.uuid];
-		if (mod === undefined) continue;
+		const route = menuWithInheritedCaseSettings(doc, module.uuid);
+		if (mod === undefined || route === undefined) continue;
 		const place = caseListPlace(module);
 		for (const [index, joined] of reading.joined.columns.entries()) {
-			const column = mod.caseListConfig?.columns.find(
-				(candidate) => candidate.uuid === reading.uuids[index],
-			);
+			const column = columns.get(reading.uuids[index]);
 			if (column?.kind !== "image-map" || column.entryPointUuid === undefined)
 				continue;
-			const issue = listIconActionIssue(doc, mod, column);
+			const issue = listIconActionIssue(doc, route, column);
 			if (issue) {
 				const site = joined.proposal.json;
 				// The bound destination decides the whole action, including the icon mapping.
@@ -1591,7 +1588,10 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 				ctx,
 				doc,
 				mod,
+				columns,
 				reading,
+				movedAnswers,
+				separate,
 				ownerExclusionRefused(ctx, module.uuid) ? module : undefined,
 			);
 		} catch (error) {
@@ -1620,17 +1620,16 @@ function settleInlineResultPropertyColumns(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	reading: CaseListReading,
+	columns: ReadonlyMap<string, Column>,
 ): void {
-	const module = doc.modules[moduleUuid];
+	const module = menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (!module) return;
 	let placements: boolean | undefined;
 	for (const [index, joined] of reading.joined.columns.entries()) {
 		const proposed = joined.proposal.column;
 		if (proposed.kind !== "calculated" || !proposed.inlineResultProperty)
 			continue;
-		const column = module.caseListConfig?.columns.find(
-			(candidate) => candidate.uuid === reading.uuids[index],
-		);
+		const column = columns.get(reading.uuids[index]);
 		placements ??= inlineResultPropertyPlacementsSupported(doc, module);
 		if (
 			placements &&
@@ -1659,9 +1658,11 @@ function settleInlineResultPropertyColumns(
  * the same field.
  */
 function settleSearchAnswerColumns(
-	doc: BlueprintDoc,
+	ctx: ReadContext,
 	moduleUuid: Uuid,
-): BlueprintDoc {
+): ReadonlySet<Uuid> {
+	const doc = ctx.doc;
+	if (!doc) return new Set();
 	const module = doc.modules[moduleUuid];
 	const settled = (module?.caseListConfig?.columns ?? []).flatMap(
 		(column, index) => {
@@ -1669,12 +1670,13 @@ function settleSearchAnswerColumns(
 			return canonical === undefined ? [] : [{ index, canonical }];
 		},
 	);
-	if (settled.length === 0) return doc;
-	return withCandidate(doc, (draft) => {
+	if (settled.length === 0) return new Set();
+	ctx.doc = withCandidate(doc, (draft) => {
 		const config = draft.modules[moduleUuid]?.caseListConfig;
 		for (const { index, canonical } of settled)
 			if (config) config.columns[index] = structuredClone(canonical);
 	});
+	return new Set(settled.map(({ canonical }) => canonical.uuid));
 }
 
 /** Place-bound result expressions are resolved after Search has declared
@@ -1684,9 +1686,17 @@ function settleSearchResultDetailColumns(
 	moduleUuid: Uuid,
 	reading: CaseListReading,
 ): BlueprintDoc {
-	const module = doc.modules[moduleUuid];
+	const module = menuWithInheritedCaseSettings(doc, moduleUuid);
 	const config = module?.caseListConfig;
 	if (!module || !config) return doc;
+	if (
+		!reading.joined.columns.some((joined) => joined.proposal.resultDetailText)
+	)
+		return doc;
+	const columns = new Map(
+		config.columns.map((column) => [column.uuid, column]),
+	);
+	const byKey = Map.groupBy(config.searchInputs, searchInputRequestKey);
 	const branches = new Map<
 		Uuid,
 		NonNullable<Extract<Column, { kind: "calculated" }>["searchResultDetail"]>
@@ -1694,9 +1704,7 @@ function settleSearchResultDetailColumns(
 	for (const [index, joined] of reading.joined.columns.entries()) {
 		const source = joined.proposal.resultDetailText;
 		if (!source) continue;
-		const column = config.columns.find(
-			(candidate) => candidate.uuid === reading.uuids[index],
-		);
+		const column = columns.get(reading.uuids[index]);
 		let branch:
 			| NonNullable<
 					Extract<Column, { kind: "calculated" }>["searchResultDetail"]
@@ -1705,9 +1713,7 @@ function settleSearchResultDetailColumns(
 		if ("text" in source) {
 			branch = { text: source.text };
 		} else {
-			const prompts = config.searchInputs.filter(
-				(prompt) => searchInputRequestKey(prompt) === source.inputName,
-			);
+			const prompts = byKey.get(source.inputName) ?? [];
 			if (prompts.length === 0 && source.onList !== true) {
 				branch = {
 					unboundInputName: source.inputName,

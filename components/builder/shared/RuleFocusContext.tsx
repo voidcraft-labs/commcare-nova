@@ -5,9 +5,11 @@ import tablerChevronRight from "@iconify-icons/tabler/chevron-right";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { Button } from "@/components/shadcn/button";
 import type { Expression } from "@/lib/domain/expression";
+import { countedSearchAnswer } from "@/lib/domain/expression/ruleSets";
 import { DISTANCE_UNIT_LABELS } from "./distanceDraft";
 import { FUNCTION_COPY } from "./functionCallCopy";
 import type { EditorPath } from "./path";
+import { restoredPropertyCount } from "./restoredPropertyCount";
 import {
 	type EditorSearchInputDecl,
 	searchInputDisplayLabel,
@@ -128,6 +130,10 @@ export function expressionFocusTitle(value: Expression): string {
 		case "switch":
 			return "Value chosen by matching";
 		case "count":
+			if (countedSearchAnswer(value)) return "Search answer count";
+			if (restoredPropertyCount(value)) return "Count of case values";
+			if (value.via.kind === "filtered-nodes" || value.via.kind === "project")
+				return "Saved count";
 			return value.via.kind === "cases"
 				? "Count of cases on this device"
 				: "Count of related cases";
@@ -190,12 +196,19 @@ export function expressionFocusDescription(value: Expression): string {
 			return "Uses one value when a condition matches and another when it doesn't";
 		case "switch":
 			return `${value.cases.length} ${value.cases.length === 1 ? "match" : "matches"}, plus a value for everything else`;
-		case "count":
+		case "count": {
+			if (countedSearchAnswer(value))
+				return "An answer counts as 1, including Search for blank. A skipped field counts as 0.";
+			const property = restoredPropertyCount(value);
+			if (property) return property.description;
+			if (value.via.kind === "filtered-nodes" || value.via.kind === "project")
+				return "This saved count is preserved";
 			if (value.via.kind === "cases")
 				return "Counts matching cases available on the worker’s device";
 			return value.where === undefined
 				? "Counts every case on the chosen connection"
 				: "Counts connected cases that match a condition";
+		}
 		case "format-date":
 			return "Writes a date in the chosen style";
 		case "table-lookup":

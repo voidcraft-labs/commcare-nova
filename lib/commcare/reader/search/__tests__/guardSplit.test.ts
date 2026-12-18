@@ -11,15 +11,26 @@ import { describe, expect, it } from "vitest";
 import { editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
+import {
+	dateLookupFilter,
+	dateNaming,
+} from "@/lib/commcare/__tests__/searchLookupDate";
+import { generatedSearchChecks } from "@/lib/commcare/generatedSearchWording";
+import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import type { BlueprintDoc, TranslationUnitId } from "@/lib/domain";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
+import { proseText } from "@/lib/domain/prose";
 import { searchRuntimeValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "../../index";
-import { joinedGuardsSplitAsRead, readGuardText } from "../guardSplit";
+import {
+	joinedGuardsSplitAsRead,
+	readGuardText,
+	unprintedGuardTranslationsAbsent,
+} from "../guardSplit";
 
 const QUOTE_KEY = searchRuntimeValidationMessage(new Set(["quote"]))?.key ?? "";
 const GUARD = makeTranslationUnitId("system", "search-validation", QUOTE_KEY);
@@ -56,8 +67,12 @@ function spanishOf(doc: BlueprintDoc, units: readonly TranslationUnitId[]) {
 }
 
 /** The menus' search settings Nova's export prints. */
-function printedSearch(doc: BlueprintDoc): unknown {
-	return (exportedBody(doc).modules as Record<string, unknown>[]).map(
+function printedSearch(
+	doc: BlueprintDoc,
+	lookupNaming?: LookupWireNaming,
+): unknown {
+	const body = exportedBody(doc, { expand: { lookupNaming } });
+	return (body.modules as Record<string, unknown>[]).map(
 		(module) => module.search_config,
 	);
 }
@@ -90,6 +105,38 @@ describe("a guard joined after one field's message", () => {
 		const read = await readBack(doc);
 		expect(spanishOf(read, [GUARD, MESSAGE])).toEqual(
 			spanishOf(chosen, [GUARD, MESSAGE]),
+		);
+	});
+
+	it("splits the translated message even when a separate Search row needs a lookup date", () => {
+		const doc = editDoc(englishFirst("Quite las comillas."), (draft) => {
+			const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+			const patient = draft.caseTypes?.[0];
+			if (!list || !patient)
+				throw new Error("The fixture needs a patient list.");
+			patient.properties.push({
+				name: "dob",
+				label: proseText("Born"),
+				data_type: "date",
+			});
+			list.searchCondition = dateLookupFilter();
+		});
+		const menu = doc.moduleOrder[0];
+		const withoutColumns = generatedSearchChecks(doc, menu);
+		expect(withoutColumns.size).toBeGreaterThan(0);
+		expect(withoutColumns).toEqual(
+			generatedSearchChecks(doc, menu, dateNaming),
+		);
+		expect(generatedSearchChecks(doc, menu)).toBe(withoutColumns);
+		const chosen = unprintedGuardTranslationsAbsent(
+			joinedGuardsSplitAsRead(doc),
+		);
+		expect(spanishOf(chosen, [GUARD, MESSAGE])).toEqual({
+			[GUARD]: "solo letras minúsculas. Quite las comillas.",
+			[MESSAGE]: "Use",
+		});
+		expect(printedSearch(chosen, dateNaming)).toEqual(
+			printedSearch(doc, dateNaming),
 		);
 	});
 

@@ -126,7 +126,7 @@ from proof.checks.manifest_value_classes import (
     later_owner_on_create,
     guarded_save_to_case_type_choice,
     standalone_result_detail_fixed_text,
-    standalone_result_calculation,
+    search_result_calculation,
     standalone_result_detail_text,
     standalone_result_detail_without_prompt,
     standalone_result_list_text,
@@ -151,8 +151,9 @@ TYPED_CREATE = "questions/savetocase-create-case-type-literal-case-name-owner-id
 CALCULATED_CREATE_TYPE = "questions/savetocase-calculated-create-type"
 CHOSEN_CREATE_TYPE_WITH_LABEL = "questions/a-case-type-choice-with-its-original-editor-guard-label"
 UNICODE_PRIMARY_ROOT = "questions/answer-root-with-a-non-ascii-name"
+SEARCH_RESULT_CALCULATION = "menus-and-case-lists/standalone-search-result-calculation"
 SEARCH_DETAIL_PROJECTIONS = {
-    "menus-and-case-lists/standalone-search-result-calculation": standalone_result_calculation,
+    SEARCH_RESULT_CALCULATION: search_result_calculation,
     "menus-and-case-lists/standalone-search-result-list-text": standalone_result_list_text,
     "menus-and-case-lists/standalone-search-result-detail-fixed-text": standalone_result_detail_fixed_text,
     "menus-and-case-lists/standalone-search-result-detail-text": standalone_result_detail_text,
@@ -1427,6 +1428,16 @@ def _shadowed_positive_uses(found, held, entries):
     return decided
 
 
+def search_detail_uses(found, held, entries):
+    """Classify each physical Search column independently of its claim and of a previous publish."""
+    for entry_id in SEARCH_DETAIL_PROJECTIONS.keys() & set(entries):
+        entry = _entries_by_id(held)[entry_id]
+        classifier = SEARCH_DETAIL_PROJECTIONS[entry_id]
+        for use in found.uses:
+            if use.key == "schema:DetailColumn.field" and classifier(use, held):
+                yield Decided(use, manifest_usage.HELD, (entry,))
+
+
 def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_entry_suites=(),
                lookup_fields=(), base_lookup_fields=()) -> list[Decided]:
     """The uses the lane decides in a variant's source answer that it does not decide alike in its base's: each use
@@ -1534,16 +1545,7 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
                 if use.key in ("schema:DefaultCaseSearchProperty.property", "schema:DefaultCaseSearchProperty.defaultValue")
                 and default_filter_index_fallback(use, held)
             )
-        for entry_id in SEARCH_DETAIL_PROJECTIONS.keys() & set(entries):
-            entry = _entries_by_id(held)[entry_id]
-            classifier = SEARCH_DETAIL_PROJECTIONS[entry_id]
-            # The same field key also names arbitrary ordinary calculations.
-            # Each Search shape supplies independent evidence for its own row.
-            decided.extend(
-                Decided(use, manifest_usage.HELD, (entry,))
-                for use in found.uses
-                if use.key == "schema:DetailColumn.field" and classifier(use, held)
-            )
+        decided.extend(search_detail_uses(found, held, entries))
 
         if ADDRESS_CLEARS_TEXT in entries:
             entry = _entries_by_id(held)[ADDRESS_CLEARS_TEXT]

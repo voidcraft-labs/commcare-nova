@@ -3,18 +3,32 @@
  * writer-derived choices and keeps its identity across an HQ layout edit. */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
 	type CaseProperty,
 	casePropertyOptionTranslationUnitId,
 	plainColumn,
+	resolveTranslationUnitValue,
 	type TranslationEntry,
 	type TranslationUnitId,
 	translationUnitsById,
 } from "@/lib/domain";
-import { makeTranslationUnitId } from "@/lib/domain/localization";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	makeTranslationUnitId,
+	translationSourceFingerprint,
+} from "@/lib/domain/localization";
+import { columnSort } from "@/lib/domain/modules";
 import { type ProseTemplate, proseText } from "@/lib/domain/prose";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -22,6 +36,7 @@ import { READER_CANONICAL_CHOICES } from "../../assemble";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "../../index";
+import { visitMenus } from "./fixtures";
 import { comparableList } from "./listReading";
 
 const SELECT = testUuid("shown-select");
@@ -39,6 +54,7 @@ const propertyUnit = (value: string) =>
 function patients(
 	options: CaseProperty["options"] | undefined,
 	spanish: ReadonlyMap<TranslationUnitId, string>,
+	withVisits = false,
 ): BlueprintDoc {
 	const doc = buildDoc({
 		caseTypes: [
@@ -56,6 +72,22 @@ function patients(
 					},
 				],
 			},
+			...(withVisits
+				? [
+						{
+							name: "visit",
+							parent_type: "patient",
+							properties: [
+								{
+									name: "condition_level",
+									label: proseText("Visit"),
+									data_type: "single_select" as const,
+									options: [option("well", "Complete")],
+								},
+							],
+						},
+					]
+				: []),
 		],
 		modules: [
 			{
@@ -89,6 +121,7 @@ function patients(
 					},
 				],
 			},
+			...(withVisits ? visitMenus() : []),
 		],
 	});
 	const units = translationUnitsById(doc);
@@ -164,15 +197,307 @@ async function readBack(
 	);
 }
 
-async function expectReadsBack(doc: BlueprintDoc): Promise<void> {
+async function expectReadsBack(doc: BlueprintDoc): Promise<BlueprintDoc> {
 	const outcome = await readBack(doc);
 	expect(outcome.defects).toEqual([]);
 	expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
-	if (outcome.kind !== "read") return;
+	if (outcome.kind !== "read") throw new Error("Expected a readable list.");
 	expect(shownFacts(outcome.draft.doc)).toEqual(shownFacts(canonical(doc)));
+	return outcome.draft.doc;
 }
 
 describe("a plain column over a property select questions write", () => {
+	const visitLabel = casePropertyOptionTranslationUnitId(
+		"visit",
+		"condition_level",
+		"well",
+	);
+	const visitDetails = generatedWordingId(COLUMN, "caseDetails", visitLabel);
+	const patientResults = generatedWordingId(
+		COLUMN,
+		"caseRows",
+		propertyUnit("well"),
+	);
+
+	function sharedWithVisits(order: boolean) {
+		return editDoc(
+			patients(
+				[option("well", "Well"), option("sick", "Sick")],
+				new Map([[propertyUnit("well"), "Sano"]]),
+				true,
+			),
+			(draft) => {
+				const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+				const loc = draft.localization;
+				if (!list || !loc)
+					throw new Error("Expected a bilingual patient list.");
+				const name = plainColumn(testUuid("visit-name"), "case_name", "Visit", {
+					visibleInList: false,
+					notOnList: true,
+				});
+				list.columns.push(name);
+				list.listColumnOrder.push(name.uuid);
+				list.detailColumnOrder.unshift(name.uuid);
+				list.detailTabs = [
+					{
+						uuid: testUuid("visits"),
+						title: "Visits",
+						startColumnUuid: name.uuid,
+						rowSource: { kind: "children", caseType: "visit" },
+						...(order && { orderFields: [COLUMN] }),
+					},
+				];
+				loc.translations.spa[visitLabel] = {
+					...loc.translations.spa[propertyUnit("well")],
+					value: proseText("Completa"),
+					sourceFingerprint: translationSourceFingerprint(
+						"prose",
+						proseText("Complete"),
+					),
+				};
+				loc.translations.spa[visitDetails] = {
+					...loc.translations.spa[visitLabel],
+					value: "Visita completa",
+					sourceFingerprint: translationSourceFingerprint("text", "Completa"),
+				};
+			},
+		);
+	}
+
+	function expectOnlyPatientLabel(doc: BlueprintDoc) {
+		const units = translationUnitsById(doc);
+		expect(units.get(visitLabel)?.dormant).toBe(true);
+		expect(units.get(visitDetails)?.generated?.dormant).toBe(true);
+		expect(units.get(patientResults)?.generated?.dormant).toBeUndefined();
+		expect(resolveTranslationUnitValue(doc, "spa", patientResults)).toBe(
+			"Sano",
+		);
+	}
+
+	it("keeps visit labels dormant when the field orders the Visits tab", () => {
+		const doc = sharedWithVisits(true);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		expectOnlyPatientLabel(doc);
+		const [menu] = exportedBody(doc).modules as Record<string, unknown>[];
+		expect(menu.case_details).toMatchObject({
+			short: { columns: [{ format: "translatable-enum" }] },
+			long: { columns: [{ field: "case_name" }, { format: "invisible" }] },
+		});
+	});
+
+	it("restores visit wording after hiding only Details", () => {
+		const doc = sharedWithVisits(false);
+		const toggle = (app: BlueprintDoc, visible: boolean) => {
+			const result = mutationCommitVerdict(
+				app,
+				[
+					{
+						kind: "updateColumn",
+						moduleUuid: app.moduleOrder[0],
+						uuid: COLUMN,
+						visibilityPatch: { surface: "detail", visible },
+					},
+				],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!result.ok) throw new Error(JSON.stringify(result.findings));
+			return result.nextDoc;
+		};
+		const hidden = toggle(doc, false);
+		expect(hidden.localization).toEqual(doc.localization);
+		expectOnlyPatientLabel(hidden);
+		const shown = toggle(hidden, true);
+		expect(shown.localization).toEqual(doc.localization);
+		expect(
+			translationUnitsById(shown).get(visitDetails)?.generated?.dormant,
+		).toBeUndefined();
+		expect(resolveTranslationUnitValue(shown, "spa", visitDetails)).toBe(
+			"Visita completa",
+		);
+	});
+
+	it.each(["patient", "visit", "shared"])(
+		"retains unused patient wording through an unrelated edit (%s column)",
+		(layout) => {
+			const code = testUuid("patient-code");
+			const base = propertyUnit("well");
+			const rawKey = generatedWordingId(code, "caseRows", base);
+			const detailKey = generatedWordingId(COLUMN, "caseDetails", base);
+			const visit = casePropertyOptionTranslationUnitId(
+				"visit",
+				"condition_level",
+				"well",
+			);
+			const wording = (value: string): TranslationEntry => ({
+				value,
+				sourceFingerprint: translationSourceFingerprint("text", "Well"),
+				origin: "human",
+				review: "reviewed",
+				translatedFrom: "eng",
+			});
+			const doc = editDoc(
+				patients(
+					[option("well", "Well"), option("sick", "Sick")],
+					new Map([[base, "Sano"]]),
+					layout !== "patient",
+				),
+				(draft) => {
+					const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+					const loc = draft.localization;
+					if (!list || !loc)
+						throw new Error("Expected a bilingual patient list.");
+					list.columns.unshift(
+						plainColumn(code, "condition_level", "Code", {
+							showChoice: "saved-value",
+							visibleInDetail: false,
+						}),
+					);
+					list.listColumnOrder.unshift(code);
+					list.detailColumnOrder.unshift(code);
+					loc.generatedSourceWording = {
+						[rawKey]: wording("Former code label"),
+					};
+					if (layout === "patient") return;
+					// Only the patient's question writes the original choices. The
+					// visit uses the same property and value with a different label.
+					if (layout === "visit")
+						list.columns[1] = plainColumn(COLUMN, "condition_level", "Visit", {
+							visibleInList: false,
+							notOnList: true,
+						});
+					list.detailTabs = [
+						{
+							uuid: testUuid("patient-visits"),
+							title: "Visits",
+							startColumnUuid: COLUMN,
+							rowSource: { kind: "children", caseType: "visit" },
+						},
+					];
+					loc.translations.spa[detailKey] = wording("Texto anterior");
+					loc.translations.spa[visit] = {
+						...loc.translations.spa[base],
+						value: proseText("Completa"),
+						sourceFingerprint: translationSourceFingerprint(
+							"prose",
+							proseText("Complete"),
+						),
+					};
+				},
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const renamed = mutationCommitVerdict(
+				doc,
+				[{ kind: "setAppName", name: "Care" }],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!renamed.ok) throw new Error(JSON.stringify(renamed.findings));
+			const next = renamed.nextDoc;
+			expect(next.localization).toEqual(doc.localization);
+			const units = translationUnitsById(next);
+			expect(units.get(rawKey)?.generated?.dormant).toBe(true);
+			expect(
+				units.has(
+					generatedWordingId(code, "caseRows", propertyUnit("retired")),
+				),
+			).toBe(false);
+			const printed = canonical(next).localization;
+			expect(printed?.generatedSourceWording?.[rawKey]).toBeUndefined();
+			if (layout === "visit") {
+				expect(units.get(base)?.dormant).toBe(true);
+				expect(printed?.translations.spa[base]).toBeUndefined();
+			} else {
+				expect(printed?.translations.spa[base]?.value).toEqual(
+					proseText("Sano"),
+				);
+				const rows = generatedWordingId(COLUMN, "caseRows", base);
+				expect(units.get(rows)?.generated?.dormant).toBeUndefined();
+				expect(resolveTranslationUnitValue(next, "spa", rows)).toBe("Sano");
+			}
+			if (layout === "patient") {
+				expect(resolveTranslationUnitValue(next, "spa", detailKey)).toBe(
+					"Sano",
+				);
+			} else {
+				expect(units.get(detailKey)?.generated?.dormant).toBe(true);
+				expect(printed?.translations.spa[detailKey]).toBeUndefined();
+				const details = generatedWordingId(COLUMN, "caseDetails", visit);
+				expect(units.get(details)?.generated?.dormant).toBeUndefined();
+				expect(resolveTranslationUnitValue(next, "spa", details)).toBe(
+					"Completa",
+				);
+				expect(
+					units.get(generatedWordingId(COLUMN, "caseRows", visit))?.generated
+						?.dormant,
+				).toBe(true);
+			}
+		},
+	);
+
+	it("translates a listing menu's labels and keeps its sort on the saved values", async () => {
+		const uuid = testUuid("listed-patients");
+		const raw = plainColumn(testUuid("listed-raw"), "condition_level", "Code", {
+			showChoice: "saved-value",
+			sort: columnSort("asc", 0),
+		});
+		const doc = editDoc(
+			patients(
+				[option("well", "Well"), option("sick", "Sick")],
+				new Map([
+					[choiceUnit(WELL), "Bien"],
+					[propertyUnit("well"), "Sano"],
+					[propertyUnit("sick"), "Enfermo"],
+				]),
+			),
+			(draft) => {
+				const owner = draft.modules[draft.moduleOrder[0]];
+				const config = owner.caseListConfig;
+				if (!config) throw new Error("Expected the patient list.");
+				config.columns.push(raw);
+				config.listColumnOrder.push(raw.uuid);
+				config.detailColumnOrder.push(raw.uuid);
+				draft.modules[uuid] = {
+					uuid,
+					id: "clinic",
+					name: "Clinic",
+					formsFromMenu: { menuUuid: owner.uuid },
+					caseListConfig: config,
+				};
+				draft.formOrder[uuid] = [];
+				draft.moduleOrder.unshift(uuid);
+				owner.caseListConfig = caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]);
+			},
+		);
+		const [listing] = exportedBody(doc).modules as Array<{
+			case_details: { short: { columns: unknown[] } };
+		}>;
+		expect(listing.case_details.short.columns).toMatchObject([
+			{
+				format: "translatable-enum",
+				enum: [
+					{ value: { en: "Well", es: "Sano" } },
+					{ value: { en: "Sick", es: "Enfermo" } },
+				],
+			},
+			{ format: "plain", field: "condition_level" },
+		]);
+		const read = await expectReadsBack(doc);
+		const columns = read.modules[uuid].caseListConfig?.columns;
+		expect(columns).toMatchObject([
+			{ uuid: COLUMN },
+			{ uuid: raw.uuid, showChoice: "saved-value", sort: columnSort("asc", 0) },
+		]);
+		expect(columns?.[0]?.sort).toBeUndefined();
+		expect(
+			resolveTranslationUnitValue(
+				read,
+				"spa",
+				generatedWordingId(COLUMN, "caseRows", propertyUnit("well")),
+			),
+		).toBe("Sano");
+	});
+
 	it("keeps the label and saved value columns' identities after HQ changes their order", async () => {
 		const raw = plainColumn(
 			testUuid("shown-raw"),
