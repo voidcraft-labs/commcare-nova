@@ -447,6 +447,7 @@ describe("case queries keyed by an opening record", () => {
 			[
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
 					renames: [{ caseType: "visit", from: "district", to: "region" }],
 				},
 			],
@@ -560,6 +561,7 @@ describe("saved linked-case identity", () => {
 			[
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
 					renames: [{ caseType: "patient", from: "village", to: "home_town" }],
 				},
 			],

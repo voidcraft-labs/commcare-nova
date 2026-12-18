@@ -479,7 +479,8 @@ BROUGHT_IN_KEYS = frozenset(
 )
 BROUGHT_IN_READING = "reading"
 BROUGHT_IN_EXACT_PLACES = (
-    "unshownMediaPlaces", "legacyRelatedCaseTextPlaces", "legacySearchGroupWordingPlaces", "searchOrderSuffixPlaces",
+    "unshownMediaPlaces", "legacyRelatedCaseTextPlaces", "legacySearchGroupWordingPlaces",
+    "columnChoiceWordingPlaces", "unusedTranslationKeyPlaces", "searchOrderSuffixPlaces",
     "lookupSessionColumnPlaces",
 )
 
@@ -506,6 +507,8 @@ class BroughtIn:
     unshown_media_places: tuple[str, ...] = ()
     legacy_related_case_text_places: tuple[str, ...] = ()
     legacy_search_group_wording_places: tuple[str, ...] = ()
+    column_choice_wording_places: tuple[str, ...] = ()
+    unused_translation_key_places: tuple[str, ...] = ()
     search_order_suffix_places: tuple[str, ...] = ()
     lookup_session_column_places: tuple[str, ...] = ()
 
@@ -556,6 +559,8 @@ class BroughtIn:
             unshown_media_places=exact.get("unshownMediaPlaces", ()),
             legacy_related_case_text_places=exact.get("legacyRelatedCaseTextPlaces", ()),
             legacy_search_group_wording_places=exact.get("legacySearchGroupWordingPlaces", ()),
+            column_choice_wording_places=exact.get("columnChoiceWordingPlaces", ()),
+            unused_translation_key_places=exact.get("unusedTranslationKeyPlaces", ()),
             search_order_suffix_places=exact.get("searchOrderSuffixPlaces", ()),
             lookup_session_column_places=exact.get("lookupSessionColumnPlaces", ()),
         )
@@ -1210,6 +1215,16 @@ class Document:
     def legacy_search_group_wording_places(self):
         """The current reading's exact locale keys and owning Search rows."""
         return self._next_publish_exact_places("legacy_search_group_wording_places")
+
+    @property
+    def column_choice_wording_places(self):
+        """The column fields and choice wording keys the current review names across all exports."""
+        return self._next_publish_exact_places("column_choice_wording_places")
+
+    @property
+    def unused_translation_key_places(self):
+        """Separate removals named alongside a column choice wording move."""
+        return self._next_publish_exact_places("unused_translation_key_places")
 
     @property
     def search_order_suffix_places(self):

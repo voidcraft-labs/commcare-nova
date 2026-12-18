@@ -587,10 +587,9 @@ describe("identity and identifier boundaries", () => {
 		"name/slash",
 		"name'); injected",
 		"9name",
-		"_name",
 		"date-opened",
 		"external-id",
-	])("refuses authored property %s", (propertyName) => {
+	])("refuses a read of property %s", (propertyName) => {
 		expect(
 			termSchema.safeParse({ ...property, property: propertyName }).success,
 		).toBe(false);
@@ -603,8 +602,8 @@ describe("identity and identifier boundaries", () => {
 			property: "name",
 		});
 	});
-	it.each(["case_name", "A", "a-b", "a_b9"])(
-		"admits authored property %s",
+	it.each(["case_name", "A", "a-b", "a_b9", "_name", "Ωprobe", "first.name"])(
+		"admits a read of property %s",
 		(propertyName) => {
 			expect(
 				termSchema.parse({ ...property, property: propertyName }),

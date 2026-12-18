@@ -39,6 +39,7 @@ interface LinkColumnCardProps {
 export function LinkColumnCard({
 	value,
 	onChange,
+	ctx,
 	errors,
 }: LinkColumnCardProps) {
 	/* Bumped to put the committed wording back in the box after an
@@ -60,15 +61,12 @@ export function LinkColumnCard({
 	return (
 		<div className="space-y-3">
 			<ColumnFieldRow
-				via={value.via}
-				readFrom={value.readFrom}
-				showOwner={value.showOwner}
+				column={value}
+				context={ctx}
 				onSourceChange={(via, field, readFrom, showOwner) =>
 					onChange(columnWithSource(value, via, field, readFrom, showOwner))
 				}
-				field={value.field}
 				onFieldChange={(field) => build({ field })}
-				header={value.header}
 				onHeaderChange={(header) => build({ header })}
 				propertyFilter={acceptsLinkColumn}
 				errors={errors}

@@ -14,7 +14,7 @@
  */
 
 import type { Module, Uuid } from "@/lib/domain";
-import { detailTabSpans } from "@/lib/domain/detailTabs";
+import { detailTabIssues } from "@/lib/domain/detailTabSchema";
 import { type ValidationError, validationError } from "../../errors";
 
 export function detailTabPartition(
@@ -24,52 +24,26 @@ export function detailTabPartition(
 	const config = mod.caseListConfig;
 	if (config?.detailTabs === undefined) return [];
 	const location = { moduleUuid, moduleName: mod.name };
-	const shown = new Set(
-		config.columns
-			.filter((column) => column.visibleInDetail !== false)
-			.map((column) => column.uuid),
-	);
-	const fields = config.detailColumnOrder
-		.filter((uuid) => shown.has(uuid))
-		.map((uuid) => ({ uuid }));
-	const spans = detailTabSpans(config.detailTabs, fields);
-	if (spans === undefined)
-		return [
-			validationError(
+	return detailTabIssues(
+		config.detailTabs,
+		config.detailColumnOrder,
+		config.columns,
+	).map((issue) => {
+		if (issue.kind === "partition")
+			return validationError(
 				"CASE_DETAIL_TABS_INVALID",
 				"module",
 				`The Details tabs of "${mod.name}" no longer match the fields shown in Details. Each tab starts at a different field, in Details order, starting with the first field shown. You can open Edit tabs and save the tabs again.`,
 				location,
 				{ reason: "partition" },
-			),
-		];
-	const errors: ValidationError[] = [];
-	for (const { tab, start, end } of spans) {
-		if (!tab.orderFields) continue;
-		const own = fields
-			.slice(start, end)
-			.filter(({ uuid }) => tab.orderFields?.includes(uuid));
-		const ordersItsRows =
-			tab.rowSource !== undefined &&
-			own.length === tab.orderFields.length &&
-			own.every((field, i) => field.uuid === tab.orderFields?.[i]) &&
-			own.every(({ uuid }) =>
-				config.columns.some(
-					(column) =>
-						column.uuid === uuid &&
-						(column.kind === "plain" || column.kind === "calculated"),
-				),
 			);
-		if (ordersItsRows) continue;
-		errors.push(
-			validationError(
-				"CASE_DETAIL_TABS_INVALID",
-				"module",
-				`The "${tab.title}" tab of "${mod.name}" orders its rows by a field it can't use. A tab of records orders its rows by text or calculated fields in that tab, in Details order. You can open Edit tabs and choose its ordering fields again.`,
-				location,
-				{ reason: "order-fields", tabUuid: tab.uuid, tabTitle: tab.title },
-			),
+		const { tab } = issue;
+		return validationError(
+			"CASE_DETAIL_TABS_INVALID",
+			"module",
+			`The "${tab.title}" tab of "${mod.name}" orders its rows by a field it can't use. A tab of records orders its rows by text or calculated fields in that tab, in Details order. You can open Edit tabs and choose its ordering fields again.`,
+			location,
+			{ reason: "order-fields", tabUuid: tab.uuid, tabTitle: tab.title },
 		);
-	}
-	return errors;
+	});
 }

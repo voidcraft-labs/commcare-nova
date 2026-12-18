@@ -242,6 +242,7 @@ function savedTo(
 function renameProperty(from: string, to: string): Mutation {
 	return {
 		kind: "renameCaseProperties",
+		referenceScope: "all" as const,
 		renames: [{ caseType: "patient", from, to }],
 	};
 }

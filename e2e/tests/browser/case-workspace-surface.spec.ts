@@ -447,6 +447,34 @@ test("native Search chooser filters, recovers focus, and creates the selected ty
 	await expect(trigger).toHaveAttribute("aria-expanded", "false");
 	await expect(trigger).toBeFocused();
 });
+test("replacing a custom Search match names both properties before it changes the target", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=search-read-only-name`);
+	const current = async () =>
+		(await savedModule(page)).caseListConfig.searchInputs[0];
+	const original = await current();
+	await page.locator(`[data-case-search-field="${original.uuid}"]`).click();
+	const dialog = page.getByRole("alertdialog");
+	for (const action of ["Cancel", "Replace"]) {
+		await page
+			.getByRole("button", { name: "Search field 1 match: Custom condition" })
+			.click();
+		await page.getByRole("menuitemradio", { name: /Exact value/ }).click();
+		await expect(dialog).toContainText(
+			"This field will search “case_name” instead of “_number”.",
+		);
+		await dialog.getByRole("button", { name: action, exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		if (action === "Cancel") expect(await current()).toEqual(original);
+	}
+	await expect.poll(current).toMatchObject({
+		kind: "simple",
+		property: "case_name",
+		uuid: original.uuid,
+	});
+});
+
 test("direct parent Search keeps its match when a field is renamed or relabeled", async ({
 	page,
 }) => {
@@ -1886,6 +1914,62 @@ test("native List search matches this takes a hidden field off the list, and Def
 	).toBeVisible();
 });
 
+test("hiding a link with a Unicode property name removes it from List search and keeps it in Details", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=photo-link`);
+	const photo = page.getByRole("button", { name: "Client photo", exact: true });
+	await photo.click();
+	const source = page.getByRole("button", { name: /^Information from:/ });
+	await source.click();
+	await page.getByRole("menuitem", { name: /^Updated photo/ }).click();
+	await expect(source).toContainText("Updated photo");
+	const shown = (await savedModule(page)).caseListConfig;
+	const [name, link] = shown.columns;
+	expect(link).toMatchObject({
+		kind: "link",
+		field: "aΩprobe",
+		linkText: "View photo",
+	});
+
+	const hide = page.getByRole("button", {
+		name: "Hide from Results",
+		exact: true,
+	});
+	await expect(hide).toHaveAccessibleDescription(
+		/stops List search from matching it/,
+	);
+	await hide.click();
+	await expect(photo).toHaveCount(0);
+	expect((await savedModule(page)).caseListConfig.columns).toEqual([
+		name,
+		{ ...link, visibleInList: false, notOnList: true },
+	]);
+
+	await page.getByRole("button", { name: "Details", exact: true }).click();
+	await photo.click();
+	const listSearch = page.getByRole("switch", {
+		name: /^List search matches this/,
+	});
+	await expect(listSearch).toBeDisabled();
+	await expect(listSearch).not.toBeChecked();
+	await expect(listSearch).toHaveAccessibleDescription(
+		/only when .*visible in Results.*Add information/,
+	);
+
+	await page.getByRole("button", { name: "Results", exact: true }).click();
+	await page
+		.getByRole("combobox", { name: "Add information", exact: true })
+		.click();
+	await page.getByRole("option", { name: /^Client photo/ }).click();
+	await expect(photo).toBeVisible();
+	await expect(source).toContainText("Updated photo");
+	await expect(page.getByRole("textbox", { name: "Link text" })).toHaveValue(
+		"View photo",
+	);
+	expect((await savedModule(page)).caseListConfig).toEqual(shown);
+});
+
 test("native Default order offers a tile list's field that is off the list and puts it back on, hidden, with its rule", async ({
 	page,
 }) => {
@@ -1947,6 +2031,157 @@ test("a column shows information of the case above the listed one", async ({
 		via: [{ identifier: "parent" }],
 	});
 });
+
+test("changing a column source waits for a replacement property and preserves its sort", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=related`);
+	await page
+		.getByRole("button", { name: "Set default order", exact: true })
+		.click();
+	await page.getByRole("combobox", { name: "Add to default order" }).click();
+	await page.getByRole("option", { name: "Birth date", exact: true }).click();
+	await page.locator(DOB_SELECT).first().click();
+	const before = await savedModule(page);
+	expect(savedDob(before)).toMatchObject({
+		field: "dob",
+		header: "Birth date",
+		sort: { direction: "asc", priority: 0 },
+	});
+	const from = page.getByRole("combobox", { name: "Read information from" });
+	const property = page.getByRole("button", { name: /^Information from:/ });
+	await from.click();
+	await page.getByRole("option", { name: "The household above it" }).click();
+	await expect(property).toHaveText("Choose information");
+	expect(await savedModule(page)).toEqual(before);
+	await page.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(from).toHaveText("This case");
+	await expect(property).toContainText("Birth date");
+	expect(await savedModule(page)).toEqual(before);
+
+	// Typing the very same link must not silently pick Household name either.
+	await from.click();
+	await page.getByRole("option", { name: "Choose another link" }).click();
+	await page.getByLabel("Link name on the case").fill("parent");
+	await page.getByRole("button", { name: "Use this link" }).click();
+	await expect(property).toHaveText("Choose information");
+	expect(await savedModule(page)).toEqual(before);
+	await property.click();
+	await page.getByRole("menuitem", { name: /^Address/ }).click();
+	await expect(property).toContainText("Address");
+	expect(savedDob(await savedModule(page))).toEqual({
+		...savedDob(before),
+		via: [{ identifier: "parent" }],
+		field: "address",
+	});
+});
+
+test("changing a column source respects Search choice labels and a peer’s edit", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=search-linked-choice`);
+	await page.getByRole("button", { name: "Results", exact: true }).click();
+	await page
+		.locator('[data-case-column-select="00000000-0000-7000-8000-000000006001"]')
+		.first()
+		.click();
+	const before = await savedModule(page);
+	const from = page.getByRole("combobox", { name: "Read information from" });
+	const household = page.getByRole("option", {
+		name: "The household above it",
+	});
+	const property = page.getByRole("button", { name: /^Information from:/ });
+	await from.click();
+	await household.click();
+	await expect(property).toHaveText("Choose information");
+	await property.click();
+	await expect(page.getByRole("menuitem", { name: /^Address/ })).toBeVisible();
+	await expect(page.getByRole("menuitem", { name: /^Village/ })).toHaveCount(0);
+	await page.keyboard.press("Escape");
+	expect(await savedModule(page)).toEqual(before);
+
+	await page.getByRole("button", { name: "Peer changes label" }).click();
+	await expect(
+		page.getByText("This column changed. You can cancel and choose again."),
+	).toBeVisible();
+	await expect(property).toHaveCount(0);
+	await page.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(from).toHaveText("This case");
+	await expect(property).toContainText("Village");
+	const original = before.caseListConfig.columns[0];
+	expect((await savedModule(page)).caseListConfig.columns[0]).toEqual({
+		...original,
+		header: "Peer label",
+	});
+
+	// Both cases declare Village. Its saved value works on a linked case
+	// in Search, so changing the source can keep it without another choice.
+	await page.getByRole("button", { name: "Saved values", exact: true }).click();
+	await from.click();
+	await household.click();
+	await expect(
+		page.getByText(
+			/Search results can’t show choice labels from a linked case/,
+		),
+	).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: "Choice labels", exact: true }),
+	).toHaveCount(0);
+	expect((await savedModule(page)).caseListConfig.columns[0]).toEqual({
+		...original,
+		header: "Peer label",
+		via: [{ identifier: "parent" }],
+		showChoice: "saved-value",
+	});
+});
+
+for (const search of [false, true]) {
+	test(`changing a column source keeps saved values when only Results reads a choice (Search ${search ? "on" : "off"})`, async ({
+		page,
+	}) => {
+		const scenario = search ? "search-shared-choice" : "shared-choice";
+		await page.goto(`${peer.origin}?scenario=${scenario}`);
+		await page.getByRole("button", { name: "Details", exact: true }).click();
+		await page
+			.getByRole("list", { name: "Details information" })
+			.locator(DOB_SELECT)
+			.click();
+		await expect(
+			page.getByRole("combobox", { name: "Read information from" }),
+		).toContainText("The patient above it");
+		const before = savedDob(await savedModule(page));
+		const property = page.getByRole("button", { name: /^Information from:/ });
+		await property.click();
+		await page.getByRole("menuitem", { name: /^Village/ }).click();
+		await expect(property).toContainText("Village");
+		expect(savedDob(await savedModule(page))).toEqual({
+			...before,
+			field: "village",
+			showChoice: "saved-value",
+		});
+		if (search) {
+			await expect(
+				page.getByText(
+					/Search results can’t show choice labels from a linked case/,
+				),
+			).toBeVisible();
+			await expect(
+				page.getByRole("button", { name: "Choice labels", exact: true }),
+			).toHaveCount(0);
+		} else {
+			await expect(
+				page.getByRole("button", { name: "Saved values", exact: true }),
+			).toHaveAttribute("aria-pressed", "true");
+		}
+		await property.click();
+		await page.getByRole("menuitem", { name: /^Site code/ }).click();
+		await expect(property).toContainText("Site code");
+		await expect(
+			page.getByText("Show choices as", { exact: true }),
+		).toHaveCount(0);
+		expect(savedDob(await savedModule(page))).not.toHaveProperty("showChoice");
+	});
+}
 
 test("a column follows an older case link and keeps its stored property name", async ({
 	page,

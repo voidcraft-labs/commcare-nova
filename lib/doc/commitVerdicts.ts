@@ -60,20 +60,26 @@ import {
 
 export { formLogicFinding } from "@/lib/commcare/validator/formLogicFindings";
 export { lookupTypeIndex } from "@/lib/commcare/validator/lookupTypeContext";
+export { searchFilterKeepsTarget } from "@/lib/commcare/validator/rules/case-list/nativeSearchFilters";
 
 import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
 import { implicitSharedLookupChange } from "@/lib/commcare/validator/rules/caseOperations";
 import {
-	CASE_LIST_ORDER_RULES,
+	caseListOrderChoiceFinding,
 	MODULE_RULES,
 } from "@/lib/commcare/validator/rules/module";
-import { implicitTabMembershipChange } from "@/lib/doc/caseDetailTabMutations";
+import {
+	type DetailTabMoveIssue,
+	implicitTabMembershipChange,
+} from "@/lib/doc/caseDetailTabMutations";
 import {
 	type CasePropertyRenamePlan,
 	type CasePropertyRenamePlanIssue,
+	casePropertyRenameMessage,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	type OpeningDayIssue,
 	type PendingCaseWrites,
@@ -116,10 +122,11 @@ import type {
 import { missingRegisterForm } from "@/lib/doc/unusedRegisterFiles";
 import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
+	authoredCasePropertyNameSchema,
 	type BlueprintDoc,
+	blueprintDocSchema,
 	type Column,
 	MODULE_REFERENCE_SLOTS,
-	orderedColumns,
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
@@ -424,81 +431,14 @@ function deriveCaseWorkspaceBoundaryVerdicts(
 	};
 }
 
-/**
- * Why Default order's Add menu withholds a choice, or `undefined` when the
- * list may take it.
- *
- * `column` is the choice's column carrying the rule it would take: a stored
- * column, replaced in place, or a new one, appended to `columns`,
- * `listColumnOrder` and `detailColumnOrder`, where
- * `lib/doc/caseListColumnMutations.ts::columnSnapshotBatchMutations` puts it.
- * Default order commits a new rule after every rule the list holds and
- * numbers each rule by its place, so the list is built the same way before
- * the gate's own order rules (`CASE_LIST_ORDER_RULES`) run over it. Those
- * rules read one module's list against the app's case types, which the
- * choice leaves as they are, so they run over the current document with the
- * candidate module, cheaply enough for every choice of a menu.
- *
- * The line is the finding's builder line (`offeredChoiceRefusal`), which is
- * also what a refused commit of the same choice says.
- */
+/** The builder line of the first order rule withholding this Add choice. */
 export function caseListOrderChoiceRefusal(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	column: Column,
 ): string | undefined {
-	const mod = doc.modules[moduleUuid];
-	const config = mod?.caseListConfig;
-	if (mod === undefined || config === undefined || column.sort === undefined) {
-		return undefined;
-	}
-	const stored = config.columns.some(
-		(candidate) => candidate.uuid === column.uuid,
-	);
-	const rulesBefore = orderedColumns(config, "list")
-		.filter(
-			(candidate) =>
-				candidate.sort !== undefined && candidate.uuid !== column.uuid,
-		)
-		.map((candidate, index) => ({ candidate, index }))
-		.sort(
-			(a, b) =>
-				(a.candidate.sort?.priority ?? 0) - (b.candidate.sort?.priority ?? 0) ||
-				a.index - b.index,
-		);
-	const priorityByUuid = new Map<Uuid, number>(
-		rulesBefore.map(({ candidate }, priority) => [candidate.uuid, priority]),
-	);
-	priorityByUuid.set(column.uuid, rulesBefore.length);
-	const placed = stored
-		? config.columns.map((candidate) =>
-				candidate.uuid === column.uuid ? column : candidate,
-			)
-		: [...config.columns, column];
-	const columns = placed.map((candidate): Column => {
-		const priority = priorityByUuid.get(candidate.uuid);
-		if (candidate.sort === undefined || priority === undefined) {
-			return candidate;
-		}
-		return { ...candidate, sort: { ...candidate.sort, priority } } as Column;
-	});
-	const candidateModule = {
-		...mod,
-		caseListConfig: {
-			...config,
-			columns,
-			listColumnOrder: stored
-				? config.listColumnOrder
-				: [...config.listColumnOrder, column.uuid],
-			detailColumnOrder: stored
-				? config.detailColumnOrder
-				: [...config.detailColumnOrder, column.uuid],
-		},
-	};
-	const findings = CASE_LIST_ORDER_RULES.flatMap((rule) =>
-		rule(candidateModule, moduleUuid, doc),
-	);
-	return findings.length === 0 ? undefined : offeredChoiceRefusal(findings);
+	const finding = caseListOrderChoiceFinding(doc, moduleUuid, column);
+	return finding && offeredChoiceRefusal([finding]);
 }
 
 /**
@@ -539,12 +479,17 @@ export interface PreparedMutationCandidate {
 	/** The suffix added when the gate corrected an opening-day mark. */
 	readonly caseWritePatches?: AdmittedMutationBatch;
 	readonly openingDayIssue?: OpeningDayIssue;
-	readonly detailTabMoveIssue?: Uuid;
 	readonly sharedLookupIssue?: ValidationError;
+	readonly detailTabMoveIssue?: DetailTabMoveIssue;
 	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
 	readonly sequenceAdmissionIssue?: MutationSequenceAdmissionIssue;
 	readonly targetAdmissionIssue?: true;
-	readonly renamePlanIssue?: CasePropertyRenamePlanIssue;
+	readonly renamePlanIssue?:
+		| CasePropertyRenamePlanIssue
+		| {
+				readonly mutationIndex: 0;
+				readonly reason: "incompatible-property-name";
+		  };
 	/** The first mutation the reducer refused (`MutationRefusal`): the stored
 	 *  shape cannot hold its result, so the batch commits none of it. */
 	readonly refusedMutation?: {
@@ -753,6 +698,77 @@ function* prepareSteps(
 			targetAdmissionIssue: true,
 		};
 	const { doc: nextDoc, results } = applied;
+	// An inverse can restore a name that only expressions can read. A peer
+	// may have added a write, native column or preload since the rename.
+	// Recheck the rewritten carriers before validators or emitters use them.
+	if (renameMutation) {
+		const restored = new Map<string, number | null>();
+		for (const [index, { to }] of renameMutation.renames.entries()) {
+			if (!authoredCasePropertyNameSchema.safeParse(to).success)
+				restored.set(to, restored.has(to) ? null : index);
+		}
+		if (restored.size) {
+			const snapshot = toPersistableDoc(nextDoc);
+			const result = blueprintDocSchema.safeParse(snapshot);
+			if (!result.success) {
+				// Look up the rejected value once per finding. A container error
+				// or a name shared across types cannot identify a single rename.
+				let renameIndex: number | undefined;
+				for (const problem of result.error.issues) {
+					let value: unknown = snapshot;
+					for (const key of problem.path) {
+						if (
+							!value ||
+							typeof value !== "object" ||
+							!Object.hasOwn(value, key)
+						)
+							break;
+						value = Reflect.get(value, key);
+					}
+					if (typeof value !== "string") continue;
+					const index = restored.get(value);
+					if (index == null) continue;
+					renameIndex = index;
+					break;
+				}
+				return {
+					mutations,
+					nextDoc: prevDoc,
+					results: [],
+					renamePlanIssue: {
+						mutationIndex: 0,
+						reason: "incompatible-property-name",
+						...(renameIndex !== undefined && {
+							...renameMutation.renames[renameIndex],
+							renameIndex,
+						}),
+					},
+				};
+			}
+		}
+		// A new name can make an existing Search field or saved wording
+		// read another case type. Only the rewritten document tells us
+		// whether the same menu would still allow the inverse.
+		const inverse = planCasePropertyRenames(nextDoc, {
+			kind: "renameCaseProperties",
+			referenceScope: "all",
+			renames: renameMutation.renames.map(({ caseType, from, to }) => ({
+				caseType,
+				from: to,
+				to: from,
+			})),
+		});
+		if (!inverse.ok)
+			return {
+				mutations,
+				nextDoc: prevDoc,
+				results: [],
+				renamePlanIssue: {
+					...inverse.issue,
+					...renameMutation.renames[inverse.issue.renameIndex],
+				},
+			};
+	}
 	const refusedAt = results.findIndex((result) => result !== undefined);
 	const refusal = results[refusedAt];
 	if (refusal !== undefined)
@@ -859,7 +875,8 @@ function admissionIssueVerdict(
 			nextDoc: prepared.nextDoc,
 			findings: [prepared.sharedLookupIssue],
 		};
-	if (prepared.detailTabMoveIssue)
+	if (prepared.detailTabMoveIssue) {
+		const { moduleUuid, hiddenLink, choice } = prepared.detailTabMoveIssue;
 		return {
 			ok: false,
 			nextDoc: prepared.nextDoc,
@@ -867,11 +884,28 @@ function admissionIssueVerdict(
 				validationError(
 					"CASE_DETAIL_TAB_MOVE_NEEDS_GROUP",
 					"module",
-					"This move would change which tab shows a field. Open Edit tabs to choose where it belongs.",
-					{ moduleUuid: prepared.detailTabMoveIssue },
+					choice === "tile"
+						? "Hiding this field would make it read the selected case instead of the record in its tab. You can reopen Details and hide it again."
+						: choice === "field"
+							? "This change would make a saved field read a different case. You can keep a field above it on its tab or show it in Details first."
+							: choice === "saved"
+								? "Moving this field to the selected case would remove saved choice labels from Details. You can restore it to Details first."
+								: choice === "choice"
+									? "This change would switch which case supplies the choice labels in Details. You can keep a field above the choice on its tab or show the choice there first."
+									: hiddenLink === undefined
+										? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
+										: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
+					{ moduleUuid },
+					hiddenLink === undefined && !choice
+						? undefined
+						: {
+								...(hiddenLink !== undefined && { hiddenLink }),
+								...(choice && { choice }),
+							},
 				),
 			],
 		};
+	}
 	if (prepared.identityAdmissionIssue !== undefined) {
 		const issue = prepared.identityAdmissionIssue;
 		return {
@@ -973,14 +1007,18 @@ function admissionIssueVerdict(
 				validationError(
 					"MUTATION_CASE_PROPERTY_RENAME_INVALID",
 					"app",
-					"This change does not define one lossless case-property rename for the batch.",
+					"renameIndex" in issue
+						? casePropertyRenameMessage(issue)
+						: "A setting can’t use one of these property names. You can check which properties your settings use or choose other names.",
 					{},
 					{
 						mutationIndex: String(issue.mutationIndex),
-						renameIndex: String(issue.renameIndex),
-						caseType: issue.caseType,
-						from: issue.from,
-						to: issue.to,
+						...("renameIndex" in issue && {
+							renameIndex: String(issue.renameIndex),
+							caseType: issue.caseType,
+							from: issue.from,
+							to: issue.to,
+						}),
 						reason: issue.reason,
 					},
 				),

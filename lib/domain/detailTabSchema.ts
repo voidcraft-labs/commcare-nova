@@ -77,3 +77,45 @@ export function detailTabSpans(
 	}
 	return end === 0 ? spans.reverse() : undefined;
 }
+
+type DetailTabIssue =
+	| { kind: "partition" }
+	| { kind: "order-fields"; tab: DetailTab };
+
+/** The document schema and commit gate check the same layout. Every tab
+ * owns a disjoint span. Scan that span in display order, including repeated
+ * identities in a malformed candidate, and compare the entire sequence. */
+export function detailTabIssues(
+	tabs: readonly DetailTab[],
+	order: readonly Uuid[],
+	columns: readonly { uuid: Uuid; kind: string; visibleInDetail?: boolean }[],
+): DetailTabIssue[] {
+	const shown = new Set<Uuid>();
+	const sortable = new Set<Uuid>();
+	for (const column of columns) {
+		if (column.visibleInDetail !== false) shown.add(column.uuid);
+		if (column.kind === "plain" || column.kind === "calculated")
+			sortable.add(column.uuid);
+	}
+	const fields = order
+		.filter((uuid) => shown.has(uuid))
+		.map((uuid) => ({ uuid }));
+	const spans = detailTabSpans(tabs, fields);
+	if (!spans) return [{ kind: "partition" }];
+	const issues: DetailTabIssue[] = [];
+	for (const { tab, start, end } of spans) {
+		const keys = tab.orderFields;
+		if (!keys) continue;
+		const ordered = new Set(keys);
+		const own = fields
+			.slice(start, end)
+			.filter(({ uuid }) => ordered.has(uuid));
+		if (
+			!tab.rowSource ||
+			own.length !== keys.length ||
+			own.some(({ uuid }, i) => uuid !== keys[i] || !sortable.has(uuid))
+		)
+			issues.push({ kind: "order-fields", tab });
+	}
+	return issues;
+}

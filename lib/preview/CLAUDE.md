@@ -1,5 +1,9 @@
 # Web Preview Engine
 
+Preview reads a linked property when a screen, list search or a sort uses
+it. A hidden tile field can still supply a sort key. A saved definition
+left off both screens and out of search and ordering needs no related row.
+
 Web Apps supplies `OK` for each relevant message when the worker submits. Android supplies it for a passive message when leaving the screen. A floating banner on Android is drawn above the questions while its trigger is hidden, so it keeps its answer. A visible confirmation box on Android starts with its stored string and gives `OK` when checked or a blank when cleared. Each answer participates in the ordinary relevance and validation cascade.
 
 Client-side form preview running entirely from the in-memory blueprint, with no

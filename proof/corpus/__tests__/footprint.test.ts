@@ -667,6 +667,7 @@ describe("an edit batch's footprint", () => {
 				mutations: [
 					{
 						kind: "renameCaseProperties",
+						referenceScope: "all" as const,
 						renames: [{ caseType: "patient", from: "phone", to: "telephone" }],
 					},
 				],

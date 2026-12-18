@@ -4,19 +4,27 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { appliedBatch } from "@/lib/doc/mutations";
 import {
+	type BlueprintDoc,
 	type BlueprintDocShape,
 	type Column,
 	collectTranslationUnits,
 	idMappingColumn,
 	plainColumn,
+	tileCell,
 } from "@/lib/domain";
+import { shortColumnDisplay } from "@/lib/domain/caseListOrder";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
-import { literal, prop, term } from "@/lib/domain/expression";
+import { eq, literal, prop, term } from "@/lib/domain/expression";
+import { detailColumnCaseType } from "@/lib/domain/expression/detailRowScope";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { translationSourceFingerprint } from "@/lib/domain/localization";
+import { proseText } from "@/lib/domain/prose";
 import { settledCopyOf } from "@/lib/domain/settled";
+import { setCaseListTileTool } from "../setCaseListTile";
 import { columnUpdateInputSchema, stampColumnUuid } from "../shared";
 import { updateCaseListColumnTool } from "../updateCaseListColumn";
 import { MOD_A, makeCaseListDoc, makeCaseListFixture } from "./fixtures";
@@ -503,6 +511,225 @@ describe("updateCaseListColumn", () => {
 			const column = h.currentDoc().modules[MOD_A]?.caseListConfig?.columns[0];
 			expect(column?.visibleInList).toBe(false);
 			expect(column).not.toHaveProperty("notOnList");
+		});
+
+		it("returns a hidden tile field to the list when the replacement omits notOnList", async () => {
+			const doc = fixtureWithColumn();
+			const config = doc.modules[MOD_A].caseListConfig;
+			if (!config) throw new Error("Missing case list");
+			config.tile = {};
+			config.columns[1].tile = tileCell(0, 0, 12, 1);
+			config.columns[0] = plainColumn(TARGET_UUID, "case_name", "Patient", {
+				visibleInList: false,
+				visibleInDetail: false,
+				notOnList: true,
+			});
+			const h = makeCaseListFixture(doc);
+			const update = await h.runTool(updateCaseListColumnTool, {
+				moduleUuid: MOD_A,
+				columnUuid: TARGET_UUID,
+				column: {
+					kind: "plain",
+					field: "case_name",
+					header: "Patient name",
+					visibleInList: false,
+					visibleInDetail: false,
+				},
+			});
+			expect(update.result).toMatchObject({ ok: true });
+			const rows = await h.runTool(setCaseListTileTool, {
+				moduleUuid: MOD_A,
+				tile: null,
+			});
+			expect(rows.result).toMatchObject({ layout: "rows" });
+			const list = h.currentDoc().modules[MOD_A].caseListConfig;
+			if (!list) throw new Error("Missing case list");
+			expect(list.columns[0].header).toBe("Patient name");
+			expect(shortColumnDisplay(list, list.columns[0])).toBe("hidden");
+		});
+
+		function findingsRemovingOnlyTheTile(doc: BlueprintDoc) {
+			const result = mutationCommitVerdict(
+				doc,
+				[{ kind: "setCaseListMeta", uuid: MOD_A, patch: { tile: null } }],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			return result.ok ? [] : result.findings;
+		}
+
+		it("keeps a hidden tile field with a non-native name in Details as choice labels when switching to rows", async () => {
+			const doc = fixtureWithColumn();
+			const config = doc.modules[MOD_A].caseListConfig;
+			if (!config || !doc.caseTypes) throw new Error("Missing patient list");
+			const field = "aΩprobe";
+			doc.caseTypes[0].properties.push({
+				name: field,
+				label: proseText("Area"),
+				data_type: "single_select",
+				options: [{ value: "north", label: proseText("North") }],
+			});
+			config.tile = {};
+			config.columns[1].tile = tileCell(0, 0, 12, 1);
+			const area = plainColumn(TARGET_UUID, field, "Area", {
+				visibleInList: false,
+			});
+			config.columns[0] = area;
+			const h = makeCaseListFixture(doc);
+			// Details displays labels, but a hidden search field uses the raw name.
+			expect(findingsRemovingOnlyTheTile(h.currentDoc())).toMatchObject([
+				{
+					code: "CASE_LIST_COLUMN_RELATION_INVALID",
+					details: { columnUuid: TARGET_UUID, reason: "property-name" },
+				},
+			]);
+			const rows = await h.runTool(setCaseListTileTool, {
+				moduleUuid: MOD_A,
+				tile: null,
+			});
+			expect(rows.result).toMatchObject({ layout: "rows" });
+			const list = h.currentDoc().modules[MOD_A].caseListConfig;
+			if (!list) throw new Error("Missing patient list");
+			expect(list.columns[0]).toEqual({ ...area, notOnList: true });
+			expect(shortColumnDisplay(list, list.columns[0])).toBe("absent");
+		});
+
+		function withVisitPhone(phone: Extract<Column, { kind: "plain" }>) {
+			const doc = makeCaseListDoc();
+			doc.caseTypes?.push({
+				name: "visit",
+				properties: [{ name: phone.field, label: proseText("Phone") }],
+			});
+			const detailsOnly = { visibleInList: false, notOnList: true } as const;
+			const visit = plainColumn(
+				testUuid("visit"),
+				"case_name",
+				"Visit",
+				detailsOnly,
+			);
+			doc.modules[MOD_A].caseListConfig = resolveCaseListConfig({
+				tile: {},
+				searchInputs: [],
+				columns: [
+					plainColumn(SIBLING_UUID, "case_name", "Patient", {
+						tile: tileCell(0, 0, 12, 1),
+					}),
+					visit,
+					phone,
+				],
+				detailTabs: [
+					{
+						uuid: testUuid("summary"),
+						title: "Summary",
+						startColumnUuid: SIBLING_UUID,
+					},
+					{
+						uuid: testUuid("visits"),
+						title: "Visits",
+						startColumnUuid: visit.uuid,
+						rowSource: {
+							kind: "records",
+							rows: {
+								kind: "cases",
+								source: "casedb",
+								where: [
+									eq(
+										{ kind: "case-row-type" },
+										{ kind: "case-type", caseType: "visit" },
+									),
+								],
+							},
+						},
+					},
+				],
+			});
+			return makeCaseListFixture(doc);
+		}
+
+		it("keeps a hidden tile field found only on Visits out of list search when switching to rows", async () => {
+			const h = withVisitPhone(
+				plainColumn(TARGET_UUID, "visit_phone", "Phone", {
+					visibleInList: false,
+				}),
+			);
+			// Removing the tile alone would add a hidden read on the patient.
+			expect(findingsRemovingOnlyTheTile(h.currentDoc())).toMatchObject([
+				{
+					code: "CASE_LIST_COLUMN_UNKNOWN_FIELD",
+					details: {
+						caseType: "patient",
+						field: "visit_phone",
+						columnUuid: TARGET_UUID,
+					},
+				},
+			]);
+			const rows = await h.runTool(setCaseListTileTool, {
+				moduleUuid: MOD_A,
+				tile: null,
+			});
+			expect(rows.result).toMatchObject({ layout: "rows" });
+			const saved = h.currentDoc();
+			const menu = saved.modules[MOD_A];
+			const list = menu.caseListConfig;
+			if (!list) throw new Error("Missing case list");
+			const phone = list.columns[2];
+			expect(phone).toMatchObject({ uuid: TARGET_UUID, notOnList: true });
+			expect(phone.visibleInDetail).not.toBe(false);
+			expect(shortColumnDisplay(list, phone)).toBe("absent");
+			expect(detailColumnCaseType(saved, menu, phone, menu.caseType)).toBe(
+				"visit",
+			);
+		});
+
+		it("keeps a hidden tile field on its records tab and refuses a conflicting list change", async () => {
+			// Both records have a phone, so a silent transfer would still validate.
+			const h = withVisitPhone(
+				plainColumn(TARGET_UUID, "phone", "Phone", {
+					visibleInList: false,
+					notOnList: true,
+				}),
+			);
+			const replace = (visibility: {
+				visibleInDetail: boolean;
+				notOnList?: true;
+			}) =>
+				h.runTool(updateCaseListColumnTool, {
+					moduleUuid: MOD_A,
+					columnUuid: TARGET_UUID,
+					column: {
+						kind: "plain",
+						field: "phone",
+						header: "Contact",
+						visibleInList: false,
+						...visibility,
+					},
+				});
+			function expectVisit(visible: boolean) {
+				const saved = h.currentDoc();
+				const menu = saved.modules[MOD_A];
+				const column = menu.caseListConfig?.columns[2];
+				if (!column) throw new Error("Missing phone");
+				expect(column.visibleInDetail !== false).toBe(visible);
+				expect(column.notOnList).toBe(true);
+				expect(detailColumnCaseType(saved, menu, column, menu.caseType)).toBe(
+					"visit",
+				);
+			}
+			const conflict = await replace({ visibleInDetail: false });
+			expect(conflict.mutations).toEqual([]);
+			expect(conflict.result).toEqual({
+				error: expect.stringContaining("notOnList"),
+			});
+			const hide = await replace({ visibleInDetail: false, notOnList: true });
+			expect(hide.result).toMatchObject({ ok: true });
+			expectVisit(false);
+			const transfer = await replace({ visibleInDetail: false });
+			expect(transfer.mutations).toEqual([]);
+			expect(transfer.result).toEqual({
+				error: expect.stringMatching(/different case|change which case/i),
+			});
+			const reveal = await replace({ visibleInDetail: true, notOnList: true });
+			expect(reveal.result).toMatchObject({ ok: true });
+			expectVisit(true);
 		});
 
 		it("refuses notOnList beside visibleInList true, or beside a sort, before staging", async () => {

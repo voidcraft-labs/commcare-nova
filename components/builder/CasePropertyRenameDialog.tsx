@@ -312,6 +312,7 @@ export function CasePropertyRenameDialog({
 			const watch = reconciler.watchNextHumanBatch([
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
 					renames: renames.map(({ caseType, from, to }) => ({
 						caseType,
 						from,

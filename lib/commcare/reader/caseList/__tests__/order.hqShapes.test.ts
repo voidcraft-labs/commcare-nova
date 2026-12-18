@@ -20,6 +20,7 @@ import {
 	dateColumn,
 	idMappingColumn,
 	idMappingEntry,
+	intervalColumn,
 	plainColumn,
 } from "@/lib/domain/modules";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -623,6 +624,34 @@ describe("CommCare HQ's sort elements", () => {
 		]);
 	});
 
+	it("keeps a worker date sort from declaring a date on the patient", async () => {
+		const doc = patients([
+			plainColumn(uuid(1), "seen", "Patient visit"),
+			plainColumn(uuid(2), "seen", "Worker visit", {
+				readFrom: "worker-record",
+				sort: columnSort("desc", 0),
+			}),
+		]);
+		const reading = await readLists(doc, {
+			edit: (app) => {
+				app.modules[0].case_details.short.sort_elements[0].type = "date";
+			},
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		const read = reading.ctx.doc;
+		if (!read) throw new Error("Missing document");
+		const seen = read.caseTypes
+			?.find((type) => type.name === "patient")
+			?.properties.find((property) => property.name === "seen");
+		expect(seen).toBeDefined();
+		expect(seen?.data_type).toBeUndefined();
+		expect(registers(reading)).toContain("list-settings-respelled");
+		const written = await emittedApp(read);
+		expect(written.modules[0].case_details.short.sort_elements).toMatchObject([
+			{ field: "user/seen", type: "plain", direction: "descending" },
+		]);
+	});
+
 	it("keeps an Android distance rule through the source read and its next HQ upload", async () => {
 		const doc = patients([
 			plainColumn(uuid(1), "notes", "Coordinates", {
@@ -801,6 +830,36 @@ describe("sorts on a menu listing another menu's forms", () => {
 			]);
 		},
 	);
+
+	it("keeps a date sort when a second column shows the same date as an interval", async () => {
+		const doc = produce(
+			listedPatients([
+				plainColumn(uuid(1), "seen", "Seen", { sort: columnSort("asc", 0) }),
+				intervalColumn(uuid(2), "seen", "Due", 7, "days", "flag", "Late"),
+			]),
+			(draft) => {
+				draft.caseTypes?.[0].properties.push({
+					name: "seen",
+					label: proseText("Seen"),
+					data_type: "date",
+				});
+			},
+		);
+		const reading = await readLists(doc, {
+			// A first read has no Nova catalog to tell it the property's type.
+			input: (base) => ({ ...base, held: undefined }),
+		});
+		expect(closedCodes(reading)).toEqual([]);
+		const read = boundDoc(reading.ctx);
+		const patient = read.caseTypes?.find((type) => type.name === "patient");
+		expect(
+			patient?.properties.find((one) => one.name === "seen")?.data_type,
+		).toBe("date");
+		const written = await emittedApp(read);
+		expect(written.modules[0].case_details.short.sort_elements).toMatchObject([
+			{ field: "seen", type: "date" },
+		]);
+	});
 
 	it("declares the inherited property's date type and keeps its explicit sort after a hidden column", async () => {
 		const listing = listedPatients([

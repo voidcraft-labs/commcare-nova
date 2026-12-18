@@ -1,6 +1,6 @@
 import type { Draft } from "immer";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
-import type { PropertyColumn, Uuid } from "@/lib/domain";
+import type { CaseType, PropertyColumn, Uuid } from "@/lib/domain";
 import {
 	type Automation,
 	type AutomationContent,
@@ -9,23 +9,23 @@ import {
 	type BlueprintDocShape,
 	CASE_SCALAR_PROPERTY_NAMES,
 	casePropertyOptionTranslationUnitId,
+	caseTypeIn,
 	caseWriteKeyOf,
 	mapCasePropertiesInProse,
 	materializableCaseTypes,
+	menuRecordTypes,
 	sameCaseWriteKey,
 	snapshotTranslationUnits,
+	type TranslationUnit,
 	translationUnitsById,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
+import { followsRestoredWritePath } from "@/lib/domain/caseWriteViews";
 import {
-	followsRestoredWritePath,
-	linkedWritePropertyScope,
-} from "@/lib/domain/caseWriteViews";
-import {
-	columnPropertyBindings,
+	columnPropertyScope,
 	nameAfterReachedPropertyRename,
-	reachedPropertyRename,
 } from "@/lib/domain/columnRelation";
+import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
 import {
 	type CaseEffectPropertyNameResolver,
 	mapCasePropertiesInExpression,
@@ -33,10 +33,20 @@ import {
 import { formNodeKey } from "@/lib/domain/expression/types";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
-import { translationSourceFingerprintsEqual } from "@/lib/domain/localization";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import {
+	makeTranslationUnitId,
+	type TranslationEntry,
+	translationSourceFingerprintsEqual,
+	translationUnitIdSegments,
+} from "@/lib/domain/localization";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { settledCopyOf } from "@/lib/domain/settled";
-import { moduleCaseProperties } from "./moduleCaseProperties";
+import {
+	moduleCaseProperties,
+	unplacedTileOrigins,
+} from "./moduleCaseProperties";
 import {
 	renamedCaseOperationProperty,
 	rewriteFieldReferenceSlots,
@@ -55,7 +65,10 @@ export type CasePropertyRenamePlanIssueReason =
 	| "source-missing"
 	| "occupied-destination"
 	| "related-read-changes-meaning"
+	| "restored-read-changes-meaning"
+	| "incompatible-property-name"
 	| "shared-write-changes-meaning"
+	| "earlier-reference-scope"
 	| "shared-menu-property";
 
 export interface CasePropertyRenamePlanIssue {
@@ -66,16 +79,53 @@ export interface CasePropertyRenamePlanIssue {
 	readonly to: string;
 	readonly reason: CasePropertyRenamePlanIssueReason;
 	readonly dependent?: string;
+	readonly linkedProperty?: string;
+}
+
+/** The same repair reaches the rename review and an undo refused by the gate. */
+export function casePropertyRenameMessage(
+	issue: CasePropertyRenamePlanIssue,
+): string {
+	switch (issue.reason) {
+		case "self-rename":
+			return "Choose a different new name.";
+		case "duplicate-source":
+			return "Each property can appear once in this rename.";
+		case "duplicate-destination":
+			return "Two properties cannot end with the same name.";
+		case "standard-scalar-property":
+			return "Nova-managed case properties cannot be renamed.";
+		case "incompatible-property-name":
+			return `A setting that uses “${issue.from}” can’t use the name “${issue.to}”. You can change that setting first or choose another name.`;
+		case "source-missing":
+			return "This property is no longer in the app. Refresh the list.";
+		case "earlier-reference-scope":
+			return "This edit came from an earlier version of Nova. You can reload the app and rename the property again.";
+		case "shared-write-changes-meaning":
+			return `A linked write in ${issue.dependent} saves “${issue.linkedProperty}” on whichever case the link reaches. You can review that write first.`;
+		case "related-read-changes-meaning":
+			return `This would change ${issue.dependent}. You can review which related cases it reads first.`;
+		case "restored-read-changes-meaning":
+			return `“${issue.dependent}” reads “${issue.linkedProperty}” across case types. This rename could change which values it finds. You can review that setting first.`;
+		case "shared-menu-property":
+			if (issue.dependent)
+				return `This rename could change which value ${issue.dependent} shows. You can add the field back in Results or Details first.`;
+			return `Renaming “${issue.from}” to “${issue.to}” would change what a menu reads across record types. You can review the menu field or choose another name.`;
+		case "occupied-destination":
+			return `“${issue.to}” already exists. Add it as another property to rename so no data is overwritten.`;
+	}
 }
 
 export class CasePropertyRenamePlanError extends Error {
 	constructor(readonly issue: CasePropertyRenamePlanIssue) {
 		super(
-			issue.reason === "shared-write-changes-meaning"
-				? `A linked write in ${issue.dependent} saves ${issue.from} on whichever case the link reaches. Review that write before renaming the property.`
-				: issue.dependent
-					? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
-					: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
+			issue.reason === "restored-read-changes-meaning"
+				? casePropertyRenameMessage(issue)
+				: issue.reason === "shared-write-changes-meaning"
+					? `A linked write in ${issue.dependent} saves ${issue.linkedProperty} on whichever case the link reaches. Review that write before renaming the property.`
+					: issue.dependent
+						? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
+						: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
 		);
 		this.name = "CasePropertyRenamePlanError";
 	}
@@ -89,6 +139,7 @@ export interface CasePropertyRenamePlanEntry {
 
 export interface CasePropertyRenamePlan {
 	readonly entries: readonly CasePropertyRenamePlanEntry[];
+	readonly referenceScope: "original" | "all";
 }
 
 export type RenameCasePropertiesMutation = Extract<
@@ -128,13 +179,12 @@ function issue(
  * properties, and an occupied destination moves away in the same relation. Authoritative row and parked-value
  * vacancy is re-proved inside the persistence transaction.
  */
-export function planCasePropertyRenames(
+export function casePropertyRenameRelation(
 	doc: BlueprintDoc,
 	mutation: RenameCasePropertiesMutation,
-):
-	| { readonly ok: true; readonly plan: CasePropertyRenamePlan }
-	| { readonly ok: false; readonly issue: CasePropertyRenamePlanIssue } {
+) {
 	const sources = new Map<string, number>();
+	const firstChangeByName = new Map<string, number>();
 	const destinations = new Map<string, number>();
 	for (const [renameIndex, entry] of mutation.renames.entries()) {
 		if (entry.from === entry.to)
@@ -150,6 +200,9 @@ export function planCasePropertyRenames(
 			return issue(entry, renameIndex, "duplicate-source");
 		}
 		sources.set(sourceKey, renameIndex);
+		for (const name of [entry.from, entry.to])
+			if (!firstChangeByName.has(name))
+				firstChangeByName.set(name, renameIndex);
 		const destinationKey = pairKey(entry.caseType, entry.to);
 		if (destinations.has(destinationKey)) {
 			return issue(entry, renameIndex, "duplicate-destination");
@@ -177,72 +230,168 @@ export function planCasePropertyRenames(
 		}
 	}
 
+	const plan: CasePropertyRenamePlan = {
+		referenceScope: mutation.referenceScope ?? "original",
+		entries: mutation.renames
+			.map(({ caseType, from, to }) => ({ caseType, from, to }))
+			.toSorted(
+				(a, b) =>
+					a.caseType.localeCompare(b.caseType) ||
+					a.from.localeCompare(b.from) ||
+					a.to.localeCompare(b.to),
+			),
+	};
+	return {
+		ok: true as const,
+		plan,
+		sources,
+		destinations,
+		firstChangeByName,
+		existingProperties,
+	};
+}
+
+/** Only a new edit (including Undo) has to satisfy today's dependency
+ * checks. Reconstructing a saved batch still requires a bijection. */
+export function planCasePropertyRenames(
+	doc: BlueprintDoc,
+	mutation: RenameCasePropertiesMutation,
+):
+	| { readonly ok: true; readonly plan: CasePropertyRenamePlan }
+	| { readonly ok: false; readonly issue: CasePropertyRenamePlanIssue } {
+	const relation = casePropertyRenameRelation(doc, mutation);
+	if (!relation.ok) return relation;
+	if (!mutation.referenceScope)
+		return issue(mutation.renames[0], 0, "earlier-reference-scope");
+	const { plan, sources, destinations, firstChangeByName, existingProperties } =
+		relation;
 	const relations = caseTypesWithRelations(doc);
+	// A literal child of a restored row can belong to any case type,
+	// including one outside the catalog. Moving either endpoint would
+	// drop a value or fill a previously blank read. Attributes are separate.
+	const restoredRead = (
+		name: string,
+		dependent: string,
+	): CasePropertyRenamePlanIssue | undefined => {
+		const index = firstChangeByName.get(name);
+		if (index === undefined) return undefined;
+		return {
+			...issue(mutation.renames[index], index, "restored-read-changes-meaning")
+				.issue,
+			dependent,
+			linkedProperty: name,
+		};
+	};
 	const newName = (type: string, field: string) => {
 		const index = sources.get(pairKey(type, field));
 		return index === undefined ? undefined : mutation.renames[index]?.to;
+	};
+	// A read of a missing property must stay blank. If the name is
+	// moving away too, the reference follows its source (including swaps).
+	const captured = (types: readonly string[], field: string) => {
+		for (const type of types) {
+			const key = pairKey(type, field);
+			if (!sources.has(key) && destinations.has(key))
+				return destinations.get(key);
+		}
+		return undefined;
 	};
 	const affected = (
 		column: Pick<PropertyColumn, "via" | "field">,
 		origin: string,
 		dependent: string,
 	): CasePropertyRenamePlanIssue | undefined => {
-		if (!reachedPropertyRename(column, origin, relations, newName).conflict)
-			return undefined;
-		for (const type of columnPropertyBindings(column, origin, relations)) {
-			const index = sources.get(pairKey(type, column.field));
-			if (index !== undefined)
-				return {
-					...issue(
-						mutation.renames[index],
-						index,
-						"related-read-changes-meaning",
-					).issue,
-					dependent,
-				};
+		const scope = columnPropertyScope(column, origin, relations);
+		// An open link can reach both a property known only through a
+		// write and older cases whose property name cannot change.
+		let index = scope.open
+			? firstChangeByName.get(column.field)
+			: captured(scope.types, column.field);
+		if (
+			index === undefined &&
+			!scope.open &&
+			nameAfterReachedPropertyRename(column.field, scope, newName).conflict
+		) {
+			for (const type of scope.types) {
+				index = sources.get(pairKey(type, column.field));
+				if (index !== undefined) break;
+			}
 		}
-		return undefined;
+		if (index === undefined) return undefined;
+		return {
+			...issue(mutation.renames[index], index, "related-read-changes-meaning")
+				.issue,
+			dependent,
+		};
 	};
 	for (const module of Object.values(doc.modules)) {
-		if (module.caseType === undefined) continue;
+		const listing = menuWithInheritedCaseSettings(doc, module.uuid, module);
+		if (!listing?.caseType) continue;
+		const results = menuRecordTypes(listing.caseType, listing.caseListConfig);
 		for (const col of module.caseListConfig?.columns ?? []) {
-			if (col.kind === "calculated" || col.via === undefined) continue;
-			const conflict = affected(
-				col,
-				module.caseType,
-				`the ${col.via.map((step) => step.identifier).join(" → ")} → ${col.field} column in ${module.name}`,
+			if (col.kind === "calculated" || col.readFrom) continue;
+			if (col.via) {
+				// A records tab starts the walk at its own row. A shared menu
+				// starts Results at the case supplied by its source menu.
+				for (const origin of columnCaseScopes(doc, module, col, results)) {
+					const conflict = affected(
+						col,
+						origin,
+						`the ${col.via.map((step) => step.identifier).join(" → ")} → ${col.field} column in ${module.name}`,
+					);
+					if (conflict !== undefined) return { ok: false, issue: conflict };
+				}
+			}
+
+			if (!firstChangeByName.has(col.field)) continue;
+			const possible = unplacedTileOrigins(doc, module, col, results);
+			if (!possible) continue;
+			const scopes = possible.map((origin) =>
+				columnPropertyScope(col, origin, relations),
 			);
-			if (conflict !== undefined) return { ok: false, issue: conflict };
+			const types = scopes
+				.flatMap((scope) => scope.types)
+				.filter((owner) => existingProperties.has(pairKey(owner, col.field)));
+			const open = scopes.some((scope) => scope.open);
+			const projected = nameAfterReachedPropertyRename(
+				col.field,
+				{ types, open },
+				newName,
+			);
+			if (!open && !projected.conflict) continue;
+			const index = open
+				? firstChangeByName.get(col.field)
+				: types
+						.map((type) => sources.get(pairKey(type, col.field)))
+						.find((i) => i !== undefined);
+			if (index === undefined) continue;
+			const entry = mutation.renames[index];
+			return {
+				ok: false,
+				issue: {
+					...issue(entry, index, "shared-menu-property").issue,
+					dependent: `“${col.header || col.field}” in “${module.name}”`,
+				},
+			};
 		}
 	}
 	for (const form of Object.values(doc.forms)) {
 		for (const op of form.caseOperations ?? []) {
 			for (const write of op.writes ?? []) {
 				if (!followsRestoredWritePath(write)) continue;
-				const scope = linkedWritePropertyScope(
-					doc,
-					form.uuid,
-					op,
-					write,
-					relations,
-				);
-				if (
-					!nameAfterReachedPropertyRename(write.property, scope, newName)
-						.conflict
-				)
-					continue;
-				for (const type of scope.types) {
-					const i = sources.get(pairKey(type, write.property));
-					if (i !== undefined)
-						return {
-							ok: false,
-							issue: {
-								...issue(mutation.renames[i], i, "shared-write-changes-meaning")
-									.issue,
-								dependent: form.name,
-							},
-						};
-				}
+				// HQ follows a restored link even to a case outside the
+				// catalog. Its literal write cannot follow either move.
+				const i = firstChangeByName.get(write.property);
+				if (i !== undefined)
+					return {
+						ok: false,
+						issue: {
+							...issue(mutation.renames[i], i, "shared-write-changes-meaning")
+								.issue,
+							dependent: form.name,
+							linkedProperty: write.property,
+						},
+					};
 			}
 		}
 	}
@@ -252,12 +401,33 @@ export function planCasePropertyRenames(
 		["module", doc.modules],
 	] as const) {
 		for (const [id, owner] of Object.entries(owners)) {
+			if (
+				"optionsSource" in owner &&
+				owner.optionsSource.kind === "available-cases"
+			) {
+				const source = owner.optionsSource;
+				for (const name of [
+					source.labelProperty,
+					source.sortProperty,
+					source.propertyMatch?.property,
+					source.propertyMatch?.alternateProperty,
+				]) {
+					if (name === undefined) continue;
+					const conflict = restoredRead(name, owner.id);
+					if (conflict) return { ok: false, issue: conflict };
+				}
+			}
 			for (const slot of expressionSlotValues(doc, {
 				entity,
 				uuid: id as Uuid,
 			})) {
 				let conflict: CasePropertyRenamePlanIssue | undefined;
 				walkExpressionTerms(slot.expression, (term) => {
+					if (!conflict && term.kind === "restored-property" && !term.attribute)
+						conflict = restoredRead(
+							term.name,
+							"name" in owner ? owner.name : owner.id,
+						);
 					if (
 						!conflict &&
 						term.kind === "prop" &&
@@ -277,6 +447,13 @@ export function planCasePropertyRenames(
 	}
 	for (const menu of Object.values(doc.modules)) {
 		for (const property of moduleCaseProperties(doc, menu)) {
+			const capture = captured(property.types, property.name);
+			if (capture !== undefined)
+				return issue(
+					mutation.renames[capture],
+					capture,
+					"shared-menu-property",
+				);
 			if (property.types.length < 2) continue;
 			const indexes = property.types.map((type) =>
 				sources.get(pairKey(type, property.name)),
@@ -295,19 +472,7 @@ export function planCasePropertyRenames(
 		}
 	}
 
-	return {
-		ok: true,
-		plan: {
-			entries: mutation.renames
-				.map(({ caseType, from, to }) => ({ caseType, from, to }))
-				.toSorted(
-					(a, b) =>
-						a.caseType.localeCompare(b.caseType) ||
-						a.from.localeCompare(b.from) ||
-						a.to.localeCompare(b.to),
-				),
-		},
-	};
+	return { ok: true, plan };
 }
 
 /**
@@ -351,6 +516,7 @@ export function invertCasePropertyRenameMutation(
 	}
 	return {
 		kind: "renameCaseProperties",
+		referenceScope: "all",
 		renames: mutation.renames.map(({ caseType, from, to }) => ({
 			caseType,
 			from: to,
@@ -416,7 +582,38 @@ export function applyCasePropertyRenamePlan(
 	);
 	const resolve = (caseType: string, property: string): string | undefined =>
 		destinationBySource.get(pairKey(caseType, property));
-	rewriteCasePropertyCarriers(draft, resolve, before);
+	rewriteCasePropertyCarriers(draft, resolve, before, plan.referenceScope);
+}
+
+/** A column output keeps its column and role, but its slot identifies
+ * the option. When the column is hidden the saved override may be the
+ * only unit in the inventory, so read its base identity directly. */
+function renamedOptionUnit(
+	unit: TranslationUnit,
+	resolve: (caseType: string, property: string) => string | undefined,
+): string {
+	const { owner, generated } = unit;
+	if (owner.kind === "case-property-option") {
+		const name = resolve(owner.caseType, owner.property);
+		if (name === undefined) return unit.id;
+		return casePropertyOptionTranslationUnitId(
+			owner.caseType,
+			name,
+			owner.value,
+			owner.occurrence,
+		);
+	}
+	if (owner.kind !== "case-list-column" || !generated?.base) return unit.id;
+	const parts = translationUnitIdSegments(generated.base);
+	if (parts?.[0] !== "case-property-option") return unit.id;
+	const [kind, type, property, ...option] = parts;
+	const name = resolve(type, property);
+	if (name === undefined) return unit.id;
+	return generatedWordingId(
+		owner.columnUuid,
+		generated.role,
+		makeTranslationUnitId(kind, type, name, ...option),
+	);
 }
 
 /**
@@ -433,6 +630,7 @@ export function rewriteCasePropertyCarriers(
 	doc: BlueprintDocShape,
 	resolve: (caseType: string, property: string) => string | undefined,
 	before: BlueprintDoc,
+	mode: "all" | "original" | "project-names" = "all",
 ): void {
 	const relationTypes = caseTypesWithRelations(before);
 	// Snapshot the written names before rewriting any slot. A formula and
@@ -498,11 +696,16 @@ export function rewriteCasePropertyCarriers(
 			});
 		}
 	}
+	// Earlier batches used only declared links outside forms. A form
+	// can also supply a link. New batches follow it wherever it is read.
+	const readRelations = () => relationTypes;
+	const original = mode === "original";
+	const expressionTypes = original ? (before.caseTypes ?? []) : relationTypes;
 	for (const module of Object.values(doc.modules)) {
-		rewriteModuleCaseRefs(module, resolve, before, () => relationTypes);
+		rewriteModuleCaseRefs(module, resolve, before, readRelations, original);
 	}
 	for (const automation of Object.values(doc.automations ?? {})) {
-		rewriteAutomationCaseProperties(before, automation, resolve);
+		rewriteAutomationCaseProperties(() => expressionTypes, automation, resolve);
 	}
 	for (const caseType of doc.caseTypes ?? []) {
 		for (const property of caseType.properties) {
@@ -517,98 +720,86 @@ export function rewriteCasePropertyCarriers(
 			if (destination !== undefined) property.name = destination;
 		}
 	}
-	if (
-		doc.localization !== undefined &&
-		Object.values(doc.localization.translations).some(
-			(entries) => Object.keys(entries).length > 0,
-		)
-	) {
-		const translationUnitsBefore = snapshotTranslationUnits(before);
-		const translationUnitsAfter = translationUnitsById(settledCopyOf(doc));
-		for (const translations of Object.values(doc.localization.translations)) {
-			/* Build the complete post-rename map away from the live record. In a
-			 * simultaneous swap or cycle, one unit's destination is another unit's
-			 * source key; deleting and assigning in place would overwrite an entry
-			 * before that entry itself had been remapped. */
-			let moved = false;
-			const remapped: typeof translations = {};
-			for (const [oldUnitId, entry] of Object.entries(translations)) {
-				const oldUnit = translationUnitsBefore.get(oldUnitId);
-				if (oldUnit === undefined) {
-					remapped[oldUnitId] = entry;
-					continue;
-				}
-				let newUnitId = oldUnit.id;
-				if (oldUnit.owner.kind === "case-property-option") {
-					const destination = resolve(
-						oldUnit.owner.caseType,
-						oldUnit.owner.property,
-					);
-					if (destination !== undefined) {
-						newUnitId = casePropertyOptionTranslationUnitId(
-							oldUnit.owner.caseType,
-							destination,
-							oldUnit.owner.value,
-							oldUnit.owner.occurrence,
-						);
-					}
-				}
-				for (const value of [entry.value, entry.workerFallback?.value]) {
-					if (!value || typeof value === "string") continue;
-					mapCasePropertiesInProse(value, resolve, (expression) =>
-						mapCasePropertiesInExpression(
-							expression,
-							resolve,
-							before.caseTypes ?? [],
-							resolveCaseEffect,
-						),
-					);
-				}
-				const newUnit = translationUnitsAfter.get(newUnitId);
+	const localization = doc.localization;
+	if (!localization) return;
+	const targets = Object.values(localization.translations);
+	const languages = original
+		? targets
+		: [...targets, localization.generatedSourceWording];
+	if (!languages.some((entries) => entries && Object.keys(entries).length))
+		return;
+	// The impact projection needs stable paths to compare the typed leaves.
+	// Its sentinel is not a rename and must not change keys or fingerprints.
+	const units =
+		mode !== "project-names" ? snapshotTranslationUnits(before) : undefined;
+	// Unmarked commands only moved the catalog option itself. They read
+	// fingerprints before they moved any of the language entries.
+	const earlierUnits = original
+		? translationUnitsById(settledCopyOf(doc))
+		: undefined;
+	const previous = new Map<string, TranslationUnit>();
+	for (const translations of languages) {
+		if (!translations) continue;
+		// All sources move before any destination is filled, including swaps.
+		const moved = new Map<string, TranslationEntry>();
+		for (const [id, entry] of Object.entries(translations)) {
+			const unit = units?.get(id);
+			if (original && !unit) continue;
+			for (const value of [entry.value, entry.workerFallback?.value]) {
+				if (!value || typeof value === "string") continue;
+				mapCasePropertiesInProse(value, resolve, (expression) =>
+					mapCasePropertiesInExpression(
+						expression,
+						resolve,
+						expressionTypes,
+						resolveCaseEffect,
+					),
+				);
+			}
+			if (!unit || (original && unit.owner.kind !== "case-property-option"))
+				continue;
+			const destination = renamedOptionUnit(unit, resolve);
+			if (destination === id) continue;
+			previous.set(destination, unit);
+			moved.set(destination, entry);
+			delete translations[id];
+		}
+		for (const [id, entry] of moved) translations[id] = entry;
+	}
+	if (!units || !targets.length) return;
+	// A customized original supplies the target fingerprint. A dormant
+	// output exists only while its saved key is present in this inventory.
+	const after = earlierUnits ?? translationUnitsById(settledCopyOf(doc));
+	for (const translations of targets) {
+		for (const [id, entry] of Object.entries(translations)) {
+			const oldUnit = previous.get(id) ?? units.get(id);
+			const newUnit = after.get(id);
+			if (!oldUnit || !newUnit) continue;
+			for (const saved of [entry, entry.workerFallback]) {
 				if (
-					newUnit !== undefined &&
-					entry.sourceFingerprint !== newUnit.sourceFingerprint &&
+					saved &&
+					saved.sourceFingerprint !== newUnit.sourceFingerprint &&
 					translationSourceFingerprintsEqual(
-						entry.sourceFingerprint,
+						saved.sourceFingerprint,
 						oldUnit.sourceFingerprint,
 					)
 				) {
-					entry.sourceFingerprint = newUnit.sourceFingerprint;
+					saved.sourceFingerprint = newUnit.sourceFingerprint;
 				}
-				if (
-					newUnit &&
-					entry.workerFallback &&
-					entry.workerFallback.sourceFingerprint !==
-						newUnit.sourceFingerprint &&
-					translationSourceFingerprintsEqual(
-						entry.workerFallback.sourceFingerprint,
-						oldUnit.sourceFingerprint,
-					)
-				)
-					entry.workerFallback.sourceFingerprint = newUnit.sourceFingerprint;
-				if (newUnitId !== oldUnitId) moved = true;
-				remapped[newUnitId] = entry;
 			}
-			// Prose and fingerprint changes were applied directly to their
-			// entries. Only an option key move needs to rebuild the record.
-			if (!moved) continue;
-			for (const oldUnitId of Object.keys(translations)) {
-				delete translations[oldUnitId];
-			}
-			Object.assign(translations, remapped);
 		}
 	}
 }
 
-function automationScopeCaseType(
-	doc: BlueprintDoc,
+/** Conditions and updates use the parent link, including one that only
+ * a form writes. The reference index and the rename use the same owner. */
+export function automationScopeCaseType(
+	readRelations: () => readonly CaseType[],
 	automation: Automation,
 	scope: "case" | "parent" | "host",
 ): string | undefined {
 	if (scope === "case") return automation.caseType;
-	const source = doc.caseTypes?.find(
-		(caseType) => caseType.name === automation.caseType,
-	);
+	const source = caseTypeIn(readRelations(), automation.caseType);
 	if (source?.parent_type === undefined) return undefined;
 	if (scope === "host" && source.relationship !== "extension") {
 		return undefined;
@@ -656,7 +847,7 @@ function rewriteAutomationContent(
 }
 
 function rewriteAutomationCaseProperties(
-	doc: BlueprintDoc,
+	readRelations: () => readonly CaseType[],
 	automation: Automation,
 	resolve: (caseType: string, property: string) => string | undefined,
 ): void {
@@ -664,7 +855,11 @@ function rewriteAutomationCaseProperties(
 		scope: "case" | "parent" | "host";
 		property: string;
 	}): void => {
-		const caseType = automationScopeCaseType(doc, automation, target.scope);
+		const caseType = automationScopeCaseType(
+			readRelations,
+			automation,
+			target.scope,
+		);
 		if (caseType === undefined) return;
 		const destination = resolve(caseType, target.property);
 		if (destination !== undefined) target.property = destination;
@@ -758,7 +953,12 @@ export function casePropertyCarrierNames(
 		...structuredClone(original),
 		fieldParent: doc.fieldParent,
 	};
-	rewriteCasePropertyCarriers(normalized, () => COMPARISON_SENTINEL, doc);
+	rewriteCasePropertyCarriers(
+		normalized,
+		() => COMPARISON_SENTINEL,
+		doc,
+		"project-names",
+	);
 	const names: CasePropertyCarrierName[] = [];
 	const walk = (before: unknown, after: unknown, path: string): void => {
 		if (before === after) return;
@@ -847,6 +1047,7 @@ export function isCasePropertyRenameShapedEndpointDelta(
 
 	const mutation: RenameCasePropertiesMutation = {
 		kind: "renameCaseProperties",
+		referenceScope: "all",
 		renames,
 	};
 	const planned = planCasePropertyRenames(prev, mutation);

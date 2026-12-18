@@ -33,6 +33,7 @@ export function detailTabOrderField(
  * get_sort_and_sort_only_columns and get_detail_column_infos_for_tabs_with_sorting). */
 export function detailTabOrderPriorities(
 	tab: DetailTab,
+	byId: ReadonlyMap<Uuid, Column>,
 	module: Module,
 	doc: BlueprintDoc,
 	naming?: LookupWireNaming,
@@ -40,7 +41,6 @@ export function detailTabOrderPriorities(
 ): ReadonlyMap<Uuid, number> {
 	const ordered = tab.orderFields ?? [];
 	if (ordered.length <= 1) return new Map(ordered.map((uuid) => [uuid, 1]));
-	const byId = new Map(module.caseListConfig?.columns.map((c) => [c.uuid, c]));
 	const fields = new Map<string, { uuid: Uuid; priority: number }>();
 	for (const [i, uuid] of ordered.entries()) {
 		const column = byId.get(uuid);

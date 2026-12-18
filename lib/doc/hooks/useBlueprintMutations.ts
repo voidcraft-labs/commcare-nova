@@ -2436,6 +2436,7 @@ export function createBlueprintMutations(
 					guardedApply([
 						{
 							kind: "renameCaseProperties",
+							referenceScope: "all",
 							renames: renames.map(({ caseType, from, to }) => ({
 								caseType,
 								from,

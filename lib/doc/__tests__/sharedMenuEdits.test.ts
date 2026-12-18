@@ -8,10 +8,13 @@ import {
 	twoMenus,
 	VISIT,
 } from "@/lib/commcare/__tests__/menuFormRoutesFixture";
+import { planCasePropertyRenames } from "@/lib/doc/casePropertyRenames";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { moduleCaseProperties } from "@/lib/doc/moduleCaseProperties";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import {
 	caseListModuleMutations,
@@ -27,8 +30,10 @@ import { userFacingErrors } from "@/lib/doc/userFacingErrors";
 import {
 	calculatedColumn,
 	casePropertyTargetKey,
+	columnPropertyBindings,
 	idMappingColumn,
 	makeTranslationUnitId,
+	plainColumn,
 	projectLocalizedModule,
 	resolveTranslationUnitValue,
 	simpleSearchInputDef,
@@ -36,12 +41,13 @@ import {
 	translationUnitsById,
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
-import { input, literal, term } from "@/lib/domain/expression";
+import { eq, input, literal, term } from "@/lib/domain/expression";
 import { calculatedSortWordingId } from "@/lib/domain/generatedWording";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { navigationFilesInLanguage } from "@/lib/domain/navigationMedia";
 import { proseText } from "@/lib/domain/prose";
 import { previewCaseListOrderLocale } from "@/lib/preview/engine/caseListOrder";
+import { assertAdmittedDoc } from "./admittedDoc";
 
 function apply(doc: BlueprintDoc, mutations: readonly Mutation[]) {
 	const verdict = mutationCommitVerdict(
@@ -52,6 +58,235 @@ function apply(doc: BlueprintDoc, mutations: readonly Mutation[]) {
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	return verdict.nextDoc;
 }
+
+it.each(["listing", "records"] as const)(
+	"protects an open site link with one known owner on a %s row",
+	(screen) => {
+		const records = screen === "records";
+		const menu = records ? SOURCE : ROUTE;
+		const id = testUuid("site-area");
+		const owner = records ? "facility" : "patient";
+		const doc = editDoc(twoMenus(), (draft) => {
+			const list = draft.modules[menu].caseListConfig;
+			const types = draft.caseTypes;
+			if (!list || !types) throw new Error("Missing patient list");
+			const area = { name: "area", label: proseText("Area") };
+			if (records) {
+				// Only the outer case has a known site.
+				types[0].relations = [{ identifier: "site", targetType: "facility" }];
+				types.push(
+					{ name: "facility", properties: [area] },
+					{ name: "visit", properties: [] },
+				);
+				list.detailTabs = [
+					{
+						uuid: testUuid("summary"),
+						title: "Patient",
+						startColumnUuid: list.columns[0].uuid,
+					},
+					{
+						uuid: testUuid("visit-tab"),
+						title: "Visits",
+						startColumnUuid: id,
+						rowSource: {
+							kind: "records",
+							rows: {
+								kind: "cases",
+								source: "casedb",
+								where: [
+									eq(
+										{ kind: "case-row-type" },
+										{ kind: "case-type", caseType: "visit" },
+									),
+								],
+							},
+						},
+					},
+				];
+			} else types[0].properties.push(area);
+			list.columns.push(
+				plainColumn(id, "area", "Area", {
+					via: [{ identifier: "site" }],
+					...(records && { visibleInList: false, notOnList: true as const }),
+				}),
+			);
+			list.listColumnOrder.push(id);
+			list.detailColumnOrder.push(id);
+		});
+		assertAdmittedDoc(doc);
+		const command = {
+			kind: "renameCaseProperties" as const,
+			referenceScope: "all" as const,
+			renames: [{ caseType: owner, from: "area", to: "district" }],
+		};
+		expect(
+			referencingSlotsOf(doc, casePropertyTargetKey(owner, "area")).get(menu),
+		).toContain("case_list_column_field");
+		expect(planCasePropertyRenames(doc, command)).toMatchObject({
+			ok: false,
+			issue: {
+				reason: "related-read-changes-meaning",
+				dependent: expect.stringContaining(
+					`site → area column in ${doc.modules[menu].name}`,
+				),
+			},
+		});
+		if (!records) return;
+		// Only the Visit row reads the column. An open outer link cannot veto its rename.
+		const closed = editDoc(doc, (draft) => {
+			if (!draft.caseTypes) throw new Error("Missing case types");
+			delete draft.caseTypes[0].relations;
+			draft.caseTypes[2].relations = [
+				{ identifier: "site", targetType: "facility" },
+			];
+		});
+		assertAdmittedDoc(closed);
+		expect(
+			apply(closed, [command]).modules[menu].caseListConfig?.columns.at(-1),
+		).toMatchObject({ field: "district", via: [{ identifier: "site" }] });
+	},
+);
+
+it("indexes the declaring types once for different properties on an open site link", () => {
+	const size = 48;
+	let reads = 0;
+	const doc = editDoc(twoMenus(), (draft) => {
+		for (let i = 0; i < size; i++) {
+			draft.caseTypes?.[0].properties.push({
+				get name() {
+					reads++;
+					return `area_${i}`;
+				},
+				label: proseText(`Area ${i}`),
+			});
+		}
+	});
+	if (!doc.caseTypes) throw new Error("Missing case types");
+	reads = 0;
+	for (let i = 0; i < size; i++) {
+		expect(
+			columnPropertyBindings(
+				{ field: `area_${i}`, via: [{ identifier: "site" }] },
+				"patient",
+				doc.caseTypes,
+			),
+		).toEqual(["patient"]);
+	}
+	expect(reads).toBeGreaterThanOrEqual(size);
+	expect(reads).toBeLessThanOrEqual(3 * size);
+});
+
+it("keeps the saved swap on a menu that borrows its case type and follows a new swap", () => {
+	const doc = editDoc(twoMenus(), (draft) => {
+		draft.caseTypes?.[0].properties.push(
+			{ name: "area", label: proseText("Area") },
+			{ name: "district", label: proseText("District") },
+		);
+		const list = draft.modules[ROUTE].caseListConfig;
+		if (!list) throw new Error("Missing clinic list");
+		const id = testUuid("clinic-area");
+		list.columns.push(plainColumn(id, "area", "Area"));
+		list.listColumnOrder.push(id);
+		list.detailColumnOrder.push(id);
+	});
+	assertAdmittedDoc(doc);
+	expect(doc.modules[ROUTE].caseType).toBeUndefined();
+	const saved = {
+		kind: "renameCaseProperties" as const,
+		renames: [
+			{ caseType: "patient", from: "area", to: "district" },
+			{ caseType: "patient", from: "district", to: "area" },
+		],
+	};
+	// Earlier edits moved the catalog but skipped a menu with no case type of its own.
+	const replay = appliedBatch(doc, [saved]).doc;
+	expect(replay.caseTypes?.[0].properties.slice(-2)).toMatchObject([
+		{ name: "district", label: proseText("Area") },
+		{ name: "area", label: proseText("District") },
+	]);
+	expect(replay.modules[ROUTE]).toEqual(doc.modules[ROUTE]);
+	const current = { ...saved, referenceScope: "all" as const };
+	const next = apply(doc, [current]);
+	expect(next.modules[ROUTE].caseListConfig?.columns[1]).toMatchObject({
+		field: "district",
+	});
+	expect(appliedBatch(doc, [current]).doc).toEqual(next);
+});
+
+it("renames fields on a menu that lists another menu’s forms with one tab layout walk", () => {
+	const count = 48;
+	let starts = 0;
+	const doc = editDoc(twoMenus(), (draft) => {
+		draft.caseTypes?.[0].properties.push({
+			name: "area",
+			label: proseText("Area"),
+		});
+		const list = draft.modules[ROUTE].caseListConfig;
+		if (!list) throw new Error("Missing clinic list.");
+		const first = list.columns[0].uuid;
+		list.detailTabs = [
+			{
+				uuid: testUuid("clinic-tab"),
+				title: "Patient",
+				get startColumnUuid() {
+					starts++;
+					return first;
+				},
+			},
+		];
+		for (let i = 0; i < count; i++) {
+			const uuid = testUuid(`clinic-area-${i}`);
+			list.columns.push(
+				plainColumn(uuid, "area", "Area", {
+					visibleInDetail: false,
+					visibleInList: false,
+					notOnList: true,
+				}),
+			);
+			list.detailColumnOrder.push(uuid);
+			list.listColumnOrder.push(uuid);
+		}
+	});
+	// Keep the original tab objects (and their counters) on a writable
+	// copy of the layout. A fresh index per column would read each start
+	// once per field instead of once per layout.
+	const copy = structuredClone(doc.modules[ROUTE]);
+	const tabs = doc.modules[ROUTE].caseListConfig?.detailTabs;
+	if (!copy.caseListConfig || !tabs) throw new Error("Missing clinic tabs.");
+	copy.caseListConfig.detailTabs = [...tabs];
+	starts = 0;
+	const columns = [...moduleCaseProperties(doc, copy)].filter(
+		(ref) => ref.name === "area",
+	);
+	expect(columns).toHaveLength(count);
+	expect(
+		columns.every(
+			(ref) => ref.types.length === 1 && ref.types[0] === "patient",
+		),
+	).toBe(true);
+	expect(starts).toBeGreaterThan(0);
+	expect(starts).toBeLessThanOrEqual(3);
+	const renamed = apply(doc, [
+		{
+			kind: "renameCaseProperties",
+			referenceScope: "all",
+			renames: [{ caseType: "patient", from: "area", to: "district" }],
+		},
+	]);
+	const saved = renamed.modules[ROUTE].caseListConfig?.columns.slice(1);
+	expect(saved).toHaveLength(count);
+	expect(
+		saved?.every(
+			(column) => column.kind === "plain" && column.field === "district",
+		),
+	).toBe(true);
+	expect(
+		referencingSlotsOf(
+			renamed,
+			casePropertyTargetKey("patient", "district"),
+		).get(ROUTE),
+	).toContain("case_list_column_field");
+});
 
 it("indexes and rewrites a shared form route’s own Android lookup against its inherited case type", () => {
 	const source = twoMenus();
@@ -95,6 +330,7 @@ it("indexes and rewrites a shared form route’s own Android lookup against its 
 	const renamed = apply(doc, [
 		{
 			kind: "renameCaseProperties",
+			referenceScope: "all",
 			renames: [{ caseType: "patient", from: "scan_id", to: "card_id" }],
 		},
 	]);

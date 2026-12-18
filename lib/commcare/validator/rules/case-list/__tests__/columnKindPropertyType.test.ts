@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { type FieldSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { dateColumn, phoneColumn, plainColumn } from "@/lib/domain";
 import {
 	admittedCaseListDoc,
@@ -81,6 +86,40 @@ describe("column property semantics at the whole admission gate", () => {
 				field: "value",
 			});
 	});
+	it("checks a Date column against the worker's username even on a patient list", () => {
+		const base = buildDoc({
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{ name: "Patients", caseType: "patient" },
+				{ name: "Directory", caseType: "commcare-user" },
+			].map((module) => ({
+				...module,
+				caseListMenuItem: {},
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [],
+			})),
+		});
+		const source = { readFrom: "worker-record" } as const;
+		expect(
+			findings(
+				withColumns(base, [plainColumn(id, "username", "Worker", source)]),
+			),
+		).toEqual([]);
+		const errors = findings(
+			withColumns(base, [
+				dateColumn(id, "username", "Worker", "%Y-%m-%d", source),
+			]),
+		);
+		expect(errors).toMatchObject([
+			{
+				code: "CASE_LIST_COLUMN_KIND_PROPERTY_TYPE_MISMATCH",
+				details: { columnUuid: id, resolvedType: "text", field: "username" },
+			},
+		]);
+	});
+
 	it("uses the standard property type for a phone column", () => {
 		const result = findings(
 			withColumns(admittedCaseListDoc(), [

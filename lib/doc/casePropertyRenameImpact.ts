@@ -207,6 +207,7 @@ export function casePropertyRenameImpact(
 ): CasePropertyRenameImpact {
 	const planned = planCasePropertyRenames(doc, {
 		kind: "renameCaseProperties",
+		referenceScope: "all",
 		renames: renames.map(({ caseType, from, to }) => ({
 			caseType,
 			from,

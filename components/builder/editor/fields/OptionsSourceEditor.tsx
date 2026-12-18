@@ -22,6 +22,7 @@ import { LookupValuePicker } from "@/components/builder/shared/LookupValuePicker
 import { PredicateWorkbench } from "@/components/builder/shared/PredicateWorkbench";
 import { XPathField } from "@/components/builder/XPathField";
 import { Button } from "@/components/shadcn/button";
+import { FieldError } from "@/components/shadcn/field";
 import { Input } from "@/components/shadcn/input";
 import { Label } from "@/components/shadcn/label";
 import {
@@ -58,6 +59,7 @@ import {
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import type { Expression } from "@/lib/domain/expression";
 import type { FieldEditorComponentProps } from "@/lib/domain/kinds";
+import type { Platform } from "@/lib/domain/platforms";
 import { webChoiceWidgetUsesLabels } from "@/lib/domain/questionDisplay";
 import { useSelectedFormContext } from "@/lib/routing/hooks";
 import { useCanEdit } from "@/lib/session/hooks";
@@ -65,6 +67,7 @@ import { CaseOptionsEditor } from "./CaseOptionsEditor";
 import { OptionsEditorWidget } from "./OptionsEditor";
 import {
 	beginOptionsSource,
+	caseChoicePropertyRefusal,
 	completeLookupSource,
 	type LookupSourceDraft,
 	type SourceDraft,
@@ -342,6 +345,7 @@ export function OptionsSourceEditor<
 				<CaseOptionsEditor
 					expressionContext={expressionContext}
 					source={active}
+					platforms={platforms}
 					caseTypes={caseTypes}
 					formContext={formContext}
 					formFields={formFields}
@@ -428,6 +432,7 @@ export function OptionsSourceEditor<
 					{(["labelProperty", "sortProperty"] as const).map((key) => {
 						const id = modeId + key;
 						const value = active[key] ?? "";
+						const refusal = caseChoicePropertyRefusal(value, platforms);
 						return (
 							<div key={key} className="space-y-2">
 								<Label htmlFor={id}>
@@ -442,9 +447,11 @@ export function OptionsSourceEditor<
 										key === "labelProperty" ? "case_name" : "Device order"
 									}
 									disabled={!canEdit}
+									aria-describedby={refusal ? `${id}-error` : undefined}
 									aria-invalid={
 										value !== "" &&
-										!authoredCasePropertyNameSchema.safeParse(value).success
+										(!!refusal ||
+											!authoredCasePropertyNameSchema.safeParse(value).success)
 									}
 									onChange={(event) => {
 										const next = { ...active };
@@ -454,12 +461,14 @@ export function OptionsSourceEditor<
 										setDraft(next);
 									}}
 								/>
+								<FieldError id={`${id}-error`}>{refusal}</FieldError>
 							</div>
 						);
 					})}
 					<AvailableCasePropertyMatchEditor
 						key={JSON.stringify(active.propertyMatch ?? null)}
 						value={active.propertyMatch}
+						platforms={platforms}
 						canEdit={canEdit}
 						onChange={(propertyMatch) => {
 							const next = { ...active };
@@ -485,7 +494,14 @@ export function OptionsSourceEditor<
 								type="button"
 								disabled={
 									!canEdit ||
-									!availableCasesOptionsSourceSchema.safeParse(active).success
+									!availableCasesOptionsSourceSchema.safeParse(active)
+										.success ||
+									[
+										active.labelProperty,
+										active.sortProperty,
+										active.propertyMatch?.property,
+										active.propertyMatch?.alternateProperty,
+									].some((name) => caseChoicePropertyRefusal(name, platforms))
 								}
 								onClick={() => commit(active)}
 							>
@@ -712,10 +728,12 @@ function ChoiceQueryExpression({
 
 function AvailableCasePropertyMatchEditor({
 	value,
+	platforms,
 	canEdit,
 	onChange,
 }: {
 	value: AvailableCasesOptionsSource["propertyMatch"];
+	platforms: readonly Platform[];
 	canEdit: boolean;
 	onChange: (value: AvailableCasesOptionsSource["propertyMatch"]) => void;
 }) {
@@ -734,6 +752,11 @@ function AvailableCasePropertyMatchEditor({
 	const alternateValueId = useId();
 	const requirementsId = useId();
 	const both = requireBoth && alternateText !== "";
+	const refusal = caseChoicePropertyRefusal(property, platforms);
+	const alternateRefusal = caseChoicePropertyRefusal(
+		alternateProperty,
+		platforms,
+	);
 	const match = availableCasePropertyMatchSchema.safeParse({
 		property,
 		text,
@@ -747,9 +770,12 @@ function AvailableCasePropertyMatchEditor({
 			<Input
 				id={propertyId}
 				value={property}
+				aria-invalid={!!refusal}
+				aria-describedby={refusal ? `${propertyId}-error` : undefined}
 				disabled={!canEdit}
 				onChange={(event) => setProperty(event.currentTarget.value)}
 			/>
+			<FieldError id={`${propertyId}-error`}>{refusal}</FieldError>
 			<Label htmlFor={valueId}>Stored value</Label>
 			<Input
 				id={valueId}
@@ -763,9 +789,16 @@ function AvailableCasePropertyMatchEditor({
 			<Input
 				id={alternatePropertyId}
 				value={alternateProperty}
+				aria-invalid={!!alternateRefusal}
+				aria-describedby={
+					alternateRefusal ? `${alternatePropertyId}-error` : undefined
+				}
 				disabled={!canEdit}
 				onChange={(event) => setAlternateProperty(event.currentTarget.value)}
 			/>
+			<FieldError id={`${alternatePropertyId}-error`}>
+				{alternateRefusal}
+			</FieldError>
 			<Label htmlFor={alternateValueId}>Other stored value (optional)</Label>
 			<Input
 				id={alternateValueId}
@@ -799,6 +832,8 @@ function AvailableCasePropertyMatchEditor({
 					disabled={
 						!canEdit ||
 						!match.success ||
+						!!refusal ||
+						!!alternateRefusal ||
 						(value?.property === property &&
 							value?.text === text &&
 							(value.alternateText ?? "") === alternateText &&

@@ -27,6 +27,7 @@ import type { WireElementContext } from "@/lib/commcare/elementBuilders";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import type { InstanceDecl } from "@/lib/commcare/xpath/wire/instances";
 import type {
+	BlueprintDoc,
 	CaseListConfig,
 	CaseProperty,
 	CaseTileLayout,
@@ -225,6 +226,11 @@ export interface CaseListEmitContext {
 	 */
 	readonly assets?: AssetManifest;
 	readonly imageMappingLocales?: Map<string, CaseImageLocale>;
+	/** One local-to-HQ enum locale stem per choice column and screen. */
+	readonly optionLocaleStems?: Map<string, string>;
+	/** HQ derives an enum's locale from the stored calculation, even
+	 * when the worker's Search screen evaluates a different expression. */
+	readonly calculationDoc?: BlueprintDoc;
 	/**
 	 * Lookup wire naming from the validated definitions snapshot. Present
 	 * only on the local-CCZ path; lookup carriers in calculated columns

@@ -188,6 +188,7 @@ function renameWitness(properties: boolean) {
 		? [
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
 					renames: [
 						{ caseType: "visit", from: "score", to: "assessment" },
 						{ caseType: "visit", from: "unique_tag", to: "reference_tag" },

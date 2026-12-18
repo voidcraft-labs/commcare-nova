@@ -23,8 +23,20 @@
  */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { lookupTableDefinition } from "@/lib/__tests__/lookupFixtures";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import {
 	and,
 	datetimeLiteral,
@@ -41,6 +53,7 @@ import {
 	whenInput,
 } from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	lookupColumnIdSchema,
@@ -50,6 +63,7 @@ import {
 	advancedSearchInputDef,
 	type CaseListConfig,
 } from "@/lib/domain/modules";
+import { contentRunsOn } from "@/lib/domain/platformUses";
 import { proseText } from "@/lib/domain/prose";
 import { readsSearchField } from "@/lib/domain/searchConditions";
 import { emitCsql } from "../../../csql/emitter";
@@ -67,6 +81,7 @@ import { canonicalExpression } from "../canonical";
 import { readSearchFilterRow, searchRowLevel } from "../csqlRead";
 import { searchRowProperties, searchRowRelations } from "../scanReads";
 import {
+	BORN,
 	CSQL_READER_VECTORS,
 	csqlRow,
 	csqlVectorDoc,
@@ -129,6 +144,122 @@ function bodyWithSearchRow(value: string) {
 	});
 }
 
+it.each([
+	{
+		reader: "HQ",
+		text: csqlRow("Აprobe = 'x'"),
+		anchor: "Აprobe",
+		claims: 0,
+		platforms: [undefined, "android", "web-apps"],
+	},
+	{
+		reader: "the device",
+		text: `concat("village = '", count(instance('casedb')/casedb/case[@case_type = 'patient'][Აprobe = 'North']), "'")`,
+		anchor: "village",
+		claims: 1,
+		platforms: ["web-apps"],
+	},
+	{
+		reader: "the device selecting the first restored case",
+		text: `concat("village = '", instance('casedb')/casedb/case[1]/Აprobe, "'")`,
+		anchor: "village",
+		restored: { kind: "restored-property", name: "Აprobe" },
+		claims: 1,
+		platforms: ["web-apps"],
+	},
+	{
+		reader: "the device reading a case attribute",
+		text: `concat("village = '", instance('casedb')/casedb/case[1]/@external_id, "'")`,
+		anchor: "village",
+		restored: {
+			kind: "restored-property",
+			name: "external_id",
+			attribute: true,
+		},
+		claims: 0,
+		platforms: [undefined, "android", "web-apps"],
+	},
+])(
+	"offers only valid platforms when $reader parses the Search property name",
+	async ({ text, anchor, restored, claims, platforms }) => {
+		const body = bodyWithSearchRow(text);
+		const result = readHqApp(await inputFor(body));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.defects).toEqual([]);
+		const { doc, declaration } = result.draft;
+		if (declaration.kind !== "choices")
+			throw new Error("The search app has no platform choices.");
+		const condition =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchCondition;
+		expect(condition).toMatchObject({
+			kind: "eq",
+			left: term(prop("patient", anchor)),
+			...(restored && { right: { kind: "project", value: restored } }),
+		});
+		if (!condition) throw new Error("The search condition is missing.");
+		expect(
+			result.claims.counts[
+				"expressions-and-data/web-apps-case-property-read"
+			] ?? 0,
+		).toBe(claims);
+		expect(declaration.choices.map((choice) => choice.runsOnlyOn)).toEqual(
+			platforms,
+		);
+		for (const { runsOnlyOn } of declaration.choices) {
+			const declared = editDoc(doc, (draft) => {
+				if (runsOnlyOn === undefined) delete draft.appSettings.runsOnlyOn;
+				else draft.appSettings.runsOnlyOn = runsOnlyOn;
+			});
+			expect(checkExpression(condition, rowContext(declared)).errors).toEqual(
+				[],
+			);
+		}
+	},
+);
+
+it("requires Web Apps for a saved Search that reads a Web-only property on the first restored case", () => {
+	const saved = editDoc(doc, (draft) => {
+		draft.appSettings.runsOnlyOn = "android";
+		const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+		if (!list) throw new Error("The Search menu is missing.");
+		list.searchInputs = list.searchInputs.filter(({ uuid }) => uuid !== BORN);
+		list.searchCondition = eq(village, {
+			kind: "project",
+			of: { kind: "cases", source: "casedb", where: [], first: true },
+			value: { kind: "restored-property", name: "Აprobe" },
+		});
+	});
+	const loaded = hydratePersistedBlueprint(
+		blueprintDocSchema.parse(toPersistableDoc(saved)),
+	);
+	expect(contentRunsOn(loaded)).toEqual(["web-apps"]);
+	const verdict = mutationCommitVerdict(loaded, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	expect(verdict).toMatchObject({
+		ok: false,
+		findings: [
+			{
+				code: "CASE_LIST_FILTER_TYPE_ERROR",
+				details: {
+					registrySlot: "case_search_filter",
+					path: "right.project.value",
+					checkReason: "platform-unavailable",
+					feature: "web-case-property-read",
+					platform: "android",
+				},
+			},
+		],
+	});
+	const corrected = mutationCommitVerdict(
+		loaded,
+		[{ kind: "setAppSettings", settings: { runsOnlyOn: "web-apps" } }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!corrected.ok) throw new Error(JSON.stringify(corrected.findings));
+	expect(corrected.nextDoc.appSettings.runsOnlyOn).toBe("web-apps");
+	expect(corrected.nextDoc.modules).toEqual(loaded.modules);
+});
+
 it("discovers a table and the place fixture from a Search request before binding the row", async () => {
 	const body = bodyWithSearchRow(
 		`concat("village = '", count(instance('item-list:lookup-only')/lookup-only_list/lookup-only), count(instance('locations')/locations/location), "'")`,
@@ -185,6 +316,29 @@ it.each([
 );
 
 describe("a search filter row's CSQL", () => {
+	it("refuses the exact restored property lost in Preview when the device supplies a Search value", () => {
+		const read = (name: string) =>
+			readSearchFilterRow(
+				`concat("village = '", instance('casedb')/casedb/case[1]/${name}, "'")`,
+				filter,
+				env,
+			);
+		expect(read("__proto__x")).toMatchObject({
+			ok: true,
+			predicate: {
+				right: { value: { kind: "restored-property", name: "__proto__x" } },
+			},
+		});
+		expect(read("__proto__")).toMatchObject({
+			ok: false,
+			claim: {
+				entryId:
+					"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+				detail: { reason: "name:case-property" },
+			},
+		});
+	});
+
 	it.each(CSQL_READER_VECTORS)("reads $id as its vector says", (vector) => {
 		const reading = readSearchFilterRow(csqlRow(vector.csql), filter, env);
 		if ("held" in vector.reads) {

@@ -18,6 +18,21 @@ function validator(caseType: CaseType) {
 	return ajv.compile(caseTypeToJsonSchema(admitted));
 }
 
+it("validates restored keys as exact own properties, even a prototype name", () => {
+	const names = ["__Proto__", "constructor", "_probe", "Ωprobe", "first.name"];
+	const validate = validator({
+		name: "patient",
+		properties: names.map((name) => ({ name, label: proseText(name) })),
+	});
+	expect(validate({})).toBe(true);
+	expect(validate(Object.fromEntries(names.map((name) => [name, "yes"])))).toBe(
+		true,
+	);
+	expect(validate({ constructor: 32 })).toBe(false);
+	expect(validate({ first: { name: "wrong key" } })).toBe(false);
+	expect(validate({ firstXname: "wrong key" })).toBe(false);
+});
+
 const shapes: Array<{
 	kind: CasePropertyDataType | undefined;
 	valid: unknown[];

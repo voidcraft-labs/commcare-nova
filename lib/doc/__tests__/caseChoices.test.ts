@@ -137,6 +137,7 @@ it("renames label, candidate and selected properties together and blocks deletin
 	const renamed = apply(doc, [
 		{
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "clinic", from: "region", to: "district" }],
 		},
 	]);

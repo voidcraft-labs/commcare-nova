@@ -33,7 +33,7 @@
 // this.
 
 "use client";
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { INSPECTOR_LABEL_CLS } from "@/components/builder/inspector/inspectorChrome";
 import { useEditorVocabulary } from "@/components/builder/shared/editorContext";
 import { BlurCommitTextInput } from "@/components/builder/shared/primitives/BlurCommitTextInput";
@@ -49,22 +49,41 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
-import { type CaseProperty, type ColumnVia, sameColumnVia } from "@/lib/domain";
-import { readCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
+import {
+	type CaseListOrderProperty,
+	type CaseProperty,
+	type ColumnVia,
+	columnPropertyCaseType,
+	type PropertyColumn,
+	sameColumnVia,
+} from "@/lib/domain";
 import { CASE_LIST_LINK_NAME_PATTERN } from "@/lib/domain/caseRelations";
 import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
+import { platformPickerLine } from "@/lib/domain/platforms";
 import { propertyDisplayLabelForName } from "@/lib/domain/propertyDisplay";
 import { columnSources } from "../../columnSources";
+import {
+	type ColumnPropertyContext,
+	columnPropertyIssue,
+	plainColumnDisplay,
+	SAVED_FIELD_SORT_REASON,
+} from "../../seeds";
+
+const COLUMN_NAME_HINT =
+	"CommCare HQ can’t keep this property name in a case list field. You can choose another property or use a calculated value.";
+
+function issueLine(issue: NonNullable<ReturnType<typeof columnPropertyIssue>>) {
+	if (issue === "saved-field-sort") return SAVED_FIELD_SORT_REASON;
+	if (issue === "other-row")
+		return "This information isn’t available for every case that uses this field. You can choose another property.";
+	return issue === "field" ? COLUMN_NAME_HINT : platformPickerLine(issue);
+}
 
 interface ColumnFieldRowProps {
-	/** The column's selected, declared case-property name. */
-	readonly field: string;
+	readonly column: PropertyColumn;
+	readonly context: ColumnPropertyContext;
 	/** Fired when the user picks a property from the dropdown. */
 	readonly onFieldChange: (next: string) => void;
-	/** The column's display header text. Empty string is allowed at
-	 *  the schema layer; the surrounding wire emitter substitutes
-	 *  the property name when no header is set. */
-	readonly header: string;
 	/** Fired when the user commits a new header on blur. */
 	readonly onHeaderChange: (next: string) => void;
 	/** Optional dropdown filter narrowing the picker's content
@@ -75,12 +94,7 @@ interface ColumnFieldRowProps {
 	/** Inline error rows surfaced beneath the picker: typically
 	 *  the kind-vs-property-type applicability mismatch hint. */
 	readonly errors?: readonly string[];
-	/** The walk to the case the column reads; absent for this case. */
-	readonly via?: ColumnVia;
-	readonly readFrom?: "worker-record";
-	readonly showOwner?: "name";
-	/** Fired when the author reads from another case: its walk, and the
-	 *  property kept where that case has one of the same name, else none. */
+	/** Reading from another case keeps the property where it still fits. */
 	readonly onSourceChange?: (
 		via: ColumnVia | undefined,
 		field: string,
@@ -89,73 +103,163 @@ interface ColumnFieldRowProps {
 	) => void;
 }
 
+type Source = Pick<PropertyColumn, "via" | "readFrom">;
+
+// Choosing a different case can require a second choice. Keep both local
+// until the author picks the property, even for a link typed by name.
+interface SourceDraft {
+	readonly column: PropertyColumn;
+	readonly origin: string | undefined;
+	readonly caseType: string | undefined;
+	readonly destination?: Source;
+	readonly link?: string;
+	readonly property?: string;
+}
+
 /**
  * Field + header pair shared by every column card. The picker
  * surfaces the kind's applicable properties; the header input
  * commits on blur.
  */
 export function ColumnFieldRow({
-	field,
+	column,
+	context,
 	onFieldChange,
-	header,
 	onHeaderChange,
 	propertyFilter,
 	errors,
-	via,
-	readFrom,
-	showOwner,
 	onSourceChange,
 }: ColumnFieldRowProps) {
-	const [editingLink, setEditingLink] = useState(false);
-	const [link, setLink] = useState("");
-	const [editingName, setEditingName] = useState(false);
-	const [propertyName, setPropertyName] = useState("");
+	const { field, header, via, readFrom, showOwner } = column;
+	const [draft, setDraft] = useState<SourceDraft>();
+	const destination = draft?.destination;
+	const selected = destination ?? column;
+	const link = draft?.link ?? "";
+	const propertyName = draft?.property ?? "";
 	const id = useId();
 	const fieldInvalid = errors !== undefined && errors.length > 0;
 	const { caseTypes, currentCaseType } = useEditorVocabulary();
 	const projectProse = useProseProjection();
-	const sources = columnSources(currentCaseType, caseTypes, via);
+	const sources = useMemo(
+		() => columnSources(currentCaseType, caseTypes, selected.via),
+		[currentCaseType, caseTypes, selected.via],
+	);
 	const source =
 		sources.find(
-			(one) => one.readFrom === readFrom && sameColumnVia(one.via, via),
+			(one) =>
+				one.readFrom === selected.readFrom &&
+				sameColumnVia(one.via, selected.via),
 		) ?? sources[0];
 	const readCaseType = source.caseType;
-	/** What a source offers: the worker's record lists its own properties,
-	 *  any other case what the catalog's walk reaches. */
-	const sourceProperties = (one: (typeof sources)[number]) =>
-		one.readFrom === "worker-record"
-			? (caseTypes.find((type) => type.name === one.caseType)?.properties ?? [])
-			: propertiesReachedByColumn(one, currentCaseType, caseTypes, field);
-	const properties = sourceProperties(source);
+	const startingPoint = {
+		column,
+		origin: currentCaseType,
+		caseType: readCaseType,
+	};
+	const stale =
+		draft !== undefined &&
+		(draft.column !== column ||
+			draft.origin !== currentCaseType ||
+			draft.caseType !== readCaseType);
+	const sourceProperties = (one: Source) =>
+		propertiesReachedByColumn(one, currentCaseType, caseTypes, field);
+	const issueFor = (property: CaseListOrderProperty, one: Source) =>
+		columnPropertyIssue(
+			property,
+			column.kind === "plain"
+				? plainColumnDisplay(column, property, context, one.via, one.readFrom)
+				: column,
+			context,
+			one.via,
+			one.readFrom,
+		);
+	const canChoose = (property: CaseProperty, one: Source) =>
+		!issueFor(property, one) && (propertyFilter?.(property) ?? true);
+	// Two links to the same case on this screen may reach different
+	// cases from the other screen. Only share identical destinations.
+	const byName = new Map(caseTypes.map((type) => [type.name, type]));
+	const linked = new Map<string, boolean>();
+	const offersFields = (one: (typeof sources)[number]) => {
+		if (one.caseType === undefined) return false;
+		const key =
+			one.via &&
+			JSON.stringify([
+				one.caseType,
+				context.otherRows?.(one.via).map((row) => row.key),
+			]);
+		const known = key === undefined ? undefined : linked.get(key);
+		if (known !== undefined) return known;
+		const available =
+			byName
+				.get(one.caseType)
+				?.properties.some((property) => canChoose(property, one)) ?? false;
+		if (key !== undefined) linked.set(key, available);
+		return available;
+	};
+	// Only the saved source owns the current label. A pending source
+	// offers its own eligible properties with no implicit selection.
+	const savedProperties = sourceProperties(column);
+	const properties = (
+		destination ? sourceProperties(source) : savedProperties
+	).filter((property) => {
+		if (!destination && property.name === field) return true;
+		const issue = issueFor(property, source);
+		return issue !== "field" && issue !== "other-row";
+	});
+	const nameIssue = issueFor({ name: propertyName }, source);
+	const chooseProperty = (next: string) => {
+		if (stale) return;
+		if (destination)
+			onSourceChange?.(
+				destination.via,
+				next,
+				destination.readFrom,
+				next === field ? showOwner : undefined,
+			);
+		else if (showOwner && next !== field && onSourceChange)
+			onSourceChange(via, next, readFrom);
+		else onFieldChange(next);
+		setDraft(undefined);
+	};
+	const changeSource = (next: Source) => {
+		if (stale || !onSourceChange) return;
+		if (
+			sourceProperties(next).some((p) => p.name === field && canChoose(p, next))
+		) {
+			onSourceChange(next.via, field, next.readFrom, showOwner);
+			setDraft(undefined);
+		} else {
+			setDraft({
+				...startingPoint,
+				destination: next,
+				caseType: columnPropertyCaseType(next, currentCaseType, caseTypes),
+			});
+		}
+	};
 	const chooseSource = (key: string | null) => {
 		if (key === "add-link") {
-			setLink("");
-			setEditingLink(true);
+			setDraft({ ...startingPoint, link: "" });
 			return;
 		}
 		const next = sources.find((one) => one.key === key);
-		if (next === undefined || onSourceChange === undefined) return;
-		setEditingLink(false);
-		setEditingName(false);
-		const keeps = sourceProperties(next).some(
-			(property) =>
-				property.name === field &&
-				(propertyFilter === undefined || propertyFilter(property)),
-		);
-		onSourceChange(
-			next.via,
-			keeps ? field : "",
-			next.readFrom,
-			keeps ? showOwner : undefined,
-		);
+		if (next) changeSource(next);
 	};
 	const linkValid =
 		CASE_LIST_LINK_NAME_PATTERN.test(link) &&
 		(via !== undefined || link !== "user");
+	const newLink =
+		draft?.link !== undefined && linkValid
+			? ([...(via ?? []), { identifier: link }] as ColumnVia)
+			: undefined;
+	const canLink =
+		newLink &&
+		sourceProperties({ via: newLink }).some((property) =>
+			canChoose(property, { via: newLink }),
+		);
 
 	const inheritedHeader = propertyDisplayLabelForName(
 		field,
-		properties,
+		savedProperties,
 		projectProse,
 	);
 	const usesInheritedHeader = header.trim() === "";
@@ -164,7 +268,11 @@ export function ColumnFieldRow({
 			{onSourceChange !== undefined && currentCaseType !== undefined ? (
 				<div>
 					<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>From</div>
-					<Select value={source?.key ?? "self"} onValueChange={chooseSource}>
+					<Select
+						value={source.key}
+						onValueChange={chooseSource}
+						disabled={draft !== undefined}
+					>
 						<SelectTrigger
 							className="min-h-11 w-full"
 							aria-label="Read information from"
@@ -176,13 +284,7 @@ export function ColumnFieldRow({
 								<SelectItem
 									key={one.key}
 									value={one.key}
-									disabled={
-										!caseTypes
-											.find((type) => type.name === one.caseType)
-											?.properties.some(
-												(property) => propertyFilter?.(property) ?? true,
-											)
-									}
+									disabled={!offersFields(one)}
 									wrap
 								>
 									{one.label}
@@ -195,7 +297,7 @@ export function ColumnFieldRow({
 							</SelectItem>
 						</SelectContent>
 					</Select>
-					{editingLink && (
+					{draft?.link !== undefined && (
 						<div className="mt-2 space-y-2">
 							<label htmlFor={`${id}-link`} className="text-sm">
 								Link name on the case
@@ -203,7 +305,10 @@ export function ColumnFieldRow({
 							<Input
 								id={`${id}-link`}
 								value={link}
-								onChange={(event) => setLink(event.target.value)}
+								disabled={stale}
+								onChange={(event) =>
+									setDraft({ ...draft, link: event.target.value })
+								}
 							/>
 							{link && !linkValid && (
 								<p className="text-xs text-nova-rose">
@@ -214,53 +319,73 @@ export function ColumnFieldRow({
 							)}
 							<div className="flex gap-2">
 								<Button
-									disabled={!linkValid}
+									disabled={stale || !canLink}
 									onClick={() => {
-										onSourceChange(
-											[...(via ?? []), { identifier: link }] as ColumnVia,
-											field,
-										);
-										setEditingLink(false);
+										if (newLink && canLink) changeSource({ via: newLink });
 									}}
 								>
 									Use this link
 								</Button>
-								<Button variant="ghost" onClick={() => setEditingLink(false)}>
+								<Button variant="ghost" onClick={() => setDraft(undefined)}>
 									Cancel
 								</Button>
 							</div>
 						</div>
 					)}
-					<p className="mt-1.5 text-[12px] leading-4 text-nova-text-muted">
-						Choose whose information appears in this column.
+					<p
+						role="status"
+						className="mt-1.5 text-[12px] leading-4 text-nova-text-muted"
+					>
+						{stale
+							? "This column changed. You can cancel and choose again."
+							: destination
+								? `This column still uses “${inheritedHeader}”. Choose information from this source to finish the change.`
+								: "Choose whose information appears in this column."}
 					</p>
 				</div>
 			) : null}
 			<div>
 				<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>Information from</div>
-				<PropertyPicker
-					caseType={readCaseType}
-					sourceProperties={properties}
-					onCreateNew={
-						via === undefined || readCaseType !== undefined
-							? undefined
-							: () => {
-									setPropertyName(field);
-									setEditingName(true);
-								}
-					}
-					createNewLabel="Use a property by name"
-					value={field === "" ? undefined : field}
-					onChange={(next) => {
-						if (showOwner && next !== field && onSourceChange)
-							onSourceChange(via, next, readFrom);
-						else onFieldChange(next);
-					}}
-					filter={propertyFilter}
-					invalid={fieldInvalid}
-					ariaLabel="Information from"
-				/>
-				{editingName && (
+				{!stale && (
+					<PropertyPicker
+						caseType={readCaseType}
+						sourceProperties={properties}
+						onCreateNew={
+							!source.via ||
+							readCaseType !== undefined ||
+							draft?.link !== undefined
+								? undefined
+								: () =>
+										setDraft({
+											...startingPoint,
+											destination,
+											property: destination ? "" : field,
+										})
+						}
+						createNewLabel="Use a property by name"
+						value={destination || field === "" ? undefined : field}
+						onChange={chooseProperty}
+						filter={propertyFilter}
+						admit={(property) => {
+							const issue = issueFor(property, source);
+							return issue
+								? { admitted: false, reason: issueLine(issue) }
+								: { admitted: true };
+						}}
+						invalid={fieldInvalid}
+						ariaLabel="Information from"
+					/>
+				)}
+				{destination && draft?.property === undefined && (
+					<Button
+						className="mt-2"
+						variant="ghost"
+						onClick={() => setDraft(undefined)}
+					>
+						Cancel
+					</Button>
+				)}
+				{draft?.property !== undefined && (
 					<div className="mt-2 space-y-2">
 						<label htmlFor={`${id}-property`} className="text-sm">
 							Property name on the related case
@@ -268,28 +393,29 @@ export function ColumnFieldRow({
 						<Input
 							id={`${id}-property`}
 							value={propertyName}
-							onChange={(event) => setPropertyName(event.target.value)}
+							disabled={stale}
+							onChange={(event) =>
+								setDraft({ ...draft, property: event.target.value })
+							}
 						/>
+						{propertyName && nameIssue && (
+							<p className="text-xs text-nova-rose">{issueLine(nameIssue)}</p>
+						)}
 						<div className="flex gap-2">
 							<Button
-								disabled={
-									!readCasePropertyNameSchema.safeParse(propertyName).success
-								}
-								onClick={() => {
-									onFieldChange(propertyName);
-									setEditingName(false);
-								}}
+								disabled={stale || nameIssue !== undefined}
+								onClick={() => chooseProperty(propertyName)}
 							>
 								Use this property
 							</Button>
-							<Button variant="ghost" onClick={() => setEditingName(false)}>
+							<Button variant="ghost" onClick={() => setDraft(undefined)}>
 								Cancel
 							</Button>
 						</div>
 					</div>
 				)}
 				<InlineError errors={errors ?? []} />
-				{field === "owner_id" && onSourceChange && (
+				{!draft && field === "owner_id" && onSourceChange && (
 					<div className="mt-3">
 						<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>Show owner as</div>
 						<Select

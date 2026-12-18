@@ -23,7 +23,10 @@ import { searchContentWithoutInputs } from "@/lib/domain/searchConditions";
  */
 
 import { addModuleMutation } from "@/lib/doc/addModuleMutation";
-import { reorderDetailTabFields } from "@/lib/doc/caseDetailTabMutations";
+import {
+	type DetailChoiceGuards,
+	reorderDetailTabFields,
+} from "@/lib/doc/caseDetailTabMutations";
 import { retireCaseFormContextTile } from "@/lib/doc/caseFormContextMutations";
 import {
 	columnAddMutation,
@@ -77,8 +80,11 @@ import {
 	fieldKinds,
 	isContainer,
 	isOwnerOnlyCaseSearchConfig,
+	sameColumnVia,
 	slugifyId,
 } from "@/lib/domain";
+import { detailTabForColumn } from "@/lib/domain/detailTabs";
+import { unsortedTilePropertyHiddenFromResults } from "@/lib/domain/expression/detailRowScope";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import {
 	removeByUuid,
@@ -358,12 +364,13 @@ export function addColumnsMutation(
  * preserves both surface sequences and current visibility while replaying the
  * content replacement).
  *
- * Failure arm: columnUuid not in the module's columns array.
+ * Refuse an unknown column or a hide that would change its record source.
  */
 export function updateColumnMutation(
 	mod: Module,
 	columnUuid: Uuid,
 	replacement: Column,
+	choices?: DetailChoiceGuards,
 ): CaseListMutationResult {
 	const op = replaceByUuid(
 		mod.caseListConfig?.columns ?? [],
@@ -381,6 +388,28 @@ export function updateColumnMutation(
 		};
 	}
 	const nextColumn = { ...replacement, uuid: columnUuid };
+	const tile = mod.caseListConfig?.tile;
+	// Only a records tab needs to retain a different row on hide. An
+	// ordinary tile must honor the replacement's list membership, which
+	// determines search when the menu switches back to rows.
+	if (
+		!nextColumn.notOnList &&
+		nextColumn.visibleInDetail === false &&
+		unsortedTilePropertyHiddenFromResults(tile, nextColumn) &&
+		unsortedTilePropertyHiddenFromResults(tile, current) &&
+		current.kind !== "calculated" &&
+		nextColumn.kind !== "calculated" &&
+		current.field === nextColumn.field &&
+		sameColumnVia(current.via, nextColumn.via) &&
+		detailTabForColumn(mod.caseListConfig, columnUuid)?.rowSource
+	) {
+		if (current.notOnList)
+			return {
+				error:
+					"Hiding this field and putting it back on the list would make it read the selected case instead of the record in its tab. You can keep notOnList set to true.",
+			};
+		nextColumn.notOnList = true;
+	}
 	const mutations: Mutation[] = [];
 	if (!columnContentEqualIgnoringGranularSlots(current, nextColumn)) {
 		mutations.push({
@@ -394,7 +423,12 @@ export function updateColumnMutation(
 	mutations.push(...columnSortMutations(current, nextColumn, mod.uuid));
 	return {
 		ok: true,
-		mutations: withDetailFieldLayout(mod.uuid, mod.caseListConfig, mutations),
+		mutations: withDetailFieldLayout(
+			mod.uuid,
+			mod.caseListConfig,
+			mutations,
+			choices,
+		),
 	};
 }
 

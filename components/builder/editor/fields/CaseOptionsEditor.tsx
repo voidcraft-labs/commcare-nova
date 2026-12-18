@@ -25,6 +25,7 @@ import {
 	caseSelectionCardinality,
 	type Form,
 	formOpensWithOneCase,
+	hasAuthoredCasePropertyName,
 	type Module,
 	reachableCaseTypes,
 	type UserProperty,
@@ -40,13 +41,18 @@ import {
 	prop,
 	term,
 } from "@/lib/domain/expression";
+import type { Platform } from "@/lib/domain/platforms";
 import { propertyDisplayLabel } from "@/lib/domain/propertyDisplay";
 import { useCanEdit } from "@/lib/session/hooks";
-import { freshCaseSource } from "./optionsSourceModel";
+import {
+	caseChoicePropertyRefusal,
+	freshCaseSource,
+} from "./optionsSourceModel";
 
 export function CaseOptionsEditor({
 	expressionContext,
 	source,
+	platforms,
 	caseTypes,
 	formContext,
 	formFields,
@@ -59,6 +65,7 @@ export function CaseOptionsEditor({
 }: {
 	expressionContext: ExpressionContext | undefined;
 	source: CaseOptionsSource;
+	platforms: readonly Platform[];
 	caseTypes: readonly CaseType[];
 	formContext: { form: Form; module: Module } | null;
 	formFields: readonly EditorFormFieldDecl[];
@@ -75,6 +82,26 @@ export function CaseOptionsEditor({
 	const labelId = useId();
 	const sortId = useId();
 	const type = caseTypes.find((type) => type.name === source.caseType);
+	const choices = type?.properties.filter(hasAuthoredCasePropertyName);
+	const canChoose = (name: string) =>
+		choices?.some((property) => property.name === name) &&
+		!caseChoicePropertyRefusal(name, platforms);
+	const items = choices?.map((property) => {
+		const refusal = caseChoicePropertyRefusal(property.name, platforms);
+		return (
+			<SelectItem
+				key={property.name}
+				value={property.name}
+				disabled={!!refusal}
+				wrap
+			>
+				<span>
+					{propertyDisplayLabel(property, project)}
+					{refusal && <span className="block text-xs">{refusal}</span>}
+				</span>
+			</SelectItem>
+		);
+	});
 	const labelProperty = type?.properties.find(
 		(property) => property.name === source.labelProperty,
 	);
@@ -102,10 +129,8 @@ export function CaseOptionsEditor({
 	};
 	const valid =
 		expressionContext !== undefined &&
-		type?.properties.some(
-			(property) => property.name === source.labelProperty,
-		) &&
-		(source.sortProperty === undefined || sortProperty !== undefined) &&
+		canChoose(source.labelProperty) &&
+		(source.sortProperty === undefined || canChoose(source.sortProperty)) &&
 		(source.filter === undefined ||
 			checkExpression(source.filter, expressionContext).errors.length === 0);
 	return (
@@ -142,10 +167,7 @@ export function CaseOptionsEditor({
 					value={source.labelProperty}
 					disabled={!canEdit}
 					onValueChange={(next) => {
-						if (
-							next &&
-							type?.properties.some((property) => property.name === next)
-						)
+						if (next && canChoose(next))
 							onChange({ ...source, labelProperty: next });
 					}}
 				>
@@ -156,13 +178,7 @@ export function CaseOptionsEditor({
 								: source.labelProperty}
 						</SelectValue>
 					</SelectTrigger>
-					<SelectContent>
-						{type?.properties.map((property) => (
-							<SelectItem key={property.name} value={property.name}>
-								{propertyDisplayLabel(property, project)}
-							</SelectItem>
-						))}
-					</SelectContent>
+					<SelectContent>{items}</SelectContent>
 				</Select>
 				<FieldDescription>
 					Each answer saves the record's unique ID. Labels are record data and
@@ -178,10 +194,7 @@ export function CaseOptionsEditor({
 						if (next === "-") {
 							const { sortProperty: _old, ...remaining } = source;
 							onChange(remaining);
-						} else if (
-							next &&
-							type?.properties.some(({ name }) => name === next)
-						) {
+						} else if (next && canChoose(next)) {
 							onChange({ ...source, sortProperty: next });
 						}
 					}}
@@ -195,11 +208,7 @@ export function CaseOptionsEditor({
 					</SelectTrigger>
 					<SelectContent>
 						<SelectItem value="-">Device record order</SelectItem>
-						{type?.properties.map((property) => (
-							<SelectItem key={property.name} value={property.name}>
-								{propertyDisplayLabel(property, project)}
-							</SelectItem>
-						))}
+						{items}
 					</SelectContent>
 				</Select>
 			</Field>

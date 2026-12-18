@@ -66,6 +66,21 @@ export function columnPropertyScope(
 	return columnRelations(caseTypes).reached(listCaseType, column.via);
 }
 
+const declaringTypes = partAnswer(
+	"case types declaring each property for open links",
+	(types: readonly CaseType[]) => {
+		const byName = new Map<string, string[]>();
+		for (const type of types) {
+			for (const { name } of type.properties) {
+				const owners = byName.get(name);
+				if (owners) owners.push(type.name);
+				else byName.set(name, [type.name]);
+			}
+		}
+		return byName;
+	},
+);
+
 /** An open native index is also a dependency of each declared case type that
  * holds the named property. A read can reach a row from outside the catalog. */
 export function columnPropertyBindings(
@@ -78,11 +93,7 @@ export function columnPropertyBindings(
 	return [
 		...new Set([
 			...scope.types,
-			...caseTypes
-				.filter((type) =>
-					type.properties.some((property) => property.name === column.field),
-				)
-				.map((type) => type.name),
+			...(declaringTypes(caseTypes).get(column.field) ?? []),
 		]),
 	].sort();
 }
@@ -173,11 +184,14 @@ export function nameAfterReachedPropertyRename(
  * types can agree on a value type while having different choice labels. An
  * open link can read an older property absent from every known definition. */
 export function propertiesReachedByColumn(
-	column: Pick<PropertyColumn, "via">,
+	column: Pick<PropertyColumn, "via" | "readFrom">,
 	origin: string | undefined,
 	types: readonly CaseType[],
 	currentField?: string,
 ): readonly CaseProperty[] {
+	// A worker record can be read even when no menu lists that type.
+	if (column.readFrom === "worker-record")
+		return caseTypeIn(types, USERCASE_CASE_TYPE)?.properties ?? [];
 	if (origin === undefined) return [];
 	const scope = columnPropertyScope(column, origin, types);
 	if (!scope.open && scope.types.length === 1)

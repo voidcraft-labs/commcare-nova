@@ -3649,14 +3649,36 @@
 		"gates": []
 	},
 	{
+		"id": "expressions-and-data/web-apps-case-property-read",
+		"area": "expressions-and-data",
+		"section": "XPath functions and structure",
+		"item": "An expression reads a case property whose name Formplayer can parse and the oldest supported Android runtime cannot",
+		"surfaceKeys": [],
+		"noSurfaceKey": "A relation between a bound case step and the two worker name tables. The step itself has no fixed schema key.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: the expression keeps the property name in a Web Apps app.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (some supported Android devices cannot read this property name)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "some supported Android devices cannot read this property name"
+			}
+		},
+		"emission": { "cell": "The original property step", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
 		"area": "expressions-and-data",
 		"section": "XPath functions and structure",
-		"item": "a read of a case property whose name a worker's XPath reads and Nova's property names leave out (one starting with a letter past ASCII or an underscore, or holding a period), in any expression a form, menu, case list, badge or repeat count holds, or in a case preload",
+		"item": "A case property read whose name a worker can parse but which Nova cannot carry through Preview (`__proto__`) or HQ cannot keep in that condition (such as a Greek initial in a form filter)",
 		"surfaceKeys": [],
 		"noSurfaceKey": "a relation between a read and the names Nova's case property grammar holds, which no surface item states",
 		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: Nova's case property names do not hold the name yet. Nothing in CommCare HQ needs changing: Core's lexer reads the name (`Lexer.java::isAlpha`)",
+		"dispositionCell": "**HELD-NEW**: Core reads the step, but Nova cannot yet preserve the value on every path that reads it.",
 		"subject": "case-property-names",
 		"owner": "xform",
 		"platforms": {

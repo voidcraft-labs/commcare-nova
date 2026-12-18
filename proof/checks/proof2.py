@@ -341,24 +341,27 @@ def document_sites(document, records):
     """``build_sites`` of each build proof 2 compares on one document, A's and B's aligned to A under each
     configuration, and ``header_sites`` of the two stored apps they are built from, as one
     (``changes.merged_sites``: an element two builds place apart is no place)."""
-    from proof.checks import calculated_sort_wording, changes, observations, search_group_wording, xform_parts
+    from proof.checks import (
+        calculated_sort_wording, changes, column_choice_wording, observations, search_group_wording, xform_parts,
+    )
     from proof.checks.compare.build_files import artifact_for
 
     found = []
     for name in sorted(document.exports):
         observed = observations.republish_view(records, name)
         found.append(search_group_wording.source_sites(document, records, name))
+        choices = column_choice_wording.source_sites(document, records, name)
+        found.append(choices)
         calculated = calculated_sort_wording.source_sites(document, records, name)
         found.append(calculated)
         if observed.a is not None and observed.a.build is not None and observed.b_aligned is not None:
             initial, aligned = observed.a.build, observed.b_aligned
-            found.append(calculated_sort_wording.build_sites(initial.files, aligned.files, calculated))
-            found.extend(
-                calculated_sort_wording.build_sites(
-                    files, aligned.profile_files.get(profile), calculated, profile=profile,
+            for wording, saved in ((calculated_sort_wording, calculated), (column_choice_wording, choices)):
+                found.append(wording.build_sites(initial.files, aligned.files, saved))
+                found.extend(
+                    wording.build_sites(files, aligned.profile_files.get(profile), saved, profile=profile)
+                    for profile, files in initial.profile_files.items()
                 )
-                for profile, files in initial.profile_files.items()
-            )
         if observed.a is not None and observed.a.build is not None:
             found.append(build_sites(observed.a.build.files, observed.a.doc))
             if changes.has_search_order_suffix(document):

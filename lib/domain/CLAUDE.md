@@ -251,6 +251,10 @@ of the list, which the list's filter matches), and not on the list
 (`notOnList: true` beside `visibleInList: false`, no field of the list in
 either layout; the case's detail alone holds it). `columnOnList` reads the
 third state, and both of the config's sequences still name such a column.
+A saved link needs its origin even when neither screen displays it. An
+item left off the list walks from the row its position will regain on
+Details. Otherwise it walks from the menu. This is separate from deciding
+which rows Preview reads and which fields a publish writes.
 Two predicates in `modules.ts` are
 the authored-to-runtime projection. `caseListColumnRuns(column, config)` says
 a runtime evaluates the column's value: every column on the list of a list
@@ -351,8 +355,22 @@ Formplayer decodes the instance as ASCII. Save to Case changes use the ASCII
 link grammar.
 A native property column reads through `PropertyRef.readReached`: the walk
 prints and compiles with no case-type predicate, and its value is text unless
-every known destination agrees on a type and no hop is open. Property names
-preserve exact portable name units after the ASCII initial required by HQ.
+every known destination agrees on a type and no hop is open. A catalog or
+formula can name a restored case property a supported worker reads as a
+single path step except for the exact key `__proto__`, which React drops
+from Preview's case snapshots. The slot and platform checks apply at the
+read, including a direct reference in wording or a current translation.
+A name only Formplayer's JVM accepts needs Web Apps. A query across restored
+case types can also name a child directly (`restored-property`). Bring-in,
+platform planning and the expression checker apply the worker's name rules
+to that child, even in a row predicate or when an ID or position selects
+one case. A key read only by the server keeps the server's own rules.
+HQ interpolates a Children tab's filter and a
+column's mapping condition. A calculation can display `first.name` on the
+tab, but neither condition can read that typed case property.
+`casePropertyPathIssue` keeps these checks local to case properties so
+existing lookup column references remain loadable. The native property pickers,
+Case Management preloads and writes keep the ASCII initial required by HQ.
 The HQ Data Dictionary has a 255-character limit on the names it can catalog.
 The form editor and case transaction can keep longer keys. Save to Case
 uses its ASCII editor grammar. Advanced Case Management can keep
@@ -1214,6 +1232,12 @@ that case: `session-datum { selected-case }` for its id and a `project` over
 the entry passes through that menu as one case (`entryDatumSupplies.ts`;
 `expression/chosenCase.ts` builds and recognizes the read, and
 `expression/typeChecker.ts::chosenCaseAdmission` refuses it everywhere else).
+
+Case-list choice labels follow the property reached on each screen.
+`columnOptionOwners` resolves Results from the menu and Details from its
+tab's row before following the link. Wording and translation units use
+the same owners, including stored labels on a hidden screen. A worker
+property does not inherit the selected case's options.
 
 ## Organization shape
 

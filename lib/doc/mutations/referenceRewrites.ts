@@ -201,8 +201,12 @@ export function rewriteModuleCaseRefs(
 	resolveCaseProperty: CasePropertyNameResolver,
 	doc: BlueprintDoc,
 	readRelations: () => readonly CaseType[],
+	original: boolean,
 ): ModuleCaseRefRewrites {
-	const ops = { resolveCaseProperty, caseTypes: doc.caseTypes ?? [] };
+	const ops = {
+		resolveCaseProperty,
+		caseTypes: original ? (doc.caseTypes ?? []) : readRelations(),
+	};
 	let columnsRewritten = 0;
 	let astRefsRewritten = 0;
 	for (const slot of MODULE_REFERENCE_SLOTS) {
@@ -211,7 +215,12 @@ export function rewriteModuleCaseRefs(
 		if (slot.kind === "options-source")
 			astRefsRewritten += rewriteExpressions(mod, `${slot.path}.filter`, ops);
 	}
-	for (const property of moduleCaseProperties(doc, mod, readRelations)) {
+	for (const property of moduleCaseProperties(
+		doc,
+		mod,
+		readRelations,
+		original,
+	)) {
 		const next = property.types
 			.map((type) => resolveCaseProperty(type, property.name))
 			.find((name) => name !== undefined);

@@ -202,7 +202,6 @@ import {
 	propertyFallbackDisplayLabel,
 	propertyTypeLabel,
 } from "@/lib/domain/propertyDisplay";
-import { isDeviceOnlyCaseProperty } from "@/lib/domain/standardCaseProperties";
 import { useCanEdit } from "@/lib/session/hooks";
 import { DISCLOSURE_ROW_CLS } from "@/lib/styles";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
@@ -238,6 +237,7 @@ import {
 	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
+import { isSearchableCaseProperty } from "../searchRequestProperties";
 import {
 	labelFromProperty,
 	pickSeedProperty,
@@ -349,6 +349,7 @@ interface PendingStandardReplacement {
 	readonly next: SimpleSearchInputDef;
 	readonly resultingMode: SearchInputMode["kind"];
 	readonly modeAdjustment?: string;
+	readonly propertyChange?: string;
 	readonly meaningfulDefaultRemoved: boolean;
 	/** The replacement can't search for blank, so Also find blank turns off. */
 	readonly searchForBlankRemoved: boolean;
@@ -1437,17 +1438,13 @@ function VisibleSearchInputEditor({
 		// anchor property when it has the round-trip shape; otherwise
 		// seed the way a fresh field would.
 		const ct = caseTypes.find((c) => c.name === currentCaseType);
-		const properties = ct?.properties ?? [];
 		const used = new Set(
 			siblings.flatMap((s) =>
 				s.kind === "simple" && s.uuid !== value.uuid ? [s.property] : [],
 			),
 		);
 		const recovered = recoverAnchoredProperty(value.predicate);
-		const propertyDef =
-			(recovered !== undefined
-				? properties.find((p) => p.name === recovered)
-				: undefined) ?? pickSeedProperty(ct, used);
+		const propertyDef = pickSeedProperty(ct, used, recovered);
 		if (propertyDef === undefined) return null;
 		const dataType = effectiveDataType(propertyDef);
 		const currentOptions = isSelectSearchInput(value)
@@ -1534,6 +1531,10 @@ function VisibleSearchInputEditor({
 			source: value,
 			next,
 			resultingMode,
+			...(recovered !== undefined &&
+				recovered !== propertyDef.name && {
+					propertyChange: `This field will search “${propertyDef.name}” instead of “${recovered}”.`,
+				}),
 			...(resultingMode === kind
 				? {}
 				: {
@@ -2547,17 +2548,11 @@ function BindingPicker({
 	// A case's location is no property HQ's case search holds, so a search
 	// field can't offer it (`CASE_LIST_SEARCH_INPUT_DEVICE_ONLY_PROPERTY`).
 	const thisCaseProperties = useMemo(
-		() =>
-			(ct?.properties ?? []).filter(
-				(property) => !isDeviceOnlyCaseProperty(property.name),
-			),
+		() => (ct?.properties ?? []).filter(isSearchableCaseProperty),
 		[ct],
 	);
 	const parentCaseProperties = useMemo(
-		() =>
-			(parentCt?.properties ?? []).filter(
-				(property) => !isDeviceOnlyCaseProperty(property.name),
-			),
+		() => (parentCt?.properties ?? []).filter(isSearchableCaseProperty),
 		[parentCt],
 	);
 	const hasAnyProperties =
@@ -2778,7 +2773,9 @@ function standardReplacementConsequence(
 		return "The custom condition will be removed. You can undo this change.";
 	}
 	const match = SEARCH_MODE_LABELS[pending.resultingMode];
-	const modeAdjustment = pending.modeAdjustment ?? "";
+	const modeAdjustment = [pending.propertyChange, pending.modeAdjustment]
+		.filter(Boolean)
+		.join(" ");
 	const defaultConsequence = pending.meaningfulDefaultRemoved
 		? ` The starting value will also be removed because ${SEARCH_INPUT_TYPE_LABELS[pending.next.type]} can't use it.`
 		: "";

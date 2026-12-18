@@ -56,6 +56,7 @@ import type {
 import { columnKindPropertyRequirement } from "@/lib/domain";
 import { bindWorkerColumn } from "@/lib/domain/columnRelation";
 import {
+	PLATFORMS,
 	type PlatformFeatureId,
 	platformPickerLine,
 	platformRefusal,
@@ -69,6 +70,7 @@ import {
 import {
 	type ColumnCardSchema,
 	type ColumnEditContext,
+	canReuseColumnProperty,
 	canSeedColumnKind,
 	columnCardSchemaList,
 	columnCardSchemas,
@@ -76,6 +78,11 @@ import {
 } from "./columnEditorSchemas";
 import { caseViewWorkerRecord } from "./columnSources";
 import { NO_SEARCH_INPUTS } from "./searchInputResolution";
+import {
+	type ColumnPropertyContext,
+	SAVED_FIELD_SORT_REASON,
+	savedFieldSortBlocksDisplay,
+} from "./seeds";
 
 /**
  * Module-scoped empty validity-index passed to the predicate
@@ -98,16 +105,15 @@ interface ColumnEditorProps {
 	/** Blueprint case-type definitions. Drives the property
 	 *  picker's dropdown content. */
 	readonly caseTypes: readonly CaseType[];
-	/**
-	 * The case-type the column reads against. The case list
-	 * always reads against the module's case-type, so the editor
-	 * doesn't take a relation walk: properties resolve against
-	 * the originating scope only.
-	 */
+	/** The current screen's row, before following any links. */
 	readonly currentCaseType: string;
+	readonly otherRows?: ColumnPropertyContext["otherRows"];
 	readonly userProperties?: readonly UserProperty[];
 	/** Whether the module currently emits the Search workflow. */
 	readonly searchIsEffective?: boolean;
+	/** A hidden list field and a Details order field each store the raw name. */
+	readonly needsRawField?: boolean;
+	readonly detailOrderField?: boolean;
 	/** Whether the list orders by this column's mapping table. */
 	readonly ordersByMapping?: boolean;
 	/**
@@ -140,8 +146,11 @@ export function ColumnEditor({
 	onChange,
 	caseTypes,
 	currentCaseType,
+	otherRows,
 	userProperties = [],
 	searchIsEffective = false,
+	needsRawField = false,
+	detailOrderField = false,
 	ordersByMapping = false,
 	onValidityChange,
 }: ColumnEditorProps) {
@@ -156,6 +165,7 @@ export function ColumnEditor({
 		} else onChange(bindWorkerColumn(next, userProperties));
 	};
 	const projectProse = useProseProjection();
+	const platforms = useDeclaredPlatforms();
 	const buildContext = useExpressionSlotContextBuilder();
 	const noteFeatures = useOwnerPlatformFeatures(
 		moduleUuid === undefined
@@ -179,7 +189,7 @@ export function ColumnEditor({
 		[moduleUuid, buildContext],
 	);
 	const sourceCaseTypes = useMemo(
-		() => [...caseTypes, caseViewWorkerRecord(userProperties)],
+		() => Object.freeze([...caseTypes, caseViewWorkerRecord(userProperties)]),
 		[caseTypes, userProperties],
 	);
 	const ctx = useMemo<ColumnEditContext>(
@@ -188,8 +198,14 @@ export function ColumnEditor({
 			expressionContextForColumn,
 			caseTypes: sourceCaseTypes,
 			currentCaseType,
+			otherRows,
 			userProperties,
 			searchIsEffective,
+			needsRawField,
+			detailOrderField,
+			currentKind: value.kind,
+			sort: value.sort,
+			platforms,
 			ordersByMapping,
 		}),
 		[
@@ -197,8 +213,14 @@ export function ColumnEditor({
 			expressionContextForColumn,
 			sourceCaseTypes,
 			currentCaseType,
+			otherRows,
 			userProperties,
 			searchIsEffective,
+			needsRawField,
+			detailOrderField,
+			value.kind,
+			value.sort,
+			platforms,
 			ordersByMapping,
 		],
 	);
@@ -338,7 +360,7 @@ function KindPicker({
 	 * platform's reason, as the gate refuses it. */
 	const distanceRefusal = platformRefusal(
 		"worker-distance",
-		useDeclaredPlatforms(),
+		ctx.platforms ?? PLATFORMS,
 	);
 
 	const nextFor = (targetKind: ColumnKind): Column | undefined =>
@@ -396,10 +418,22 @@ function KindPicker({
 						const isCurrent = s.kind === currentKind;
 						const refusal =
 							s.kind === "worker-distance" ? distanceRefusal : undefined;
-						const isApplicable =
+						const fits = (context: ColumnEditContext) =>
 							currentValue.kind === "calculated"
-								? canSeedColumnKind(ctx, s.kind)
-								: property !== undefined && s.applicableForProperty(property);
+								? canSeedColumnKind(context, s.kind)
+								: canReuseColumnProperty(
+										context,
+										currentValue,
+										property,
+										s.kind,
+									);
+						const isApplicable = fits(ctx);
+						const blockedBySort =
+							!isCurrent &&
+							!isApplicable &&
+							(savedFieldSortBlocksDisplay(ctx.sort, currentKind, s.kind) ||
+								(ctx.sort?.savedFieldSort &&
+									fits({ ...ctx, sort: undefined })));
 						return (
 							<DropdownMenuItem
 								key={s.kind}
@@ -428,11 +462,13 @@ function KindPicker({
 												: "text-nova-text-muted"
 										}`}
 									>
-										{refusal !== undefined && !isCurrent
-											? platformPickerLine(refusal)
-											: isApplicable
-												? s.description
-												: `Choose ${s.applicabilityRequirement ?? "different information"}`}
+										{blockedBySort
+											? SAVED_FIELD_SORT_REASON
+											: refusal !== undefined && !isCurrent
+												? platformPickerLine(refusal)
+												: isCurrent || isApplicable
+													? s.description
+													: `Choose ${s.applicabilityRequirement ?? "different information"}`}
 									</div>
 								</span>
 								{isCurrent && (

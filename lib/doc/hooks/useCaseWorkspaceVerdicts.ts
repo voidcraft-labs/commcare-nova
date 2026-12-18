@@ -2,8 +2,17 @@
 
 import { useCallback } from "react";
 import { shallow } from "zustand/shallow";
-import type { CaseListConfig, Column, SortComparison } from "@/lib/domain";
+import type {
+	BlueprintDoc,
+	CaseListConfig,
+	Column,
+	SortComparison,
+} from "@/lib/domain";
 import { previewCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
+import {
+	type DetailChoiceGuards,
+	detailChoiceGuards,
+} from "../caseDetailTabMutations";
 import {
 	type CaseWorkspaceBoundaryVerdicts,
 	caseListOrderChoiceRefusal,
@@ -20,6 +29,20 @@ const CLEAN_VERDICTS: CaseWorkspaceBoundaryVerdicts = {
 	excludedOwnerIdsBroken: false,
 	brokenColumnUuids: [],
 };
+
+/** Hiding a field or switching to Rows can change a saved option owner.
+ * Subscribe to those decisions, including changes made in Languages. */
+export function useDetailChoiceGuards(
+	moduleUuid: Uuid | undefined,
+): DetailChoiceGuards {
+	return useBlueprintDocEq(
+		useCallback(
+			(doc: BlueprintDoc) => detailChoiceGuards(doc, moduleUuid),
+			[moduleUuid],
+		),
+		shallow,
+	);
+}
 
 function equalVerdicts(
 	left: CaseWorkspaceBoundaryVerdicts,

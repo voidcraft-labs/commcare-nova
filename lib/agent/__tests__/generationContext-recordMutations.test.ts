@@ -305,6 +305,7 @@ describe("GenerationContext.recordMutations", () => {
 		});
 		const rename: Mutation = {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "patient", from: "age", to: "years" }],
 		};
 
@@ -383,6 +384,7 @@ describe("GenerationContext.recordMutations", () => {
 		});
 		const rename: Mutation = {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "patient", from: "age", to: "years" }],
 		};
 

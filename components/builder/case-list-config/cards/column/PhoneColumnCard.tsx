@@ -34,6 +34,7 @@ interface PhoneColumnCardProps {
 export function PhoneColumnCard({
 	value,
 	onChange,
+	ctx,
 	errors,
 }: PhoneColumnCardProps) {
 	const setField = (next: string) =>
@@ -42,15 +43,12 @@ export function PhoneColumnCard({
 		onChange(phoneColumn(value.uuid, value.field, next, slotsFrom(value)));
 	return (
 		<ColumnFieldRow
-			via={value.via}
-			readFrom={value.readFrom}
-			showOwner={value.showOwner}
+			column={value}
+			context={ctx}
 			onSourceChange={(via, field, readFrom, showOwner) =>
 				onChange(columnWithSource(value, via, field, readFrom, showOwner))
 			}
-			field={value.field}
 			onFieldChange={setField}
-			header={value.header}
 			onHeaderChange={setHeader}
 			propertyFilter={acceptsPhoneColumn}
 			errors={errors}

@@ -155,6 +155,7 @@ describe("case-property rename through the guarded writer", () => {
 			.execute();
 		const command = {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [
 				{ caseType: "patient", from: "a", to: "b" },
 				{ caseType: "patient", from: "b", to: "a" },

@@ -61,7 +61,6 @@ import {
 	linkedWritePropertyScope,
 } from "@/lib/domain/caseWriteViews";
 import { columnPropertyBindings } from "@/lib/domain/columnRelation";
-import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import type {
 	DatumRef,
@@ -78,6 +77,7 @@ import {
 	expressionSlotValues,
 	translatedFieldProse,
 } from "@/lib/domain/referenceSlots";
+import { automationScopeCaseType } from "./casePropertyRenames";
 import { moduleCaseProperties } from "./moduleCaseProperties";
 
 // ── Index primitives ────────────────────────────────────────────────
@@ -365,36 +365,20 @@ function extractCarrierEdges(
 	}
 	const automation = ownRecordValue(automationsOf(doc), carrier);
 	if (automation) {
-		extractAutomationEdges(makeSink(index, carrier), doc, automation);
+		extractAutomationEdges(makeSink(index, carrier), relationTypes, automation);
 	}
-}
-
-function automationScopeCaseType(
-	doc: BlueprintDoc,
-	automation: Automation,
-	scope: "case" | "parent" | "host",
-): string | undefined {
-	if (scope === "case") return automation.caseType;
-	const source = doc.caseTypes?.find(
-		(type) => type.name === automation.caseType,
-	);
-	if (source?.parent_type === undefined) return undefined;
-	if (scope === "host" && source.relationship !== "extension") {
-		return undefined;
-	}
-	return source.parent_type;
 }
 
 function extractAutomationEdges(
 	sink: EdgeSink,
-	doc: BlueprintDoc,
+	relationTypes: RelationTypes,
 	automation: Automation,
 ): void {
 	sink.edge(caseTypeTargetKey(automation.caseType), "automation_case_type");
 	for (const criterion of automation.criteria) {
 		if (criterion.kind === "match-property") {
 			const caseType = automationScopeCaseType(
-				doc,
+				relationTypes,
 				automation,
 				criterion.scope,
 			);
@@ -417,7 +401,11 @@ function extractAutomationEdges(
 				update.target,
 				...(update.value.kind === "case-property" ? [update.value.source] : []),
 			]) {
-				const caseType = automationScopeCaseType(doc, automation, target.scope);
+				const caseType = automationScopeCaseType(
+					relationTypes,
+					automation,
+					target.scope,
+				);
 				if (caseType !== undefined) {
 					sink.edge(
 						casePropertyTargetKey(caseType, target.property),
@@ -842,25 +830,8 @@ function extractModuleEdges(
 						if (column.kind === "calculated") continue;
 						if (column.readFrom && !column.workerPropertyUuid)
 							sink.edge(workerFieldNameTargetKey(column.field), slot.slot);
-						// A column read through a relation names a property of the
-						// case its walk reaches, and the walk names that type
-						// (the walk's own hints are `case_list_column_via`'s).
-						for (const caseType of columnCaseScopes(
-							doc,
-							{ ...mod, caseType: effectiveType },
-							column,
-						).flatMap((origin) =>
-							column.via === undefined
-								? [origin]
-								: columnPropertyBindings(column, origin, relationTypes()),
-						)) {
-							sink.edge(
-								casePropertyTargetKey(caseType, column.field),
-								slot.slot,
-							);
-							if (column.via !== undefined)
-								sink.edge(caseTypeTargetKey(caseType), slot.slot);
-						}
+						// The case property and its reached types use the same
+						// owners as a rename, in moduleCaseProperties below.
 					}
 				} else if (slot.slot === "search_input_property") {
 					for (const input of mod.caseListConfig?.searchInputs ?? []) {

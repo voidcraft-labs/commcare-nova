@@ -285,6 +285,25 @@ What else a batch asks of the whole app, and from which state:
   are read from one settled copy taken after the rewrite. A language's
   entries keep their keys unless an option moved. Swaps and cycles rebuild
   all keys together so a destination cannot overwrite its next source.
+  Replay checks the same one-to-one relation and vacancy as admission.
+  Only a new edit or its inverse checks whether a related read or write
+  would change meaning. An untyped restored property or a label, sort
+  or match key across all available cases cannot follow a single type.
+  Refuse a rename from or to that key. An attribute with the same name
+  is independent. New commands carry `referenceScope: "all"`
+  through history and peer replay. The original command used a menu’s
+  own case type, skipped fields with no projection on either screen,
+  treated worker fields as list fields and used only declared links in
+  menu expressions, automations and translations. It moved option keys
+  only on the catalog. Keep those rules for replay. Only the current
+  command can start a new edit. If a new write blocks Undo, its value can
+  identify the rename only when that destination is unique.
+- `caseListColumnMutations.ts::fieldsForRows` plans the list membership
+  and any hidden positions before the tile is removed. A new hidden
+  row must have a name and source Results can use, even when the field
+  was previously read only on a records tab. A linked property with
+  option labels can require an expression on Results and a plain read
+  on Details. Check Search on the case each detail would actually read.
 - A change to an opening record reads the stored choices of the form and
   its parent directly. An implicit menu choice alone needs the current
   link analysis to allocate tags and include a generated worker choice.
@@ -318,6 +337,22 @@ one derivation of each whole-app answer for the document it commits.
 `__tests__/appliedBatchEquivalence.test.ts` holds the two steps to the
 one-recipe reducer they replaced, over the oracle corpora.
 
+`caseDetailTabMutations.ts` checks which case supplies a choice's labels
+on each screen. Hiding or moving a tab anchor must keep the owner of a
+hidden choice. A move to a selected-case tab must keep saved wording
+for both the option and its individual Details and Search overrides.
+Recheck on the document being committed, including translation edits
+made since the inspector opened.
+
+An older hidden field just before a tab can still own that tab's choice
+labels. When only that tab explains the saved labels, `withDetailFieldLayout`
+restores its first field there. Keep both possible owners when showing the
+field would discard either one's wording. Membership and saved label guards
+come from the same layout. Historical batches replay their recorded grouping.
+Renames include the option owners on both screens while a field is hidden.
+Keep the tab a reveal would choose when a second use of the same translation
+appears or disappears, including changes to the available languages.
+
 The Builder's selected worker-language lens is ambient only inside
 `BuilderLocalizationProvider`. Named entity hooks project app/module/form/field
 display text through that context, and `useBlueprintMutations` lowers edits of
@@ -336,7 +371,7 @@ Agent, MCP, replay, hydration, autosave folding, and direct `appliedBatch` calle
 outside this context and continue to consume the canonical mutation dialect
 with no ambient language behavior.
 
-A write through an unqualified case link depends on the property on each reachable type, including the types of replacement selections in shared form entries. Its actual submitted key can follow an app-wide rename when every destination takes the same name. An open destination retains its existing spelling. A linked write adds dependency edges without declaring a property on a case type it may never reach.
+A write through an unqualified case link depends on the property on each reachable type, including the types of replacement selections in shared form entries. HQ can follow that link beyond the app's declared relationships. An open read or write keeps its literal key, so a rename must avoid both moving that key away and moving a different value into it. A linked write adds dependency edges without declaring a property on a case type it may never reach. A closed read follows a swap, but a previously absent binding must stay absent. Resolve a form-written link against the same relation catalog during planning and rewriting. Check the inverse on every resulting document. A Search across record types can gain a new property owner even in a single-language app, and saved wording can give a hidden field another owner. A refusal must reach both the rename review and Undo.
 
 The reference index follows a shared entry’s choice back to the parent form that writes a link or saves through it. Basic browse offers the list’s extra case types. Advanced browse selects only the declared type. Android can also keep a case selected through an active standalone Search or passed automatically from an earlier form. Web Apps checks that selection against the destination list again.
 

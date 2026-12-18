@@ -9,7 +9,11 @@
 import AdmZip from "adm-zip";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	resolveCaseListConfig,
+	workerPropertyUuid,
+} from "@/lib/__tests__/docHelpers";
 import type { HqApplication } from "@/lib/commcare";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
@@ -22,22 +26,33 @@ import {
 	type CaseListConfig,
 	type CaseListOrderPlan,
 	type CaseListOrderRule,
+	type Column,
 	calculatedColumn,
 	columnSort,
 	dateColumn,
+	effectiveCaseTypes,
+	effectiveWorkerCaseType,
 	idMappingColumn,
 	idMappingEntry,
 	imageMapColumn,
 	imageMapEntry,
+	linkColumn,
 	plainColumn,
+	printProseTemplate,
 	proseText,
 	tileCell,
 } from "@/lib/domain";
 import { prop, term } from "@/lib/domain/expression";
+import {
+	caseListFilterContext,
+	caseListFilterFields,
+} from "@/lib/preview/engine/caseListFilterFields";
 import { previewCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
+import { relatedColumnProperties } from "@/lib/preview/localizedCaseProperties";
 import { mediaIds, mediaManifest } from "./mediaWireFixtures";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import { readXmlEvidence, type XmlEvidence, xmlChildren } from "./xmlEvidence";
+import { xpathEvidence } from "./xpathEvidence";
 
 const id = (name: string) => testUuid(`order-parity-${name}`);
 const HIDDEN = { visibleInList: false } as const;
@@ -287,6 +302,183 @@ it("exports a menu without a case list without adding sort elements", () => {
 	expect(expandDoc(doc).modules[0].case_details.short.sort_elements).toEqual(
 		[],
 	);
+});
+
+function workerList(columns: Column[]) {
+	return buildDoc({
+		workerProperties: ["area"],
+		modules: [
+			{
+				name: "Clients",
+				caseType: "client",
+				caseListMenuItem: {},
+				caseListConfig: { columns, searchInputs: [] },
+			},
+		],
+		caseTypes: [
+			{
+				name: "client",
+				properties: [
+					...["area", "aΩarea"].map((name) => ({
+						name,
+						label: "Area",
+						data_type: "single_select" as const,
+						options: [{ value: "n", label: "North" }],
+					})),
+					{ name: "age", label: "Age", data_type: "int" },
+					{ name: "visit_date", label: "Visited", data_type: "date" },
+				],
+			},
+		],
+	});
+}
+
+it("keeps a worker's values and sort keys separate from same-named client properties", () => {
+	const area = workerPropertyUuid("area");
+	const worker = plainColumn(id("worker-area"), "area", "Worker area", {
+		readFrom: "worker-record",
+		workerPropertyUuid: area,
+		sort: columnSort("asc", 0),
+	});
+	const doc = workerList([
+		worker,
+		plainColumn(id("client-area"), "area", "Client area", {
+			sort: columnSort("asc", 1),
+		}),
+		calculatedColumn(
+			id("worker-calculation"),
+			"Worker area calculation",
+			term({
+				kind: "session-user-property",
+				source: "worker-record",
+				userPropertyUuid: area,
+			}),
+		),
+		plainColumn(id("worker-age"), "age", "Worker age", {
+			readFrom: "worker-record",
+			sort: columnSort("asc", 2),
+		}),
+		plainColumn(id("worker-date"), "visit_date", "Worker visit", {
+			readFrom: "worker-record",
+			sort: columnSort("asc", 3),
+		}),
+		linkColumn(id("worker-page"), "profile", "Worker profile", "Open", {
+			readFrom: "worker-record",
+			sort: columnSort("asc", 4),
+		}),
+	]);
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const menu = doc.modules[doc.moduleOrder[0]];
+	const config = menu.caseListConfig;
+	if (!config) throw new Error("Missing case list");
+	const related = relatedColumnProperties(
+		config,
+		menu.caseType,
+		[...effectiveCaseTypes(doc), effectiveWorkerCaseType(doc)],
+		new Map(),
+	);
+	expect(related.get(worker.uuid)).toMatchObject({ data_type: "text" });
+	const plan = previewCaseListOrderPlan(menu, doc, config);
+	expect(plan.fields[0].key).toEqual({
+		kind: "property",
+		property: "area",
+		readFrom: "worker-record",
+		workerPropertyUuid: area,
+	});
+	expect(plan.fields[1].key).toEqual({
+		kind: "option-label",
+		property: "area",
+	});
+	const profile = "https://example.org/worker";
+	const filtered = caseListFilterFields(
+		{
+			case_id: "client",
+			case_type: "client",
+			case_name: "Client",
+			app_id: doc.appId,
+			owner_id: "worker",
+			status: "open",
+			opened_on: null,
+			modified_on: null,
+			closed_on: null,
+			external_id: null,
+			parent_case_id: null,
+			properties: { area: "n" },
+			calculated: { [worker.uuid]: "west", [id("worker-page")]: profile },
+		},
+		caseListFilterContext(config.columns, {
+			caseProperties: effectiveCaseTypes(doc)[0].properties,
+			relatedProperties: related,
+			calculatedTemporalTypes: new Map(),
+			today: new Date(0),
+			projectProse: (value) => printProseTemplate(value, doc),
+		}),
+		plan,
+		() => undefined,
+	);
+	expect(filtered[0]).toEqual({ text: "west", sortText: "west" });
+	expect(filtered[1]).toEqual({ text: "North", sortText: "North" });
+	expect(filtered.at(-1)).toEqual({ text: profile, sortText: profile });
+
+	const hq = expandDoc(doc);
+	const { short, long } = hq.modules[0].case_details;
+	const workerPath =
+		"instance('casedb')/casedb/case[@case_type = 'commcare-user'][hq_user_id = instance('commcaresession')/session/context/userid]";
+	for (const detail of [short, long]) {
+		expect(detail.columns[0]).toMatchObject({
+			field: "user/area",
+			useXpathExpression: false,
+			enum: [],
+		});
+		expect(detail.columns[1]).toMatchObject({
+			format: "translatable-enum",
+			enum: [{ value: { en: "North" } }],
+		});
+		expect(xpathEvidence(detail.columns[2].field)).toEqual(
+			xpathEvidence(`${workerPath}/area`),
+		);
+	}
+	expect(short.sort_elements).toMatchObject([
+		{ field: "user/area", type: "plain" },
+		{ field: "_cc_calculated_1", type: "plain" },
+		{ field: "user/age", type: "plain" },
+		{ field: "user/visit_date", type: "plain" },
+		{ field: "user/profile", type: "plain" },
+	]);
+
+	const archive = new AdmZip(
+		compileCcz(hq, doc.appName, doc, { runtimeTarget: TEST_RUNTIME_TARGET }),
+	);
+	const suite = readXmlEvidence(archive.readAsText("suite.xml"));
+	const fields = xmlChildren(shortDetail(suite, 0), "field");
+	for (const [index, property] of [
+		[0, "area"],
+		[config.columns.length, "profile"],
+	] as const) {
+		for (const block of ["template", "sort"]) {
+			const node = xmlChildren(fields[index], block)[0];
+			const xpath = xmlChildren(xmlChildren(node, "text")[0], "xpath")[0];
+			expect(xpathEvidence(xpath.attributes.function)).toEqual(
+				xpathEvidence(`${workerPath}/${property}`),
+			);
+		}
+	}
+});
+
+it("refuses a raw worker field even when the client field can display labels", () => {
+	const raw = plainColumn(id("raw-worker"), "aΩarea", "Worker area", {
+		readFrom: "worker-record",
+	});
+	const doc = workerList([
+		plainColumn(id("client-label"), "aΩarea", "Client area"),
+		raw,
+	]);
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
+		{
+			code: "CASE_LIST_COLUMN_RELATION_INVALID",
+			details: { columnUuid: raw.uuid, reason: "property-name" },
+		},
+	]);
 });
 
 describe("the order plan's two emitters", () => {

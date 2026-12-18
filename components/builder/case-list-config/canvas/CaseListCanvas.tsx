@@ -14,6 +14,7 @@
 
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { useCaseSelectionMaximumOffer } from "@/lib/doc/hooks/useCaseListSummary";
+import { useDetailChoiceGuards } from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
 import type {
 	CaseListConfig,
@@ -105,8 +106,8 @@ export interface CaseListCanvasProps {
 	 *  deliberately stay out of `brokenColumns` so Details is never
 	 *  badged for a problem that only exists on this screen. */
 	readonly tileIssues: ReadonlyMap<Uuid, readonly string[]>;
-	/** Present when the case list cannot be laid out as a tile right now. */
-	readonly tileDisabledReason: string | undefined;
+	readonly arrangementDisabledReason: string | undefined;
+	readonly rowsConsequence: string | undefined;
 	readonly onNamedTileChange: (
 		slots: Record<NamedTileSlot, Uuid>,
 		rawSlots: NamedTileSlot[],
@@ -156,7 +157,8 @@ export function CaseListCanvas({
 	dependencyReview,
 	onReturnToSearchField,
 	tileIssues,
-	tileDisabledReason,
+	arrangementDisabledReason,
+	rowsConsequence,
 	onNamedTileChange,
 	onArrangementChange,
 	onPlaceTileCell,
@@ -168,6 +170,7 @@ export function CaseListCanvas({
 	onWordingChange,
 	onDeviceLookupChange,
 }: CaseListCanvasProps) {
+	const detailChoices = useDetailChoiceGuards(moduleUuid);
 	const canEdit = useCanEdit();
 	const maximum = useCaseSelectionMaximumOffer();
 	const platforms = useDeclaredPlatforms();
@@ -177,8 +180,12 @@ export function CaseListCanvas({
 			? undefined
 			: platformPickerLine(severalCasesRefusal);
 	const projection = projectCaseWorkspaceColumns(config);
-	const availableProperties = unrepresentedColumnProperties(config, caseType);
-	const repeatableProperties = representedColumnProperties(config, caseType);
+	const availableProperties = unrepresentedColumnProperties(config, caseType, {
+		platforms,
+	});
+	const repeatableProperties = representedColumnProperties(config, caseType, {
+		platforms,
+	});
 	const selectedColumnUuid =
 		selection?.type === "column" ? selection.uuid : null;
 	const tile = config.tile;
@@ -263,12 +270,8 @@ export function CaseListCanvas({
 							{canEdit && (
 								<TileLayoutToggle
 									value={tile === undefined ? "rows" : "tile"}
-									tileDisabledReason={tileDisabledReason}
-									rowsConsequence={
-										tile?.persistOnForms === true
-											? "Your tile arrangement is kept, and comes back whenever you choose Tile again. The tile will no longer stay on screen once a case is chosen."
-											: undefined
-									}
+									disabledReason={arrangementDisabledReason}
+									rowsConsequence={rowsConsequence}
 									onChange={onArrangementChange}
 								/>
 							)}
@@ -326,7 +329,8 @@ export function CaseListCanvas({
 								onCreate={onAddColumn}
 								onCreateCalculated={onAddCalculated}
 								createDisabledReason={addColumnDisabledReason}
-								tiled={config.tile !== undefined}
+								results={config}
+								detailChoices={detailChoices}
 							/>
 						</div>
 					</section>

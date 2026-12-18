@@ -19,7 +19,10 @@ import type {
 } from "@/lib/domain";
 import { entryPointInventory, plainColumn } from "@/lib/domain";
 import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
-import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
+import {
+	authoredCasePropertyNameSchema,
+	BASIC_CASE_PROPERTY_NAME_PATTERN,
+} from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
 import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
@@ -36,6 +39,7 @@ import {
 	TIME_SINCE_UNITS,
 	type TimeSinceUnit,
 } from "@/lib/domain/modules";
+import { nameNeedsWebApps } from "@/lib/domain/portableName";
 import { proseText } from "@/lib/domain/prose";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import type { TranslationUnitRole } from "@/lib/domain/translationUnits";
@@ -67,6 +71,7 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
+import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { instanceIdsRead } from "../expressions/surfaceUses";
 import {
 	heldText,
@@ -1837,6 +1842,36 @@ export function readDetailColumn(
 			column,
 			(key) => cellsRead || !(CELL_KEYS as readonly string[]).includes(key),
 		);
+	} else if (reading !== "dropped" && reading.column.kind !== "calculated") {
+		// A label, interval, link or attribute can recover a native column
+		// from an entire XPath. No expression slot remains to account for
+		// its syntax. Use the menu's row context without binding a filter,
+		// once per stored field, before List and Details can be joined.
+		const field = fieldOf(column);
+		if (field.xpath) {
+			if (nameNeedsWebApps(reading.column.field))
+				ctx.accounting.claimEntry(
+					{ json: column, key: "field" },
+					EXPRESSION_CLAIMS.webCasePropertyRead.entry,
+					"schema:DetailColumn.field",
+					column.place,
+				);
+			ctx.pending.register(
+				{
+					ref: {
+						entity: "module",
+						uuid: module.uuid,
+						slot: "case_list_filter",
+					},
+					text: field.text,
+					mode: { target: "hq-json", interpolation: "none" },
+					place: column.place,
+					key: "schema:DetailColumn.field",
+					usesOnly: true,
+				},
+				{ json: column, key: "field" },
+			);
+		}
 	}
 	return reading;
 }
@@ -3066,14 +3101,17 @@ function projectionRead(
 	options: Pick<ColumnOptions, "relationVia">,
 ): { readonly field: string; readonly via?: ColumnVia } | undefined {
 	const related = relatedRead(tree);
-	if (related === undefined) {
-		const field = properties[0];
-		return field === undefined ? undefined : { field };
-	}
+	const field = related?.property ?? properties[0];
+	// A link, interval or choice-label column can only hold an authored
+	// field. Keep other readable steps in the original calculation.
+	if (
+		field === undefined ||
+		!authoredCasePropertyNameSchema.safeParse(field).success
+	)
+		return undefined;
+	if (related === undefined) return { field };
 	const walk = options.relationVia?.(related.steps);
-	return walk === undefined
-		? undefined
-		: { field: related.property, via: walk.via };
+	return walk === undefined ? undefined : { field, via: walk.via };
 }
 
 /** The link column `text` reads back into, where `linkColumnDisplayXpath` writes the text. */

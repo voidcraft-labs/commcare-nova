@@ -2,7 +2,12 @@ import fc from "fast-check";
 import { v7 as uuidv7 } from "uuid";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	asUuid,
 	type BlueprintDoc,
@@ -1550,6 +1555,61 @@ it("checks the question and each choice value and keeps server grouping property
 });
 
 // --- The chosen case -------------------------------------------------------
+
+it("keeps form and row reads distinct outside the hashtag alphabet", () => {
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{ name: "first.name", label: "First name" },
+					{ name: "_probe", label: "Probe" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ kind: "text", id: "q", label: "Q" })],
+					},
+				],
+			},
+		],
+	});
+	const scope = new AuthoringScope({
+		doc,
+		formUuid: Object.values(doc.forms)[0].uuid,
+		currentCaseType: "patient",
+	}).forRows("patient");
+	for (const [source, kind, property] of [
+		[
+			"record-property('first.name', 'patient', 'form')",
+			"form-case",
+			"first.name",
+		],
+		["property('patient', 'first.name')", "prop", "first.name"],
+		["#case/_probe", "form-case", "_probe"],
+		["#row/_probe", "prop", "_probe"],
+	]) {
+		const value = parseQueryValue(source, scope);
+		expect(value).toEqual({
+			kind: "term",
+			term: { kind, caseType: "patient", property },
+		});
+		expect(queryPrinter(scope).value(value)).toBe(source);
+	}
+	for (const bad of [
+		"record-property('first.name', 'patient', 'row')",
+		"record-property('first.name', 'patient', 'form', 'extra')",
+		"record-property('first.name', 'household', 'form')",
+	])
+		expect(() => parseQueryValue(bad, scope), bad).toThrow();
+});
 
 it.each([
 	["cases('patient')", {}],

@@ -394,6 +394,13 @@ and there are no new changes to review. A peer edit calls for a fresh
 review. When a Stop response is lost, the next current read refreshes the
 Publishing card even if a peer edit superseded the first read. It settles
 the dialog only while the same operation is still current.
+
+Formula completions and rename sources include properties known only by
+their restored names. Starting values, native columns, map and order
+sources, simple Search fields, related record IDs, choices and write
+pickers keep the authored property grammar. A formula completion inserts a quoted
+property reference when the name falls outside the hashtag alphabet.
+
 A published take held by a case-property rename shows the recorded moves in
 place of the bring-in action, including when the list of changes removed in
 Nova is empty. A reused name can have different recorded origins: the panel
@@ -1056,6 +1063,19 @@ The chat sidebar's thread picker is a row list, not a stack of cards. Its header
 
 ## Case-list workspace
 
+`planColumnHide` keeps the starting case of a linked field. If hiding a
+Results-only field would put its saved Details position on a records tab,
+the inspector describes the move to the last selected-case tab before
+hiding it. Without an anchor on such a tab, explain how to add one. Do
+not move a visible field or change the starting case of a different link.
+
+Direct properties also use the case behind their Details tab. Keep the
+owner of a hidden field when regrouping, moving the first field or
+renaming the property. A worker property stays on the worker record.
+Before hiding a Results-only field or switching tiles back to rows,
+check whether transferring it would discard saved option wording.
+Use the same decision for the inspector and the commit gate.
+
 The Details editor stages a complete tab grouping, including a row source and
 fields from that source. Apply changes to the group in one batch so choosing a
 different data table can change its fields at the same time. Results placements,
@@ -1190,6 +1210,21 @@ removing the name, with the feature's platform note beside it; every rebuild of
 a rule (`columnSort`) carries the name through. Every column card and
 kind swap carries `notOnList` through a content edit, as it carries the
 visibility slots.
+
+Check a property against the field each screen and sort will actually
+write. A shown link, interval or choice label can read a name a native
+property field cannot store. Hiding such an item on a plain list also
+takes it out of list search in the same edit. Explain the change before
+the action. An active sort that needs the hidden field blocks the move.
+Keep both sort keys of a saved field when changing its display. A return
+to rows keeps a hidden, unsorted property out of list search if the
+hidden row cannot store its name or Results cannot read it on every
+listed type. The builder and the shared tile tool use `fieldsForRows`
+for this decision, including linked fields that Search would otherwise
+read from the wrong case. Hiding Details on a tile keeps list membership
+unless a records tab must retain its own row. Preserve its tile placement. Check
+remembered Search Only cells before enabling a tile or showing a field
+again. Explain how to turn off that format without discarding the cell.
 
 Results and Details own independent presentation orders — the config's `listColumnOrder` / `detailColumnOrder`, two sequences over one set of columns; moving a Results row must never move the Details row. Search owns only **Search fields**, the worker-facing input stack. Results owns **Cases available**. Its Device list and Online search controls edit independent conditions, and the Online search surface also holds the menu's **Search filters** (`canvas/SearchFilters.tsx`, mounted only by `CaseAvailabilityComposer`; the toggle shows while the menu has a search field, search settings or a search filter). Legacy shared conditions keep the prior effective value on the other surface after each single-surface edit. Its complete recursive condition `Expression` is edited directly in the center canvas, above the expandable **Default order** composer. A focused AND / OR group shows its immediate conditions with friendly **All conditions must match** / **Any condition can match** choices; its summary and root action stack at the workbench's narrow container breakpoint rather than compressing either label, while every action retains a 44px target. Nested groups, exclusions, search-answer gates, relationship conditions, and calculated values open in the same full-width focus-and-context workbench. Back and breadcrumbs return through the authored tree. Adding a condition appends a valid **is** seed to the focused level, and no projection flattens, approximates, or discards nested structure. There is no filter selection or filter inspector; the right rail remains only for a selected field's source/formatting/behavior and secondary screen options that have no manipulable canvas representation. It never duplicates screen membership, visible order, case availability, or default case ordering. A search field's custom match condition and the Search button's display condition follow the same rule: the rail shows one concise summary and Add/Edit/Clear actions, while `search-condition` selection opens the sole full editor in the center, preserves Search's scroll position, and returns to the owning field or panel. Selection lives in the shared workspace controller (per module — reset when the module identity changes under the never-unmounting controller), cleared on tab switches and Esc — Escape must register through `useKeyboardShortcuts` (the manager preventDefaults matched keys; a raw listener never fires, and later registrations win), and only while the workspace is actually on-screen so a bare Escape still reaches the layout handler.
 
@@ -1876,6 +1911,10 @@ Cross-workspace authoring surface for record expressions (the `Expression` union
 - Relationship paths are catalog-driven and lossless. Every step resolves through the type's declared relation catalog (`declaredCaseRelations`, `forwardCaseTypes` in `shared/relationPathModel.ts`): a `parent` step reaches the declared parent destinations (one proves the step; several ask for a choice), not only `parent_type`; child destinations use direct children, while any-direction destinations use the union of the declared destinations and direct children. Optional case-type hints stay out of the common path when one destination is provable. A custom saved index reaches the destinations its name declares and picks the destination automatically when exactly one is declared; only an index no type declares falls back to every case type (a historical link no current form writes) and then needs an explicit destination. On a graph leaf, choosing a direction opens one atomic connection-name + case-type step so the editor never commits a half-configured relation. Switching a saved custom connection between child-only and either-direction preserves its explicit destination and connection name, including at a graph leaf. Saved missing or stale hints remain readable with a focused recovery choice. Count and related-case filters preserve their entire authored condition when checking a proposed connection; an incompatible destination is disabled before mutation, and the author can explicitly remove or change the condition to choose it. Link names draft locally and commit on blur or Enter only after passing `isAdvancedCaseIndexIdentifier` (one namespace-free XML name readable by both worker XPath lexers), so ordinary typing can never hit the commit gate and snap back. Multi-step walks preserve every link name, and structural removal rebinds only position-dependent canonical-parent hints; custom destinations remain explicit and nested conditions are never rewritten.
 - **Related cases** (`detail/moduleSettings/CaseRelationsSection.tsx`) lists a case type's declared links and adds or removes one at a time through `lib/doc/caseRelationEdit.ts`, the same helper `set_case_type_parent`'s `link` uses: a lone parent link with a kind sits in the default parent slot every `parent_type` reader sees, a second parent joins under `relations` beside it, and a removal that leaves one parent link moves it into the default slot.
 - A column card's **From** menu (`case-list-config/columnSources.ts`) offers the case itself, each case its declared links reach, and **Choose another link** / **Follow another link**, which types a link name the column walks through (HQ's detail field word: a letter first, then letters, digits, `_` and `-`). Where the walk reaches no single declared type, **Use a property by name** under Information from names the reached case's property directly.
+- Changing a column’s **From** keeps the property when every screen using
+  the column can show it. Otherwise **Information from** offers the choices
+  for the new source. Save the source and the property together when the
+  author chooses one. Cancel leaves the original column in place.
 - A Search field's requirement and check offer **Count answers or cases**.
   The Count card lists available Search fields by label and stores their
   identities. The source list checks the containing rule while open or

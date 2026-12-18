@@ -80,7 +80,12 @@ const DISPLAY_LABELS: Record<IntervalDisplay, string> = {
 	flag: "Only when overdue",
 };
 
-export function IntervalCard({ value, onChange, errors }: IntervalCardProps) {
+export function IntervalCard({
+	value,
+	onChange,
+	ctx,
+	errors,
+}: IntervalCardProps) {
 	const setField = (next: string) =>
 		onChange(
 			intervalColumn(
@@ -165,15 +170,12 @@ export function IntervalCard({ value, onChange, errors }: IntervalCardProps) {
 	return (
 		<div className="space-y-4">
 			<ColumnFieldRow
-				via={value.via}
-				readFrom={value.readFrom}
-				showOwner={value.showOwner}
+				column={value}
+				context={ctx}
 				onSourceChange={(via, field, readFrom, showOwner) =>
 					onChange(columnWithSource(value, via, field, readFrom, showOwner))
 				}
-				field={value.field}
 				onFieldChange={setField}
-				header={value.header}
 				onHeaderChange={setHeader}
 				propertyFilter={acceptsIntervalColumn}
 				errors={errors}

@@ -297,10 +297,14 @@ describe("turning the tile off", () => {
 		expect(enabled.ok).toBe(true);
 		if (!enabled.ok) return;
 
-		const disabled = accepts(
-			enabled.nextDoc,
-			planTileLayoutDisable(moduleUuid),
-		);
+		const disable = planTileLayoutDisable({
+			moduleUuid,
+			config:
+				enabled.nextDoc.modules[moduleUuid].caseListConfig ??
+				emptyCaseListConfig(),
+		});
+		if (!disable.ok) throw new Error(disable.reason);
+		const disabled = accepts(enabled.nextDoc, disable.mutations);
 		expect(disabled.ok).toBe(true);
 		if (!disabled.ok) return;
 
@@ -456,10 +460,14 @@ describe("grouping the tile", () => {
 		expect(grouped.ok).toBe(true);
 		if (!grouped.ok) return;
 
-		const disabled = accepts(
-			grouped.nextDoc,
-			planTileLayoutDisable(moduleUuid),
-		);
+		const disable = planTileLayoutDisable({
+			moduleUuid,
+			config:
+				grouped.nextDoc.modules[moduleUuid].caseListConfig ??
+				emptyCaseListConfig(),
+		});
+		if (!disable.ok) throw new Error(disable.reason);
+		const disabled = accepts(grouped.nextDoc, disable.mutations);
 		expect(disabled.ok).toBe(true);
 		if (!disabled.ok) return;
 		// Grouping lives INSIDE the layout, so turning the tile off takes it

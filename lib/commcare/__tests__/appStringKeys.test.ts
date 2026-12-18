@@ -10,6 +10,8 @@ import { describe, expect, it } from "vitest";
 import {
 	defaultAppStringsHeldText,
 	GENERATED_APP_STRING_PATTERNS,
+	generatedAppStringPattern,
+	generatedAppStringPatternSpells,
 	hqCatalogMayHold,
 	translationKeyOwner,
 } from "../appStringKeys";
@@ -64,6 +66,42 @@ describe("translationKeyOwner", () => {
 		expect(translationKeyOwner("modules.m0.extra", NO_CODES)).toBe("generated");
 		expect(translationKeyOwner("modules.mx", NO_CODES)).toBe("target");
 		expect(translationKeyOwner("xmodules.m0", NO_CODES)).toBe("target");
+	});
+
+	it("keeps whole keys distinct from generated prefixes", () => {
+		for (const pattern of GENERATED_APP_STRING_PATTERNS)
+			expect(
+				generatedAppStringPatternSpells(pattern, sample(pattern)),
+				pattern,
+			).toBe(true);
+		const form = "forms.m#f#";
+		expect(generatedAppStringPattern("forms.m3f12.icon")).toBe(form);
+		expect(generatedAppStringPatternSpells(form, "forms.m3f12.icon")).toBe(
+			false,
+		);
+		for (const key of ["forms.mf12", "forms.m3f", "forms.m٣f12", "formsXm3f12"])
+			expect(generatedAppStringPatternSpells(form, key), key).toBe(false);
+
+		const column = "m#.*.*_*_*.enum.*";
+		const short =
+			"m0.case_short.case_if(x.y  's_1', $nova_text_0, stage)_2.enum.k0";
+		expect(generatedAppStringPattern(short)).toBe(column);
+		expect(generatedAppStringPatternSpells(column, "m0..__.enum.")).toBe(true);
+		expect(
+			generatedAppStringPatternSpells(
+				column,
+				short.replace(".enum.", ".enum:"),
+			),
+		).toBe(false);
+		expect(
+			generatedAppStringPatternSpells(column, short.replace("s_1", "🌍")),
+		).toBe(true);
+		for (const line of ["\n", "\r", "\u2028", "\u2029"]) {
+			expect(generatedAppStringPatternSpells(column, short + line)).toBe(false);
+			expect(
+				generatedAppStringPattern(short.replace("s_1", line)),
+			).toBeUndefined();
+		}
 	});
 
 	it("asks the language codes one lookup a key, never a walk of them", () => {

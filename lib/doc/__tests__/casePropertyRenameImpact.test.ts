@@ -145,7 +145,13 @@ describe("casePropertyRenameImpact", () => {
 		const impact = casePropertyRenameImpact(doc, renames);
 		const verdict = mutationCommitVerdict(
 			doc,
-			[{ kind: "renameCaseProperties", renames: [...renames] }],
+			[
+				{
+					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
+					renames: [...renames],
+				},
+			],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		expect(verdict.ok ? [] : verdict.findings).toEqual([]);

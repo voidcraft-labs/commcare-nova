@@ -1,8 +1,18 @@
-import { isKeptAnswer } from "../answers";
+import { isKeptAnswer, partAnswer } from "../answers";
 import type { BlueprintDoc } from "../blueprint";
 import { shortColumnDisplay } from "../caseListOrder";
-import { type DetailTab, detailTabForColumn } from "../detailTabs";
+import { formerTabs } from "../columnOptionOwners";
 import {
+	type DetailChoiceGuards,
+	detailChoiceGuards,
+} from "../detailChoiceGuards";
+import {
+	type DetailTab,
+	detailTabForColumn,
+	detailTabMembership,
+} from "../detailTabs";
+import {
+	type CaseListConfig,
 	type Column,
 	columnOnList,
 	type Module,
@@ -31,10 +41,34 @@ function rowsSlot(uuid: Uuid, tabUuid: Uuid) {
 export function detailColumnRowScope(
 	doc: BlueprintDoc,
 	mod: Module,
-	column: Pick<Column, "uuid">,
+	column: Column,
 	tables?: LookupTypeIndex,
 ): RowScope | undefined {
-	const tab = detailTabForColumn(mod.caseListConfig, column.uuid);
+	// A menu can borrow case settings while keeping its own tabs. The
+	// derived config is open. Reuse the stored layout only while all three
+	// inputs to membership are identical, including visibility and order.
+	const saved = doc.modules[mod.uuid]?.caseListConfig;
+	const list = mod.caseListConfig;
+	const layout =
+		list &&
+		saved &&
+		saved.columns === list.columns &&
+		saved.detailTabs === list.detailTabs &&
+		saved.detailColumnOrder === list.detailColumnOrder
+			? saved
+			: list;
+	const tab =
+		detailTabForColumn(layout, column.uuid) ??
+		retainedWalkTab(doc, mod, layout, column);
+	return detailTabRowScope(doc, mod, tab, tables);
+}
+
+export function detailTabRowScope(
+	doc: BlueprintDoc,
+	mod: Module,
+	tab: DetailTab | undefined,
+	tables?: LookupTypeIndex,
+): RowScope | undefined {
 	const source = tab?.rowSource;
 	if (!source || !tab) return;
 	if (source.kind === "children")
@@ -86,7 +120,7 @@ export function detailTabCaseTypes(
 export function detailColumnCaseType(
 	doc: BlueprintDoc,
 	stored: Module,
-	column: Pick<Column, "uuid">,
+	column: Column,
 	listCaseType: string | undefined,
 ): string | undefined {
 	return rowCaseType(detailColumnRowScope(doc, stored, column), listCaseType);
@@ -108,6 +142,21 @@ export function columnDisplayCaseType(
 		: listCaseType;
 }
 
+/** A tile has no hidden Results field except the one its sort reads.
+ * Hiding Details must keep an unsorted property on its own row. */
+export function unsortedTilePropertyHiddenFromResults(
+	tile: CaseListConfig["tile"],
+	column: Column,
+): boolean {
+	return (
+		!!tile &&
+		column.visibleInList === false &&
+		!column.sort &&
+		column.kind !== "calculated" &&
+		!column.readFrom
+	);
+}
+
 export function columnRunsOnResults(mod: Module, column: Column) {
 	return (
 		column.notOnList !== true &&
@@ -115,13 +164,95 @@ export function columnRunsOnResults(mod: Module, column: Column) {
 	);
 }
 
-/** A shared property column must exist in every scope where it is printed.
- * A Details-only property of a child never becomes a property of its parent. */
+const walkTabs = partAnswer(
+	"detail tabs after revealing saved links",
+	(config: CaseListConfig) => deriveWalkTabs(config),
+	{ heldWhileDeriving: true },
+);
+
+/** As in withDetailFieldLayout, a restored field joins the preceding
+ * visible field's tab, or the first surviving tab at the start. The Hide
+ * control can omit a field to see which tabs will still have members. */
+export function detailWalkTabs(
+	config: CaseListConfig,
+	omit?: Uuid,
+): ReadonlyMap<Uuid, DetailTab> {
+	return omit === undefined ? walkTabs(config) : deriveWalkTabs(config, omit);
+}
+
+function deriveWalkTabs(
+	config: CaseListConfig,
+	omit?: Uuid,
+): ReadonlyMap<Uuid, DetailTab> {
+	const owners = detailTabMembership(config);
+	const tabs = new Map<Uuid, DetailTab>();
+	const first = config.detailColumnOrder.find(
+		(id) => id !== omit && owners.has(id),
+	);
+	if (!first) return tabs;
+	let tab = owners.get(first);
+	for (const id of config.detailColumnOrder) {
+		if (id !== omit) tab = owners.get(id) ?? tab;
+		if (tab) tabs.set(id, tab);
+	}
+	return tabs;
+}
+
+/** A property hidden from both screens still belongs to the row a reveal
+ * will supply. Worker information has its own source in every layout. */
+export function usesRetainedDetailTab(column: Column): boolean {
+	return (
+		column.kind !== "calculated" &&
+		!column.readFrom &&
+		column.notOnList === true &&
+		column.visibleInDetail === false
+	);
+}
+
+const possibleFirstFields = partAnswer(
+	"hidden fields before a records tab",
+	(config: CaseListConfig) => formerTabs(config, detailTabMembership(config)),
+	{ heldWhileDeriving: true },
+);
+
+/** Use the same anchor as withDetailFieldLayout. Earlier apps could
+ * retain the first field immediately before its own tab. Its saved
+ * wording may be the only evidence that it belongs on that tab. */
+export function tabOnReveal(
+	config: CaseListConfig,
+	id: Uuid,
+	choices?: DetailChoiceGuards,
+	walks = detailWalkTabs(config),
+) {
+	return (
+		(choices?.get(id) === "former"
+			? possibleFirstFields(config).get(id)
+			: undefined) ?? walks.get(id)
+	);
+}
+
+function retainedWalkTab(
+	doc: BlueprintDoc,
+	mod: Module,
+	config: CaseListConfig | undefined,
+	column: Column,
+) {
+	if (!config?.detailTabs || !usesRetainedDetailTab(column)) return;
+	const choices =
+		doc.localization && column.kind === "plain" && config.detailTabs.length > 1
+			? detailChoiceGuards(doc, mod.uuid)
+			: undefined;
+	return tabOnReveal(config, column.uuid, choices);
+}
+
+/** A shared property must exist in each of its row scopes. A Details-only
+ * property of a child never becomes a property of its parent. A stored
+ * walk needs an origin even when neither screen projects it. */
 export function columnCaseScopes(
 	doc: BlueprintDoc,
 	mod: Module,
 	column: Column,
-	resultTypes = mod.caseType
+	resultTypes: readonly string[] = mod.caseType
 		? menuRecordTypes(mod.caseType, mod.caseListConfig)
 		: [],
 ) {
@@ -132,16 +263,19 @@ export function columnCaseScopes(
 			: row
 				? []
 				: resultTypes;
-	// A tiled list can order by a property even when the column is hidden.
+	// Tiles don't render a hidden field, but an item still on the list
+	// keeps its Results owner until it leaves the list or is shown again.
 	const usedForResults =
 		columnRunsOnResults(mod, column) ||
 		(columnOnList(column) &&
 			column.kind !== "calculated" &&
-			column.field !== "case_id" &&
-			column.sort !== undefined);
+			(column.visibleInDetail === false ||
+				(column.field !== "case_id" && column.sort !== undefined)));
 	return [
 		...new Set([
-			...(column.visibleInDetail !== false ? detailTypes : []),
+			...(column.visibleInDetail !== false || usesRetainedDetailTab(column)
+				? detailTypes
+				: []),
 			...(usedForResults ? resultTypes : []),
 		]),
 	];

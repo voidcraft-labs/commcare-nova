@@ -111,10 +111,6 @@
 		"reason": "not-in-app-source",
 		"note": "Every key is of a lookup family, which no app's source holds; lib/deployment/reading/projectData/__tests__/lookupTables.test.ts reads CommCare HQ's retained lookup answers."
 	},
-	"expressions-and-data/suite-variable-references": {
-		"reason": "stated-by-its-part",
-		"note": "Part 08 decided it (its section 9.3): a variable the suite declares exists only in the suite CommCare HQ's build writes, and a source's own $name is refused under its slot's entry, so no reading names this entry."
-	},
 	"expressions-and-data/table-or-row-count-beyond-nova-s-caps-5-000-rows-250-columns-64": {
 		"reason": "not-in-app-source",
 		"note": "Lookup values live outside app source. proof/hq/test_lookup_upload.py checks the exact workbook row limit through HQ’s workbook reader. lib/export/__tests__/boundaryValidation.test.ts checks Nova’s aggregate archive row limit across inline and paged fixtures."

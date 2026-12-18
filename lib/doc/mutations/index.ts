@@ -17,7 +17,7 @@ import {
 	applyCasePropertyRenamePlan,
 	applyReservedNameWrites,
 	CasePropertyRenamePlanError,
-	planCasePropertyRenames,
+	casePropertyRenameRelation,
 } from "@/lib/doc/casePropertyRenames";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import {
@@ -61,7 +61,11 @@ import { applyEntryPointMutation } from "./entryPoints";
 import { applyFieldMutation, type FieldBatch } from "./fields";
 import { applyFormMutation, MarkTargets } from "./forms";
 import { noteFieldParent } from "./helpers";
-import { applyModuleMutation, FirstMenuCaseBatch } from "./modules";
+import {
+	applyColumnRun,
+	applyModuleMutation,
+	FirstMenuCaseBatch,
+} from "./modules";
 import { applyOrganizationMutation } from "./organization";
 import { applyHoldPlacements } from "./placements";
 import { applyUserMutation } from "./users";
@@ -117,7 +121,7 @@ function dispatchMutation(
 			// draft no write has reached stands at the value of the document
 			// it was drawn from, whose answers are derived once and kept.
 			const before = settledCopyOf(draft);
-			const plan = planCasePropertyRenames(before, mut);
+			const plan = casePropertyRenameRelation(before, mut);
 			if (!plan.ok) throw new CasePropertyRenamePlanError(plan.issue);
 			applyCasePropertyRenamePlan(draft, plan.plan, before);
 			applyReservedNameWrites(draft, mut);
@@ -391,10 +395,11 @@ function rebaseCaseChangeGroupAnchor(
 	return next ?? "end";
 }
 
-export type TargetGuard = (
-	doc: Draft<BlueprintDocShape>,
-	mutation: Mutation,
-) => void;
+export interface TargetGuard {
+	(doc: Draft<BlueprintDocShape>, mutation: Mutation): void;
+	/** Doesn't observe intermediate orders within one run of column moves. */
+	readonly canGroupColumns?: true;
+}
 
 interface Reduction {
 	readonly fieldBatch: FieldBatch;
@@ -456,7 +461,23 @@ function reduceBatch(
 	// accepted-row, event, stream, and tool-result consumers.
 	const reductionMutations = structuredClone(muts) as Mutation[];
 	let marks: MarkTargets | undefined;
-	for (const mut of reductionMutations) {
+	for (let i = 0; i < reductionMutations.length; i++) {
+		const mut = reductionMutations[i];
+		if (
+			(mut.kind === "updateColumn" || mut.kind === "moveColumn") &&
+			(!check || check.canGroupColumns)
+		) {
+			const count = applyColumnRun(draft, reductionMutations, i, check);
+			if (count) {
+				marks = undefined;
+				for (let j = i; j < i + count; j++) {
+					results.push(undefined);
+					firstMenuCase.after(draft, reductionMutations[j]);
+				}
+				i += count - 1;
+				continue;
+			}
+		}
 		check?.(draft, mut);
 		if (
 			mut.kind === "updateForm" &&

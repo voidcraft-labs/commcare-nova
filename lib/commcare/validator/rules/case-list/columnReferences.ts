@@ -3,7 +3,7 @@ import {
 	detailColumnRowScope,
 } from "@/lib/domain/expression/detailRowScope";
 /**
- * Rule: every saved non-calculated column on
+ * Rule: every projected non-calculated column on
  * `caseListConfig.columns` carries a `field` that resolves to a property the
  * case type it reads admits: the module's own, or the type its `via` walk
  * reaches (`columnPropertyCaseType`; a walk that reaches none is
@@ -17,9 +17,9 @@ import {
  * without a `field` slot (their expression is the source); the field-
  * reference check skips them and leaves their property resolution to
  * the per-operand walk inside `calculatedColumnTypeCheck`. Every other
- * column kind exposes the same `field: string` slot. Visibility controls
- * emission only; a saved definition must remain valid before it can be shown
- * or sorted again.
+ * column kind exposes the same `field: string` slot. A hidden field in an
+ * ordinary list is still read. A field absent from both screens and the
+ * order can retain a direct property name until an edit uses it again.
  *
  * Property resolution routes through the shared `propertyExists`
  * helper, which reads the `ValidationContext` augmented case-type
@@ -29,14 +29,34 @@ import {
 
 import {
 	type BlueprintDoc,
+	type CaseListConfig,
 	type Column,
 	columnFieldText,
 	columnPropertyCaseType,
 	type Module,
+	type PropertyColumn,
+	shortColumnDisplay,
 	type Uuid,
 } from "@/lib/domain";
 import { type ValidationError, validationError } from "../../errors";
 import { propertyExists, validationContextFor } from "./shared";
+
+/** Earlier renames left unprojected fields untouched. Their saved names
+ * can now be absent or belong to another type. Keep their owners for new
+ * renames, but require a direct binding only when a screen or order reads
+ * one. Links and worker properties have their own binding rules. */
+export function dormantDirectProperty(
+	config: CaseListConfig,
+	column: PropertyColumn,
+): boolean {
+	return (
+		column.via === undefined &&
+		column.readFrom === undefined &&
+		column.visibleInDetail === false &&
+		column.sort === undefined &&
+		shortColumnDisplay(config, column) === "absent"
+	);
+}
 
 export function columnReferences(
 	mod: Module,
@@ -54,9 +74,14 @@ export function columnReferences(
 		// live inside the `expression` AST and the per-operand type
 		// checker (`calculatedColumnTypeCheck`) walks them through the
 		// same admission set this rule consults.
-		if (col.kind === "calculated" || col.readFrom === "worker-record") continue;
 		// A worker record can carry additional values maintained by its project
 		// space. Like a form's worker-record read, an absent property reads blank.
+		if (
+			col.kind === "calculated" ||
+			col.readFrom === "worker-record" ||
+			dormantDirectProperty(config, col)
+		)
+			continue;
 		const row = detailColumnRowScope(doc, mod, col);
 		if (row && row.kind !== "case") {
 			errors.push(

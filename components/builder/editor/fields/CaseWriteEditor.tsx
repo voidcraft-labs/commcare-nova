@@ -104,6 +104,7 @@ import {
 	type Form,
 	fieldCaseWriteViewKey,
 	getModuleCaseTypes,
+	hasAuthoredCasePropertyName,
 	humanizeId,
 	isAdvancedWriteConnection,
 	isCaptureField,
@@ -111,6 +112,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { partAnswer } from "@/lib/domain/answers";
 import type { FieldEditorComponentProps } from "@/lib/domain/kinds";
 import { propertyDisplayLabel } from "@/lib/domain/propertyDisplay";
 import { useNavigate, useSelectedFormContext } from "@/lib/routing/hooks";
@@ -415,6 +417,16 @@ function ReadOnlyRow({
 	);
 }
 
+// Every destination row of a question sees the same settled catalog.
+const writableCatalog = partAnswer(
+	"case property names offered by Save to Case",
+	(types: readonly CaseType[]) =>
+		types.map((type) => ({
+			...type,
+			properties: type.properties.filter(hasAuthoredCasePropertyName),
+		})),
+);
+
 /**
  * The destination menu for one row, or for a question with no row yet,
  * with the row's guidance, its preload line and its stop action.
@@ -435,7 +447,7 @@ function DestinationRow({
 	readonly autoFocus: boolean | undefined;
 }) {
 	const projectProse = useProseProjection();
-	const effectiveCaseTypes = useEffectiveCaseTypes();
+	const effectiveCaseTypes = writableCatalog(useEffectiveCaseTypes());
 	const workerProperties = useUserProperties();
 	const {
 		inline: { commitMany },

@@ -169,6 +169,8 @@ LOOKUP_SESSION_COLUMN_DEFAULTS = {
     "time_ago_interval": 365.25,
 }
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
+COLUMN_CHOICE_WORDING = "column-choice-wording-rekeyed"
+UNUSED_TRANSLATIONS = "unused-translation-keys-removed"
 CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
 SEARCH_GROUP_WORDING_DUPLICATE_PATH = "/translations/*/identical_search_group_heading"
@@ -604,6 +606,8 @@ class Sites:
     - ``lookup_sessions``: a verified recovery of a device lookup or the added hidden field in a served
       list, by its observation pointer and the exact comparison the installed suites and walks established;
     - ``media``: each media resource of a built media suite by the media path it installs (``jr://file/...``);
+    - ``column_choice_wording``: the stored expressions and overrides of a choice key move and the same
+      variables under both suite fields with each effective language's text.
     - ``search_groups``: one pair of legacy/current locale keys and its witnessed languages by actual source menu/row.
     - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
     - ``published_search_queries``: the final query wrappers by their menu, for changed validation tests.
@@ -619,6 +623,7 @@ class Sites:
     media: Mapping = field(default_factory=dict)
     served: Mapping = field(default_factory=dict)
     calculated_sort_wording: Mapping = field(default_factory=dict)
+    column_choice_wording: Mapping = field(default_factory=dict)
     search_groups: Mapping = field(default_factory=dict)
     search_group_duplicates: Mapping = field(default_factory=dict)
     search_order_rows: Mapping = field(default_factory=dict)
@@ -646,7 +651,11 @@ class Sites:
         return cls(**{name: {read(key): read(held) for key, held in value.get(name) or ()} for name in SITE_MAPS})
 
 
-SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries", "lookup_sessions")
+SITE_MAPS = (
+    "runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording",
+    "column_choice_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries",
+    "lookup_sessions",
+)
 NO_SITES = Sites()
 
 
@@ -1614,8 +1623,9 @@ def placed(document, register) -> dict[str, tuple[str, ...]]:
     its reading says the first publish makes (``corpus.Document.first_publish_places``), each held to its entry's
     kinds; on a corpus document whose saves in CommCare HQ are brought in, the changes of the next publish Nova's
     review of them lists (``corpus.Document.next_publish``). Unshown form media, legacy related case text,
-    legacy Search wording and removed Search order suffixes use
-    places from the current reading. The other next-publish changes stand everywhere. None applies on any other document or control."""
+    legacy Search wording, column choice wording and removed Search order suffixes use
+    places from the current reading. Unused translations also have exact places alongside a column choice move.
+    The other next-publish changes stand everywhere. None applies on any other document or control."""
     if getattr(document, "hq_authored", False):
         listed = dict(document.first_publish_places)
         by_id = {change.change: change for change in register}
@@ -1650,9 +1660,12 @@ def placed(document, register) -> dict[str, tuple[str, ...]]:
         UNSHOWN_MEDIA: "unshown_media_places",
         LEGACY_RELATED_CASE_TEXT: "legacy_related_case_text_places",
         LEGACY_SEARCH_GROUP_WORDING: "legacy_search_group_wording_places",
+        COLUMN_CHOICE_WORDING: "column_choice_wording_places",
         SEARCH_ORDER_SUFFIX: "search_order_suffix_places",
         LOOKUP_SESSION_COLUMN: "lookup_session_column_places",
     }
+    if COLUMN_CHOICE_WORDING in getattr(document, "next_publish", ()):
+        exact_places[UNUSED_TRANSLATIONS] = "unused_translation_key_places"
     return {
         change_id: tuple(getattr(document, exact_places[change_id])) if change_id in exact_places else EVERYWHERE
         for change_id in getattr(document, "next_publish", ()) or ()
@@ -1709,6 +1722,14 @@ def _held_by(difference, change: Change, places: ClaimPlaces, sites: Sites) -> b
     )
 
 
+def _wording_index(applying, sites):
+    if COLUMN_CHOICE_WORDING not in applying:
+        return None
+    from proof.checks.column_choice_wording import WordingIndex
+
+    return WordingIndex(applying[COLUMN_CHOICE_WORDING], sites, applying.get(UNUSED_TRANSLATIONS, ()))
+
+
 def holders(
     difference,
     changes,
@@ -1717,6 +1738,7 @@ def holders(
     sites: Sites = NO_SITES,
     *,
     siblings=(),
+    wording=None,
 ):
     """The applying changes that hold ``difference`` and stand most exactly where it is: of the changes in
     ``applying`` a row of which names its class and a place of which stands at its location, those whose most exact
@@ -1747,6 +1769,19 @@ def holders(
                 if difference.check == "source" else search_group_wording.holds(difference, where, siblings, sites)
             )
             score = 1 + len(unescaped(difference.at)) if matches else None
+        elif change.change == COLUMN_CHOICE_WORDING:
+            from proof.checks import column_choice_wording
+
+            matches = column_choice_wording.holds(difference, wording or _wording_index(applying, sites))
+            score = 1 + len(unescaped(difference.at)) if matches else None
+        elif change.change == UNUSED_TRANSLATIONS and COLUMN_CHOICE_WORDING in applying:
+            from proof.checks import column_choice_wording
+
+            matches = column_choice_wording.unused_holds(difference, wording or _wording_index(applying, sites))
+            if matches is None:
+                score = _most_exact(where, located)
+            else:
+                score = 1 + len(unescaped(difference.at)) if matches else None
         elif change.change == CALCULATED_SORT_WORDING:
             from proof.checks import calculated_sort_wording
 
@@ -1790,11 +1825,12 @@ def declared(
     applying = placed(document, changes)
     if not applying:
         return [], frozenset()
+    wording = _wording_index(applying, sites)
     found, ids = [], set()
     for difference in differences:
         if difference.check != check:
             continue
-        holding = holders(difference, changes, applying, places, sites, siblings=differences)
+        holding = holders(difference, changes, applying, places, sites, siblings=differences, wording=wording)
         if holding:
             found.append(difference)
             ids.update(holding)
@@ -1870,7 +1906,7 @@ def naming(difference, changes, applying, sites=NO_SITES) -> str | None:
         (row, change)
         for change in changes
         for row in change.rows
-        if change.change != CALCULATED_SORT_WORDING
+        if change.change not in (CALCULATED_SORT_WORDING, COLUMN_CHOICE_WORDING)
         and (change.change != LEGACY_SEARCH_GROUP_WORDING or row.check == "source")
     ]
     holders_of: dict[Row, set[str]] = {}
@@ -1911,12 +1947,15 @@ def judged(
     it alone (``replay``)."""
     changes = list(load() if register is None else register)
     readers = frozenset(readers or ())
+    wording = _wording_index(applying, sites)
     found, seen = [], set()
     for check in ROW_CHECKS:
         for difference in checked.get(check, ()):
             if held(difference):
                 continue
-            holding = holders(difference, changes, applying, places, sites, siblings=checked.get(check, ()))
+            holding = holders(
+                difference, changes, applying, places, sites, siblings=checked.get(check, ()), wording=wording,
+            )
             if holding:
                 seen.update(holding)
                 continue
@@ -2042,10 +2081,12 @@ def replayed(record, register=None) -> dict:
     changes = list(load() if register is None else register)
     found = recorded(record)
     held_count, undeclared_count = 0, 0
+    wording = _wording_index(found.applying, found.sites)
     for check in ROW_CHECKS:
         for difference in found.checked.get(check, ()):
             if not held(difference) and holders(
                 difference, changes, found.applying, found.places, found.sites, siblings=found.checked.get(check, ()),
+                wording=wording,
             ):
                 held_count += 1
             else:
@@ -2132,11 +2173,13 @@ def _placed_in(output: Path, document: str) -> dict[str, tuple[str, ...]]:
             applying[change["id"]] = tuple(change.get("places") or ())
     saves = _held_file(output, document, "hq-side.json")
     if isinstance(saves, dict) and saves.get("republish") == "brings-in":
-        for change_id in saves.get("publishChanges") or ():
+        listed = saves.get("publishChanges") or ()
+        scoped = {UNSHOWN_MEDIA, LEGACY_SEARCH_GROUP_WORDING, COLUMN_CHOICE_WORDING, SEARCH_ORDER_SUFFIX}
+        if COLUMN_CHOICE_WORDING in listed:
+            scoped.add(UNUSED_TRANSLATIONS)
+        for change_id in listed:
             # Older replay evidence does not carry these exact places.
-            applying[change_id] = (
-                () if change_id in (UNSHOWN_MEDIA, LEGACY_SEARCH_GROUP_WORDING, SEARCH_ORDER_SUFFIX) else EVERYWHERE
-            )
+            applying[change_id] = () if change_id in scoped else EVERYWHERE
     return applying
 
 
@@ -2162,9 +2205,10 @@ def rows(output: Path, document: str, register=None) -> list[dict]:
         sites = Sites.from_json((record or {}).get("sites"))
         places = NO_CLAIMS
         candidates = _evidence(output, document)
+    wording = _wording_index(applying, sites)
     printed, seen = [], set()
     for evidence in candidates:
-        if held(evidence) or holders(evidence, changes, applying, places, sites, siblings=candidates):
+        if held(evidence) or holders(evidence, changes, applying, places, sites, siblings=candidates, wording=wording):
             continue
         row = Row(
             evidence.check, evidence.artifact, evidence.path, None if evidence.check == "source" else evidence.kind

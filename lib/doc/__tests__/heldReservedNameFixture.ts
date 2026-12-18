@@ -184,5 +184,6 @@ export function historicalOpening(
 
 export const HELD_CLOSED_RENAME = {
 	kind: "renameCaseProperties",
+	referenceScope: "all" as const,
 	renames: [{ caseType: "patient", from: "closed", to: "visit_closed" }],
 } as const satisfies Mutation;

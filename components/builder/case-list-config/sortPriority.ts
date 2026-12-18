@@ -5,15 +5,71 @@
 import {
 	type CalculatedSort,
 	type CaseListConfig,
+	type CaseType,
 	type Column,
 	type ColumnSort,
 	calculatedColumn,
 	choicePrefixLength,
 	columnSort,
+	hasColumnPropertyName,
 	orderedColumns,
 	type SortComparison,
 	type Uuid,
 } from "@/lib/domain";
+
+/** New fields need native property names. A saved field on a related case
+ * or the worker record remains its own choice, even when a property on
+ * this case has the same name. The order gate decides which can be sorted. */
+export function orderChoiceSources(
+	unsorted: readonly Column[],
+	caseType: CaseType | undefined,
+	sorted: readonly Column[] = [],
+	retained?: ReadonlyMap<Uuid, string>,
+) {
+	const sortedNames = new Set(
+		sorted.flatMap((column) =>
+			column.kind === "calculated" || column.via || column.readFrom
+				? []
+				: [column.field],
+		),
+	);
+	const native = caseType?.properties.filter(hasColumnPropertyName) ?? [];
+	const names = new Set(native.map((property) => property.name));
+	const saved: Column[] = [];
+	const byProperty = new Map<string, Column>();
+	for (const column of unsorted) {
+		if (
+			column.kind === "calculated" ||
+			column.via ||
+			column.readFrom ||
+			// A hidden field on a records tab cannot become a Results
+			// sort. Leave the selected case's own property available.
+			retained?.has(column.uuid) ||
+			!names.has(column.field)
+		) {
+			saved.push(column);
+			continue;
+		}
+		const held = byProperty.get(column.field);
+		// Prefer a column already on Results so it can take a rule as is.
+		if (!held || (held.notOnList && !column.notOnList))
+			byProperty.set(column.field, column);
+	}
+	const properties = native.filter(({ name }) => !sortedNames.has(name));
+	return { properties, saved, byProperty };
+}
+
+/** Keep the source in the searchable label, the selected rule and its
+ * summary. The case, its parent and the worker can all have a Case name. */
+export function orderChoiceLabel(column: Column, label: string): string {
+	if (column.kind === "calculated") return label;
+	if (column.readFrom) return `${label} (worker’s record)`;
+	if (!column.via) return label;
+	if (column.via.length === 1 && column.via[0].identifier === "parent")
+		return `${label} (parent case)`;
+	const links = column.via.map((step) => step.identifier).join(", then ");
+	return `${label} (through ${links})`;
+}
 
 /**
  * The column a Default order choice puts to the gate and then commits, before

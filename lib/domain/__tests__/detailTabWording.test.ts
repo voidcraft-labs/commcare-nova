@@ -7,9 +7,15 @@ import { eq, term } from "../expression/builders";
 import { slotContext } from "../expression/context";
 import { detailColumnCaseType } from "../expression/detailRowScope";
 import type { Expression } from "../expression/types";
+import { generatedWordingId } from "../generatedWording";
+import { plainColumn } from "../modules";
 import { proseText } from "../prose";
 import { settledCopyOf } from "../settled";
-import { collectTranslationUnits } from "../translationUnits";
+import {
+	casePropertyOptionTranslationUnitId,
+	collectTranslationUnits,
+	translationUnitsById,
+} from "../translationUnits";
 
 const menu = testUuid("visits");
 
@@ -72,6 +78,58 @@ function choices(doc: BlueprintDoc) {
 		.filter((unit) => unit.role === "case-property-option-label")
 		.map((unit) => unit.source);
 }
+
+it("keeps the listed case's language choices off the worker's text field", () => {
+	const source = testUuid("patients");
+	const patient = plainColumn(testUuid("language"), "language", "Patient");
+	const worker = plainColumn(
+		testUuid("worker-language"),
+		"language",
+		"Worker",
+		{
+			readFrom: "worker-record",
+		},
+	);
+	const base = buildDoc({
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{
+						name: "language",
+						label: "Language",
+						data_type: "single_select",
+						options: [{ value: "es", label: proseText("Spanish") }],
+					},
+				],
+			},
+		],
+		modules: [
+			{ uuid: source, name: "Patients", caseType: "patient" },
+			{
+				uuid: menu,
+				name: "Visits",
+				caseListConfig: { columns: [patient, worker], searchInputs: [] },
+			},
+		],
+	});
+	const doc = editDoc(base, (draft) => {
+		draft.modules[menu].formsFromMenu = { menuUuid: source };
+	});
+	const units = translationUnitsById(doc);
+	const label = casePropertyOptionTranslationUnitId(
+		"patient",
+		"language",
+		"es",
+	);
+	expect(units.get(label)?.source).toEqual(proseText("Spanish"));
+	for (const role of ["caseRows", "caseDetails"] as const) {
+		const output = units.get(generatedWordingId(patient.uuid, role, label));
+		expect(output?.source).toBe("Spanish");
+		expect(output?.generated?.dormant).toBeUndefined();
+		expect(units.has(generatedWordingId(worker.uuid, role, label))).toBe(false);
+	}
+});
 
 it.each(["one long query", "one query per field"])(
 	"reads a linear number of tab identities and query clauses with %s",

@@ -7,7 +7,6 @@
 
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { documentAnswer } from "./answers";
-import { caseTypesWithRelations } from "./appCaseRelations";
 import type {
 	BlueprintDoc,
 	BlueprintDocShape,
@@ -16,10 +15,8 @@ import type {
 import { shortColumnDisplay } from "./caseListOrder";
 import { caseMappingTextUnit } from "./caseMappingRows";
 import { casePropertyIn } from "./caseTypes";
-import { columnPropertyCaseType } from "./columnRelation";
-import { detailTabMembership } from "./detailTabs";
+import { caseOptionNames, columnOptionOwners } from "./columnOptionOwners";
 import { effectiveCaseTypes } from "./effectiveCaseTypes";
-import { detailTabCaseTypes } from "./expression/detailRowScope";
 import type { ItextUnit, ProseSlotRef } from "./expression/types";
 import { FIELD_ITEXT_SLOTS } from "./expression/types";
 import { formOfField } from "./fieldForm";
@@ -37,7 +34,6 @@ import {
 	type LabelTextSlot,
 	labelTextOf,
 } from "./labelForms";
-import { menuWithInheritedCaseSettings } from "./listedForms";
 import {
 	effectiveAppLocalization,
 	type LanguageTag,
@@ -53,7 +49,6 @@ import {
 import { collectAssetRefs } from "./mediaRefs";
 import {
 	type CalculatedSort,
-	type CaseListConfig,
 	caseListColumnTextShows,
 	columnSortLabelShows,
 	effectiveCaseSearchConfig,
@@ -731,59 +726,6 @@ function addCasePropertyOptionUnits(
 	}
 }
 
-/** A hidden field has no tab on the device. Showing it again uses the
- * preceding field's tab, or the first tab at the top (withDetailFieldLayout).
- * A hidden field just before a different tab may have started that tab
- * before it was hidden. Keep that possibility for saved wording only. */
-function hiddenDetailAnchors(
-	list: CaseListConfig,
-	membership: ReturnType<typeof detailTabMembership>,
-) {
-	const anchors = new Map<Uuid, { restore: Uuid; following?: Uuid }>();
-	let anchor = list.detailTabs?.[0]?.startColumnUuid;
-	if (!anchor) return anchors;
-	const pending: { restore: Uuid; following?: Uuid }[] = [];
-	for (const uuid of list.detailColumnOrder) {
-		const tab = membership.get(uuid);
-		if (tab) {
-			if (tab.startColumnUuid !== anchor)
-				for (const hidden of pending) hidden.following = tab.startColumnUuid;
-			pending.length = 0;
-			anchor = tab.startColumnUuid;
-		} else {
-			const hidden = { restore: anchor };
-			pending.push(hidden);
-			anchors.set(uuid, hidden);
-		}
-	}
-	return anchors;
-}
-
-/** A single pass can read many labels from one tab, including while a
- * pending edit prevents the document's usual indexes from being retained. */
-function detailOptionSources(
-	doc: BlueprintDoc,
-	moduleUuid: Uuid,
-	list: CaseListConfig,
-	listCaseType: string | undefined,
-) {
-	const membership = detailTabMembership(list);
-	const typeOf = detailTabCaseTypes(doc, moduleUuid, listCaseType);
-	const ordered = new Set<Uuid>();
-	for (const tab of list.detailTabs ?? [])
-		for (const uuid of tab.orderFields ?? [])
-			if (membership.get(uuid) === tab) ordered.add(uuid);
-	let anchors: ReturnType<typeof hiddenDetailAnchors> | undefined;
-	return {
-		ordered,
-		caseType: (uuid: Uuid) => typeOf(membership.get(uuid)),
-		hidden(uuid: Uuid) {
-			anchors ??= hiddenDetailAnchors(list, membership);
-			return anchors.get(uuid);
-		},
-	};
-}
-
 /** Deterministic source-order inventory of every localizable static string. */
 export function collectTranslationUnits(
 	doc: BlueprintDoc,
@@ -803,13 +745,10 @@ export function collectTranslationUnits(
 	// visible. Neither inference nor a standard or worker property creates
 	// options. A column with no possible labels needs no relation or type
 	// analysis, including during translation cleanup inside a reduction.
-	const optionNames = new Set<string>();
-	for (const type of doc.caseTypes ?? [])
-		for (const property of type.properties)
-			if (property.options?.length) optionNames.add(property.name);
+	const optionNames = caseOptionNames(doc.caseTypes ?? []);
 	const seenCaseOptions = new Set<TranslationUnitId>();
 	let effectiveTypes: ReturnType<typeof effectiveCaseTypes> | undefined;
-	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
+	const resolveOwners = columnOptionOwners(doc);
 	const dormantBases: TranslationUnit[] = [];
 	const dormantCaseOptions = new Set<TranslationUnitId>();
 	const inventoriedProperties = new Set<string>();
@@ -1040,9 +979,6 @@ export function collectTranslationUnits(
 				}),
 			);
 		}
-		const listing =
-			menuWithInheritedCaseSettings(doc, moduleUuid, module) ?? module;
-		let tabs: ReturnType<typeof detailOptionSources> | undefined;
 		for (const column of list?.columns ?? []) {
 			// A sort rule's name in the list's Sort by menu, on a column hidden
 			// from Results, whether or not Details shows the column.
@@ -1179,29 +1115,11 @@ export function collectTranslationUnits(
 			if (list && column.kind === "plain" && optionNames.has(column.field)) {
 				const labels = column.showChoice !== "saved-value";
 				if (!labels && !saved.size) continue;
-				// A column read through a relation shows the options of the case
-				// its walk reaches.
-				if (column.via !== undefined)
-					relationTypes ??= caseTypesWithRelations(doc);
-				const types = relationTypes ?? doc.caseTypes ?? [];
-				const results = columnPropertyCaseType(column, listing.caseType, types);
-				if (list.detailTabs)
-					tabs ??= detailOptionSources(doc, moduleUuid, list, listing.caseType);
-				const hidden =
-					column.visibleInDetail === false
-						? tabs?.hidden(column.uuid)
-						: undefined;
-				const detailOwner = (uuid: Uuid) => {
-					const origin = tabs ? tabs.caseType(uuid) : listing.caseType;
-					return origin === listing.caseType
-						? results
-						: columnPropertyCaseType(column, origin, types);
-				};
-				const details = detailOwner(hidden?.restore ?? column.uuid);
-				const former =
-					saved.size && hidden?.following
-						? detailOwner(hidden.following)
-						: undefined;
+				const { listing, results, details, former, ordered } = resolveOwners(
+					module,
+					column,
+					saved.size > 0,
+				);
 				// A tab's order field is present but invisible. Its label
 				// may still be shown on Results or by another column.
 				const owners = new Set([results, details]);
@@ -1211,9 +1129,7 @@ export function collectTranslationUnits(
 							? results
 							: undefined,
 					details:
-						labels &&
-						column.visibleInDetail !== false &&
-						!tabs?.ordered.has(column.uuid)
+						labels && column.visibleInDetail !== false && !ordered
 							? details
 							: undefined,
 					owners: labels ? owners : new Set(),

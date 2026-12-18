@@ -239,6 +239,7 @@ def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner,
             **request, "id": "relative-case-rename", "input": published,
             "emitApplication": {**target, "mutations": [{
                 "kind": "renameCaseProperties",
+                "referenceScope": "all",
                 "renames": [{"caseType": "visit", "from": "converted", "to": "visit_note"}],
             }]},
         }])

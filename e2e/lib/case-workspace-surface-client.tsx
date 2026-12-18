@@ -22,6 +22,7 @@ import {
 	advancedSearchInputDef,
 	blueprintDocSchema,
 	type CaseType,
+	linkColumn,
 	NEW_APP_SETTINGS,
 	plainColumn,
 	simpleSearchInputDef,
@@ -95,8 +96,15 @@ if (scenario === "map") {
 		},
 	);
 }
+const sharedChoice =
+	scenario === "shared-choice" || scenario === "search-shared-choice";
 // Clients belong to households, whose address a column can show.
-if (scenario === "related" || scenario === "search-direct-parent") {
+if (
+	scenario === "related" ||
+	sharedChoice ||
+	scenario === "search-direct-parent" ||
+	scenario === "search-linked-choice"
+) {
 	caseTypes[0] = { ...caseTypes[0], parent_type: "household" } as CaseType;
 	caseTypes.push({
 		name: "household",
@@ -158,22 +166,112 @@ if (scenario === "lookup-sum") {
 		responses: ["first"],
 	};
 }
-if (scenario === "choice-labels-and-values") {
-	caseTypes[0]?.properties.push({
-		name: "village",
-		label: proseText("Village"),
-		data_type: "single_select",
-		options: [{ value: "south", label: proseText("Southern district") }],
+if (scenario === "photo-link") {
+	caseTypes[0].properties.push({
+		name: "aΩprobe",
+		label: proseText("Updated photo"),
+		data_type: "text",
 	});
+	config.columns[1] = linkColumn(
+		dobId,
+		"photo_url",
+		"Client photo",
+		"View photo",
+	);
+}
+if (
+	scenario === "choice-labels-and-values" ||
+	scenario === "search-linked-choice"
+) {
+	for (const type of caseTypes) {
+		type.properties.push({
+			name: "village",
+			label: proseText("Village"),
+			data_type: "single_select",
+			options: [{ value: "south", label: proseText("Southern district") }],
+		});
+	}
 	config.columns = [
 		plainColumn(nameId, "village", "Village"),
 		plainColumn(dobId, "village", "Village code"),
+	];
+}
+if (sharedChoice) {
+	// On Patient Results, parent is Household. On Visits, parent is Patient.
+	for (const type of caseTypes) {
+		type.properties.push(
+			{
+				name: "district",
+				label: proseText("District"),
+				data_type: "single_select",
+				options: [{ value: "north", label: proseText("North") }],
+			},
+			type.name === "household"
+				? {
+						name: "village",
+						label: proseText("Village"),
+						data_type: "single_select",
+						options: [{ value: "oak", label: proseText("Oak Valley") }],
+					}
+				: { name: "village", label: proseText("Village"), data_type: "text" },
+			{ name: "site_code", label: proseText("Site code"), data_type: "text" },
+		);
+	}
+	caseTypes.push({ name: "visit", parent_type: "patient", properties: [] });
+	config.columns[1] = plainColumn(dobId, "district", "District", {
+		via: [{ identifier: "parent" }],
+		showChoice: "saved-value",
+	});
+	config.detailColumnOrder = [nameId, dobId];
+	config.detailTabs = [
+		{
+			uuid: uuidSchema.parse("00000000-0000-7000-8000-000000006006"),
+			title: "Summary",
+			startColumnUuid: nameId,
+		},
+		{
+			uuid: uuidSchema.parse("00000000-0000-7000-8000-000000006007"),
+			title: "Visits",
+			startColumnUuid: dobId,
+			rowSource: {
+				kind: "records",
+				rows: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							{ kind: "case-row-type" },
+							{ kind: "case-type", caseType: "visit" },
+						),
+					],
+				},
+			},
+		},
 	];
 }
 if (scenario.startsWith("search"))
 	config.searchInputs = [
 		simpleSearchInputDef(searchId, "name", "Name", "text", "case_name"),
 	];
+if (scenario === "search-read-only-name") {
+	caseTypes[0].properties.push({
+		name: "_number",
+		label: proseText("Number"),
+		data_type: "text",
+	});
+	config.searchInputs = [
+		advancedSearchInputDef(
+			searchId,
+			"number",
+			"Number",
+			"text",
+			whenInput(
+				input(searchId),
+				eq(prop("patient", "_number"), input(searchId)),
+			),
+		),
+	];
+}
 if (scenario === "search-direct-parent")
 	config.searchInputs = [
 		simpleSearchInputDef(

@@ -13,6 +13,7 @@ import {
  * rules and native held classes share the same lexical contexts and cache. */
 
 import { partAnswer, partAnswerBy } from "../answers";
+import { casePropertyPathIssue } from "../casePropertyName";
 import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
@@ -42,7 +43,11 @@ import {
 	platformRefusalMessage,
 	unavailablePlatform,
 } from "../platforms";
-import { hasInterpolatedNamePeriod, isPortableName } from "../portableName";
+import {
+	hasInterpolatedNamePeriod,
+	isPortableName,
+	nameNeedsWebApps,
+} from "../portableName";
 import { effectiveQueryRepeatPlacement } from "../queryRepeatPlacement";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
@@ -201,7 +206,7 @@ import {
 } from "./vocabulary/cells";
 import { functionRow } from "./vocabulary/functions";
 import { slotSite } from "./vocabulary/sites";
-import { walkExpression, walkExpressionTerms } from "./walk";
+import { walkExpression } from "./walk";
 
 export type ScalarType = CasePropertyDataType | "boolean" | "_any";
 export type ExpressionType =
@@ -1802,6 +1807,22 @@ function expressionPlatformRefusal(
 			};
 }
 
+/** HQ reads a Search condition's property names itself. The device only
+ * parses paths inside the values it supplies to the query. Those values
+ * are checked again with runsOnDevice by searchRuntimeFindings. */
+function leafPlatformRefusal(
+	expression: Expression,
+	ctx: ExpressionContext,
+): CheckError | undefined {
+	const feature = expressionLeafFeature(expression);
+	if (
+		feature === undefined ||
+		(feature === "web-case-property-read" && onDeviceContext(ctx) === undefined)
+	)
+		return undefined;
+	return expressionPlatformRefusal(feature, ctx.platforms);
+}
+
 function admission(
 	expression: Expression,
 	ctx: TypingContext,
@@ -1936,11 +1957,7 @@ function admission(
 		);
 	// Where the slot admits it, a leaf a declared platform lacks is refused
 	// against the app's declaration (`lib/domain/platforms.ts`).
-	const leaf = expressionLeafFeature(expression);
-	const platformRefusal =
-		leaf === undefined
-			? undefined
-			: expressionPlatformRefusal(leaf, ctx.platforms);
+	const platformRefusal = leafPlatformRefusal(expression, ctx);
 	if (platformRefusal !== undefined) return platformRefusal;
 	if (
 		expression.kind === "case-text" &&
@@ -2532,6 +2549,28 @@ const searchInputIndex = partAnswer(
 	{ heldWhileDeriving: true },
 );
 
+/** An untyped child step never reaches propertyType. Check the step where
+ * the worker reads it, including a value supplied to a server query. */
+function restoredPropertyRefusal(
+	term: Extract<Term, { kind: "restored-property" }>,
+	ctx: TypingContext,
+): CheckError | undefined {
+	if (term.attribute) return;
+	const device = onDeviceContext(ctx);
+	if (!device) return;
+	if (term.name !== "__proto__" && isPortableName(term.name, device.platforms))
+		return;
+	if (nameNeedsWebApps(term.name))
+		return expressionPlatformRefusal(
+			"web-case-property-read",
+			device.platforms,
+		);
+	return refusal(
+		"operation-context-value",
+		`This app cannot read the case property "${term.name}". You can choose another property.`,
+	);
+}
+
 function termAdmission(
 	term: Term,
 	ctx: ExpressionContext,
@@ -2550,6 +2589,25 @@ function termAdmission(
 			"A relative path here starts at the record being checked. You can use the full path to the value in the form.",
 			"relative-form-read-in-record",
 		);
+	if (
+		term.kind === "form-case" ||
+		(term.kind === "prop" && !term.searchIndexKey)
+	) {
+		// A match or distance operator can hold a property directly, without
+		// an enclosing expression. Check before a reached read returns its
+		// inferred type, and before propertyType reports a generic error.
+		const unavailable = leafPlatformRefusal(termExpression(term), ctx);
+		if (unavailable !== undefined) return unavailable;
+		const issue = casePropertyPathIssue(term.property, ctx.slot.slot);
+		if (issue)
+			return refusal(
+				"arm-unavailable",
+				issue === "interpolated-period"
+					? "CommCare HQ replaces the period in this property name when it builds this condition. You can choose another property."
+					: "CommCare HQ can only read unaccented letters, digits, underscores, periods and hyphens in a property name here. You can choose another property.",
+				issue,
+			);
+	}
 	if (
 		ctx.ruleSet === "form" &&
 		term.kind === "prop" &&
@@ -2676,11 +2734,10 @@ function termAdmission(
 				"CommCare HQ can’t read this property name with a period in a Search requirement. You can use it in a Search check instead.",
 				"search-required-property-period",
 			);
-		if (!isPortableName(term.name, ctx.platforms))
-			return refusal(
-				"operation-context-value",
-				`A worker platform for this app cannot read the case property "${term.name}".`,
-			);
+	}
+	if (term.kind === "restored-property") {
+		const issue = restoredPropertyRefusal(term, ctx);
+		if (issue) return issue;
 	}
 	const restoredIndex =
 		term.kind === "case-index" &&
@@ -4475,13 +4532,17 @@ function inferNode(
 				// The ID fixes cardinality and the leaf's native type below.
 				// Search still prints the property on a restored case, with
 				// the same name and scope rules as every other case selection.
-				if ("slot" in ctx && isSearchPromptConstraint(ctx.slot.slot))
+				if ("slot" in ctx && isSearchPromptConstraint(ctx.slot.slot)) {
 					inferTerm(
 						restored.leaf,
 						pushRowScope(ctx, { kind: "case", root: "casedb" }),
 						errors,
 						["project", "value"],
 					);
+				} else {
+					const issue = restoredPropertyRefusal(restored.leaf, ctx);
+					if (issue) errors.push({ ...issue, path: ["project", "value"] });
+				}
 				if (
 					key &&
 					(!(
@@ -4546,8 +4607,11 @@ function inferNode(
 				ctx.ruleSet === "record" &&
 				"profile" in ctx &&
 				serverOnlySearchSlot(ctx.profile)
-			)
+			) {
+				const issue = restoredPropertyRefusal(expression.value, ctx);
+				if (issue) errors.push({ ...issue, path: ["project", "value"] });
 				return nodes("text", "string", "one");
+			}
 			const row = expressionRowScope(expression.of, ctx);
 			const value = inferTerm(
 				expression.value,
@@ -6046,7 +6110,8 @@ function propertyType(
 	fail: (code: CheckErrorCode, message: string) => undefined,
 	root?: string,
 ): NodeType | undefined {
-	if ("profile" in ctx && !isPortableName(property, ctx.platforms))
+	const device = onDeviceContext(ctx);
+	if (device && !isPortableName(property, device.platforms))
 		return fail(
 			"operation-context-value",
 			`A worker platform for this app cannot read the case property "${property}".`,
@@ -6953,7 +7018,6 @@ function csqlFindings(
 	const positions = csqlPositions(root);
 	const serverOnly = serverOnlySearchSlot(ctx.profile);
 	const found: CheckError[] = [];
-	let patternChoosesQuery = false;
 	const typeAt = (value: Expression, path: CheckPath) =>
 		scalarDataType(
 			typeOf(value, expressionContextAtPath(root, ctx, path))?.data,
@@ -6971,7 +7035,6 @@ function csqlFindings(
 		if (serverOnly && node.kind === "matches-pattern") {
 			if (position !== "runtime" || (!inDeviceRows && readsSearchRow(node)))
 				found.push(patternMatchUnavailable(path));
-			else if (!inDeviceRows) patternChoosesQuery = true;
 		}
 		if (
 			position === "runtime" &&
@@ -7103,26 +7166,6 @@ function csqlFindings(
 				visit(child.value, child.path, { node, path }, deviceRows);
 	};
 	visit(root, [], undefined);
-	// Core parses the whole device expression, including either branch a
-	// pattern can select. Untyped paths like case[1]/village never reach
-	// propertyType. A pattern inside a restored row's predicate alone keeps
-	// the form rules under which those predicates have always been saved.
-	if (patternChoosesQuery)
-		walkSearchRuntimeValues(root, ctx, (value, _, path) => {
-			walkExpressionTerms(value, (term, at) => {
-				if (
-					term.kind === "restored-property" &&
-					!term.attribute &&
-					(term.name === "__proto__" ||
-						!isPortableName(term.name, ctx.platforms))
-				)
-					found.push({
-						path: [...path, ...at],
-						code: "operation-context-value",
-						message: `This app cannot read the case property "${term.name}" in a Search pattern.`,
-					});
-			});
-		});
 	return found;
 }
 

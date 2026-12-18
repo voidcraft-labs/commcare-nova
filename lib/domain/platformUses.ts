@@ -41,10 +41,14 @@ import { walkSearchRuntimeValues } from "./expression/searchRuntimeValues";
 import { scalarDataType, typeOf } from "./expression/typeChecker";
 import type { CheckPath, Expression, SlotContextRef } from "./expression/types";
 import { slotSite } from "./expression/vocabulary/sites";
-import { walkExpressionNodes } from "./expression/walk";
+import { walkExpression } from "./expression/walk";
+import { proseReadSlotRef, proseSurfaceTemplates } from "./expressionSource";
 import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
-import { inlineOptionsOf } from "./fields/selectOptionsSource";
+import {
+	inlineOptionsOf,
+	isDeviceCaseOptionsSource,
+} from "./fields/selectOptionsSource";
 import { CASE_LOADING_FORM_TYPES, formBehaviorRoles } from "./forms";
 import { generatedWordingId } from "./generatedWording";
 import { basicMenuSelectionPath, menuFormUuidsOf } from "./listedForms";
@@ -91,6 +95,7 @@ import {
 	TARGET_CONDITIONED_FEATURES,
 	unavailablePlatform,
 } from "./platforms";
+import { nameNeedsWebApps } from "./portableName";
 import { firstMenuCaseRead } from "./postSubmit";
 import { expressionSlotValues } from "./referenceSlots";
 import { searchResultAlwaysReadsAnswer } from "./searchResultDetail";
@@ -200,10 +205,80 @@ const SESSION_CONTEXT_FEATURES: ReadonlyMap<string, PlatformFeatureId> =
 		["applanguage", "app-language"],
 	]);
 
+/** A property can be a bare operand or the leaf of a term expression.
+ * Visit each through its term once, at the path shared with its wrapper. */
+function walkPlatformNodes(
+	expression: Expression,
+	visit: (node: Expression, path: CheckPath) => void,
+) {
+	walkExpression(expression, {
+		visitExpression(node, path) {
+			if (node.kind !== "term") visit(node, path);
+		},
+		visitTerm(term, path) {
+			visit({ kind: "term", term }, path);
+		},
+	});
+}
+
+/** HQ evaluates a Search row on the server. The device parses only the
+ * values it supplies to that row. The declaration planner and reader must
+ * count exactly the same paths, including bare operands. */
+function walkDeviceNodes(
+	expression: Expression,
+	context: ExpressionContext,
+	visit: (
+		node: Expression,
+		path: CheckPath,
+		context: ExpressionContext,
+	) => void,
+) {
+	if (!serverOnlySearchSlot(context.profile)) {
+		walkPlatformNodes(expression, (node, path) => visit(node, path, context));
+		return;
+	}
+	walkSearchRuntimeValues(
+		expression,
+		context,
+		(runtime, valueContext, valuePath) => {
+			const device: ExpressionContext = { ...valueContext, runsOnDevice: true };
+			walkPlatformNodes(runtime, (node, path) =>
+				visit(node, [...valuePath, ...path], device),
+			);
+		},
+	);
+}
+
+/** A query across case types keeps its child step by the stored name.
+ * Include those reads in the declaration and in HQ bring-in. The expression
+ * checker enforces the same alphabet at the device read. */
+function deviceLeafFeature(node: Expression): PlatformFeatureId | undefined {
+	if (
+		node.kind === "term" &&
+		node.term.kind === "restored-property" &&
+		!node.term.attribute &&
+		nameNeedsWebApps(node.term.name)
+	)
+		return "web-case-property-read";
+	return expressionLeafFeature(node);
+}
+
+export function readsWebOnlyCaseProperty(
+	expression: Expression,
+	context: ExpressionContext,
+): boolean {
+	let found = false;
+	walkDeviceNodes(expression, context, (node) => {
+		if (!found && deviceLeafFeature(node) === "web-case-property-read")
+			found = true;
+	});
+	return found;
+}
+
 /** The features one expression node is on its own, without typing. */
 function contextFreeFeatures(node: Expression): PlatformFeatureId[] {
 	const found: PlatformFeatureId[] = [];
-	const leaf = expressionLeafFeature(node);
+	const leaf = deviceLeafFeature(node);
 	if (leaf !== undefined) found.push(leaf);
 	switch (node.kind) {
 		case "now":
@@ -302,6 +377,9 @@ export function platformFeatureUses(
 	doc: BlueprintDoc,
 	options: {
 		readonly features?: ReadonlySet<PlatformFeatureId>;
+		/** The structural gate checks slots, even for a feature that also
+		 * occurs in expressions. The checker owns the expression leaves. */
+		readonly structuralOnly?: boolean;
 		readonly activeSearchValidationCaptions?: (
 			module: Uuid,
 		) => ReadonlySet<Uuid>;
@@ -311,7 +389,8 @@ export function platformFeatureUses(
 	const features = options.features;
 	const wanted = (feature: PlatformFeatureId) =>
 		features === undefined || features.has(feature);
-	const walksExpressions = [...EXPRESSION_FEATURES].some(wanted);
+	const walksExpressions =
+		!options.structuralOnly && [...EXPRESSION_FEATURES].some(wanted);
 
 	/** The expression uses one owner's stored slots hold, each with the owner
 	 * its slot belongs to. */
@@ -324,6 +403,26 @@ export function platformFeatureUses(
 	): PlatformFeatureUse[] => {
 		if (!walksExpressions) return [];
 		const uses: PlatformFeatureUse[] = [];
+		// A single case read in wording is a reference part. Only calculated
+		// parts reach expressionSlotValues, including in current translations.
+		if (carrier.entity === "field" && wanted("web-case-property-read")) {
+			const field = doc.fields[carrier.uuid];
+			if (field) {
+				for (const read of proseSurfaceTemplates(field, doc)) {
+					for (const part of read.template.parts) {
+						if (part.kind !== "case-ref" || !nameNeedsWebApps(part.property))
+							continue;
+						const ref = proseReadSlotRef(field, read);
+						if (ref)
+							uses.push({
+								feature: "web-case-property-read",
+								owner: ownerOf(ref),
+								site: { kind: "expression", ref, path: [] },
+							});
+					}
+				}
+			}
+		}
 		for (const value of expressionSlotValues(doc, carrier)) {
 			if (
 				wanted("case-list-lookup-count") ||
@@ -344,7 +443,7 @@ export function platformFeatureUses(
 				}
 			}
 			let candidate = false;
-			walkExpressionNodes(value.expression, (node) => {
+			walkPlatformNodes(value.expression, (node) => {
 				if (!candidate && mayBeWanted(node, wanted)) candidate = true;
 			});
 			if (!candidate) continue;
@@ -365,28 +464,7 @@ export function platformFeatureUses(
 			};
 			const context = slotContext(doc, value.ref, options.lookupTables);
 			if (context === undefined) continue;
-			if (serverOnlySearchSlot(context.profile)) {
-				// HQ's server evaluates the rest of this slot, which no
-				// platform reading describes; a device works out these values
-				// before the search runs.
-				walkSearchRuntimeValues(
-					value.expression,
-					context,
-					(runtime, valueContext, valuePath) => {
-						const deviceContext: ExpressionContext = {
-							...valueContext,
-							runsOnDevice: true,
-						};
-						walkExpressionNodes(runtime, (node, path) =>
-							visit(node, [...valuePath, ...path], deviceContext),
-						);
-					},
-				);
-				continue;
-			}
-			walkExpressionNodes(value.expression, (node, path) =>
-				visit(node, path, context),
-			);
+			walkDeviceNodes(value.expression, context, visit);
 		}
 		return uses;
 	};
@@ -581,6 +659,17 @@ export function platformFeatureUses(
 									`caseOperations[${operation.uuid}].writes[${index}]`,
 								),
 							);
+
+			if (wanted("web-case-preload"))
+				for (const row of form.openingAssignments ?? [])
+					if (nameNeedsWebApps(row.property))
+						formUses.push(
+							slotUse(
+								"web-case-preload",
+								formOwner,
+								`openingAssignments[${row.uuid}]`,
+							),
+						);
 
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(
@@ -965,6 +1054,14 @@ function moduleUses(
 		const target = columnOwner(column.uuid);
 		const uses: PlatformFeatureUse[] = [...byOwner(target)];
 		const slot = (path: string) => `caseListConfig.columns[${index}].${path}`;
+		// Links, intervals and option labels print the property into a
+		// device expression. A hidden column must stay valid on reveal.
+		if (
+			column.kind !== "calculated" &&
+			wanted("web-case-property-read") &&
+			nameNeedsWebApps(column.field)
+		)
+			uses.push(slotUse("web-case-property-read", target, slot("field")));
 		if (
 			column.kind === "calculated" &&
 			wanted("search-result-detail-text") &&
@@ -1224,6 +1321,30 @@ function fieldUses(
 	}
 	for (const id of choiceDisplayFeatures(field)) {
 		if (wanted(id)) uses.push(slotUse(id, owner, "choiceLayout"));
+	}
+	// Core's ItemSetParsingUtils parses the label, sort and nodeset paths
+	// even when the author chose a property without writing an expression.
+	if (
+		wanted("web-case-property-read") &&
+		"optionsSource" in field &&
+		isDeviceCaseOptionsSource(field.optionsSource)
+	) {
+		const source = field.optionsSource;
+		const read = (slot: string, property: string | undefined) => {
+			if (property !== undefined && nameNeedsWebApps(property))
+				uses.push(
+					slotUse("web-case-property-read", owner, `optionsSource.${slot}`),
+				);
+		};
+		read("labelProperty", source.labelProperty);
+		read("sortProperty", source.sortProperty);
+		if (source.kind === "available-cases" && source.propertyMatch) {
+			read("propertyMatch.property", source.propertyMatch.property);
+			read(
+				"propertyMatch.alternateProperty",
+				source.propertyMatch.alternateProperty,
+			);
+		}
 	}
 	if (
 		settings.length > 1 &&

@@ -25,6 +25,7 @@ import {
 	type BlueprintDoc,
 	type CasePropertyDataType,
 	type Column,
+	casePropertyIn,
 	columnKindAcceptsPropertyType,
 	columnKindPropertyRequirement,
 	columnPropertyCaseType,
@@ -33,6 +34,7 @@ import {
 } from "@/lib/domain";
 import { reachedPropertyType } from "@/lib/domain/columnRelation";
 import { type ValidationError, validationError } from "../../errors";
+import { dormantDirectProperty } from "./columnReferences";
 import { validationContextFor } from "./shared";
 
 /** Human phrasing per requirement family, for the error sentence. */
@@ -57,18 +59,15 @@ export function columnKindPropertyType(
 		if (col.kind === "calculated") continue;
 		const requirement = columnKindPropertyRequirement(col.kind);
 		if (requirement === null) continue; // universal kinds accept everything
+		if (dormantDirectProperty(config, col)) continue;
 		// The property is one of the case the column's walk reaches.
 		for (const origin of columnCaseScopes(doc, mod, col)) {
 			const caseType = columnPropertyCaseType(col, origin, augmentedCaseTypes);
-			const properties = augmentedCaseTypes.find(
-				(ct) => ct.name === caseType,
-			)?.properties;
 			// A unique destination can have a genuinely undeclared property type.
 			// A native walk to alternative destinations needs a common effective type.
 			const resolvedType =
 				caseType !== undefined
-					? properties?.find((property) => property.name === col.field)
-							?.data_type
+					? casePropertyIn(augmentedCaseTypes, caseType, col.field)?.data_type
 					: reachedPropertyType(col, origin, augmentedCaseTypes);
 			if (resolvedType === undefined) continue;
 			if (columnKindAcceptsPropertyType(col.kind, resolvedType)) continue;

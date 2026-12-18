@@ -47,6 +47,7 @@ import { SimpleTooltip } from "@/components/shadcn/tooltip";
 import {
 	useCaseListOrderChoiceRefusal,
 	useCaseListOrderControls,
+	useDetailChoiceGuards,
 } from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
 import { useExpressionSlotContextBuilder } from "@/lib/doc/hooks/useExpressionSlotContext";
@@ -66,12 +67,14 @@ import type {
 import {
 	type CalculatedSort,
 	type CaseListConfig,
+	columnPropertyCaseType,
 	columnSort,
 	orderedColumns,
 	sortBlanks,
 	type UserProperty,
 } from "@/lib/domain";
 import { effectiveDataType } from "@/lib/domain/casePropertyTypes";
+import { casePropertyOf, caseTypeIn } from "@/lib/domain/caseTypes";
 import {
 	type ExpressionContext,
 	scalarDataType,
@@ -89,10 +92,11 @@ import {
 } from "@/lib/domain/platforms";
 import {
 	propertyDisplayLabel,
-	propertyDisplayLabelForName,
+	propertyFallbackDisplayLabel,
 } from "@/lib/domain/propertyDisplay";
 import { useCanEdit } from "@/lib/session/hooks";
 import { AuthoredDragPreviewLabel } from "./canvas/canvasChrome";
+import { caseViewWorkerRecord } from "./columnSources";
 import { seedColumnForProperty } from "./seeds";
 import { blanksAfterDirectionChange } from "./sortBlanksChoice";
 import {
@@ -100,11 +104,17 @@ import {
 	columnsAfterRuleSequence,
 	columnsWithChoiceOrder,
 	orderChoiceColumn,
+	orderChoiceLabel,
+	orderChoiceSources,
 	orderingCalculationRow,
 	resolveSortedColumns,
 	ruleWithComparison,
 } from "./sortPriority";
 import { newUuid } from "./uuid";
+import {
+	needsVisibleProperty,
+	resultsLinkDisabledReasons,
+} from "./workspaceProjection";
 
 export interface CaseOrderingComposerProps {
 	/** The module whose list this orders: the Add menu asks the gate's order
@@ -206,6 +216,7 @@ export function CaseOrderingComposer({
 	);
 	/* The Add control exists only in the expanded editor, so the document is
 	 * read for the menu only while it can open. */
+	const choicesByDetail = useDetailChoiceGuards(moduleUuid);
 	const orderChoiceRefusal = useCaseListOrderChoiceRefusal(
 		moduleUuid,
 		expanded && canEdit,
@@ -219,31 +230,33 @@ export function CaseOrderingComposer({
 			),
 		[config],
 	);
+	const worker = useMemo(
+		() =>
+			value.some((c) => c.kind !== "calculated" && c.readFrom)
+				? caseViewWorkerRecord(userProperties ?? [])
+				: undefined,
+		[value, userProperties],
+	);
+	const sourceType = useCallback(
+		(column: Column | undefined) => {
+			if (!column || column.kind === "calculated") return caseType;
+			if (column.readFrom) return worker;
+			if (!column.via) return caseType;
+			const reached = columnPropertyCaseType(column, caseType?.name, caseTypes);
+			return reached === undefined ? undefined : caseTypeIn(caseTypes, reached);
+		},
+		[caseType, caseTypes, worker],
+	);
 	const orderChoices = useMemo<readonly SearchableChoice<OrderChoice>[]>(() => {
+		if (!expanded || !canEdit) return [];
 		const choices: SearchableChoice<OrderChoice>[] = [];
-		const properties = caseType?.properties ?? [];
-		const propertyByName = new Map(
-			properties.map((property) => [property.name, property]),
+		const retained = resultsLinkDisabledReasons(config, choicesByDetail);
+		const { properties, saved, byProperty } = orderChoiceSources(
+			unsorted,
+			caseType,
+			sorted,
+			retained,
 		);
-		const sortedPropertyNames = new Set(
-			sorted.flatMap((column) =>
-				column.kind === "calculated" ? [] : [column.field],
-			),
-		);
-		const unsortedByProperty = new Map<string, Column>();
-		for (const column of unsorted) {
-			if (column.kind === "calculated") continue;
-			const name = column.field;
-			const held = unsortedByProperty.get(name);
-			/* The first column over the property, unless it is off the list and
-			 * a later one is on it: that one can take the rule as it is. */
-			if (
-				held === undefined ||
-				(held.notOnList === true && column.notOnList !== true)
-			) {
-				unsortedByProperty.set(name, column);
-			}
-		}
 		const tiled = config.tile !== undefined;
 		const offered = (column: Column): Column =>
 			orderChoiceColumn(column, tiled);
@@ -259,8 +272,7 @@ export function CaseOrderingComposer({
 
 		for (const property of properties) {
 			const name = property.name;
-			if (sortedPropertyNames.has(name)) continue;
-			const existing = unsortedByProperty.get(name);
+			const existing = byProperty.get(name);
 			const column =
 				(existing === undefined ? undefined : offered(existing)) ??
 				seedColumnForProperty(property, projectProse, {
@@ -270,6 +282,7 @@ export function CaseOrderingComposer({
 			const disabledReason = withheld(column);
 			choices.push({
 				id: `property:${name}`,
+				searchText: `This case ${name}`,
 				label:
 					existing === undefined
 						? propertyDisplayLabel(property, projectProse)
@@ -280,15 +293,21 @@ export function CaseOrderingComposer({
 			});
 		}
 
-		for (const column of unsorted) {
-			if (column.kind !== "calculated" && propertyByName.has(column.field)) {
-				continue;
-			}
+		for (const column of saved) {
 			const choice = offered(column);
-			const disabledReason = withheld(choice);
+			const owner = retained.get(column.uuid);
+			const refusal = owner ?? withheld(choice);
+			// A hidden expression can't turn on List search to take a sort.
+			const disabledReason =
+				!owner && refusal && choice.notOnList && needsVisibleProperty(choice)
+					? choice.kind === "link"
+						? "This link can’t be sorted by its property name. You can sort by a calculation that reads it."
+						: "You can add this information back to Results before sorting by it."
+					: refusal;
 			choices.push({
 				id: `saved:${column.uuid}`,
-				label: friendlyColumnLabel(column, caseType, projectProse),
+				label: friendlyColumnLabel(column, sourceType(column), projectProse),
+				...(column.kind !== "calculated" && { searchText: column.field }),
 				detail:
 					column.kind === "calculated"
 						? "Calculated from case information"
@@ -303,10 +322,14 @@ export function CaseOrderingComposer({
 		}
 		return choices;
 	}, [
+		canEdit,
 		caseType,
-		config.tile,
+		config,
+		choicesByDetail,
+		expanded,
 		orderChoiceRefusal,
 		sorted,
+		sourceType,
 		unsorted,
 		projectProse,
 	]);
@@ -314,15 +337,14 @@ export function CaseOrderingComposer({
 		if (sorted.length === 0) return "Ordered by the first column";
 		const shown = sorted.slice(0, 2).map((column) => {
 			const direction = column.sort?.direction ?? "asc";
+			const source = sourceType(column);
 			const directionLabel =
-				directionOptions(
-					column,
-					caseType,
-					columnExpressionContext(column),
-				).find((option) => option.value === direction)?.label ?? "A to Z";
+				directionOptions(column, source, columnExpressionContext(column)).find(
+					(option) => option.value === direction,
+				)?.label ?? "A to Z";
 			const blanks = column.sort?.blanks;
 			const blanksPhrase = blanks === undefined ? "" : `, blanks ${blanks}`;
-			return `${friendlyColumnLabel(column, caseType, projectProse)} ${directionSummaryPhrase(directionLabel)}${blanksPhrase}`;
+			return `${friendlyColumnLabel(column, source, projectProse)} ${directionSummaryPhrase(directionLabel)}${blanksPhrase}`;
 		});
 		const sentence =
 			shown.length === 1
@@ -332,7 +354,7 @@ export function CaseOrderingComposer({
 		return remaining > 0
 			? `${sentence}. ${remaining.toLocaleString()} more ${remaining === 1 ? "item breaks" : "items break"} ties.`
 			: sentence;
-	}, [caseType, columnExpressionContext, projectProse, sorted]);
+	}, [sourceType, columnExpressionContext, projectProse, sorted]);
 
 	const applyRuleSequence = useCallback(
 		(nextRules: readonly Column[]) => {
@@ -402,7 +424,11 @@ export function CaseOrderingComposer({
 			if (!canEdit) return;
 			const column = sorted[index];
 			if (column === undefined) return;
-			const label = friendlyColumnLabel(column, caseType, projectProse);
+			const label = friendlyColumnLabel(
+				column,
+				sourceType(column),
+				projectProse,
+			);
 			const targetIndex =
 				key === "Home"
 					? 0
@@ -430,11 +456,11 @@ export function CaseOrderingComposer({
 			setMoveAnnouncement(
 				targetIndex === 0
 					? `${label} now comes first`
-					: `${label} now comes after ${friendlyColumnLabel(preceding, caseType, projectProse)}`,
+					: `${label} now comes after ${friendlyColumnLabel(preceding, sourceType(preceding), projectProse)}`,
 			);
 			applyRuleSequence(next);
 		},
-		[applyRuleSequence, canEdit, caseType, projectProse, sorted],
+		[applyRuleSequence, canEdit, sourceType, projectProse, sorted],
 	);
 
 	const setDirection = useCallback(
@@ -704,7 +730,7 @@ export function CaseOrderingComposer({
 											<CaseOrderingDragPreview
 												label={friendlyColumnLabel(
 													column,
-													caseType,
+													sourceType(column),
 													projectProse,
 												)}
 											/>
@@ -733,7 +759,7 @@ export function CaseOrderingComposer({
 												)}
 												<CaseOrderingRuleRow
 													column={column}
-													caseType={caseType}
+													caseType={sourceType(column)}
 													expressionContext={columnExpressionContext(column)}
 													connector={index === 0 ? "First" : "Then"}
 													canEdit={canEdit}
@@ -1431,9 +1457,7 @@ function columnDataType(
 		return undefined;
 	}
 	if (!("field" in column)) return undefined;
-	const property = (caseType?.properties ?? []).find(
-		(candidate) => candidate.name === column.field,
-	);
+	const property = caseType && casePropertyOf(caseType, column.field);
 	return property === undefined ? undefined : effectiveDataType(property);
 }
 
@@ -1444,12 +1468,14 @@ function friendlyColumnLabel(
 ): string {
 	if (column === undefined) return "the previous item";
 	const authored = column.header.trim();
-	if (authored.length > 0) return authored;
+	if (authored.length > 0) return orderChoiceLabel(column, authored);
 	if (!("field" in column)) return "Calculated value";
-	return propertyDisplayLabelForName(
-		column.field,
-		caseType?.properties ?? [],
-		project,
+	const property = caseType && casePropertyOf(caseType, column.field);
+	return orderChoiceLabel(
+		column,
+		property
+			? propertyDisplayLabel(property, project)
+			: propertyFallbackDisplayLabel(column.field),
 	);
 }
 

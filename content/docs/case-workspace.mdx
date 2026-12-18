@@ -293,11 +293,46 @@ and the case's details, and doesn't save or log it.
 
 Select a Results or Details row, then use **Hide from Results** or **Hide from
 Details** at the bottom of its properties when you only want it off that
-screen. Hiding is reversible. An item hidden from Results stays part of the
-list, so the list's search still matches its value; a tile works a little
-differently (see [Lay results out as a tile](#lay-results-out-as-a-tile)).
+screen. Hiding is reversible. An item hidden from Results usually stays part
+of the list, so the list's search still matches its value. See also
+[Lay results out as a tile](#lay-results-out-as-a-tile).
 You can turn **List search matches this** off for a hidden field, and then
 only Details shows it and Default order can't sort by it.
+
+Some property names work in a link, a time interval or an option label
+while the item is visible, but CommCare HQ can't store the name in a hidden
+list field. Nova lets you know before hiding the item also takes it out of
+list search. Showing it on Results again brings it back into search. If
+Default order needs the item, you can remove its sort rule first.
+When a saved sort needs the field's current format, Nova explains why
+some other formats are unavailable until you remove the sort.
+
+If a field appears only on Results, hiding it can move its saved place in
+Details. Nova shows you which tab will hold it so the field still reads
+the selected case. If every tab shows other records, you can add a tab for
+the selected case in **Edit tabs** and put a field there first.
+
+When you rename a case property, hidden fields follow the new name.
+If a field reads a record on a Details tab, you can show it again on that
+tab. A field with the same name on the selected case keeps its own value.
+When you switch from a tile to rows, some fields can stay on a Details
+tab but can’t join List search. For example, a patient list might show
+the reason for each visit on a Visits tab. If only visits have a reason,
+the field stays on that tab and out of List search.
+
+The same choice can have different labels on a patient and a visit. If
+hiding the first field on a tab would change which case supplies its
+labels, you can put another field above it on that tab first. If hiding
+the field on Results or switching back to rows would remove saved labels,
+you can show the field on Details again before making the change.
+
+In an older app, a hidden field may have been the first field on a tab.
+If its saved labels identify that tab, showing the field again returns it
+there. If two tabs have different labels for the field and showing it
+would lose one set, Nova keeps the field hidden and preserves both sets.
+If changing a translation, a language or another field would change which
+tab the hidden field belongs to, you can show it again before the change.
+
 **Delete information** removes that display
 setup from both screens and Default order, if used, but never deletes the case
 property or saved case data. Results must keep at least one item so people can
@@ -329,12 +364,21 @@ a **Status**. The household list shows the household’s choice labels.
 The **Visits** tab shows each visit’s labels, even when the saved codes
 are the same.
 
+When you bring in an app from CommCare HQ, a choice label or an interval
+message can have its own translation on each screen. If publishing changes
+where HQ stores those translations, Nova explains the change in review.
+The wording workers see replaces any unused wording in the new place.
+
 ## Show information from a linked case
 
 A column can show information from another case, such as a household's
 address beside each member. In the column's **From** menu, choose the
 household link, then choose the address. **Follow another link** lets you
 continue from the household to another case.
+
+When you change **From**, Nova keeps the same property if the new case
+can supply it. Otherwise, you can choose a replacement under **Information
+from** or cancel to keep the column as it was.
 
 An app can also have older cases with links its current forms never create.
 **Choose another link** lets you enter the link name those cases carry.
@@ -457,7 +501,14 @@ arrangement either way.
 
 Going back to a row of columns keeps every placement. Nothing you arranged is
 lost, so you can try a tile, switch back, and switch to it again without
-redrawing the layout.
+redrawing the layout. If CommCare HQ can't store a property's name in a
+hidden row, an item hidden on the tile stays out of list search when you
+switch back to rows. You can show it on Results to include it again.
+
+If you change a field in Rows and its name no longer works with **Search Only
+format** on a saved tile, Nova names the field before you switch layouts.
+You can choose its previous property, switch to Tile, turn off **Search Only
+format**, then choose the new property again.
 
 ### Group cases under a connected case
 
@@ -1811,6 +1862,20 @@ returns to the same Results.
 
 ## Use the sidebar for properties
 
+For a plain property or a property used directly for sorting, choose a name
+that starts with an English letter and uses English letters, digits,
+underscores or hyphens. A calculation can read other names, including
+`first.name`. A link, a time interval or a choice label can also use a
+name like `aΩprobe` when the item displays a calculation. In Search,
+the choices for related record IDs and result order
+come from properties the server can search on the requested case types.
+
+Search can compare a property on the server or use a value from a case
+already on the worker’s device. For example, a search can use the village
+on a saved household. If the device needs a property name that only Web Apps
+can read, Nova offers Web Apps only. This also applies when the search picks
+a single saved case by its ID or its position.
+
 An Android-only app can save to Unicode case property names that CommCare
 reads. Nova keeps the exact names when you bring the app in, including names
 on a linked case. CommCare HQ's form editor can show a property-name error on
@@ -1843,6 +1908,10 @@ or a check, or the Search button needs a display condition, the sidebar shows
 its summary and opens the same full condition editor in the center. The
 condition is never duplicated in both places.
 
+Some custom Search conditions read a property that a standard match can't
+use. If switching to a standard match would change the property, Nova
+shows both names before you confirm. You can cancel to keep the condition.
+
 A custom **Date style** can use any CommCare date pattern but a straight
 apostrophe (`'`), which CommCare HQ's date column has no way to store. A curved
 one (’) works.
@@ -1862,9 +1931,15 @@ one; Nova does not treat it as a second spelling of Case status.
 
 Changing a search field's internal name keeps rules that use its answer
 connected to that field. You do not need to find and rename those references
-yourself. Renaming a case property works the same way: Nova updates every
-formula that reads it, including queries of your records in form formulas,
-and the rename review counts those places too.
+yourself. When you rename a case property, Nova updates formulas that
+read it on that case type and counts those uses in the rename review.
+
+Some questions and searches read a property across all the cases on a
+worker’s device. For example, a question might use `district` to label
+both clinics and households. Renaming it for clinics alone could leave
+some labels blank. Renaming another property to `district` could fill
+in labels that used to be blank. Nova points out the setting so you can
+review it before changing either name.
 
 ## Manage the data used for testing
 

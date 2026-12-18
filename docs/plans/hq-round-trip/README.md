@@ -128,12 +128,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   index there, because the JSON resources cannot set one: changing the index
   in Nova stops the publish (`lib/deployment/lookupJsonPlan.ts::retainedLookupIndexDiffers`).
   Left: carry the index through a workbook upload.
-- **Names only newer Android reads.** A connection or property name outside
-  the XML name alphabet Android reads from API 23 is refused for an app that
-  runs on Android (`lib/commcare/xpath/coreNameTokens.ts`,
-  `proof/android/lookup_names/probe.py`), where "not yet" would be truer for
-  a name newer Android reads. Left: the name tables from Android API 29 and
-  35, recorded by the same probe.
 - **Android lookup on a physical device.** The hosted Android Preview workflow
   runs `e2e/tests/app/preview-android-device-lookup.spec.ts` on an API 35
   emulator. The same journey still needs a physical device to verify launch,

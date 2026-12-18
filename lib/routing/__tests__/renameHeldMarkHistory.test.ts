@@ -152,12 +152,14 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 		store.getState().applyMany([
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [{ caseType: "patient", from: "phone", to: "mobile" }],
 			},
 		]);
 		expect(store.getState().historyStepBatch("undo")?.batch).toEqual([
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [{ caseType: "patient", from: "mobile", to: "phone" }],
 			},
 		]);
@@ -171,6 +173,7 @@ describe("undoing a rename of a write held under a name CommCare keeps", () => {
 		const restoring = inverse?.[0];
 		expect(restoring).toMatchObject({
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "patient", from: "visit_closed", to: "closed" }],
 		});
 		expect(() =>

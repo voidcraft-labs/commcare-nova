@@ -127,6 +127,7 @@ import {
 	checkErrorEntry,
 	claimKey,
 	EXPRESSION_CLAIMS,
+	nameGrammarEntry,
 	parseIssueEntry,
 	visitSyntax,
 } from "./findings";
@@ -2848,6 +2849,14 @@ function refusalOf(
 	context: ExpressionContext,
 	env: SearchRowEnv,
 ): Refusal | undefined {
+	// The server reads the index keys. A query across restored case types
+	// supplies a device value, even when a position selects its one row.
+	const named = nameGrammarEntry(candidate, context.slot.slot);
+	if (named !== undefined)
+		return {
+			entryId: named.entryId === "slot-default" ? M7 : named.entryId,
+			detail: { name: "_xpath_query", reason: named.reason },
+		};
 	const errors = checkExpression(candidate, context).errors.filter(
 		(error: CheckError) =>
 			!(

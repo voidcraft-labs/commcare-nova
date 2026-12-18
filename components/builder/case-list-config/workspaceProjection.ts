@@ -5,11 +5,31 @@
 //
 // Both sequences name EVERY column, visible or not, which is what makes hiding
 // a genuinely reversible presentation choice: the place is held by the config's
-// ordering array, so a restored field returns exactly where the author had it.
-// Hiding writes only the visibility slot, so there is no way for a hidden
-// column to lose its place.
+// ordering array. A linked Results field may need a different, disclosed
+// Details position to keep reading the selected case while hidden.
+// Results visibility and List search membership share one write.
 
+import {
+	changedStoredWalk,
+	type DetailChoiceGuards,
+	hiddenDetailWalk,
+} from "@/lib/doc/caseDetailTabMutations";
+import {
+	columnSnapshotMutations,
+	needsVisibleProperty,
+	planStoredLinkPositions,
+} from "@/lib/doc/caseListColumnMutations";
+
+export { needsVisibleProperty } from "@/lib/doc/caseListColumnMutations";
+
+import type { Mutation, Uuid } from "@/lib/doc/types";
 import { type CaseListConfig, type Column, orderedColumns } from "@/lib/domain";
+import { detailTabForColumn } from "@/lib/domain/detailTabs";
+import {
+	detailWalkTabs,
+	tabOnReveal,
+	unsortedTilePropertyHiddenFromResults,
+} from "@/lib/domain/expression/detailRowScope";
 
 export type CaseDisplaySurface = "list" | "detail";
 
@@ -65,6 +85,41 @@ export function projectCaseWorkspaceColumns(
 	};
 }
 
+/** The inspector explains the exact list change before the author hides it. */
+export function hideColumnControl(
+	column: Column,
+	surface: CaseDisplaySurface,
+	tile?: CaseListConfig["tile"],
+): {
+	readonly disabledReason?: string;
+	readonly leavesList?: boolean;
+	readonly description?: string;
+} {
+	if (surface !== "list") return {};
+	const leavesList = needsVisibleProperty(column);
+	if (
+		column.sort &&
+		(leavesList ||
+			(tile && (column.kind === "calculated" || column.field === "case_id")))
+	)
+		return {
+			disabledReason:
+				"This information needs to stay visible while the list sorts by it. You can remove it from Default order first.",
+		};
+	if (tile?.namedSlots && Object.values(tile.namedSlots).includes(column.uuid))
+		return {
+			disabledReason:
+				"This information has a place in the tile. You can choose another field in Edit image and text layout first.",
+		};
+	return leavesList
+		? {
+				leavesList: true,
+				description:
+					"Hiding this also stops List search from matching it. You can add it back in Results from Add information.",
+			}
+		: {};
+}
+
 /**
  * Hide one definition from a user-facing screen. The definition always stays in
  * the document, and keeps its place in that screen's sequence, so the author
@@ -75,17 +130,129 @@ export function removeColumnFromDisplay(
 	columns: readonly Column[],
 	uuid: Column["uuid"],
 	surface: CaseDisplaySurface,
+	tile?: CaseListConfig["tile"],
+	readsTabRecords = false,
 ): Column[] {
-	return columns.map((column) =>
-		column.uuid === uuid
-			? ({
-					...column,
-					...(surface === "list"
-						? { visibleInList: false }
-						: { visibleInDetail: false }),
-				} as Column)
-			: column,
+	return columns.map((column) => {
+		if (column.uuid !== uuid) return column;
+		const action = hideColumnControl(column, surface, tile);
+		if (action.disabledReason) return column;
+		if (surface === "detail")
+			return {
+				...column,
+				visibleInDetail: false,
+				...(readsTabRecords &&
+					unsortedTilePropertyHiddenFromResults(tile, column) && {
+						notOnList: true as const,
+					}),
+			};
+		return {
+			...column,
+			visibleInList: false,
+			...(action.leavesList && { notOnList: true as const }),
+		};
+	});
+}
+
+function anchorReason(link: Column, choices?: DetailChoiceGuards) {
+	const label = link.header ? ` “${link.header}”` : "";
+	if (link.kind === "plain" && !link.via && choices?.has(link.uuid))
+		return `This would change the choice labels for the hidden field${label}. You can add it back in Details first.`;
+	if (link.kind !== "calculated" && !link.via)
+		return `This would change which case supplies the hidden field${label}. You can add it back in Details first.`;
+	return `This would change which case the hidden link${label} starts from. You can add the linked field back in Details first.`;
+}
+
+export function deleteColumnDisabledReason(
+	config: CaseListConfig,
+	column: Column,
+	choices?: DetailChoiceGuards,
+) {
+	if (column.visibleInDetail === false) return;
+	const change = changedStoredWalk(config, config, {
+		remove: column.uuid,
+		choices,
+	});
+	return change && anchorReason(change.column, choices);
+}
+
+/** Results reads the selected case. A hidden link that reads a tab's
+ * records can be restored to Details without changing its meaning. */
+export function resultsLinkDisabledReasons(
+	config: CaseListConfig,
+	choices?: DetailChoiceGuards,
+) {
+	const reasons = new Map<Uuid, string>();
+	if (!config.detailTabs) return reasons;
+	const walks = detailWalkTabs(config);
+	for (const column of config.columns) {
+		if (!column.notOnList || !hiddenDetailWalk(column)) continue;
+		const tab = tabOnReveal(config, column.uuid, choices, walks);
+		if (tab?.rowSource)
+			reasons.set(
+				column.uuid,
+				`This field reads a record in “${tab.title}”. You can add it back in Details.`,
+			);
+	}
+	return reasons;
+}
+
+export function planColumnHide(
+	moduleUuid: Uuid,
+	config: CaseListConfig,
+	column: Column,
+	surface: CaseDisplaySurface,
+	choices?: DetailChoiceGuards,
+): {
+	readonly hidden?: Column;
+	readonly mutations: Mutation[];
+	readonly description?: string;
+	readonly disabledReason?: string;
+} {
+	const action = hideColumnControl(column, surface, config.tile);
+	if (action.disabledReason) return { ...action, mutations: [] };
+	const [hidden] = removeColumnFromDisplay(
+		[column],
+		column.uuid,
+		surface,
+		config.tile,
+		!!detailTabForColumn(config, column.uuid)?.rowSource,
 	);
+	const mutations = columnSnapshotMutations(moduleUuid, column, hidden);
+	if (surface === "list") {
+		if (!action.leavesList) return { hidden, mutations };
+		const positions = planStoredLinkPositions(
+			moduleUuid,
+			config,
+			[column],
+			choices,
+		);
+		if (positions.disabledReason) return positions;
+		return {
+			hidden,
+			mutations: [...mutations, ...positions.mutations],
+			description: [action.description, positions.description]
+				.filter(Boolean)
+				.join(" "),
+		};
+	}
+	const change = changedStoredWalk(config, config, {
+		replacement: hidden,
+		choices,
+	});
+	if (!change) return { hidden, mutations };
+	if (change.column.uuid !== column.uuid)
+		return {
+			mutations: [],
+			disabledReason: anchorReason(change.column, choices),
+		};
+	const origin = change.from?.rowSource
+		? `a record in “${change.from.title}”`
+		: "the selected case";
+	return {
+		mutations: [],
+		disabledReason: `${column.kind === "plain" && !column.via && choices?.has(column.uuid) ? "The choice labels come from" : "This field reads"} ${origin}. In Edit tabs, you can place another field above it on the same tab before hiding it.`,
+	};
 }
 
 /**
@@ -145,7 +312,7 @@ export function keepColumnOnList(
 	uuid: Column["uuid"],
 ): Column[] {
 	return columns.map((column) => {
-		if (column.uuid !== uuid) return column;
+		if (column.uuid !== uuid || needsVisibleProperty(column)) return column;
 		const { notOnList: _notOnList, ...rest } = column;
 		return rest as Column;
 	});
@@ -166,7 +333,7 @@ export interface ListSearchSwitchState {
 	readonly checked: boolean;
 	/** The line under the switch, absent while it is disabled. */
 	readonly description?: string;
-	/** Why the switch can't change, while Default order uses the field. */
+	/** Why the switch can't change and how to make the field searchable. */
 	readonly disabledReason?: string;
 }
 
@@ -182,6 +349,13 @@ export function listSearchSwitch(
 	tiled: boolean,
 ): ListSearchSwitchState | undefined {
 	if (column.visibleInList !== false || tiled) return undefined;
+	if (needsVisibleProperty(column)) {
+		return {
+			checked: false,
+			disabledReason:
+				"List search can match this information only when it’s visible in Results. You can add it back from Add information.",
+		};
+	}
 	if (column.sort !== undefined) {
 		return { checked: true, disabledReason: LIST_SEARCH_SORTED_REASON };
 	}

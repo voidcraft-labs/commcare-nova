@@ -33,6 +33,7 @@ import {
 	type BlueprintDoc,
 	type Column,
 	caseListOrderPlan,
+	caseTypeIn,
 	type Module,
 	type Uuid,
 } from "@/lib/domain";
@@ -73,15 +74,14 @@ export function sortLabel(
 ): ValidationError[] {
 	const config = mod.caseListConfig;
 	if (config === undefined) return [];
-	const named = config.columns.filter(
-		(column) => column.sort?.label !== undefined,
-	);
-	if (named.length === 0) return [];
+	if (!config.columns.some((column) => column.sort?.label !== undefined))
+		return [];
 
 	const caseProperties =
-		validationContextFor(doc).augmentedCaseTypes.find(
-			(caseType) => caseType.name === mod.caseType,
-		)?.properties ?? [];
+		mod.caseType === undefined
+			? []
+			: (caseTypeIn(validationContextFor(doc).augmentedCaseTypes, mod.caseType)
+					?.properties ?? []);
 	const plan = caseListOrderPlan(
 		config,
 		caseProperties,
@@ -90,11 +90,11 @@ export function sortLabel(
 	const authored = new Map(plan.authored.map((rule) => [rule.column, rule]));
 
 	const errors: ValidationError[] = [];
-	for (const column of named) {
-		const columnIndex = config.columns.indexOf(column);
+	for (const [columnIndex, column] of config.columns.entries()) {
+		if (column.sort?.label === undefined) continue;
 		let reason: SortLabelRefusal | undefined;
 		let landing: Column | undefined;
-		const label = column.sort?.label ?? "";
+		const label = column.sort.label;
 		if ([...label].every((char) => isPythonSpace(char.charCodeAt(0))))
 			reason = "blank";
 		else if (column.visibleInList !== false) reason = "shown";

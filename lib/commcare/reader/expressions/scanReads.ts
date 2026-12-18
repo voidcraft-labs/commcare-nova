@@ -462,6 +462,10 @@ export function scanReads(
 	for (const layer of layers)
 		for (const index of layer) {
 			const registration = pending[index];
+			// A projection has its own binding. Its syntax is registered
+			// only for accounting, never to infer a property or its type
+			// from the surrounding menu (including date sort declarations).
+			if (registration.usesOnly) continue;
 			const prepared = preparedSource(doc, registration);
 			if (prepared.ok)
 				scanner.scan(prepared.syntax, registration.ref, registration);
