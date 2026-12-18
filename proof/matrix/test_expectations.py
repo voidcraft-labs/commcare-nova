@@ -338,11 +338,17 @@ def _pair_problems(expectations, changes):
             continue
         if before.get("exports") != ["A"] or sorted(after.get("exports") or []) != ["B", "local"]:
             problems.append(f"{change}:before runs on A alone and {change}:after on B and the archive")
-        if before.get("expect") == after.get("expect"):
-            problems.append(f"{change}:before and {change}:after expect the same values")
         if any("caseList" in side.get("request", {}) for side in (before, after)):
             if any(before.get(key) != after.get(key) for key in ("entry", "form", "restore", "request")):
                 problems.append(f"{change} must open the same list over the same cases before and after")
+            # Additional assertions (such as the new field's width) do not
+            # prove a difference at any location that both builds expose.
+            old = {item["pointer"]: item["value"] for item in before["expect"]}
+            new = {item["pointer"]: item["value"] for item in after["expect"]}
+            if not any(old[key] != new[key] for key in old.keys() & new.keys()):
+                problems.append(f"{change} must change a value at a shared list pointer")
+        elif before.get("expect") == after.get("expect"):
+            problems.append(f"{change}:before and {change}:after expect the same values")
     return problems
 
 
@@ -713,3 +719,11 @@ def test_a_list_pair_cannot_get_its_changed_row_from_a_different_list():
     after = next(expectation for expectation in pair if expectation["id"] == f"{change}:after")
     after["request"]["session"]["command"] = "m1-f0"
     assert _pair_problems(pair, [change]) == [f"{change} must open the same list over the same cases before and after"]
+
+
+def test_extra_list_assertions_alone_do_not_show_a_change():
+    change = "lookup-session-column-added"
+    pair = json.loads((HAND / "hq-legacy-related-case-text" / "expectations.json").read_text(encoding="utf-8"))
+    before = next(expectation for expectation in pair if expectation["id"] == f"{change}:before")
+    before["expect"] = [{"pointer": "/caseList/rows/0/caseId", "value": "patient-example"}]
+    assert _pair_problems(pair, [change]) == [f"{change} must change a value at a shared list pointer"]
