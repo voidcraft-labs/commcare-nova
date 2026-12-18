@@ -103,7 +103,16 @@ conflict rather than a reducer no-op. The reducer remains total for historical
 replay, while `diffDocsToMutations` emits evacuation/reparent moves before
 parent removal and child removals before their parent.
 
-**Undo is a COMMAND LOG, not a snapshot stack.** Each authored write also records `{ forward, inverse }` — the batch applied, and the delta back — gated on `suppressionDepth` rather than the replay bracket, because history is suppressed during agent and replay brackets, while only replay suppresses persistence. Agent-generated changes are not author undo steps. A history step has one path, `lib/routing/historyStep.ts::runHistoryStep`: `historyStepBatch(action)` offers the recorded batch (keeping only the hold changes the placement rule admits), the commit gate checks it against the document on screen, and `applyHistoryStep(action, batch, candidate)` publishes the candidate the gate checked through the ordinary write path, so it queues for persistence like any other edit. The store reduces nothing itself for a step. The inverse a step records is the delta from the document the store now holds back to the one before (`diffDocsToMutations` under `HeldBatchResultProvenance`): the store holds both, the later one the result of applying the step's batch to the earlier, so nothing applies the batch again to prove it; the delta's own replays, which compute the inverse, each apply through `appliedBatch`. Tests take a step the same way, through `__tests__/takeHistoryStep.ts`. A command carries its own anchors, so a peer's insert cannot move where an undo lands and the history never needs rebasing. Nested replay brackets keep `remoteFrameApplyInProgress` true until the outermost replay closes. A `startTracking()` requested while any bracket is open releases the one-time birth pause only after all brackets close.
+**Undo records commands.** After tracking starts, each authored edit records
+`{ forward, inverse }`, the batch applied and the delta back. A Builder
+edit made while chat is streaming still gets its own step. The gate
+publishes it with `commitDoc`, and a batch queued for persistence enters
+history even when an agent write bracket is open. A remote replay may
+carry commands, but it never queues them. Raw `applyMany` writes enter
+history only at zero `suppressionDepth`. Undo and Redo queue their edits
+without adding new steps.
+
+A history step has one path, `lib/routing/historyStep.ts::runHistoryStep`: `historyStepBatch(action)` offers the recorded batch (keeping only the hold changes the placement rule admits), the commit gate checks it against the document on screen, and `applyHistoryStep(action, batch, candidate)` publishes the candidate the gate checked through the ordinary write path, so it queues for persistence like any other edit. The store reduces nothing itself for a step. The inverse a step records is the delta from the document the store now holds back to the one before (`diffDocsToMutations` under `HeldBatchResultProvenance`): the store holds both, the later one the result of applying the step's batch to the earlier, so nothing applies the batch again to prove it; the delta's own replays, which compute the inverse, each apply through `appliedBatch`. Tests take a step the same way, through `__tests__/takeHistoryStep.ts`. A command carries its own anchors, so a peer's insert cannot move where an undo lands and the history never needs rebasing. Nested replay brackets keep `remoteFrameApplyInProgress` true until the outermost replay closes. A `startTracking()` requested while any bracket is open releases the one-time birth pause only after all brackets close.
 
 For a single new question or form link, the store records its removal directly when the addition succeeded and no dependent state changed. A stale addition, a batch that also changes the form’s after-submit settings, or a closing change to a held position, write mark or translation takes the full delta path. Undo still checks the removal against the current document.
 
@@ -142,6 +151,27 @@ inherit the original decision. The database checks the origin of a
 restored mark separately (see `lib/db/CLAUDE.md`).
 
 The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
+
+`updateModule.unusedRegisterFiles` removes or restores the saved file links
+of a menu brought in from CommCare HQ. It takes an empty patch. Admission
+and replay check the original form, return, files and whether the menu emits
+the setting. Builder offers removal only when the build omits it. Conflict
+replay can group that removal with a temporary menu or tile change, leaving
+the setting in use at both ends of the step. Undo and Redo check each file
+change against the state at the start of that direction, before changing
+any menus or lists. Redo uses the inverse of the grouped Undo so replaying
+a temporary switch cannot hide a peer's change from the check. If a group
+also deleted the form, its removal clears only a setting that still names
+that form. Restoring a whole menu or its setting needs the form in the
+finished app, including when the form returns later in the same batch.
+A patch restoring a deleted form's saved Register setting carries
+`expectNoSavedRegister`. It stops if a peer has filled the slot. A deletion
+in either direction remembers only the files that deletion actually removed.
+The browser also checks uploaded Register files against the proposed
+document before applying a history step (`lib/routing/useRegisterFileRestore.ts`).
+Changing which saved Register files the build includes takes the whole-app
+gate. A translated icon or spoken label on another menu or form can rely
+on the file the change would take out.
 
 Localization uses that same replayable dialect: `relabelSourceLanguage`,
 `addLanguage`, `removeLanguage`, `rebindLanguageCodes`, `setProjectLanguageDirection`,

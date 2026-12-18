@@ -27,9 +27,17 @@ import {
 	type SaveSignal,
 } from "@/lib/collab/reconciler";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+import {
+	COMPUTED_REMARK,
+	commitWithMoves,
+	ownHold,
+	publishedDoc,
+	setRemark,
+} from "@/lib/doc/__tests__/heldHistoryFixture";
 import { takeHistoryStep } from "@/lib/doc/__tests__/takeHistoryStep";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { planConflictReplay } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type AdmittedMutationBatch,
@@ -46,6 +54,7 @@ import {
 	createBlueprintDocStore,
 } from "@/lib/doc/store";
 import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
+import { removeUnusedRegisterFiles } from "@/lib/doc/unusedRegisterFiles";
 import {
 	type Automation,
 	automationMessageText,
@@ -54,6 +63,7 @@ import {
 	type PersistableDoc,
 	proseTemplateText,
 } from "@/lib/domain";
+import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 
@@ -530,7 +540,7 @@ function harness(init: {
 
 /** Reach the same admitted candidate that a Builder edit commits. These tests
  * control transport outcomes, not document validity or gate answers. */
-function applyLocal(h: Harness, mutations: Mutation[]): void {
+function applyLocal(h: Harness, mutations: readonly Mutation[]): void {
 	const verdict = mutationCommitVerdict(
 		h.docStore.getState().doc,
 		mutations,
@@ -802,6 +812,130 @@ describe("reconciler", () => {
 
 			h.reconciler.dispatchHumanBatch();
 			expect(h.puts[0]?.mutations).toEqual([renameProperty("a", "b")]);
+		});
+
+		it("keeps a peer-invalidated Register Undo whole until rejection and reload", async () => {
+			const baseDoc = buildDoc(
+				{
+					appId: "app-1",
+					appName: "Base",
+					caseTypes: [{ name: "patient", properties: [] }],
+					modules: [
+						{
+							uuid: MOD,
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: FORM,
+									name: "Register",
+									type: "registration",
+									fields: [
+										{
+											kind: "text",
+											id: "name",
+											caseWrite: { caseType: "patient", property: "case_name" },
+										},
+									],
+								},
+							],
+						},
+					],
+				},
+				(doc) => {
+					doc.modules[MOD].dormantRegistrationMedia = {
+						formUuid: FORM,
+						postSubmit: "case-list",
+						filesByCode: { en: { icon: builtinIconRef("register") } },
+					};
+				},
+			);
+			const h = harness({ appId: "app-1", baseSeq: 0, baseDoc, userId: "u1" });
+			const state = h.docStore.getState();
+			const remove = removeUnusedRegisterFiles(state.doc, MOD);
+			if (!remove) throw new Error("Expected unused Register files");
+			const grouped = planConflictReplay(
+				state.doc,
+				[[{ kind: "setAppName", name: "Visits" }], [remove]],
+				state.recordedHolds,
+			);
+			applyLocal(h, grouped.batch);
+			h.reconciler.dispatchHumanBatch();
+			await h.resolvePut(0, { ok: true, seq: 1 });
+			h.reconciler.onFrame({
+				...h.puts[0],
+				kind: "autosave",
+				actorId: "u1",
+				seq: 1,
+			});
+			takeHistoryStep(h.docStore, "undo");
+			const local = h.docStore.getState().doc;
+			expect(docData(local)).toEqual(docData(baseDoc));
+			const [undo] = h.docStore.getState().peekCommandBatches();
+			expect(undo).toHaveLength(2);
+
+			// The peer replaced the return setting. Reversing just the rename
+			// would show a partial Undo the server can never commit.
+			const saved = {
+				formUuid: FORM,
+				postSubmit: "new-case",
+				filesByCode: {},
+			} as const;
+			h.reconciler.onFrame(
+				autosaveFrame(2, "peer-register", "u2", [
+					{
+						kind: "updateModule",
+						uuid: MOD,
+						patch: { dormantRegistrationMedia: saved },
+					},
+				]),
+			);
+			const peer = h.reconciler.getSnapshot().confirmedDoc;
+			expect(peer.appName).toBe("Visits");
+			expect(peer.modules[MOD].dormantRegistrationMedia).toEqual(saved);
+			expect(h.docStore.getState().doc).toBe(local);
+			expect(h.docStore.getState().peekCommandBatches()).toEqual([undo]);
+
+			h.reconciler.dispatchHumanBatch();
+			expect(h.puts[1].mutations).toEqual(undo);
+			h.reconciler.onFrame(
+				autosaveFrame(3, "peer-menu", "u2", [
+					{ kind: "renameModule", uuid: MOD, newId: "People" },
+				]),
+			);
+			const current = h.reconciler.getSnapshot();
+			expect(current.confirmedDoc.modules[MOD].name).toBe("People");
+			expect(current.sentPending.map((batch) => batch.mutations)).toEqual([
+				undo,
+			]);
+			expect(h.docStore.getState().doc).toBe(local);
+
+			expect(
+				mutationCommitVerdict(
+					current.confirmedDoc,
+					h.puts[1].mutations,
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				),
+			).toMatchObject({
+				ok: false,
+				findings: [{ code: "MUTATION_TARGET_INVALID" }],
+			});
+			h.reloadQueue.push({ blueprint: current.confirmedDoc, seq: 3 });
+			await h.resolvePut(1, {
+				ok: false,
+				kind: "commitRejected",
+				reason: null,
+			});
+			expect(h.reloadCalls).toBe(1);
+			expect(h.reconciler.getSnapshot().sentPending).toEqual([]);
+			const reloaded = h.docStore.getState();
+			expect(docData(reloaded.doc)).toEqual(docData(current.confirmedDoc));
+			expect(reloaded.canRedo).toBe(false);
+			expect(reloaded.peekCommandBatches()).toEqual([]);
+			expect(h.puts).toHaveLength(2);
 		});
 
 		it("binds an exact watch to the rename between a predecessor and successor and resolves only its PUT 200", async () => {
@@ -3522,7 +3656,37 @@ describe("reconciler", () => {
 			expect(h.docStore.getState().recordedHolds).toEqual(expected);
 		});
 
-		it("an app made this session starts with no record", () => {
+		it("the first Undo after bring-in restores the change to its original HQ placement", () => {
+			const h = harness({ baseSeq: 0, baseDoc: makeDoc(), userId: "u1" });
+			const store = h.docStore;
+			const doc = publishedDoc();
+			store.getState().beginRemoteApply();
+			try {
+				store.getState().commitDoc(doc);
+			} finally {
+				store.getState().endRemoteApply();
+			}
+			h.reconciler.activate({
+				appId: doc.appId,
+				baseSeq: 1,
+				baseDoc: store.getState().doc,
+			});
+			const published = ownHold(doc);
+			commitWithMoves(store, [setRemark(doc, COMPUTED_REMARK)]);
+			expect(ownHold(store.getState().doc)).not.toEqual(published);
+			store.getState().takeCommandBatches();
+			expect(takeHistoryStep(store, "undo").restoredHold).toBe(true);
+			expect(ownHold(store.getState().doc)).toEqual(published);
+		});
+
+		it("a replay at a later sequence cannot turn the latest edit into a placement recording", () => {
+			const h = harness({ baseSeq: 0, baseDoc: makeDoc(), userId: "u1" });
+			const doc = publishedDoc();
+			h.reconciler.activate({ appId: doc.appId, baseSeq: 2, baseDoc: doc });
+			expect(h.docStore.getState().recordedHolds.size).toBe(0);
+		});
+
+		it("a new blank app starts with no record", () => {
 			const h = harness({ baseSeq: 0, baseDoc: makeDoc(), userId: "u1" });
 			h.reconciler.activate({
 				appId: "app-new",

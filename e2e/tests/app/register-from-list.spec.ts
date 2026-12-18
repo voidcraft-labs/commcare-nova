@@ -1,6 +1,76 @@
+import { parseAppReadSnapshot } from "@/lib/collab/appReadSnapshot";
+import { updateModuleMutation } from "@/lib/doc/addModuleMutation";
+import { builtinIconRef } from "@/lib/domain/builtinIcons";
+import { buildUrl } from "@/lib/routing/location";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder } from "../../lib/pageLoads";
 import { REGISTER_FROM_LIST_SEED } from "../../lib/previewRuntimeSeeds";
+
+test("Module settings removes unused Register files in one saved step with Undo and Redo", {
+	tag: "@seed:register-from-list",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "register-from-list").registerFromList;
+	const { hostUuid, formUuid } = REGISTER_FROM_LIST_SEED;
+	const path = `/api/apps/${appId}`;
+	const saved = {
+		formUuid,
+		postSubmit: "case-list",
+		filesByCode: { en: { icon: builtinIconRef("register") } },
+	} as const;
+	const setup = await page.request.put(path, {
+		data: {
+			batchId: crypto.randomUUID(),
+			mutations: [
+				updateModuleMutation(hostUuid, { dormantRegistrationMedia: saved }),
+			],
+		},
+	});
+	expect(setup.ok(), await setup.text()).toBe(true);
+	await openBuilder(
+		page,
+		buildUrl(`/build/${appId}`, { kind: "module", moduleUuid: hostUuid }),
+	);
+	const button = (name: string) =>
+		page.getByRole("button", { name, exact: true });
+	const remove = button("Remove unused Register files");
+	const save = async (action: () => Promise<void>) => {
+		const [response] = await Promise.all([
+			page.waitForResponse(
+				(response) =>
+					response.request().method() === "PUT" &&
+					new URL(response.url()).pathname === path,
+			),
+			action(),
+		]);
+		expect(response.ok(), await response.text()).toBe(true);
+		const read = await page.request.get(path);
+		expect(read.ok()).toBe(true);
+		const { blueprint } = parseAppReadSnapshot(await read.json());
+		expect(blueprint.forms[formUuid]).toBeDefined();
+		return blueprint.modules[hostUuid].dormantRegistrationMedia;
+	};
+
+	await button("Module settings").click();
+	await expect(remove).toHaveAccessibleDescription(/all languages.*Undo/);
+	const above = page.getByRole("switch", {
+		name: /^Show its forms in the menu above/,
+	});
+	expect(await save(() => above.click())).toEqual(saved);
+	await expect(above).toBeChecked();
+	await expect(remove).toHaveCount(0);
+	expect(await save(() => above.click())).toEqual(saved);
+	await expect(remove).toBeEnabled();
+
+	const cleared = { ...saved, filesByCode: {} };
+	expect(await save(() => remove.press("Enter"))).toEqual(cleared);
+	await expect(remove).toHaveCount(0);
+	await expect(
+		page.getByRole("heading", { name: "Where its forms show" }),
+	).toBeFocused();
+	await page.keyboard.press("Escape");
+	expect(await save(() => button("Undo").click())).toEqual(saved);
+	expect(await save(() => button("Redo").click())).toEqual(cleared);
+});
 
 /**
  * Registration from the case list, always offered: Results' "Register from

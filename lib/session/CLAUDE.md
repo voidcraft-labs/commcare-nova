@@ -8,7 +8,7 @@ Same as `lib/doc`: the store is private. Consumers go through the named hooks in
 
 ## Why a separate store from `lib/doc`
 
-- **Clean undo/redo.** Zundo can track the entire document store without a `partialize` allow-list, because UI fields don't live in it. Adding transient UI to the doc store would require hand-maintaining a list of fields to exclude from history.
+- **Clean undo/redo.** The document store records the author's edits in history. Transient UI state stays here and survives those steps.
 - **Write from outside React.** Stream handlers and route handlers toggle run lifecycle via the store without threading through context.
 - **Disjoint responsibilities.** Mutations to the blueprint and mutations to UI state are visibly different call sites, so reviewers can reason about each independently.
 
@@ -278,8 +278,8 @@ Four session fields describe "what phase is the builder in":
 
 Run-boundary actions are orthogonal and atomic:
 
-- `beginRun(opts?)` — pause doc undo, clear events buffer, clear runCompletedAt, capture runStartedWithData (or take the caller's override).
-- `endRun()` — resume doc undo, clear events buffer. Does NOT touch runCompletedAt.
+- `beginRun(opts?)` opens the agent write bracket, clears the events buffer and runCompletedAt, and captures runStartedWithData (or takes the caller's override). Agent writes stay out of Undo. A person editing in the Builder during chat keeps an Undo step for each edit.
+- `endRun()` closes the agent write bracket and clears the events buffer. It leaves runCompletedAt alone.
 - `markRunCompleted()` — stamp runCompletedAt. Does NOT touch events or doc undo.
 - `acknowledgeCompletion()` — clear runCompletedAt.
 
@@ -386,6 +386,10 @@ chat status line instead of falling back to `understanding`.
 ## A pending identity move
 
 `pendingIdentityMove` holds the one batch `IdentityMoveDialog` states, until the person makes the change or cancels; it is never stored. The doc package reaches it only through `pendingIdentityMoveSlot` (the `PendingIdentityMoveSlot` of `lib/doc/pendingIdentityMove.ts`), so its commands and history step stay free of this store's shape, and a confirmed Project change clears it, since the batch names the source Project's document.
+
+For an Undo or Redo that can restore Register files, the dialog keeps the
+reviewed step, its document and recorded placements, and the candidate for
+checking files. A changed step, document or recording retires the review.
 
 ## Project spaces changed in CommCare HQ
 

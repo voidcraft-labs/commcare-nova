@@ -38,35 +38,16 @@
  * its own isolated store instance. `<BlueprintDocProvider>` calls this
  * factory at mount time and exposes the instance via React context.
  *
- * Suppression depth — the store owns undo tracking, not its callers.
- *   The store holds a `suppressionDepth` counter: a write becomes an undo step
- *   only at depth 0. `beginAgentWrite`/`beginRemoteApply` increment it and
- *   `endAgentWrite`/`endRemoteApply` decrement it; the provider decrements once
- *   after `load()` when the live builder wants tracking.
+ * Tracking starts paused at creation and after each `load()`. Once
+ * `startTracking()` releases that pause, each Builder edit committed through
+ * `commitDoc` with a queued batch is its own undo step, even during a chat.
  *
- *   Depths (depth > 0 ⇒ not an undo step):
- *     - factory init → 1 (no meaningful history at birth).
- *     - after `load()`: the provider decrements to 0 for the live builder;
- *       an agent-stream / replay mount stays at 1.
- *     - `beginAgentWrite` / `beginRemoteApply` ++; the paired end -- .
- *     - `load()` resets the depth to 1 and clears the history; a `load()`
- *       inside an open begin/end bracket is illegal (asserts) — the reset
- *       would desync the counter.
- *
- * Two suppression kinds bracket writes that must stay off the undo history:
- *   - `beginAgentWrite`/`endAgentWrite` — an SA run is one undoable step;
- *     opened at `beginRun`, closed at stream-close.
- *   - `beginRemoteApply`/`endRemoteApply` — a single inbound reconciler
- *     frame's write (an echo/remote apply, a reload re-fold, a `data-done`
- *     reseed). `remoteFrameApplyInProgress` flips true for exactly that
- *     synchronous bracket so `useAutoSave`'s leading edge (which fires
- *     synchronously from the store subscriber) skips re-PUTing a
- *     server-originated change.
- *
- * `replayDepth` counts only the REPLAY brackets, and answers the narrower
- * question persistence asks — "did the author just do this". An SA run is one
- * undo step and none of the author's writes; an edit made while it streams is
- * the author's, and its own step.
+ *   - `beginAgentWrite`/`endAgentWrite` spans the run. It keeps raw
+ *     `applyMany` writes out of history while the author can keep editing.
+ *   - `beginRemoteApply`/`endRemoteApply` spans one synchronous replay.
+ *     Neither stream frames (`applyMany`) nor reconciler updates (`commitDoc`,
+ *     sometimes with the peer's commands) enter history or the save queue.
+ *     `remoteFrameApplyInProgress` tells `useAutoSave` to skip the write.
  */
 
 import { type Draft, freeze } from "immer";
@@ -103,6 +84,7 @@ import type {
 	MutationResult,
 	PlacementHoldEntry,
 } from "@/lib/doc/types";
+import { registerDeletionNeedsFreshInverse } from "@/lib/doc/unusedRegisterFiles";
 import { FIELD_PROSE_SLOTS, recordFromEntries, type Uuid } from "@/lib/domain";
 import {
 	APP_GENESIS_FALLBACK_NAME,
@@ -166,12 +148,9 @@ export type BlueprintDocState = {
 	 * store the exact `Mutation[]` — so the store keeps it rather than
 	 * re-deriving it later by diffing two documents.
 	 *
-	 * A write enters the queue when it is the AUTHOR's, which is narrower than
-	 * "is this an undo step". Recording is gated on the REPLAY bracket
-	 * (`beginRemoteApply`) alone: every write the author did not just make — an
-	 * inbound remote frame, a reload reseed, an SA stream frame — arrives inside
-	 * one, and nothing else does. An edit made while an SA run streams is the
-	 * author's and queues normally.
+	 * The replay bracket (`beginRemoteApply`) keeps incoming frames and reload
+	 * snapshots out of the queue. An edit the author makes between frames
+	 * while a run streams queues normally.
 	 *
 	 * The reconciler takes the queue when it PUTs: from that moment each
 	 * original admitted batch is its business, tracked as its own
@@ -212,9 +191,8 @@ export type BlueprintDocState = {
 	/**
 	 * Open an agent-write suppression bracket before an SA run streams.
 	 *
-	 * Increments `suppressionDepth`; writes while the depth is > 0 take effect
-	 * but record no undo entry. Call `endAgentWrite()` at stream-close, so the
-	 * whole run is one step the author can take back.
+	 * Keeps the agent's writes out of Undo while the author's Builder edits
+	 * keep their own steps. Call `endAgentWrite()` at stream-close.
 	 */
 	beginAgentWrite: () => void;
 	/** Close the agent-write bracket (decrements `suppressionDepth`). */
@@ -260,6 +238,10 @@ export type BlueprintDocState = {
 	 * against the current Project before `applyHistoryStep` applies the result.
 	 */
 	historyStepBatch: (action: HistoryAction) => HistoryStepBatch | undefined;
+	/** Check the same step after an async confirmation without replanning it. */
+	currentHistoryRecord: (
+		action: HistoryAction,
+	) => AdmittedMutationBatch | undefined;
 	/**
 	 * Apply `batch` as the next undo (or redo) step: the batch
 	 * `historyStepBatch` returned, with any hold the identity-move planner
@@ -345,6 +327,8 @@ export type HistoryAction = "undo" | "redo";
 
 /** What `historyStepBatch` offers a history step to apply. */
 export interface HistoryStepBatch {
+	/** The step's identity, stable even when recorded holds no longer apply. */
+	readonly recorded: AdmittedMutationBatch;
 	/** The recorded batch, keeping only the hold changes the placement rule
 	 *  admits. */
 	readonly batch: AdmittedMutationBatch;
@@ -551,7 +535,7 @@ function batchAffectsCaseWriteProjection(
  * user edits.
  */
 export function createBlueprintDocStore() {
-	// Tracking is live only at depth 0. `openBrackets` is the separate count of
+	// Raw `applyMany` tracking is live only at depth 0. `openBrackets` counts
 	// currently-open `begin*/end*` pairs — `load()` resets the depth, which is
 	// only coherent when no bracket is mid-flight, so it asserts on that.
 	//
@@ -568,10 +552,8 @@ export function createBlueprintDocStore() {
 	 * How many replay brackets are open — writes that arrived already persisted
 	 * from the server (`beginRemoteApply`).
 	 *
-	 * Separate from `suppressionDepth` because "is history being recorded" and "did
-	 * the author just do this" are different questions. Agent brackets suppress
-	 * history, but the author keeps editing the canvas while a run streams,
-	 * and those edits are theirs to save.
+	 * Separate from `suppressionDepth` because the author can still commit
+	 * Builder edits between incoming frames during an agent run.
 	 */
 	let replayDepth = 0;
 	/**
@@ -794,16 +776,14 @@ export function createBlueprintDocStore() {
 	/**
 	 * Record an applied write as a step the author can take back.
 	 *
-	 * Asks the different question "is this a step to take back": a whole SA run
-	 * is one step and hydration is none at all, which is what `suppressionDepth`
-	 * counts. Runs AFTER the write, because the inverse is the delta from the
-	 * document that now exists back to `before`.
+	 * Each write path checks its own tracking conditions. Record AFTER the
+	 * write because the inverse takes the new document back to `before`.
 	 */
 	function recordHistoryStep(
 		before: BlueprintDoc,
 		forward: AdmittedMutationBatch,
 	): void {
-		if (forward.length === 0 || suppressionDepth > 0 || applyingHistory) return;
+		if (forward.length === 0 || applyingHistory) return;
 		const rename =
 			forward.length === 1 && forward[0]?.kind === "renameCaseProperties"
 				? forward[0]
@@ -954,7 +934,7 @@ export function createBlueprintDocStore() {
 						const { doc: after, results } = appliedBatch(before, admitted);
 						rememberApplication(before, admitted, after);
 						publishDocument(after, queued, caseWriteProjectionChanged);
-						recordHistoryStep(before, admitted);
+						if (suppressionDepth === 0) recordHistoryStep(before, admitted);
 						return results;
 					},
 
@@ -982,24 +962,30 @@ export function createBlueprintDocStore() {
 						const after = settledDocument(next);
 						if (queued) rememberApplication(before, commands, after);
 						publishDocument(after, queued, caseWriteProjectionChanged);
-						recordHistoryStep(before, commands);
+						// A Builder edit made between chat frames still belongs to
+						// the author. Replay never queues a batch, even with commands.
+						if (queued && birthPauseReleased)
+							recordHistoryStep(before, commands);
 					},
+
+					currentHistoryRecord: (action) =>
+						action === "undo"
+							? undoStack.at(-1)?.inverse
+							: redoStack.at(-1)?.forward,
 
 					historyStepBatch: (
 						action: HistoryAction,
 					): HistoryStepBatch | undefined => {
-						const recorded =
-							action === "undo"
-								? undoStack.at(-1)?.inverse
-								: redoStack.at(-1)?.forward;
-						if (recorded === undefined) return undefined;
 						const state = store.getState();
+						const recorded = state.currentHistoryRecord(action);
+						if (recorded === undefined) return undefined;
 						const batch = admittedHoldChanges(
 							state.doc,
 							recorded,
 							state.recordedHolds,
 						);
 						return {
+							recorded,
 							batch,
 							droppedHoldChange:
 								batch !== recorded && dropsHoldChange(recorded, batch),
@@ -1026,8 +1012,26 @@ export function createBlueprintDocStore() {
 						}
 						const after = store.getState().doc;
 						const sameAsRecorded = deepEqual(batch, recorded);
-						// The other side replays exactly what this step applied.
-						const moved: HistoryEntry = sameAsRecorded
+						// A grouped edit may have turned a menu setting off, removed
+						// files and turned it back on. Redo the net edit so a temporary
+						// switch cannot hide a peer's change from the file guard.
+						const redoNetChange =
+							action === "undo" &&
+							entry.forward.length > 1 &&
+							entry.forward.some(
+								(edit) =>
+									edit.kind === "updateModule" &&
+									edit.unusedRegisterFiles !== undefined,
+							);
+						const refreshRestore = registerDeletionNeedsFreshInverse(
+							before,
+							after,
+							batch,
+							action === "undo" ? entry.forward : entry.inverse,
+						);
+						const keepRecorded =
+							sameAsRecorded && !redoNetChange && !refreshRestore;
+						const moved: HistoryEntry = keepRecorded
 							? entry
 							: action === "undo"
 								? {
@@ -1156,12 +1160,7 @@ export function createBlueprintDocStore() {
 						pendingStartTracking = false;
 					},
 
-					/**
-					 * Open the agent-write suppression bracket (see the
-					 * suppression-depth note at the top of the file). Writes while
-					 * the depth is > 0 modify state normally but record no history
-					 * entry, so the whole agent output is one step.
-					 */
+					/** Keep raw agent writes out of the author's history. */
 					beginAgentWrite: () => {
 						openBracket(false);
 					},

@@ -17,7 +17,7 @@
  * Two keys live in the tab's session storage, each read once and every access
  * inside `try`/`catch`: `nova:bring-in-create`, the create to send again
  * after a reload, and `nova:brought-in`, which carries the landing's toast
- * across the one landing that loads a page (`BuilderLayout` reads it). A
+ * across a landing that loads a page (`BuilderLayout` reads it). A
  * browser that refuses storage costs those two conveniences and nothing else.
  */
 "use client";
@@ -67,7 +67,10 @@ import {
 	BROUGHT_IN_TOAST_TITLE,
 	broughtInToastBody,
 } from "@/lib/publish/bringInCopy";
-import { bringInLocation } from "@/lib/routing/bringInLocation";
+import {
+	bringInLocation,
+	bringInNeedsPage,
+} from "@/lib/routing/bringInLocation";
 import {
 	pushBuilderHistory,
 	useBuilderSearchFrom,
@@ -100,7 +103,7 @@ export type LandCreatedAppReceipt = (
 export const BRING_IN_CREATE_KEY = "nova:bring-in-create";
 
 /**
- * The landing that loaded another Project's page: `{ appId, domain, name }`,
+ * A landing that loads the app's page: `{ appId, domain, name }`,
  * written before the page is left and read once by the app's own page.
  */
 export const BROUGHT_IN_MARKER_KEY = "nova:brought-in";
@@ -290,10 +293,9 @@ export function useBringIn(input: {
 	const land = useCallback((receipt: AdoptedAppReceipt) => {
 		const names = landingNames(receipt);
 		/* `landCreatedAppReceipt` assigns the location itself before it answers
-		 * `leaving`, so the marker is written first, by the rule it follows: a
-		 * receipt for another Project than the tab's loads that app's page. */
+		 * `leaving`, so write the marker first using the same rule. */
 		const leavesTab =
-			names !== null && receipt.projectId !== tabProjectIdRef.current;
+			names !== null && bringInNeedsPage(receipt, tabProjectIdRef.current);
 		if (leavesTab)
 			writeSessionKey(BROUGHT_IN_MARKER_KEY, JSON.stringify(names));
 		const answer = landRef.current(

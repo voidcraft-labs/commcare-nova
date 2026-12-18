@@ -1,4 +1,8 @@
 import type { APIRequestContext, Page, Route } from "@playwright/test";
+import {
+	type AppReadSnapshot,
+	parseAppReadSnapshot,
+} from "@/lib/collab/appReadSnapshot";
 import type {
 	CreateAnswer,
 	HqAppPicker,
@@ -138,6 +142,65 @@ async function documentIsMarked(page: Page): Promise<boolean> {
 	return await page.evaluate(
 		() => Reflect.get(window, "__bringInDocument") === true,
 	);
+}
+
+/** A new Builder tree would start tracking on load and hide a missed handoff. */
+async function markBuilder(page: Page): Promise<void> {
+	await page.locator("[data-builder-tree]").evaluate((root) => {
+		root.dataset.e2eBuilderGeneration = "before-create";
+	});
+}
+
+/** Installing a receipt is not an edit. The first rename and its Undo
+ * each have to reach the server while this same Builder stays mounted. */
+async function checkFirstEdit(page: Page): Promise<AppReadSnapshot> {
+	const appId = new URL(page.url()).pathname.split("/").at(-1);
+	const endpoint = `/api/apps/${appId}`;
+	const title = page.getByRole("textbox", {
+		name: "Application name",
+		exact: true,
+	});
+	const undo = page.getByRole("button", { name: "Undo", exact: true });
+	const redo = page.getByRole("button", { name: "Redo", exact: true });
+	await expect(title).toBeEditable({ timeout: 20_000 });
+	await expect(undo).toBeDisabled();
+	await expect(redo).toBeDisabled();
+	const original = await title.inputValue();
+	const renamed = "Household visits";
+	expect(original).not.toBe(renamed);
+
+	const save = async (name: string, action: () => Promise<void>) => {
+		const [response] = await Promise.all([
+			page.waitForResponse(
+				(response) =>
+					response.request().method() === "PUT" &&
+					new URL(response.url()).pathname === endpoint,
+			),
+			action(),
+		]);
+		expect(response.ok(), await response.text()).toBe(true);
+		const read = await page.request.get(endpoint);
+		expect(read.ok()).toBe(true);
+		const saved = parseAppReadSnapshot(await read.json());
+		expect(saved.blueprint.appName).toBe(name);
+		await expect(title).toHaveValue(name);
+		return saved;
+	};
+
+	await save(renamed, async () => {
+		await title.fill(renamed);
+		await title.press("Enter");
+	});
+	await expect(undo).toBeEnabled();
+	/* Keep the persistent import notice open for its action below. It can
+	 * cover the header, so use the Undo button from the keyboard. */
+	const restored = await save(original, () => undo.press("Enter"));
+	await expect(undo).toBeDisabled();
+	await expect(redo).toBeEnabled();
+	await expect(
+		page.locator("[data-builder-tree][data-e2e-builder-generation]"),
+	).toHaveCount(1);
+	return restored;
 }
 
 test("each of the three entries reaches the picker, and Back from the new-app page's returns to the composer with no page load", {
@@ -351,23 +414,28 @@ test("an app brought in to the tab's Project lands in the builder with no page l
 			};
 		});
 		await answerReads(routes, app.review);
+		let receipt = app.receipt;
 		await routes.route("**/api/commcare/bring-in/create", (route) =>
-			answer(route, { kind: "created", receipt: app.receipt }),
+			answer(route, { kind: "created", receipt }),
 		);
-		await openBuilder(page, addressOf(app));
-		await expect(
-			page.getByRole("heading", {
-				level: 1,
-				name: reviewHeading(app.review.review.appName),
-			}),
-		).toBeVisible({ timeout: 20_000 });
-		await markDocument(page);
-		await page
-			.getByRole("button", { name: BRING_IN_ACTIONS.bringItIn, exact: true })
-			.click();
-		await expect(page).toHaveURL(new RegExp(`/build/${app.appId}$`), {
-			timeout: 30_000,
-		});
+		const bringItIn = async () => {
+			await openBuilder(page, addressOf(app));
+			await expect(
+				page.getByRole("heading", {
+					level: 1,
+					name: reviewHeading(app.review.review.appName),
+				}),
+			).toBeVisible({ timeout: 20_000 });
+			await markDocument(page);
+			await markBuilder(page);
+			await page
+				.getByRole("button", { name: BRING_IN_ACTIONS.bringItIn, exact: true })
+				.click();
+			await expect(page).toHaveURL(new RegExp(`/build/${app.appId}$`), {
+				timeout: 30_000,
+			});
+		};
+		await bringItIn();
 		expect(await documentIsMarked(page)).toBe(true);
 		await expect(
 			page.getByText(app.menuName, { exact: true }).first(),
@@ -375,6 +443,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
 		const toast = page.getByText(BROUGHT_IN_TOAST_TITLE, { exact: true });
 		await expect(toast).toBeVisible();
 		await expect(toast).toHaveCount(1);
+		const restored = await checkFirstEdit(page);
 		await page
 			.getByRole("button", {
 				name: BRING_IN_ACTIONS.seeWhatCameIn,
@@ -395,6 +464,27 @@ test("an app brought in to the tab's Project lands in the builder with no page l
 			() => Reflect.get(window, "__bringInWritten") as string[],
 		);
 		expect(written).not.toContain("nova:brought-in");
+
+		await test.step("a retry after edits opens the app's own page and shows one notice", async () => {
+			/* Undo restored the original document and its digest. The retry
+			 * returns it at the later sequence the server actually saved. */
+			expect(restored.blueprint).toEqual(app.receipt.blueprint);
+			expect(restored.baseSeq).toBeGreaterThan(app.receipt.seq);
+			receipt = { ...app.receipt, seq: restored.baseSeq };
+			await bringItIn();
+			await expectBuilderDataLoaded(page);
+			expect(await documentIsMarked(page)).toBe(false);
+			await expect(
+				page.getByRole("textbox", { name: "Application name", exact: true }),
+			).toHaveValue(app.appName);
+			await expect(toast).toBeVisible({ timeout: 20_000 });
+			await expect(toast).toHaveCount(1);
+			expect(
+				await page.evaluate(() =>
+					window.sessionStorage.getItem("nova:brought-in"),
+				),
+			).toBeNull();
+		});
 	} finally {
 		await routes.removeAll();
 	}
@@ -527,10 +617,12 @@ test("Back to a home that was empty shows the app just created there", {
 	await page.getByRole("button", { name: "Get started", exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`${NEW_APP}$`));
 	await expectBuilderDataLoaded(page);
+	await markBuilder(page);
 	await page
 		.getByRole("button", { name: "Start with a blank app", exact: true })
 		.click();
 	await page.waitForURL(/\/build\/(?!new)[\w-]+$/, { timeout: 30_000 });
+	await checkFirstEdit(page);
 	await page.goBack();
 	await expect(page).toHaveURL(/\/$/);
 	await expect(

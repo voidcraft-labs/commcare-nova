@@ -113,6 +113,7 @@ import type {
 	MutationRefusal,
 	MutationResult,
 } from "@/lib/doc/types";
+import { missingRegisterForm } from "@/lib/doc/unusedRegisterFiles";
 import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
@@ -744,7 +745,7 @@ function* prepareSteps(
 
 	const prefix = save && targets.pending();
 	const applied = save ? prefix?.reduction.close() : targets.apply();
-	if (!applied)
+	if (!applied || missingRegisterForm(applied.doc, mutations))
 		return {
 			mutations,
 			nextDoc: prevDoc,

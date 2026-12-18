@@ -76,6 +76,13 @@ cannot establish the result of applying that frame to the display. The
 reconciler records the actual replay instead. Weak references let history
 retain commands without retaining document versions.
 
+If a peer invalidates a pending rename or changes the saved Register
+setting a pending file edit expects, the fold leaves the whole displayed
+edit and its queue in place. The peer's frame still advances the confirmed
+document. The server decides the pending batch and a rejection reloads
+the saved app. Showing only part of a grouped Undo could otherwise erase a
+peer edit or suggest a different result from the one being saved.
+
 A peer edit still goes through the confirmed document and the ordered
 pending commands. The completed fold shares unchanged document parts and
 equal members of identity records with the display. This keeps a locally
@@ -190,7 +197,7 @@ The save-status observer is mutable reconciler state, registered by `useAutoSave
 
 ## Bootstrap (new build) + chat wiring
 
-A brand-new build mounts the reconciler **dormant** (`appId` undefined): no stream and human PUTs disabled. The design build's `data-app-materialized` frame, the blank-app Server Action and the bring-in's create route return the same authoritative receipt (the last with one more key, `adoption`): identity, Project capability, the exact sequence-1 blueprint and canonical digest, and cursor. `parseAppMaterializationReceipt` admits it and `ChatContainer.installCreatedApp` installs it before activating the runtime. A malformed or cross-scope receipt opens no stream and preserves the local doc for reload recovery. A brought-in app's receipt for another Project is the one cross-scope receipt that is expected: the tab loads that app's page and never activates its own reconciler for it. The client never reconstructs a starter or navigates through the Next router to install its new app. During a chat run the `data-mutations` handler **registers each server-minted `batchId` (+ the run's `runId` + committed `seq`) into `sentPending`/`awaitingEcho` before `applyMany`**, so the batch's own echo is recognized and `useAutoSave` sees an empty `humanUncommitted` delta (no spurious re-PUT of the SA's own edit). `data-done` reseeds `confirmedDoc`/`baseSeq` via `onDataDone` (same suppressed reseed a reload runs); `data-run-id` sets `selfActiveRunId` before any frame can arrive.
+A brand-new build mounts the reconciler **dormant** (`appId` undefined): no stream and human PUTs disabled. The design build's `data-app-materialized` frame, the blank-app Server Action and the bring-in's create route return the same authoritative receipt (the last with one more key, `adoption`): identity, Project capability, the blueprint at the creation or retry cursor and its canonical digest. `parseAppMaterializationReceipt` admits it and `ChatContainer.installCreatedApp` installs it before activating the runtime. A malformed or cross-scope receipt opens no stream and preserves the local doc for reload recovery. At sequence 1 the holds in the receipt are the genesis baseline's own recordings. Installing them in the store lets the first Undo restore the original HQ placements. For an editor the initial import also carries all question identities as published, so moving an answer gets its confirmation even before the deployment stream arrives. A receipt for an app brought into another Project or returned at a later sequence on retry loads the app's page, which reads the saved recordings alongside the document. Placements after an edit can differ from the last recorded ones. The client never reconstructs a starter or navigates through the Next router to install its new app. During a chat run the `data-mutations` handler **registers each server-minted `batchId` (+ the run's `runId` + committed `seq`) into `sentPending`/`awaitingEcho` before `applyMany`**, so the batch's own echo is recognized and `useAutoSave` sees an empty `humanUncommitted` delta (no spurious re-PUT of the SA's own edit). `data-done` reseeds `confirmedDoc`/`baseSeq` via `onDataDone` (same suppressed reseed a reload runs); `data-run-id` sets `selfActiveRunId` before any frame can arrive.
 
 ## Files
 

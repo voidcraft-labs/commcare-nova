@@ -9,7 +9,7 @@
  * asset be deleted or left behind by a move, and turning the setting back
  * on then names a file the Project no longer holds.
  */
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -22,6 +22,11 @@ import { blueprintMediaRequirements } from "@/lib/db/canonicalCommitKernel";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { appliedBatch } from "@/lib/doc/mutations";
+import { projectBuilderLanguageMutations } from "@/lib/doc/projectBuilderLanguageMutations";
+import { mutationSchema } from "@/lib/doc/types";
+import { removeUnusedRegisterFiles } from "@/lib/doc/unusedRegisterFiles";
 import { type BlueprintDoc, proseText } from "@/lib/domain";
 import {
 	collectAssetRefs,
@@ -137,6 +142,107 @@ describe("a menu's saved Register files", () => {
 		const exported = collectAssetRefs(doc);
 		expect(exported.has(ICON)).toBe(showsFormsAbove);
 		expect(exported.has(AUDIO)).toBe(showsFormsAbove);
+	});
+});
+
+describe("removing unused Register files", () => {
+	it("clears only the saved links in every language and keeps files the live button uses protected", () => {
+		const doc = expectAdmittedDoc(
+			editDoc(docWithSavedRegisterFiles(false), (draft) => {
+				const host = draft.modules[HOST];
+				const saved = host.dormantRegistrationMedia;
+				assert(saved);
+				saved.filesByCode.es = { audioLabel: AUDIO };
+				host.caseListRegistrationForm = {
+					kind: "always",
+					formUuid: saved.formUuid,
+					afterSubmit: "new-case",
+					icon: ICON,
+				};
+				draft.localization = {
+					sourceLanguage: "eng",
+					defaultLanguage: "eng",
+					languageOrder: ["eng", "spa"],
+					wireCodes: { eng: "en", spa: "es" },
+					translations: { spa: {} },
+				};
+			}),
+		);
+		const edit = removeUnusedRegisterFiles(doc, HOST);
+		assert(edit);
+		const projected = projectBuilderLanguageMutations(doc, "spa", [edit]);
+		assert(projected.ok);
+		expect(carriersForAsset(doc, AUDIO)).toHaveLength(2);
+		expect(carriersForAsset(doc, ICON)).toHaveLength(2);
+		const verdict = mutationCommitVerdict(
+			doc,
+			projected.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		assert(verdict.ok);
+		const next = verdict.nextDoc;
+		expect(next.modules[HOST]).toEqual({
+			...doc.modules[HOST],
+			dormantRegistrationMedia: {
+				formUuid: testUuid("saved-register-form"),
+				postSubmit: "case-list",
+				filesByCode: {},
+			},
+		});
+		expect(next.forms).toEqual(doc.forms);
+		expect(removeUnusedRegisterFiles(next, HOST)).toBeUndefined();
+		expect(carriersForAsset(next, AUDIO)).toEqual([]);
+		expect(carriersForAsset(next, ICON)).toEqual([
+			"the Register button on Patients's case list",
+		]);
+		expect(blueprintMediaRequirements(next).map((ref) => ref.assetId)).toEqual([
+			ICON,
+		]);
+		expect(collectAssetRefs(next)).toEqual(collectAssetRefs(doc));
+
+		const persisted = admitMutationBatch(
+			JSON.parse(JSON.stringify(verdict.mutations)),
+		);
+		const replay = appliedBatch(doc, persisted).doc;
+		expect(toPersistableDoc(replay)).toEqual(toPersistableDoc(next));
+		expect(
+			mutationSchema.safeParse({ ...edit, patch: { hiddenFromMenu: true } })
+				.success,
+		).toBe(false);
+	});
+
+	it("refuses a stale removal before commit and leaves a changed menu alone on replay", () => {
+		const doc = docWithSavedRegisterFiles(false);
+		const edit = removeUnusedRegisterFiles(doc, HOST);
+		assert(edit);
+		const active = docWithSavedRegisterFiles(true);
+		expect(removeUnusedRegisterFiles(active, HOST)).toBeUndefined();
+		for (const changed of [
+			active,
+			editDoc(doc, (draft) => {
+				const saved = draft.modules[HOST].dormantRegistrationMedia;
+				assert(saved);
+				saved.filesByCode.en.icon = testMediaAssetId("replacement");
+			}),
+			editDoc(doc, (draft) => {
+				const saved = draft.modules[HOST].dormantRegistrationMedia;
+				assert(saved);
+				saved.postSubmit = "new-case";
+			}),
+		]) {
+			expectAdmittedDoc(changed);
+			const verdict = mutationCommitVerdict(
+				changed,
+				[edit],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict).toMatchObject({
+				ok: false,
+				findings: [{ code: "MUTATION_TARGET_INVALID" }],
+			});
+			const replay = appliedBatch(changed, [edit]).doc;
+			expect(toPersistableDoc(replay)).toEqual(toPersistableDoc(changed));
+		}
 	});
 });
 

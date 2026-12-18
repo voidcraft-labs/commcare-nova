@@ -6,36 +6,49 @@
  * to remove a form a list offers (`caseListRegistrationDependents.ts`), and
  * what a committed removal or a move does to another menu's slot.
  */
-import { describe, expect, it } from "vitest";
-import { testUuid } from "@/__tests__/helpers/uuid";
+import { assert, describe, expect, it } from "vitest";
+import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
 	editDoc,
 	f,
+	type ModuleSpec,
 } from "@/lib/__tests__/docHelpers";
 import {
 	afterEmptySearchOfferBlocked,
 	alwaysOfferedRegistrationChoices,
 	alwaysOfferedRegistrationMutations,
 } from "@/lib/doc/alwaysOfferedRegistration";
+import { RegisterFilesChanged, replayBatch } from "@/lib/doc/batchReplay";
 import {
 	planCaseListRegistrationDependentsOnRemove,
 	stopOfferingDependentsMutations,
 } from "@/lib/doc/caseListRegistrationDependents";
-import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	describeCommitFindings,
+	mutationCommitVerdict,
+} from "@/lib/doc/commitVerdicts";
+import { setModuleFormsInMenuAboveMutation } from "@/lib/doc/displayConditionMutations";
+import { planConflictReplay } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { appliedBatch } from "@/lib/doc/mutations";
+import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
+import { createBlueprintDocStore } from "@/lib/doc/store";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
+import { removeUnusedRegisterFiles } from "@/lib/doc/unusedRegisterFiles";
 import {
 	type AlwaysOfferedRegistration,
 	alwaysOfferedRegistrationOf,
 	type BlueprintDoc,
 	caseListsOffering,
+	tileCell,
 } from "@/lib/domain";
+import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { proseText } from "@/lib/domain/prose";
 import { entityTargetKey } from "@/lib/domain/referenceKeys";
+import { runHistoryStep } from "@/lib/routing/historyStep";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const PATIENTS = testUuid("patients");
@@ -68,7 +81,7 @@ const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 
 /** Two follow-up menus of patients, a menu holding two registration forms of
  *  patients, and a menu of another case type. */
-function patientsDoc(): BlueprintDoc {
+function patientsDoc(...extraMenus: ModuleSpec[]): BlueprintDoc {
 	const doc = buildDoc({
 		appName: "Patients",
 		caseTypes: [
@@ -119,6 +132,7 @@ function patientsDoc(): BlueprintDoc {
 					},
 				],
 			},
+			...extraMenus,
 		],
 	});
 	assertAdmittedDoc(doc);
@@ -130,7 +144,10 @@ function reduced(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 	return appliedBatch(doc, mutations).doc;
 }
 
-function committed(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
+function committed(
+	doc: BlueprintDoc,
+	mutations: readonly Mutation[],
+): BlueprintDoc {
 	const verdict = mutationCommitVerdict(
 		doc,
 		mutations,
@@ -213,6 +230,527 @@ describe("alwaysOfferedRegistrationMutations", () => {
 		// The list that offers nothing keeps no refusal.
 		expect(afterEmptySearchOfferBlocked(doc, VISITS)).toBe(undefined);
 	});
+});
+
+function savedRegisterDoc() {
+	const doc = editDoc(patientsDoc(), (draft) => {
+		draft.modules[PATIENTS].dormantRegistrationMedia = {
+			formUuid: REGISTER,
+			postSubmit: "case-list",
+			filesByCode: { en: { icon: builtinIconRef("register") } },
+		};
+	});
+	assertAdmittedDoc(doc);
+	return doc;
+}
+
+it("Undo lets the author remove the files again and refuses a peer's changed return setting", () => {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const edit = removeUnusedRegisterFiles(doc, PATIENTS);
+	assert(edit);
+	const removal = mutationCommitVerdict(
+		doc,
+		[edit],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(removal.ok);
+	store.getState().commitDoc(removal.nextDoc, removal.mutations);
+	const undo = store.getState().historyStepBatch("undo")?.batch;
+	assert(undo);
+	const cleared = store.getState().doc;
+	const restored = committed(cleared, undo);
+	expect(restored.modules[PATIENTS]).toEqual(doc.modules[PATIENTS]);
+	const again = removeUnusedRegisterFiles(restored, PATIENTS);
+	assert(again);
+	expect(committed(restored, [again]).modules[PATIENTS]).toEqual(
+		cleared.modules[PATIENTS],
+	);
+	const changed = committed(cleared, [
+		{
+			kind: "updateModule",
+			uuid: PATIENTS,
+			patch: {
+				dormantRegistrationMedia: {
+					formUuid: SECOND_REGISTER,
+					postSubmit: "new-case",
+					filesByCode: {},
+				},
+			},
+		},
+	]);
+	expect(
+		mutationCommitVerdict(changed, undo, LOOKUP_CONTEXT_UNAVAILABLE),
+	).toMatchObject({
+		ok: false,
+		findings: [{ code: "MUTATION_TARGET_INVALID" }],
+	});
+});
+
+it("a grouped Undo refuses a reactivated setting or a removed form without undoing the other edit", () => {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const edit = removeUnusedRegisterFiles(doc, PATIENTS);
+	assert(edit);
+	// A conflict joins the queued removal and an earlier edit on the same
+	// menu. Both changes belong to one Undo, with separate preconditions.
+	const replay = planConflictReplay(
+		doc,
+		[
+			[
+				{
+					kind: "updateModule",
+					uuid: PATIENTS,
+					patch: { purpose: "Follow-up visits" },
+				},
+			],
+			[edit],
+		],
+		store.getState().recordedHolds,
+	);
+	const verdict = mutationCommitVerdict(
+		doc,
+		replay.batch,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(verdict.ok);
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	const cleared = store.getState().doc;
+	const undo = store.getState().historyStepBatch("undo")?.batch;
+	assert(undo);
+	expect(cleared.modules[PATIENTS].purpose).toBe("Follow-up visits");
+	expect(
+		cleared.modules[PATIENTS].dormantRegistrationMedia?.filesByCode,
+	).toEqual({});
+	expect(committed(cleared, undo).modules[PATIENTS]).toEqual(
+		doc.modules[PATIENTS],
+	);
+	for (const changed of [
+		committed(cleared, [setModuleFormsInMenuAboveMutation(PATIENTS, true)]),
+		committed(cleared, [{ kind: "removeForm", uuid: REGISTER }]),
+	]) {
+		const refused = mutationCommitVerdict(
+			changed,
+			undo,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(refused).toMatchObject({
+			ok: false,
+			findings: [{ code: "MUTATION_TARGET_INVALID" }],
+		});
+		expect(refused.nextDoc).toBe(changed);
+	}
+});
+
+it("Undo restores the files and reverses the same batch's reactivation", () => {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const edit = removeUnusedRegisterFiles(doc, PATIENTS);
+	assert(edit);
+	const verdict = mutationCommitVerdict(
+		doc,
+		[edit, setModuleFormsInMenuAboveMutation(PATIENTS, true)],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(verdict.ok);
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	const changed = store.getState().doc;
+	expect(changed.modules[PATIENTS].formsInMenuAbove).toBe(true);
+	const undo = store.getState().historyStepBatch("undo")?.batch;
+	assert(undo);
+	expect(committed(changed, undo).modules[PATIENTS]).toEqual(
+		doc.modules[PATIENTS],
+	);
+});
+
+const historyAccess = {
+	canEdit: true,
+	lookupCommitState: {
+		kind: "unmanaged",
+		lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+	},
+} as const;
+
+it("requires the Register form when Undo restores its host menu", () => {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const deletion = mutationCommitVerdict(
+		doc,
+		[{ kind: "removeModule", uuid: PATIENTS }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(deletion.ok);
+	store.getState().commitDoc(deletion.nextDoc, deletion.mutations);
+	const state = store.getState();
+	const undo = state.historyStepBatch("undo");
+	assert(undo);
+	expect(committed(state.doc, undo.batch).modules[PATIENTS]).toEqual(
+		doc.modules[PATIENTS],
+	);
+	const peer = committed(state.doc, [{ kind: "removeForm", uuid: REGISTER }]);
+	state.beginRemoteApply();
+	try {
+		state.commitDoc(peer);
+	} finally {
+		state.endRemoteApply();
+	}
+	const before = store.getState();
+	const pending = before.peekCommandBatches();
+	expect(runHistoryStep(before, "undo", historyAccess).kind).toBe("refused");
+	const after = store.getState();
+	expect(after.doc).toBe(before.doc);
+	expect(after.doc.modules[PATIENTS]).toBeUndefined();
+	expect(after.currentHistoryRecord("undo")).toBe(undo.recorded);
+	expect(after.peekCommandBatches()).toEqual(pending);
+});
+
+it("keeps Undo and Redo for unused Register files removed during chat", () => {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	function commit(edit: Mutation) {
+		const verdict = mutationCommitVerdict(
+			store.getState().doc,
+			[edit],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		assert(verdict.ok);
+		store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	}
+
+	// Skipping the removal in history would make Undo revert this rename.
+	const rename = { kind: "setAppName", name: "Patient visits" } as const;
+	commit(rename);
+	store.getState().beginAgentWrite();
+	const removal = removeUnusedRegisterFiles(store.getState().doc, PATIENTS);
+	assert(removal);
+	commit(removal);
+	// The next chat frame edits the same menu after the author removed its files.
+	const purpose = "Follow-up visits";
+	const frame: Mutation = {
+		kind: "updateModule",
+		uuid: PATIENTS,
+		patch: { purpose },
+	};
+	store.getState().beginRemoteApply();
+	try {
+		store.getState().applyMany([frame]);
+	} finally {
+		store.getState().endRemoteApply();
+		store.getState().endAgentWrite();
+	}
+	const cleared = store.getState();
+	expect(
+		cleared.doc.modules[PATIENTS].dormantRegistrationMedia?.filesByCode,
+	).toEqual({});
+	expect(cleared.peekCommandBatches()).toEqual([[rename], [removal]]);
+	const restore = cleared.historyStepBatch("undo")?.batch;
+	assert(restore);
+	expect(runHistoryStep(cleared, "undo", historyAccess).kind).toBe("applied");
+	const restored = store.getState();
+	expect(restored.doc.modules[PATIENTS]).toEqual({
+		...doc.modules[PATIENTS],
+		purpose,
+	});
+	expect(restored.doc.appName).toBe(rename.name);
+	expect(restored.historyStepBatch("undo")?.batch).toEqual([
+		{ kind: "setAppName", name: doc.appName },
+	]);
+	expect(runHistoryStep(restored, "redo", historyAccess).kind).toBe("applied");
+	expect(store.getState().doc.modules[PATIENTS]).toEqual(
+		cleared.doc.modules[PATIENTS],
+	);
+	expect(store.getState().peekCommandBatches()).toEqual([
+		[rename],
+		[removal],
+		restore,
+		[removal],
+	]);
+});
+
+function groupedRemoval(
+	doc: BlueprintDoc,
+	omit: Mutation,
+	emit: Mutation,
+	also: Mutation[] = [],
+) {
+	expect(removeUnusedRegisterFiles(doc, PATIENTS)).toBeUndefined();
+	const edit = removeUnusedRegisterFiles(committed(doc, [omit]), PATIENTS);
+	assert(edit);
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().setRecordedPlacementHolds(readPlacementHolds(doc));
+	store.getState().startTracking();
+	const replay = planConflictReplay(
+		doc,
+		[[omit], [edit], ...also.map((change) => [change]), [emit]],
+		store.getState().recordedHolds,
+	);
+	const verdict = mutationCommitVerdict(
+		doc,
+		replay.batch,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(verdict.ok);
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	return store;
+}
+
+it("keeps a peer's menu and replacement files when Redo removes the original form", () => {
+	const show = setModuleFormsInMenuAboveMutation(PATIENTS, true);
+	const hide = setModuleFormsInMenuAboveMutation(PATIENTS, false);
+	const doc = committed(savedRegisterDoc(), [show]);
+	const store = groupedRemoval(doc, hide, show, [
+		{ kind: "removeForm", uuid: REGISTER },
+	]);
+	expect(store.getState().doc.forms[REGISTER]).toBeUndefined();
+	expect(runHistoryStep(store.getState(), "undo", historyAccess).kind).toBe(
+		"applied",
+	);
+	const restored = store.getState();
+	expect(restored.doc.modules[PATIENTS]).toEqual(doc.modules[PATIENTS]);
+	const peer = committed(restored.doc, [
+		hide,
+		{
+			kind: "updateModule",
+			uuid: PATIENTS,
+			patch: {
+				dormantRegistrationMedia: {
+					formUuid: SECOND_REGISTER,
+					postSubmit: "new-case",
+					filesByCode: { en: { icon: builtinIconRef("register") } },
+				},
+			},
+		},
+	]);
+	restored.beginRemoteApply();
+	try {
+		restored.commitDoc(peer);
+	} finally {
+		restored.endRemoteApply();
+	}
+	expect(runHistoryStep(store.getState(), "redo", historyAccess).kind).toBe(
+		"applied",
+	);
+	const result = store.getState().doc;
+	expect(result.forms[REGISTER]).toBeUndefined();
+	expect(result.modules[PATIENTS]).toEqual(peer.modules[PATIENTS]);
+	expect(runHistoryStep(store.getState(), "undo", historyAccess).kind).toBe(
+		"applied",
+	);
+	expect(store.getState().doc.forms[REGISTER]).toBeDefined();
+	expect(store.getState().doc.modules[PATIENTS]).toEqual(
+		peer.modules[PATIENTS],
+	);
+});
+
+function deletedRegistrationForm() {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const deletion = mutationCommitVerdict(
+		doc,
+		[{ kind: "removeForm", uuid: REGISTER }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(deletion.ok);
+	store.getState().commitDoc(deletion.nextDoc, deletion.mutations);
+	const removed = store.getState();
+	const step = removed.historyStepBatch("undo");
+	assert(step);
+	expect(committed(removed.doc, step.batch).modules[PATIENTS]).toEqual(
+		doc.modules[PATIENTS],
+	);
+	return { removed, step };
+}
+
+it("does not replace a peer's saved Register setting on Undo or pending replay", () => {
+	const { removed, step } = deletedRegistrationForm();
+	const peer = committed(removed.doc, [
+		{
+			kind: "updateModule",
+			uuid: PATIENTS,
+			patch: {
+				dormantRegistrationMedia: {
+					formUuid: SECOND_REGISTER,
+					postSubmit: "new-case",
+					filesByCode: {},
+				},
+			},
+		},
+	]);
+	expect(
+		mutationCommitVerdict(peer, step.batch, LOOKUP_CONTEXT_UNAVAILABLE),
+	).toMatchObject({
+		ok: false,
+		findings: [{ code: "MUTATION_TARGET_INVALID" }],
+	});
+	expect(() => replayBatch(peer, step.batch)).toThrow(RegisterFilesChanged);
+});
+
+it("keeps a peer's cleared files after Undo deletes a form restored by conflict replay", () => {
+	const { removed, step } = deletedRegistrationForm();
+	const store = createBlueprintDocStore();
+	store.getState().load(removed.doc);
+	store.getState().startTracking();
+	const state = store.getState();
+	const plan = planConflictReplay(state.doc, [step.batch], state.recordedHolds);
+	const replay = mutationCommitVerdict(
+		state.doc,
+		plan.batch,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(replay.ok);
+	state.commitDoc(replay.nextDoc, replay.mutations);
+	const restored = store.getState();
+	const clear = removeUnusedRegisterFiles(restored.doc, PATIENTS);
+	assert(clear);
+	const peer = committed(restored.doc, [clear]);
+	restored.beginRemoteApply();
+	try {
+		restored.commitDoc(peer);
+	} finally {
+		restored.endRemoteApply();
+	}
+	expect(runHistoryStep(store.getState(), "undo", historyAccess).kind).toBe(
+		"applied",
+	);
+	expect(store.getState().doc.forms[REGISTER]).toBeUndefined();
+	expect(runHistoryStep(store.getState(), "redo", historyAccess).kind).toBe(
+		"applied",
+	);
+	expect(store.getState().doc.forms[REGISTER]).toBeDefined();
+	expect(store.getState().doc.modules[PATIENTS]).toEqual(
+		peer.modules[PATIENTS],
+	);
+});
+
+it.each(["menu", "tile"])(
+	"Undo and Redo check a setting left out only during a temporary %s change",
+	(mode) => {
+		const source = editDoc(savedRegisterDoc(), (draft) => {
+			if (mode !== "tile") return;
+			// A list keeps each column's last cell while the tile is off.
+			const column = draft.modules[PATIENTS].caseListConfig?.columns[0];
+			assert(column);
+			column.tile = tileCell(0, 0, 6, 1);
+		});
+		const doc = committed(source, [
+			setModuleFormsInMenuAboveMutation(PATIENTS, true),
+		]);
+		const omit: Mutation =
+			mode === "menu"
+				? setModuleFormsInMenuAboveMutation(PATIENTS, false)
+				: { kind: "setCaseListMeta", uuid: PATIENTS, patch: { tile: {} } };
+		const emit: Mutation =
+			mode === "menu"
+				? setModuleFormsInMenuAboveMutation(PATIENTS, true)
+				: { kind: "setCaseListMeta", uuid: PATIENTS, patch: { tile: null } };
+		const store = groupedRemoval(doc, omit, emit);
+		const cleared = {
+			...doc.modules[PATIENTS],
+			dormantRegistrationMedia: {
+				...doc.modules[PATIENTS].dormantRegistrationMedia,
+				filesByCode: {},
+			},
+		};
+		expect(store.getState().doc.modules[PATIENTS]).toEqual(cleared);
+		for (const action of ["undo", "redo"] as const) {
+			const state = store.getState();
+			const step = state.historyStepBatch(action);
+			assert(step);
+			const peer = committed(state.doc, [omit]);
+			expect(
+				mutationCommitVerdict(peer, step.batch, LOOKUP_CONTEXT_UNAVAILABLE),
+			).toMatchObject({
+				ok: false,
+				findings: [{ code: "MUTATION_TARGET_INVALID" }],
+			});
+			const result = runHistoryStep(state, action, historyAccess);
+			expect(result.kind).toBe("applied");
+			expect(store.getState().doc.modules[PATIENTS]).toEqual(
+				action === "undo" ? doc.modules[PATIENTS] : cleared,
+			);
+		}
+	},
+);
+
+it("refuses Redo when another form's translated icon now relies on the saved Register file", () => {
+	const survey = testUuid("feedback");
+	const icon = testMediaAssetId("shared-icon");
+	const source = patientsDoc({
+		name: "Surveys",
+		forms: [
+			{
+				uuid: survey,
+				name: "Feedback",
+				type: "survey",
+				fields: [f({ kind: "text", id: "comment", label: "Comment" })],
+			},
+		],
+	});
+	// The held menu takes history through the prepared Builder gate.
+	const doc = editDoc(source, (draft) => {
+		draft.modules[VISITS].heldKind = "advanced";
+		draft.modules[PATIENTS].formsInMenuAbove = true;
+		draft.modules[PATIENTS].dormantRegistrationMedia = {
+			formUuid: REGISTER,
+			postSubmit: "case-list",
+			filesByCode: { en: { icon } },
+		};
+		draft.modules[REGISTER_MENU].icon = icon;
+		draft.forms[survey].icon = testMediaAssetId("survey-icon");
+		draft.forms[survey].mediaByLanguage = { eng: { iconOverride: icon } };
+	});
+	assertAdmittedDoc(doc);
+	const store = groupedRemoval(
+		doc,
+		setModuleFormsInMenuAboveMutation(PATIENTS, false),
+		setModuleFormsInMenuAboveMutation(PATIENTS, true),
+	);
+	expect(runHistoryStep(store.getState(), "undo", historyAccess).kind).toBe(
+		"applied",
+	);
+	// A peer removes the other ordinary use while Register supplies the file.
+	const peer = committed(store.getState().doc, [
+		{ kind: "setModuleMedia", uuid: REGISTER_MENU, icon: null },
+	]);
+	store.getState().beginRemoteApply();
+	try {
+		store.getState().commitDoc(peer);
+	} finally {
+		store.getState().endRemoteApply();
+	}
+	const state = store.getState();
+	const redo = state.historyStepBatch("redo")?.batch;
+	assert(redo);
+	const full = mutationCommitVerdict(
+		state.doc,
+		redo,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(!full.ok);
+	expect(full.findings).toContainEqual(
+		expect.objectContaining({
+			code: "MENU_MEDIA_LANGUAGE",
+			location: expect.objectContaining({ formUuid: survey }),
+		}),
+	);
+	expect(runHistoryStep(state, "redo", historyAccess)).toEqual({
+		kind: "refused",
+		message: describeCommitFindings(full.findings),
+	});
+	expect(store.getState()).toBe(state);
 });
 
 describe("alwaysOfferedRegistrationChoices", () => {

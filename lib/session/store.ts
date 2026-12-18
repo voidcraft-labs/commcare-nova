@@ -23,9 +23,8 @@ import type {
  *
  * Generation lifecycle actions (`beginRun`, `endRun`, plus the
  * `pushEvents` / `pushEvent` buffer mutators) bracket agent runs and
- * coordinate with the doc store's temporal middleware to pause/resume undo
- * tracking. Stage/error/status-message/postBuildEdit are derived from the
- * events buffer — see `lifecycle.ts`.
+ * keep agent writes out of the author's Undo history. Stage, error, status
+ * message and postBuildEdit are derived from the events buffer in `lifecycle.ts`.
  */
 
 import type { VirtualItem } from "@tanstack/react-virtual";
@@ -614,8 +613,8 @@ export interface BuilderSessionState {
 	// ── Generation lifecycle actions ─────────────────────────────────────
 
 	/** Open a new run. Clears the events buffer + `runCompletedAt` stamp
-	 *  and pauses doc undo tracking (the whole run collapses into a
-	 *  single undoable unit on resume). The non-empty buffer that
+	 *  and opens the doc's agent write bracket. Builder edits during
+	 *  an edit run keep their own Undo steps. The non-empty buffer that
 	 *  accumulates from this point until `endRun()` is the "a run is in
 	 *  progress" signal for all lifecycle derivations. Called by
 	 *  ChatContainer's chat-transport status effect on the
@@ -629,8 +628,8 @@ export interface BuilderSessionState {
 	 *  derivation — generation tools stripped from follow-up sends). */
 	beginRun: (opts?: { startedWithData?: boolean }) => void;
 
-	/** Close a run. Clears the events buffer and resumes doc undo
-	 *  tracking. Does NOT touch `runCompletedAt` — stream-close is not
+	/** Close a run. Clears the events buffer and closes the doc's agent write
+	 *  bracket. Does NOT touch `runCompletedAt` — stream-close is not
 	 *  the completion signal. A run that was just a chat turn
 	 *  (askQuestions, clarifying text, edit-tool response) closes
 	 *  silently because `runCompletedAt` was never stamped. Called on
@@ -1107,8 +1106,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				// ── Generation lifecycle actions ─────────────────────────
 
 				beginRun(opts) {
-					/* Open a run atomically: pause doc undo (whole run
-					 * collapses into one undoable unit on resume), clear the
+					/* Open the agent write bracket, clear the
 					 * events buffer, clear any stale completion stamp, and
 					 * capture the build-vs-edit discriminator (whether the doc
 					 * already has data) for the lifecycle derivations — unless
@@ -1129,7 +1127,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				},
 
 				endRun() {
-					/* Close a run atomically: resume doc undo and clear the
+					/* Close the agent write bracket and clear the
 					 * events buffer. The empty buffer after this point means
 					 * no run is in progress — same signal, no drift possible.
 					 * `runCompletedAt` is intentionally NOT touched — the

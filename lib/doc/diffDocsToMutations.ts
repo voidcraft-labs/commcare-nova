@@ -134,6 +134,7 @@ import {
 	placementTargetKey,
 	type Uuid,
 } from "@/lib/doc/types";
+import { registerFileInverses } from "@/lib/doc/unusedRegisterFiles";
 import {
 	updatePersonaMutations,
 	updateUserTypeMutations,
@@ -785,10 +786,10 @@ export function* diffDocsToMutationsSteps(
 			return yield* diffGranularSteps(
 				prev,
 				withRestoredSharedLookups(prev, next),
+				registerFileInverses(prev, next, provenance.nonRenameBatchThatMadePrev),
 			);
-		} else {
-			return renameFromProvenance(prev, next, provenance);
 		}
+		return renameFromProvenance(prev, next, provenance);
 	}
 	if (isCasePropertyRenameShapedEndpointDelta(prev, next)) {
 		throw new CasePropertySemanticProvenanceRequiredError();
@@ -805,6 +806,7 @@ export function* diffDocsToMutationsSteps(
 function* diffGranularSteps(
 	prev: BlueprintDoc,
 	next: BlueprintDoc,
+	registerInverses?: ReturnType<typeof registerFileInverses>,
 ): Generator<void, Mutation[], void> {
 	const beforeLanguages = effectiveAppLocalization(prev.localization);
 	const afterLanguages = effectiveAppLocalization(next.localization);
@@ -853,7 +855,10 @@ function* diffGranularSteps(
 		)
 			throw new LocalizationEndpointNotRepresentableError();
 		yield;
-		return [...prefix, ...(yield* diffGranularSteps(rebased, next))];
+		return [
+			...prefix,
+			...(yield* diffGranularSteps(rebased, next, registerInverses)),
+		];
 	}
 	const appLevel: Mutation[] = [];
 	const removes: Mutation[] = [];
@@ -1138,6 +1143,17 @@ function* diffGranularSteps(
 			renames.push({ kind: "renameModule", uuid, newId: n.name as string });
 		}
 		const patch = propertyPatch(p, n, MODULE_PATCH_SKIP);
+		// Removing the form already drops a setting that names it. A
+		// separate clear on Redo would also erase a peer's replacement.
+		const saved = prevModule.dormantRegistrationMedia;
+		if (
+			registerInverses?.has(uuid) ||
+			(saved &&
+				!nextModule.dormantRegistrationMedia &&
+				prev.forms[saved.formUuid] &&
+				!next.forms[saved.formUuid])
+		)
+			delete patch.dormantRegistrationMedia;
 		const oldRegister = prevModule.caseListRegistrationForm,
 			newRegister = nextModule.caseListRegistrationForm;
 		if (
@@ -1169,6 +1185,9 @@ function* diffGranularSteps(
 				kind: "updateModule",
 				uuid,
 				patch: patch as Extract<Mutation, { kind: "updateModule" }>["patch"],
+				...(registerInverses && !saved && patch.dormantRegistrationMedia
+					? { expectNoSavedRegister: true as const }
+					: {}),
 			});
 		}
 		for (const [language, languageEntry] of changedLanguageEntries(
@@ -1470,6 +1489,9 @@ function* diffGranularSteps(
 	const priorLanguages = new Set(beforeLanguages.languageOrder);
 	const awaitingLanguage: Mutation[] = [];
 	const structural: Mutation[] = [
+		// Compare file links and their use with the state this step starts
+		// from, before any menu, list or form change can mask a peer edit.
+		...(registerInverses?.values() ?? []),
 		...entryMaterializations,
 		...appLevel,
 		...listedFormLinkRemoves,

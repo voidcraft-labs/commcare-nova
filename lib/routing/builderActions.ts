@@ -23,9 +23,13 @@ import {
 } from "@/lib/doc/provider";
 import { selectionAfterFieldDeletion } from "@/lib/routing/deletionSelection";
 import { findFieldElement, flashUndoHighlight } from "@/lib/routing/domQueries";
-import { historyStepHoldNote, runHistoryStep } from "@/lib/routing/historyStep";
+import {
+	historyStepHoldNote,
+	prepareHistoryStep,
+} from "@/lib/routing/historyStep";
 import { readBuilderLocation, useSelect } from "@/lib/routing/hooks";
-import { useActiveFieldId, useSetFocusHint } from "@/lib/session/hooks";
+import { useRegisterFileRestore } from "@/lib/routing/useRegisterFileRestore";
+import { useSetFocusHint } from "@/lib/session/hooks";
 import { useOptionalBuilderSessionApi } from "@/lib/session/provider";
 import { pendingIdentityMoveSlot } from "@/lib/session/store";
 
@@ -57,45 +61,44 @@ import { pendingIdentityMoveSlot } from "@/lib/session/store";
 export function useUndoRedo(): { undo: () => void; redo: () => void } {
 	const docStore = useContext(BlueprintDocContext);
 	const { scrollTo } = useScrollIntoView();
-	const activeFieldId = useActiveFieldId();
 	const setFocusHint = useSetFocusHint();
 	const projectToast = useProjectToast();
 	const canEdit = useContext(BlueprintEditableContext);
 	const lookupCommitState = useLookupCommitState();
 	const session = useOptionalBuilderSessionApi();
+	const checkRestore = useRegisterFileRestore();
 
 	return useMemo(() => {
 		function run(action: "undo" | "redo"): void {
 			if (!docStore) return;
 			const state = docStore.getState();
-			const loc = readBuilderLocation(state.doc);
-			const result = runHistoryStep(
-				state,
-				action,
-				{
-					canEdit,
-					lookupCommitState,
-					...(session !== null && {
-						identityMoves: pendingIdentityMoveSlot(session),
-					}),
-				},
-				flushSync,
-			);
-			if (result.kind === "refused") {
+			const step = prepareHistoryStep(state, action, {
+				canEdit,
+				lookupCommitState,
+				...(session !== null && {
+					identityMoves: pendingIdentityMoveSlot(session),
+				}),
+			});
+			if (step.kind === "refused") {
 				projectToast(
 					"warning",
 					action === "undo" ? "Can't undo" : "Can't redo",
-					result.message,
+					step.message,
 				);
 			}
-			if (result.kind !== "applied") return;
-			const holdNote = historyStepHoldNote(action, result);
-			if (holdNote !== undefined)
-				projectToast("info", holdNote.title, holdNote.message);
+			if (step.kind !== "ready") return;
+			checkRestore(step, () => {
+				const loc = readBuilderLocation(state.doc);
+				const activeFieldId = session?.getState().activeFieldId;
+				const holdNote = historyStepHoldNote(action, step.apply(flushSync));
+				if (holdNote !== undefined)
+					projectToast("info", holdNote.title, holdNote.message);
+				if (loc.kind === "form" && loc.selectedUuid)
+					highlight(loc.selectedUuid, activeFieldId);
+			});
+		}
 
-			const selectedUuid = loc.kind === "form" ? loc.selectedUuid : undefined;
-			if (!selectedUuid) return;
-
+		function highlight(selectedUuid: string, activeFieldId?: string) {
 			if (activeFieldId) {
 				setFocusHint(activeFieldId);
 			}
@@ -130,12 +133,12 @@ export function useUndoRedo(): { undo: () => void; redo: () => void } {
 	}, [
 		docStore,
 		scrollTo,
-		activeFieldId,
 		setFocusHint,
 		projectToast,
 		canEdit,
 		lookupCommitState,
 		session,
+		checkRestore,
 	]);
 }
 

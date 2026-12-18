@@ -50,9 +50,8 @@ export interface BlueprintDocProviderProps {
 	appId?: string;
 	/**
 	 * Whether to begin with undo tracking active. Defaults to `true` —
-	 * meaning the first user edit after load is undoable. Agent streams
-	 * should pass `false`, then call `endAgentWrite()` after the stream
-	 * completes.
+	 * meaning the first user edit after load is undoable. A new app
+	 * starts tracking after its receipt lands or its build ends.
 	 */
 	startTracking?: boolean;
 	/**
@@ -98,10 +97,9 @@ export function BlueprintDocProvider({
 		// Start tracking unless explicitly disabled. The store owns undo
 		// tracking through a suppression-depth counter (see store.ts): the
 		// live builder releases the birth pause (depth 1 → 0) via the store's
-		// `startTracking()`. A fresh build passes `false` here (it generates
-		// first) and calls `startTracking()` when its first run ends —
-		// `ChatContainer` drives that so undo works post-build without a page
-		// reload. A replay mount never tracks.
+		// `startTracking()`. For a new app, ChatContainer starts tracking
+		// after a blank or brought-in app lands, or at the end of a build.
+		// A replay mount never tracks.
 		if (startTracking) {
 			store.getState().startTracking();
 		}

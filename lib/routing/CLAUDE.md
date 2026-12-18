@@ -267,6 +267,19 @@ bind those decisions to the browser. Back/Forward, replace-only selection,
 language query retention, and visible destinations are exercised in Playwright.
 Do not replace the URL reader or History writer in a mounted hook test.
 
+Before applying an admitted Undo or Redo, the Builder checks any uploaded
+Register files the resulting app would regain, including files restored with
+a form or menu. `useRegisterFileRestore.ts` compares only menus the admitted
+batch can restore, reads current Project metadata and checks playback on the
+resulting platforms. When a batch also moves published answers, this check
+runs at confirmation. The document, recorded placements and original history
+entry must still match at confirmation and on reply. Placement filtering may
+rebuild the batch, so compare the recorded entry by identity and apply only
+the admitted mutations and document. A stale reply, a missing file or a
+failed check leaves the document, history and save queue alone.
+Built-in icons and steps that restore no uploads need no request. The server
+checks the references again in the save transaction.
+
 A legacy two-identity form URL may select only a field owned by that form. A
 foreign or orphaned field segment leaves the named form open without selection;
 the canonical single-field URL resolves that field's actual owner.

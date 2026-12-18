@@ -6,8 +6,13 @@ import {
 } from "@/lib/doc/commitVerdicts";
 import { type IdentityMove, withIdentityMoves } from "@/lib/doc/identityMoves";
 import type { LookupCommitState } from "@/lib/doc/lookupCommitContext";
-import type { PendingIdentityMoveSlot } from "@/lib/doc/pendingIdentityMove";
+import type {
+	PendingIdentityMove,
+	PendingIdentityMoveSlot,
+} from "@/lib/doc/pendingIdentityMove";
 import type { BlueprintDocState, HistoryAction } from "@/lib/doc/store";
+import type { Mutation, Uuid } from "@/lib/doc/types";
+import { restoredRegisterMenu } from "@/lib/doc/unusedRegisterFiles";
 
 /**
  * Collaborative undo/redo gate — the pure decision the hook runs before it
@@ -61,22 +66,42 @@ export type HistoryStepResult =
 const UNSTATED_MOVE_MESSAGE =
 	"This step moves where CommCare HQ keeps some answers, and Nova can only make it once you have seen where they go. Open the app in the builder to make it.";
 
-/** Execute history under the same admission and current-document verdict as
- * other edits. The browser supplies flushSync so restored nodes exist before
- * its scroll and highlight effects; ordinary state consumers commit directly.
- *
- * The step publishes the candidate the verdict checked (`verdict.nextDoc`), so
- * the document after the step is the one the gate derived its answers for. */
-export function runHistoryStep(
+interface HistoryAccess {
+	canEdit: boolean;
+	lookupCommitState: LookupCommitState;
+	identityMoves?: PendingIdentityMoveSlot;
+}
+
+type Commit = (apply: () => void) => void;
+
+export interface ReadyHistoryStep {
+	kind: "ready";
+	origin: HistoryAction;
+	menus: ReadonlySet<Uuid>;
+	history: NonNullable<PendingIdentityMove["history"]>;
+	apply: (commit: Commit) => Extract<HistoryStepResult, { kind: "applied" }>;
+}
+
+/** A whole menu or the inverse of a removed form can restore the files
+ * without a dedicated file edit. */
+export function registerRestoreMenus(
+	batch: readonly Mutation[],
+): ReadonlySet<Uuid> {
+	const menus = new Set<Uuid>();
+	for (const edit of batch) {
+		const menu = restoredRegisterMenu(edit);
+		if (menu !== undefined) menus.add(menu);
+	}
+	return menus;
+}
+
+/** The browser can check the files the admitted document would restore
+ * before moving the cursor. An identity move waits for its own confirmation. */
+export function prepareHistoryStep(
 	state: BlueprintDocState,
 	action: HistoryAction,
-	access: {
-		canEdit: boolean;
-		lookupCommitState: LookupCommitState;
-		identityMoves?: PendingIdentityMoveSlot;
-	},
-	commit: (apply: () => void) => void = (apply) => apply(),
-): HistoryStepResult {
+	access: HistoryAccess,
+): ReadyHistoryStep | Exclude<HistoryStepResult, { kind: "applied" }> {
 	const step = state.historyStepBatch(action);
 	if (step === undefined) return { kind: "empty" };
 	const admission = builderWriteAdmission({
@@ -103,6 +128,13 @@ export function runHistoryStep(
 			kind: "refused",
 			message: describeCommitFindings(verdict.findings),
 		};
+	const menus = registerRestoreMenus(verdict.mutations);
+	const history = {
+		recorded: step.recorded,
+		doc: state.doc,
+		recordedHolds: state.recordedHolds,
+		nextDoc: verdict.nextDoc,
+	};
 	if (plan.moves.length > 0) {
 		if (access.identityMoves === undefined)
 			return { kind: "refused", message: UNSTATED_MOVE_MESSAGE };
@@ -110,23 +142,43 @@ export function runHistoryStep(
 			batch: verdict.mutations,
 			moves: plan.moves,
 			origin: action,
+			...(menus.size > 0 && { history }),
 		});
 		return { kind: "deferred", moves: plan.moves };
 	}
-	let outcome: ReturnType<BlueprintDocState["applyHistoryStep"]>;
-	commit(() => {
-		outcome = state.applyHistoryStep(
-			action,
-			verdict.mutations,
-			verdict.nextDoc,
-		);
-	});
 	return {
-		kind: "applied",
-		restoredHold: outcome?.restoredHold ?? false,
-		droppedHoldChange:
-			(outcome?.droppedHoldChange ?? false) || step.droppedHoldChange,
+		kind: "ready",
+		origin: action,
+		menus,
+		history,
+		apply(commit) {
+			let outcome: ReturnType<BlueprintDocState["applyHistoryStep"]>;
+			commit(() => {
+				outcome = state.applyHistoryStep(
+					action,
+					verdict.mutations,
+					verdict.nextDoc,
+				);
+			});
+			return {
+				kind: "applied",
+				restoredHold: outcome?.restoredHold ?? false,
+				droppedHoldChange:
+					(outcome?.droppedHoldChange ?? false) || step.droppedHoldChange,
+			};
+		},
 	};
+}
+
+/** Synchronous consumers apply the admitted step directly. */
+export function runHistoryStep(
+	state: BlueprintDocState,
+	action: HistoryAction,
+	access: HistoryAccess,
+	commit: Commit = (apply) => apply(),
+): HistoryStepResult {
+	const step = prepareHistoryStep(state, action, access);
+	return step.kind === "ready" ? step.apply(commit) : step;
 }
 
 /** The info toast a history step leaves about where CommCare HQ keeps the

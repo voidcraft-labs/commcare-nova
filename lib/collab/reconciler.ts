@@ -74,7 +74,11 @@
  */
 
 import { v4 as uuidv4 } from "uuid";
-import { rememberApplication, replayBatch } from "@/lib/doc/batchReplay";
+import {
+	RegisterFilesChanged,
+	rememberApplication,
+	replayBatch,
+} from "@/lib/doc/batchReplay";
 import { CasePropertyRenamePlanError } from "@/lib/doc/casePropertyRenames";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import {
@@ -537,6 +541,13 @@ function foldBatches(
 	return acc;
 }
 
+function pendingEditLostTarget(error: unknown): boolean {
+	return (
+		error instanceof CasePropertyRenamePlanError ||
+		error instanceof RegisterFilesChanged
+	);
+}
+
 function sharedPart(before: unknown, next: unknown): unknown {
 	if (deepEqual(before, next)) return before;
 	if (!isIdentityRecord(before) || !isIdentityRecord(next)) return next;
@@ -733,11 +744,11 @@ export function createReconciler(
 		try {
 			return foldBatches(confirmedDoc, pendingBatches());
 		} catch (error) {
-			if (error instanceof CasePropertyRenamePlanError) {
-				// A peer may invalidate an explicit rename that this tab already
+			if (pendingEditLostTarget(error)) {
+				// A peer may invalidate a guarded change that this tab already
 				// queued or sent. Keep the visible local state intact until the
 				// authoritative writer rejects that exact segment and reloads;
-				// never partially reduce the relation on a newer base.
+				// never partially reduce the batch on a newer base.
 				return displayed();
 			}
 			throw error;
@@ -768,7 +779,7 @@ export function createReconciler(
 	 *  the peer's without erasing a batch-exclusive semantic boundary. They
 	 *  stay queued: the fold does not persist them.
 	 *
-	 * A peer can make an explicit rename relation inadmissible. In that case no
+	 * A peer can invalidate a rename or Register file change. In that case no
 	 * prefix of it may land: leave the displayed doc and queue intact, send the
 	 * exact segment in order, and let the authoritative 409/reload resolve it. */
 	function refoldDisplayed(
@@ -797,7 +808,7 @@ export function createReconciler(
 				rememberApplication(base, last, target);
 			}
 		} catch (error) {
-			if (error instanceof CasePropertyRenamePlanError) return;
+			if (pendingEditLostTarget(error)) return;
 			throw error;
 		}
 		const store = docStore.getState();
@@ -1702,7 +1713,7 @@ export function createReconciler(
 				humanBatches,
 			);
 		} catch (error) {
-			if (error instanceof CasePropertyRenamePlanError) {
+			if (pendingEditLostTarget(error)) {
 				if (clearUndo) docStore.getState().clearHistory();
 				return;
 			}
@@ -1844,9 +1855,11 @@ export function createReconciler(
 		appId = args.appId;
 		setCanonicalRevision(args.baseSeq);
 		confirmedDoc = normalizeConfirmed(args.baseDoc);
-		// An app made this session has never been published, so nothing
-		// recorded where HQ keeps any of its changes.
-		setRecordedHolds(NO_RECORDED_HOLDS);
+		// An import records its HQ placements in the genesis baseline.
+		// A later edit can move them without changing that record.
+		setRecordedHolds(
+			args.baseSeq === 1 ? readPlacementHolds(confirmedDoc) : NO_RECORDED_HOLDS,
+		);
 		dormant = false;
 	}
 

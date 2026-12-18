@@ -72,7 +72,6 @@ import type { ReconcilerContextValue } from "@/lib/collab/context";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { useProjectToast } from "@/lib/collab/useProjectToast";
 import type { ThreadMeta } from "@/lib/db/types";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	BlueprintDocContext,
 	type BlueprintDocStore,
@@ -91,7 +90,11 @@ import {
 	UNVERIFIED_LANDING_BODY,
 	UNVERIFIED_LANDING_TITLE,
 } from "@/lib/publish/hqReadingCopy";
-import { bringInHref, bringInLocation } from "@/lib/routing/bringInLocation";
+import {
+	bringInHref,
+	bringInLocation,
+	bringInNeedsPage,
+} from "@/lib/routing/bringInLocation";
 import {
 	pushBuilderHistory,
 	useBuilderSearchFrom,
@@ -137,6 +140,7 @@ import {
 	designReviewCanContinue,
 	designSessionScopeTracksProgress,
 	expectedProjectIdForChatRequest,
+	hydrateCreatedApp,
 	type LoadedThreadDoc,
 	mergeRetainedUserTextSuffix,
 	parseAppMaterializationReceipt,
@@ -244,7 +248,7 @@ function installCreatedApp(
 	const store = docApi.getState();
 	store.beginRemoteApply();
 	try {
-		store.commitDoc(hydratePersistedBlueprint(activation.blueprint));
+		store.commitDoc(hydrateCreatedApp(activation));
 	} finally {
 		store.endRemoteApply();
 	}
@@ -2138,11 +2142,14 @@ export function ChatContainer({
 				current.scopeEpoch !== scopeEpoch
 			)
 				return unverified();
-			if (current.projectId !== activation.projectId) {
-				if (origin === "blank") return unverified();
-				/* The one place a creation navigates: there is no run to keep,
-				 * and the tab's stores belong to a Project the app is not in. The
-				 * id is one the strict boundary above admitted. */
+			if (origin === "blank" && current.projectId !== activation.projectId)
+				return unverified();
+			if (
+				origin === "brought-in" &&
+				bringInNeedsPage(activation, current.projectId)
+			) {
+				/* Load the app's own Project and placement records. A retry
+				 * can reach an app someone has already edited. */
 				window.location.assign(`/build/${activation.appId}`);
 				return "leaving";
 			}
@@ -2154,6 +2161,9 @@ export function ChatContainer({
 				sessionApi,
 				reconcilerCtxRef.current,
 			);
+			// A blank app and a same-Project bring-in stay in the new-app
+			// provider. Neither has a chat run whose end would enable Undo.
+			docApi.getState().startTracking();
 			verifyActivationDigest(activation, projectToast);
 			return "landed";
 		},
