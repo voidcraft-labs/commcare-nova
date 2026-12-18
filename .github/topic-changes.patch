@@ -12,6 +12,47 @@ index c316ead96..cdd2d98f4 100644
  
  A document holds a case list column's property and not the word its `field` stores it under,
  where CommCare HQ names the property by two (`name` or `case_name`, `date-opened` or
+diff --git a/lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts b/lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
+index e0bd444fe..c8f6537b5 100644
+--- a/lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
++++ b/lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
+@@ -20,6 +20,7 @@ import {
+ 	dateColumn,
+ 	idMappingColumn,
+ 	idMappingEntry,
++	intervalColumn,
+ 	plainColumn,
+ } from "@/lib/domain/modules";
+ import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+@@ -830,6 +831,28 @@ describe("sorts on a menu listing another menu's forms", () => {
+ 		},
+ 	);
+ 
++	it("keeps a date sort when a second column shows the same date as an interval", async () => {
++		const doc = produce(listedPatients([
++			plainColumn(uuid(1), "seen", "Seen", { sort: columnSort("asc", 0) }),
++			intervalColumn(uuid(2), "seen", "Due", 7, "days", "flag", "Late"),
++		]), (draft) => {
++			draft.caseTypes?.[0].properties.push({
++				name: "seen",
++				label: proseText("Seen"),
++				data_type: "date",
++			});
++		});
++		const reading = await readLists(doc);
++		expect(closedCodes(reading)).toEqual([]);
++		const read = boundDoc(reading.ctx);
++		const patient = read.caseTypes?.find((type) => type.name === "patient");
++		expect(patient?.properties.find((one) => one.name === "seen")?.data_type).toBe("date");
++		const written = await emittedApp(read);
++		expect(written.modules[0].case_details.short.sort_elements).toMatchObject([
++			{ field: "seen", type: "date" },
++		]);
++	});
++
+ 	it("declares the inherited property's date type and keeps its explicit sort after a hidden column", async () => {
+ 		const listing = listedPatients([
+ 			plainColumn(uuid(1), "case_name", "Name", { visibleInList: false }),
 diff --git a/lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts b/lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
 index b721812b0..10948e59e 100644
 --- a/lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
@@ -95,6 +136,37 @@ index 261fc145c..d038af991 100644
  	}
  	return reading;
  }
+diff --git a/lib/commcare/reader/expressions/index.ts b/lib/commcare/reader/expressions/index.ts
+index 451172176..7663d50fe 100644
+--- a/lib/commcare/reader/expressions/index.ts
++++ b/lib/commcare/reader/expressions/index.ts
+@@ -1134,10 +1134,7 @@ export function* readExpressionsSteps(
+ 
+ 	// 1. Scan, and declare the case properties binding will find.
+ 	const scanned = scanReads(
+-		[
+-			...pending.filter((registration) => registration.usesOnly !== true),
+-			...scanOnly,
+-		],
++		scanOnly.length === 0 ? pending : [...pending, ...scanOnly],
+ 		layout,
+ 		env,
+ 	);
+diff --git a/lib/commcare/reader/expressions/scanReads.ts b/lib/commcare/reader/expressions/scanReads.ts
+index ceacdcdcf..fd7b74340 100644
+--- a/lib/commcare/reader/expressions/scanReads.ts
++++ b/lib/commcare/reader/expressions/scanReads.ts
+@@ -462,6 +462,10 @@ export function scanReads(
+ 	for (const layer of layers)
+ 		for (const index of layer) {
+ 			const registration = pending[index];
++			// A projection has its own binding. Its syntax is registered
++			// only for accounting, never to infer a property or its type
++			// from the surrounding menu (including date sort declarations).
++			if (registration.usesOnly) continue;
+ 			const prepared = preparedSource(doc, registration);
+ 			if (prepared.ok)
+ 				scanner.scan(prepared.syntax, registration.ref, registration);
 diff --git a/lib/commcare/reader/pendingExpressions.ts b/lib/commcare/reader/pendingExpressions.ts
 index e1dbc2193..493bb75ca 100644
 --- a/lib/commcare/reader/pendingExpressions.ts

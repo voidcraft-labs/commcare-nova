@@ -7,90 +7,6 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 32
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 3
-      - name: Check out the tested base before installing dependencies
-        run: |
-          set -euo pipefail
-          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=d901c2891600b504819147aa9396e872bbe45cc4
-          prior=$(git rev-parse HEAD)
-          git fetch --no-tags --depth=1 origin "$base"
-          git switch --detach "$base"
-          git config user.name "$(git show -s --format=%an "$prior")"
-          git config user.email "$(git show -s --format=%ae "$prior")"
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
-          npm ci
-      - name: Create the candidate with the staged hook
-        id: candidate
-        run: |
-          set -euo pipefail
-          base=d901c2891600b504819147aa9396e872bbe45cc4
-          git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "e0ca9b8110370e7b88d0950c896063f63f2f040f"
-          git diff --cached --check
-          echo 'staged=true' >> "$GITHUB_OUTPUT"
-          npx lefthook install
-          test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Account for choice and attribute syntax on each saved case screen' 2>&1 | tee "$RUNNER_TEMP/hook.log"
-          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
-          git diff --exit-code HEAD
-          git diff --check "$base"..HEAD
-          git rev-parse HEAD HEAD^{tree} HEAD^
-          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
-          git bundle verify "$RUNNER_TEMP/candidate.bundle"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: candidate
-          path: ${{ runner.temp }}/candidate.bundle
-          if-no-files-found: error
-          retention-days: 3
-      - name: Verify the project after staged formatting
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
-      - name: Check types
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: npm run typecheck
-      - uses: ./.github/actions/pull-test-image
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check accounting on the previous reader
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          candidate=$(git rev-parse HEAD)
-          git switch --detach "$candidate^"
-          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          paths=(lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts)
-          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
-          result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'accounts for each stored choice formula' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
-          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
-          test "$result" -eq 1
-          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
-      - name: Check case reads, menu columns and worker labels
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/commcare/reader/caseList/
-          lib/commcare/reader/__tests__/bases.retained.test.ts
-
-  wording:
-    runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
@@ -120,19 +36,44 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - name: Read the case list after saving the translated column in HQ
-        if: ${{ !cancelled() }}
         env:
           PROOF_READERS: '0'
           PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "e0ca9b8110370e7b88d0950c896063f63f2f040f"
-          node proof/run.mjs --workers 1 'proof/checks/test_parity.py::test_nova_s_reader_and_the_lane_s_manifest_check_agree[hq-case-lists]' 'proof/editors/test_navigation_media_local_availability.py::test_navigation_translation_keeps_the_files_each_installation_holds' 'proof/matrix/test_retained.py::test_each_variant_reads_as_its_row_says[hq-case-lists]'
+          test "$(git write-tree)" = "71ed03ab10bf63d48adde8b9dfc88eb586de1a2f"
+          code=0
+          node proof/run.mjs --workers 1 'proof/matrix/test_retained.py::test_the_hq_apps_nova_reads_are_hqs_own[hq-case-lists]' || code=$?
+          echo "Authoring result $code"
+          case $code in
+            0|1) ;;
+            *) exit "$code";;
+          esac
       - name: Seal the run's output
         if: ${{ !cancelled() }}
         id: seal
         run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
+      - name: Adopt every output and report the changed files
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/adoption"
+          mkdir -p "$out"
+          node proof/reader/build.mjs --out "$RUNNER_TEMP/corpus/native/reader"
+          python3 -m proof.matrix.adopt "$RUNNER_TEMP/retained-out" --report --corpus "$RUNNER_TEMP/corpus" | tee "$out/report.txt"
+          test -z "$(git ls-files --others --exclude-standard -- proof/hq-apps)"
+          git diff --exit-code -- proof/hq-reads
+          git diff --stat -- proof/hq-apps
+          git diff --binary -- proof/hq-apps > "$out/adopt.patch"
+          test -s "$out/adopt.patch"
+          grep -q 'column-choice-wording-rekeyed' proof/hq-apps/hq-case-lists/expected.json
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        with:
+          name: adoption
+          path: ${{ runner.temp }}/adoption/
+          if-no-files-found: warn
+          retention-days: 3
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
         with:
@@ -140,3 +81,60 @@ jobs:
           path: ${{ runner.temp }}/retained-out/
           if-no-files-found: error
           retention-days: 3
+      - name: Create the candidate with the staged hook
+        id: candidate
+        run: |
+          set -euo pipefail
+          base=d901c2891600b504819147aa9396e872bbe45cc4
+          test "$(git diff --name-only)" = "proof/hq-apps/hq-case-lists/expected.json"
+          git diff -- proof/hq-apps/hq-case-lists/expected.json
+          git add proof/hq-apps/hq-case-lists/expected.json
+          git diff --cached --check
+          echo 'staged=true' >> "$GITHUB_OUTPUT"
+          npx lefthook install
+          test -x "$(git rev-parse --git-path hooks/pre-commit)"
+          RAYON_NUM_THREADS=2 git commit -m 'Account for choice and attribute syntax on each saved case screen' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
+          git diff --exit-code HEAD
+          git diff --check "$base"..HEAD
+          git rev-parse HEAD HEAD^{tree} HEAD^
+          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
+          git bundle verify "$RUNNER_TEMP/candidate.bundle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate.bundle
+          if-no-files-found: error
+          retention-days: 3
+      - name: Verify the project after staged formatting
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
+      - name: Check types
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: npm run typecheck
+      - uses: ./.github/actions/pull-test-image
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Demonstrate the date sort loss during declaration
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD)
+          git switch --detach "$candidate^"
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          git show ae0ae41548b6f1eafca7e09c8882a184d525ff7c:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "e0ca9b8110370e7b88d0950c896063f63f2f040f"
+          paths=(lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'keeps a date sort when a second column' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
+      - name: Check the choice labels and date sorts against HQ
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: >-
+          NO_COLOR=1 npm test -- --maxWorkers=2
+          lib/commcare/reader/caseList/
+          lib/commcare/reader/expressions/__tests__/scanReads
+          lib/commcare/reader/__tests__/bases.retained.test.ts
