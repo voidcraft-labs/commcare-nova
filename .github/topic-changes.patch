@@ -1,5 +1,20 @@
+diff --git a/components/builder/CLAUDE.md b/components/builder/CLAUDE.md
+index a7fbf2916..f7aa35461 100644
+--- a/components/builder/CLAUDE.md
++++ b/components/builder/CLAUDE.md
+@@ -1907,6 +1907,10 @@ Cross-workspace authoring surface for record expressions (the `Expression` union
+ - Relationship paths are catalog-driven and lossless. Every step resolves through the type's declared relation catalog (`declaredCaseRelations`, `forwardCaseTypes` in `shared/relationPathModel.ts`): a `parent` step reaches the declared parent destinations (one proves the step; several ask for a choice), not only `parent_type`; child destinations use direct children, while any-direction destinations use the union of the declared destinations and direct children. Optional case-type hints stay out of the common path when one destination is provable. A custom saved index reaches the destinations its name declares and picks the destination automatically when exactly one is declared; only an index no type declares falls back to every case type (a historical link no current form writes) and then needs an explicit destination. On a graph leaf, choosing a direction opens one atomic connection-name + case-type step so the editor never commits a half-configured relation. Switching a saved custom connection between child-only and either-direction preserves its explicit destination and connection name, including at a graph leaf. Saved missing or stale hints remain readable with a focused recovery choice. Count and related-case filters preserve their entire authored condition when checking a proposed connection; an incompatible destination is disabled before mutation, and the author can explicitly remove or change the condition to choose it. Link names draft locally and commit on blur or Enter only after passing `isAdvancedCaseIndexIdentifier` (one namespace-free XML name readable by both worker XPath lexers), so ordinary typing can never hit the commit gate and snap back. Multi-step walks preserve every link name, and structural removal rebinds only position-dependent canonical-parent hints; custom destinations remain explicit and nested conditions are never rewritten.
+ - **Related cases** (`detail/moduleSettings/CaseRelationsSection.tsx`) lists a case type's declared links and adds or removes one at a time through `lib/doc/caseRelationEdit.ts`, the same helper `set_case_type_parent`'s `link` uses: a lone parent link with a kind sits in the default parent slot every `parent_type` reader sees, a second parent joins under `relations` beside it, and a removal that leaves one parent link moves it into the default slot.
+ - A column card's **From** menu (`case-list-config/columnSources.ts`) offers the case itself, each case its declared links reach, and **Choose another link** / **Follow another link**, which types a link name the column walks through (HQ's detail field word: a letter first, then letters, digits, `_` and `-`). Where the walk reaches no single declared type, **Use a property by name** under Information from names the reached case's property directly.
++- Changing a column’s **From** keeps the property when every screen using
++  the column can show it. Otherwise **Information from** offers the choices
++  for the new source. Save the source and the property together when the
++  author chooses one. Cancel leaves the original column in place.
+ - A Search field's requirement and check offer **Count answers or cases**.
+   The Count card lists available Search fields by label and stores their
+   identities. The source list checks the containing rule while open or
 diff --git a/components/builder/case-list-config/CaseListConfigWorkspace.tsx b/components/builder/case-list-config/CaseListConfigWorkspace.tsx
-index 385736a98..cc65c1c26 100644
+index 385736a98..70e4f1288 100644
 --- a/components/builder/case-list-config/CaseListConfigWorkspace.tsx
 +++ b/components/builder/case-list-config/CaseListConfigWorkspace.tsx
 @@ -181,7 +181,7 @@ import {
@@ -11,16 +26,18 @@ index 385736a98..cc65c1c26 100644
  import {
  	type CaseListConfigErrorAreas,
  	caseListConfigVerdicts,
-@@ -1379,7 +1379,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
+@@ -1379,7 +1379,9 @@ function useController(target: CaseListWorkspaceTarget | null) {
  		).find((candidate) => candidate.uuid === column.uuid);
  		if (shown === undefined) return;
  		if (surface === "list") {
 -			const reason = resultsLinkDisabledReasons(config).get(column.uuid);
-+			const reason = resultsLinkDisabledReasons(config, detailChoices).get(column.uuid);
++			const reason = resultsLinkDisabledReasons(config, detailChoices).get(
++				column.uuid,
++			);
  			if (reason) {
  				setWorkspaceAnnouncement(reason);
  				return;
-@@ -3096,13 +3096,8 @@ function resolveInspector(args: ResolveInspectorArgs): {
+@@ -3096,13 +3098,8 @@ function resolveInspector(args: ResolveInspectorArgs): {
  							listVisibleCount={projection.listVisible.length}
  							caseTypes={args.caseTypes}
  							userProperties={args.userProperties}
@@ -36,7 +53,7 @@ index 385736a98..cc65c1c26 100644
  							searchIsEffective={args.searchIsEffective}
  							tileOn={args.tileOn}
  							tileIssues={args.tileIssues.get(column.uuid) ?? NO_TILE_ISSUES}
-@@ -3259,7 +3254,8 @@ function ColumnInspectorBody({
+@@ -3259,7 +3256,8 @@ function ColumnInspectorBody({
  	listVisibleCount,
  	caseTypes,
  	userProperties,
@@ -46,7 +63,7 @@ index 385736a98..cc65c1c26 100644
  	searchIsEffective,
  	tileOn,
  	tileIssues,
-@@ -3280,7 +3276,8 @@ function ColumnInspectorBody({
+@@ -3280,7 +3278,8 @@ function ColumnInspectorBody({
  	readonly listVisibleCount: number;
  	readonly caseTypes: ReturnType<typeof useEffectiveCaseTypes>;
  	readonly userProperties: ReturnType<typeof useUserProperties>;
@@ -56,7 +73,7 @@ index 385736a98..cc65c1c26 100644
  	readonly searchIsEffective: boolean;
  	readonly tileOn: boolean;
  	readonly tileIssues: readonly string[];
-@@ -3292,6 +3289,18 @@ function ColumnInspectorBody({
+@@ -3292,6 +3291,18 @@ function ColumnInspectorBody({
  	readonly onDelete: () => void;
  }) {
  	const canEdit = useCanEdit();
@@ -75,7 +92,7 @@ index 385736a98..cc65c1c26 100644
  	const orderPlan = useCaseListOrderPlan(moduleUuid, config);
  	const listField = orderPlan?.fields.find(
  		(field) => field.column.uuid === column.uuid,
-@@ -3362,7 +3371,7 @@ function ColumnInspectorBody({
+@@ -3362,7 +3373,7 @@ function ColumnInspectorBody({
  				detailOrderField={detailTabOrdersBy(config, column.uuid)}
  				caseTypes={caseTypes}
  				userProperties={userProperties}
@@ -143,7 +160,7 @@ index d8a6b76f7..34f141214 100644
  			searchIsEffective,
  			needsRawField,
 diff --git a/components/builder/case-list-config/SortPriorityStack.tsx b/components/builder/case-list-config/SortPriorityStack.tsx
-index 3f268f57f..f51e33442 100644
+index 3f268f57f..564c2aee8 100644
 --- a/components/builder/case-list-config/SortPriorityStack.tsx
 +++ b/components/builder/case-list-config/SortPriorityStack.tsx
 @@ -47,6 +47,7 @@ import { SimpleTooltip } from "@/components/shadcn/tooltip";
@@ -185,7 +202,7 @@ index 3f268f57f..f51e33442 100644
  	const orderChoices = useMemo<readonly SearchableChoice<OrderChoice>[]>(() => {
  		if (!expanded || !canEdit) return [];
  		const choices: SearchableChoice<OrderChoice>[] = [];
-+		const retained = resultsLinkDisabledReasons(config,choicesByDetail);
++		const retained = resultsLinkDisabledReasons(config, choicesByDetail);
  		const { properties, saved, byProperty } = orderChoiceSources(
  			unsorted,
  			caseType,
@@ -255,22 +272,36 @@ index 3f268f57f..f51e33442 100644
  
  function CaseOrderingDragPreview({ label }: { readonly label: string }) {
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-index 0ff4e3b2a..628d773b0 100644
+index 0ff4e3b2a..4d7bf170c 100644
 --- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-@@ -5,7 +5,9 @@ import {
+@@ -5,8 +5,14 @@ import {
  	editDoc,
  	resolveCaseListConfig,
  } from "@/lib/__tests__/docHelpers";
-+import { ROUTE, twoMenus } from "@/lib/commcare/__tests__/menuFormRoutesFixture";
++import { updateColumnMutation } from "@/lib/agent/blueprintHelpers";
++import {
++	ROUTE,
++	twoMenus,
++} from "@/lib/commcare/__tests__/menuFormRoutesFixture";
  import { expandDoc } from "@/lib/commcare/expander";
-+import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
  import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
++import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
  import {
  	detailChoiceGuards,
-@@ -32,23 +34,30 @@ import {
+ 	planDetailTabGroups,
+@@ -25,30 +31,39 @@ import {
+ 	mutationCommitVerdict,
+ } from "@/lib/doc/commitVerdicts";
+ import { withDetailFieldLayout } from "@/lib/doc/detailFieldVisibility";
++import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
+ import { toPersistableDoc } from "@/lib/doc/fieldParent";
+ import {
+ 	addLanguageMutation,
+ 	heldLanguageWireCodes,
  } from "@/lib/doc/languageMutations";
  import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
++import { appliedBatch } from "@/lib/doc/mutations";
  import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 -import { userFacingError } from "@/lib/doc/userFacingErrors";
 +import {
@@ -300,7 +331,7 @@ index 0ff4e3b2a..628d773b0 100644
  import { nextColumnDisplay } from "../columnDisplayState";
  import {
  	type ColumnEditContext,
-@@ -57,7 +66,7 @@ import {
+@@ -57,7 +72,7 @@ import {
  	columnCardSchemas,
  	resolveColumnProperty,
  } from "../columnEditorSchemas";
@@ -309,7 +340,7 @@ index 0ff4e3b2a..628d773b0 100644
  import { searchRequestProperties } from "../searchRequestProperties";
  import {
  	columnPropertyIssue,
-@@ -69,6 +78,7 @@ import {
+@@ -69,6 +84,7 @@ import {
  import {
  	columnsAfterRuleSequence,
  	orderChoiceColumn,
@@ -317,29 +348,34 @@ index 0ff4e3b2a..628d773b0 100644
  	orderChoiceSources,
  } from "../sortPriority";
  import { planTileLayoutDisable } from "../tile/tileMutationPlan";
-@@ -121,6 +131,21 @@ function sortedApp(
+@@ -121,6 +137,26 @@ function sortedApp(
  }
  
  describe("property fields and Default order", () => {
 +	it("orders by the displayed option on a menu that inherits its case type", () => {
-+		const column = plainColumn(id,unicode,"District");
-+		const config = resolveCaseListConfig({columns:[column],searchInputs:[]});
-+		const doc = editDoc(twoMenus(),draft => {
++		const column = plainColumn(id, unicode, "District");
++		const config = resolveCaseListConfig({
++			columns: [column],
++			searchInputs: [],
++		});
++		const doc = editDoc(twoMenus(), (draft) => {
 +			if (!draft.caseTypes) throw new Error("Missing patient");
 +			draft.caseTypes[0].properties.push({
-+				name: unicode,label:proseText("District"),data_type:"single_select",
-+				options:[{value:"north",label:proseText("North")}],
++				name: unicode,
++				label: proseText("District"),
++				data_type: "single_select",
++				options: [{ value: "north", label: proseText("North") }],
 +			});
 +			draft.modules[ROUTE].caseListConfig = config;
 +		});
 +		assertAdmittedDoc(doc);
-+		sortedApp({doc,moduleUuid:ROUTE,config},column,true);
++		sortedApp({ doc, moduleUuid: ROUTE, config }, column, true);
 +	});
 +
  	it("offers only native names for raw columns while Search keeps its own choices", () => {
  		const context = { caseTypes: [patient], currentCaseType: patient.name };
  		const offered = unrepresentedColumnProperties(caseListConfig([]), patient);
-@@ -273,6 +298,211 @@ describe("property fields and Default order", () => {
+@@ -273,6 +309,211 @@ describe("property fields and Default order", () => {
  		expect(orderChoiceSources([linked], child).saved).toEqual([linked]);
  	});
  
@@ -551,7 +587,7 @@ index 0ff4e3b2a..628d773b0 100644
  	it("keeps the case, parent and worker choices separate when they share a name", () => {
  		const local = plainColumn(id, native, "This site");
  		const parentSite = plainColumn(
-@@ -520,8 +750,21 @@ describe("property fields and Default order", () => {
+@@ -520,8 +761,21 @@ describe("property fields and Default order", () => {
  	];
  
  	it.each([directChoice, sharedLink])(
@@ -575,7 +611,7 @@ index 0ff4e3b2a..628d773b0 100644
  			const { doc, moduleUuid } = admittedWorkspace(
  				caseTypes,
  				resolveCaseListConfig({
-@@ -530,22 +773,40 @@ describe("property fields and Default order", () => {
+@@ -530,25 +784,95 @@ describe("property fields and Default order", () => {
  					detailTabs: [summary, visits(visitName)],
  				}),
  			);
@@ -615,7 +651,12 @@ index 0ff4e3b2a..628d773b0 100644
 +						expect([surface, name]).toEqual(["list", only.name]);
 +						continue;
 +					}
-+					const issue = columnPropertyIssue(property, display, ctx, display.via);
++					const issue = columnPropertyIssue(
++						property,
++						display,
++						ctx,
++						display.via,
++					);
 +					const verdict = mutationCommitVerdict(
 +						doc,
 +						columnSnapshotMutations(moduleUuid, display, {
@@ -631,11 +672,66 @@ index 0ff4e3b2a..628d773b0 100644
  		},
  	);
  
-@@ -871,6 +1132,171 @@ describe("property fields and Default order", () => {
++	it.each([
++		["open",false],
++		["different types",false],
++		["missing property",false],
++		["common date",true],
++		["one untyped owner",true],
++	] as const)("checks a linked date against the other screen's destinations (%s)", (scope,allowed) => {
++		const opened = {name:"date_opened",label:proseText("Date opened"),data_type:"datetime" as const};
++		const next = {name:"next_visit",label:proseText("Next visit"),data_type:"date" as const};
++		const seed = seedColumnForProperty(opened,proseTemplateText);
++		if(seed.kind !== "date") throw new Error("Missing date display");
++		const display = {...seed,uuid:id,via:linked.via};
++		// Visits reach a Patient on Details. Results start at that Patient
++		// and follow a separate parent link with the same name.
++		const patient: CaseType = {name:parent.name, properties:[next]};
++		const caseTypes: CaseType[] = [patient,child];
++		if (scope === "one untyped owner") {
++			patient.parent_type = household.name;
++			caseTypes.push({name:household.name,properties:[{name:next.name,label:next.label}]});
++		} else if (scope !== "open") {
++			patient.relations = ["clinic",household.name].map(targetType => ({identifier:"parent",targetType}));
++			caseTypes.push(
++				{name:"clinic",properties:[next]},
++				{name:household.name,properties: scope === "missing property" ? [] :
++					[{...next,data_type:scope === "common date" ? "date":"datetime"}]},
++			);
++		}
++		const {doc,moduleUuid} = admittedWorkspace(caseTypes,resolveCaseListConfig({
++			columns:[summaryName,visitName,display],searchInputs:[],detailTabs:[summary,visits(visitName)],
++		}));
++		const catalog = caseTypes.map(type => ({...type,properties:[...type.properties,opened]}));
++		const ctx = {caseTypes:catalog,...columnEditorRows(doc,moduleUuid,patient.name,"detail",display,catalog)};
++		const property = resolveColumnProperty(ctx,next.name,display.via);
++		if(!property) throw new Error("Missing patient property");
++		const verdict = mutationCommitVerdict(
++			doc,
++			columnSnapshotMutations(moduleUuid, display,{...display,field:next.name}),
++			LOOKUP_CONTEXT_UNAVAILABLE,
++		);
++		expect(verdict.ok).toBe(allowed);
++		if(!verdict.ok)
++			expect(verdict.findings.map(f => f.code)).toContain("CASE_LIST_COLUMN_KIND_PROPERTY_TYPE_MISMATCH");
++		expect(columnPropertyIssue(property,display,ctx,display.via)).toBe(allowed ? undefined : "other-row");
++		// All destinations, including an open one, have the standard date.
++		expect(columnPropertyIssue(opened,display,ctx,display.via)).toBeUndefined();
++	});
++
+ 	it.each([directChoice, sharedLink])(
+ 		"renames visible and dormant choice owners together and restores both on Undo ($screen)",
+ 		({ caseTypes, display }) => {
+@@ -871,6 +1195,290 @@ describe("property fields and Default order", () => {
  		},
  	);
  
-+	it.each([[false,false],[false,true],[true,false],[true,true]])(
++	it.each([
++		[false, false],
++		[false, true],
++		[true, false],
++		[true, true],
++	])(
 +		"checks a visible Visit field from Results before offering a tile sort (household site %s, removed %s)",
 +		(hasSite, removed) => {
 +			const site = { name: "site", label: proseText("Site") };
@@ -648,7 +744,7 @@ index 0ff4e3b2a..628d773b0 100644
 +				"site",
 +				"Patient site",
 +				{
-+					...(removed ? detailsOnly : {visibleInList:false}),
++					...(removed ? detailsOnly : { visibleInList: false }),
 +					via: [{ identifier: "parent" }],
 +				},
 +			);
@@ -670,68 +766,182 @@ index 0ff4e3b2a..628d773b0 100644
 +	);
 +
 +	it("recognizes a former first Visit field by its saved label during validation, rename and reveal", () => {
-+		const display = plainColumn(id,"area","Area",detailsOnly);
-+		const {doc,moduleUuid}=admittedWorkspace(
-+			[{...parent,properties:[]},directChoice.caseTypes[1]],
++		const display = plainColumn(id, "area", "Area", detailsOnly);
++		const { doc, moduleUuid } = admittedWorkspace(
++			[{ ...parent, properties: [] }, directChoice.caseTypes[1]],
 +			resolveCaseListConfig({
-+				columns:[summaryName,display,visitName],searchInputs:[],
-+				detailTabs:[summary,visits(display)],
++				columns: [summaryName, display, visitName],
++				searchInputs: [],
++				detailTabs: [summary, visits(display)],
 +			}),
 +		);
-+		const translated = translatedDetails(doc,child.name,display.field);
++		const translated = translatedDetails(doc, child.name, display.field);
 +		// Earlier documents kept the hidden column just before the new
 +		// first field on Visits, even with no matching Patient property.
-+		const restored = editDoc(translated,draft=>{
-+			const list=draft.modules[moduleUuid].caseListConfig;
++		const restored = editDoc(translated, (draft) => {
++			const list = draft.modules[moduleUuid].caseListConfig;
 +			if (!list?.detailTabs) throw new Error("Missing Visits");
 +			list.columns[1].visibleInDetail = false;
 +			list.detailTabs[1].startColumnUuid = visitName.uuid;
 +		});
-+		const choices = detailChoiceGuards(restored,moduleUuid);
++		const choices = detailChoiceGuards(restored, moduleUuid);
 +		expect(choices.get(id)).toBe("former");
 +		assertAdmittedDoc(restored);
-+		const renamed=commitWorkspace(restored,[{
-+			kind:"renameCaseProperties",
-+			renames:[{caseType:child.name,from:"area",to:"visit_area"}],
-+		}]);
-+		const config=renamed.modules[moduleUuid].caseListConfig;
++		const renamed = commitWorkspace(restored, [
++			{
++				kind: "renameCaseProperties",
++				renames: [{ caseType: child.name, from: "area", to: "visit_area" }],
++			},
++		]);
++		const config = renamed.modules[moduleUuid].caseListConfig;
 +		if (!config) throw new Error("Missing Visits");
-+		const guards=detailChoiceGuards(renamed,moduleUuid);
-+		expect(resultsLinkDisabledReasons(config,guards).get(id)).toContain("Visits");
-+		const hidden=config.columns[1];
-+		const [shown]=showColumnOnDisplay([hidden],id,"detail");
-+		const next=commitWorkspace(renamed,withDetailFieldLayout(moduleUuid,config,columnSnapshotMutations(moduleUuid,hidden,shown),guards));
-+		const list=next.modules[moduleUuid].caseListConfig;
-+		expect(detailTabForColumn(list,id)?.title).toBe("Visits");
-+		expect(list?.columns[1]).toMatchObject({field:"visit_area"});
++		const guards = detailChoiceGuards(renamed, moduleUuid);
++		expect(resultsLinkDisabledReasons(config, guards).get(id)).toContain(
++			"Visits",
++		);
++		const hidden = config.columns[1];
++		const [shown] = showColumnOnDisplay([hidden], id, "detail");
++		const next = commitWorkspace(
++			renamed,
++			withDetailFieldLayout(
++				moduleUuid,
++				config,
++				columnSnapshotMutations(moduleUuid, hidden, shown),
++				guards,
++			),
++		);
++		const list = next.modules[moduleUuid].caseListConfig;
++		expect(detailTabForColumn(list, id)?.title).toBe("Visits");
++		expect(list?.columns[1]).toMatchObject({ field: "visit_area" });
 +		expect(next.localization).toEqual(renamed.localization);
 +	});
 +
-+	it("keeps an unsorted tile field on Visits through hide, Patient rename and reveal", () => {
-+		const site={name:"site",label:proseText("Site")};
-+		const field=plainColumn(id,"site","Visit site",{visibleInList:false});
-+		const {doc,moduleUuid,config}=admittedWorkspace(
-+			[{...parent,properties:[site]}, {...child,properties:[site,{...site,name:"home_site"}]}],
++	function visitTileField() {
++		const site = { name: "site", label: proseText("Site") };
++		const field = plainColumn(id, "site", "Visit site", {
++			visibleInList: false,
++		});
++		const { doc, moduleUuid, config } = admittedWorkspace(
++			[
++				{ ...parent, properties: [site] },
++				{ ...child, properties: [site, { ...site, name: "home_site" }] },
++			],
 +			resolveCaseListConfig({
-+				columns:[{...summaryName,tile:tileCell(0,0,12,1)},visitName,field],tile:{},searchInputs:[],
-+				detailTabs:[summary,visits(visitName)],
++				columns: [
++					{ ...summaryName, tile: tileCell(0, 0, 12, 1) },
++					visitName,
++					field,
++				],
++				tile: {},
++				searchInputs: [],
++				detailTabs: [summary, visits(visitName)],
 +			}),
 +		);
-+		const plan=planColumnHide(moduleUuid,config,field,"detail");
++		return { doc, moduleUuid, config, field };
++	}
++
++	it("keeps an unsorted tile field on Visits through hide, Patient rename and reveal", () => {
++		const { doc, moduleUuid, config, field } = visitTileField();
++		const plan = planColumnHide(moduleUuid, config, field, "detail");
 +		expect(plan.disabledReason).toBeUndefined();
-+		const hidden=commitWorkspace(doc,withDetailFieldLayout(moduleUuid,config,plan.mutations));
-+		const renamed=commitWorkspace(hidden,[{
-+			kind:"renameCaseProperties",
-+			renames:[{caseType:parent.name,from:"site",to:"home_site"}],
-+		}]);
-+		const saved=renamed.modules[moduleUuid].caseListConfig;
-+		if(!saved) throw new Error("Missing Visits");
-+		const held=saved.columns[2];
-+		const [shown]=showColumnOnDisplay([held],id,"detail");
-+		const next=commitWorkspace(renamed,withDetailFieldLayout(moduleUuid,saved,columnSnapshotMutations(moduleUuid,held,shown)));
-+		const list=next.modules[moduleUuid].caseListConfig;
-+		expect(detailTabForColumn(list,id)?.title).toBe("Visits");
-+		expect(list?.columns[2]).toMatchObject({field:"site"});
++		const update = updateColumnMutation(doc.modules[moduleUuid], id, {
++			...field,
++			visibleInDetail: false,
++		});
++		if ("error" in update) throw new Error(update.error);
++		expect(update.mutations).toEqual(
++			withDetailFieldLayout(moduleUuid, config, plan.mutations),
++		);
++		const hidden = commitWorkspace(doc, update.mutations);
++		expect(hidden.modules[moduleUuid].caseListConfig?.columns[2]).toMatchObject(
++			{ visibleInDetail: false, notOnList: true },
++		);
++		const undo = commitWorkspace(hidden, diffDocsToMutations(hidden, doc));
++		expect(toPersistableDoc(undo)).toEqual(toPersistableDoc(doc));
++		const renamed = commitWorkspace(hidden, [
++			{
++				kind: "renameCaseProperties",
++				renames: [{ caseType: parent.name, from: "site", to: "home_site" }],
++			},
++		]);
++		const saved = renamed.modules[moduleUuid].caseListConfig;
++		if (!saved) throw new Error("Missing Visits");
++		const held = saved.columns[2];
++		const [shown] = showColumnOnDisplay([held], id, "detail");
++		const next = commitWorkspace(
++			renamed,
++			withDetailFieldLayout(
++				moduleUuid,
++				saved,
++				columnSnapshotMutations(moduleUuid, held, shown),
++			),
++		);
++		const list = next.modules[moduleUuid].caseListConfig;
++		expect(detailTabForColumn(list, id)?.title).toBe("Visits");
++		expect(list?.columns[2]).toMatchObject({ field: "site" });
++	});
++
++	it("refuses a stale Details hide and protects either owner of an older hide", () => {
++		const { doc, moduleUuid } = visitTileField();
++		const stale: Mutation[] = [
++			{
++				kind: "updateColumn",
++				moduleUuid,
++				uuid: id,
++				visibilityPatch: { surface: "detail", visible: false },
++			},
++		];
++		const hide = mutationCommitVerdict(doc, stale, LOOKUP_CONTEXT_UNAVAILABLE);
++		if (hide.ok) throw new Error("A stale hide moved Site to Patient");
++		expect(hide.nextDoc).toBe(doc);
++		expect(userFacingError(hide.findings[0])).toMatch(/selected case.*Details/);
++
++		// Replaying the same committed change must keep its original meaning.
++		const old = appliedBatch(doc, stale).doc;
++		assertAdmittedDoc(old);
++		const site = old.modules[moduleUuid].caseListConfig?.columns[2];
++		expect(site?.visibleInDetail).toBe(false);
++		expect(site?.notOnList).toBeUndefined();
++		const renames = [parent, child].map(({ name }) => ({
++			caseType: name,
++			from: "site",
++			to: "location",
++		}));
++		for (const rename of renames) {
++			const result = mutationCommitVerdict(
++				old,
++				[{ kind: "renameCaseProperties", renames: [rename] }],
++				LOOKUP_CONTEXT_UNAVAILABLE,
++			);
++			if (result.ok) throw new Error("Guessed the owner of Site");
++			expect(result.nextDoc).toBe(old);
++			expect(userFacingError(result.findings[0])).toMatch(
++				/Visit site.*Clients.*Results or Details/,
++			);
++		}
++		const renamed = commitWorkspace(old, [
++			{ kind: "renameCaseProperties", renames },
++		]);
++		const field = (current: BlueprintDoc) =>
++			current.modules[moduleUuid].caseListConfig?.columns[2];
++		expect(field(renamed)).toMatchObject({ field: "location" });
++
++		// An earlier rename remains replayable. An active Results sort
++		// also identifies its owner, even without a saved tile cell.
++		const patientRename: Mutation[] = [
++			{ kind: "renameCaseProperties", renames: [renames[0]] },
++		];
++		expect(field(appliedBatch(old, patientRename).doc)).toMatchObject({
++			field: "location",
++		});
++		const sorted = commitWorkspace(old, [
++			{ kind: "updateColumn", moduleUuid, uuid: id, sortPatch: columnSort("asc", 0) },
++		]);
++		const sortedRename = commitWorkspace(sorted, patientRename);
++		expect(
++			expandDoc(sortedRename).modules[0].case_details.short.sort_elements[0]
++				.field,
++		).toBe("location");
 +	});
 +
 +	it("keeps a tile's order on the selected case when Visits owns hidden fields", () => {
@@ -803,7 +1013,7 @@ index 0ff4e3b2a..628d773b0 100644
  	it("renames a hidden field on its own records tab without renaming the selected case or worker field", () => {
  		const display = linkColumn(id, "site", "Visit site", "Open", detailsOnly);
  		const site = { name: "site", label: proseText("Site") };
-@@ -1159,11 +1585,35 @@ describe("property fields and Default order", () => {
+@@ -1159,11 +1767,39 @@ describe("property fields and Default order", () => {
  				"detail",
  				detailChoiceGuards(current, moduleUuid),
  			);
@@ -819,7 +1029,9 @@ index 0ff4e3b2a..628d773b0 100644
 +				if (!list) throw new Error("Missing Details");
 +				expect(list.columns[2].notOnList).toBe(true);
 +				const plan = planTileLayoutDisable({
-+					moduleUuid, config:list, choices:detailChoiceGuards(afterHide,moduleUuid),
++					moduleUuid,
++					config: list,
++					choices: detailChoiceGuards(afterHide, moduleUuid),
 +				});
 +				if (!plan.ok) throw new Error(plan.reason);
 +				const changed = commitWorkspace(afterHide, plan.mutations);
@@ -832,27 +1044,29 @@ index 0ff4e3b2a..628d773b0 100644
 +
 +			// Earlier apps kept the hidden tile field on the list. Returning
 +			// those apps to Rows must still protect the saved Visits labels.
-+			const next = rows ? editDoc(afterHide,draft => {
-+				const list = draft.modules[moduleUuid].caseListConfig;
-+				if (!list) throw new Error("Missing Details");
-+				delete list.columns[2].notOnList;
-+			}) : afterHide;
++			const next = rows
++				? editDoc(afterHide, (draft) => {
++						const list = draft.modules[moduleUuid].caseListConfig;
++						if (!list) throw new Error("Missing Details");
++						delete list.columns[2].notOnList;
++					})
++				: afterHide;
 +			assertAdmittedDoc(next);
  			const saved = next.modules[moduleUuid].caseListConfig;
  			if (!saved) throw new Error("Missing Details");
  			const hidden = saved.columns[2];
 diff --git a/components/builder/case-list-config/canvas/CaseListCanvas.tsx b/components/builder/case-list-config/canvas/CaseListCanvas.tsx
-index c0ac9a88f..eeb0abaf9 100644
+index c0ac9a88f..1d34d2c6e 100644
 --- a/components/builder/case-list-config/canvas/CaseListCanvas.tsx
 +++ b/components/builder/case-list-config/canvas/CaseListCanvas.tsx
-@@ -30,6 +30,7 @@ import type {
- 	Uuid,
- } from "@/lib/domain";
- import type { Expression } from "@/lib/domain/expression";
-+import {useDetailChoiceGuards} from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
- import { platformPickerLine, platformRefusal } from "@/lib/domain/platforms";
- import { useCanEdit } from "@/lib/session/hooks";
- import { CaseOrderingComposer } from "../SortPriorityStack";
+@@ -14,6 +14,7 @@
+ 
+ import { ContentFrame } from "@/components/builder/ContentFrame";
+ import { useCaseSelectionMaximumOffer } from "@/lib/doc/hooks/useCaseListSummary";
++import { useDetailChoiceGuards } from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
+ import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
+ import type {
+ 	CaseListConfig,
 @@ -169,6 +170,7 @@ export function CaseListCanvas({
  	onWordingChange,
  	onDeviceLookupChange,
@@ -870,17 +1084,17 @@ index c0ac9a88f..eeb0abaf9 100644
  						</div>
  					</section>
 diff --git a/components/builder/case-list-config/canvas/DisplayFieldComposer.tsx b/components/builder/case-list-config/canvas/DisplayFieldComposer.tsx
-index 08a2dea94..627e1c5df 100644
+index 08a2dea94..120358c34 100644
 --- a/components/builder/case-list-config/canvas/DisplayFieldComposer.tsx
 +++ b/components/builder/case-list-config/canvas/DisplayFieldComposer.tsx
-@@ -27,6 +27,7 @@ import {
+@@ -26,6 +26,7 @@ import {
+ } from "@/components/builder/shared/useReorderableList";
  import { Button } from "@/components/shadcn/button";
  import { SimpleTooltip } from "@/components/shadcn/tooltip";
- import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 +import type { DetailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
+ import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
  import {
  	type CaseListConfig,
- 	type CaseProperty,
 @@ -307,6 +308,7 @@ export function AddInformationControl({
  	onCreateCalculated,
  	createDisabledReason,
@@ -897,16 +1111,17 @@ index 08a2dea94..627e1c5df 100644
  }) {
  	const canEdit = useCanEdit();
  	const projectProse = useProseProjection();
-@@ -389,7 +392,7 @@ export function AddInformationControl({
+@@ -389,7 +392,8 @@ export function AddInformationControl({
  					: "More case information",
  			),
  		);
 -		const blocked = results && resultsLinkDisabledReasons(results);
-+		const blocked = results && resultsLinkDisabledReasons(results,detailChoices);
++		const blocked =
++			results && resultsLinkDisabledReasons(results, detailChoices);
  		for (const column of columns) {
  			const broken = brokenColumns.has(column.uuid);
  			const property =
-@@ -472,6 +475,7 @@ export function AddInformationControl({
+@@ -472,6 +476,7 @@ export function AddInformationControl({
  		repeatableProperties,
  		surface,
  		results,
@@ -915,18 +1130,21 @@ index 08a2dea94..627e1c5df 100644
  	const hasChoices =
  		columns.length > 0 ||
 diff --git a/components/builder/case-list-config/cards/column/ColumnFieldRow.tsx b/components/builder/case-list-config/cards/column/ColumnFieldRow.tsx
-index fce64b641..5102aacfb 100644
+index fce64b641..4d137f933 100644
 --- a/components/builder/case-list-config/cards/column/ColumnFieldRow.tsx
 +++ b/components/builder/case-list-config/cards/column/ColumnFieldRow.tsx
-@@ -56,7 +56,6 @@ import {
+@@ -54,9 +54,9 @@ import {
+ 	type CaseProperty,
+ 	type ColumnVia,
  	type PropertyColumn,
++	columnPropertyCaseType,
  	sameColumnVia,
  } from "@/lib/domain";
 -import { hasColumnPropertyName } from "@/lib/domain/casePropertyName";
  import { CASE_LIST_LINK_NAME_PATTERN } from "@/lib/domain/caseRelations";
  import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
  import { platformPickerLine } from "@/lib/domain/platforms";
-@@ -73,23 +72,16 @@ const COLUMN_NAME_HINT =
+@@ -73,23 +73,16 @@ const COLUMN_NAME_HINT =
  
  function issueLine(issue: NonNullable<ReturnType<typeof columnPropertyIssue>>) {
  	if (issue === "saved-field-sort") return SAVED_FIELD_SORT_REASON;
@@ -954,7 +1172,7 @@ index fce64b641..5102aacfb 100644
  	/** Fired when the user commits a new header on blur. */
  	readonly onHeaderChange: (next: string) => void;
  	/** Optional dropdown filter narrowing the picker's content
-@@ -100,12 +92,7 @@ interface ColumnFieldRowProps {
+@@ -100,12 +93,7 @@ interface ColumnFieldRowProps {
  	/** Inline error rows surfaced beneath the picker: typically
  	 *  the kind-vs-property-type applicability mismatch hint. */
  	readonly errors?: readonly string[];
@@ -968,7 +1186,26 @@ index fce64b641..5102aacfb 100644
  	readonly onSourceChange?: (
  		via: ColumnVia | undefined,
  		field: string,
-@@ -120,18 +107,15 @@ interface ColumnFieldRowProps {
+@@ -114,107 +102,136 @@ interface ColumnFieldRowProps {
+ 	) => void;
+ }
+ 
++type Source = Pick<PropertyColumn, "via" | "readFrom">;
++
++// Choosing a different case can require a second choice. Keep both local
++// until the author picks the property, even for a link typed by name.
++interface SourceDraft {
++	readonly column: PropertyColumn;
++	readonly origin: string | undefined;
++	readonly caseType: string | undefined;
++	readonly destination?: Source;
++	readonly link?: string;
++	readonly property?: string;
++}
++
+ /**
+  * Field + header pair shared by every column card. The picker
+  * surfaces the kind's applicable properties; the header input
   * commits on blur.
   */
  export function ColumnFieldRow({
@@ -986,16 +1223,37 @@ index fce64b641..5102aacfb 100644
 -	showOwner,
  	onSourceChange,
  }: ColumnFieldRowProps) {
+-	const [editingLink, setEditingLink] = useState(false);
+-	const [link, setLink] = useState("");
+-	const [editingName, setEditingName] = useState(false);
+-	const [propertyName, setPropertyName] = useState("");
 +	const { field, header, via, readFrom, showOwner } = column;
- 	const [editingLink, setEditingLink] = useState(false);
- 	const [link, setLink] = useState("");
- 	const [editingName, setEditingName] = useState(false);
-@@ -149,45 +133,46 @@ export function ColumnFieldRow({
- 			(one) => one.readFrom === readFrom && sameColumnVia(one.via, via),
++	const [draft, setDraft] = useState<SourceDraft>();
++	const destination = draft?.destination;
++	const selected = destination ?? column;
++	const link = draft?.link ?? "";
++	const propertyName = draft?.property ?? "";
+ 	const id = useId();
+ 	const fieldInvalid = errors !== undefined && errors.length > 0;
+ 	const { caseTypes, currentCaseType } = useEditorVocabulary();
+ 	const projectProse = useProseProjection();
+ 	const sources = useMemo(
+-		() => columnSources(currentCaseType, caseTypes, via),
+-		[currentCaseType, caseTypes, via],
++		() => columnSources(currentCaseType, caseTypes, selected.via),
++		[currentCaseType, caseTypes, selected.via],
+ 	);
+ 	const source =
+ 		sources.find(
+-			(one) => one.readFrom === readFrom && sameColumnVia(one.via, via),
++			(one) => one.readFrom === selected.readFrom && sameColumnVia(one.via, selected.via),
  		) ?? sources[0];
  	const readCaseType = source.caseType;
 -	const sourceProperties = (one: (typeof sources)[number]) =>
-+	type Source = Pick<PropertyColumn, "via" | "readFrom">;
++	const startingPoint = { column, origin: currentCaseType, caseType: readCaseType };
++	const stale = draft !== undefined && (
++		draft.column !== column || draft.origin !== currentCaseType || draft.caseType !== readCaseType
++	);
 +	const sourceProperties = (one: Source) =>
  		propertiesReachedByColumn(one, currentCaseType, caseTypes, field);
 -	const issueFor = (
@@ -1027,10 +1285,12 @@ index fce64b641..5102aacfb 100644
  	const offersFields = (one: (typeof sources)[number]) => {
  		if (one.caseType === undefined) return false;
 -		const known = one.via && linked.get(one.caseType);
-+		const key = one.via && JSON.stringify([
-+			one.caseType,
-+			context.otherRows?.(one.via).map((row) => row?.name),
-+		]);
++		const key =
++			one.via &&
++			JSON.stringify([
++				one.caseType,
++				context.otherRows?.(one.via).map((row) => row.key),
++			]);
 +		const known = key === undefined ? undefined : linked.get(key);
  		if (known !== undefined) return known;
  		const available =
@@ -1042,74 +1302,171 @@ index fce64b641..5102aacfb 100644
 +		if (key !== undefined) linked.set(key, available);
  		return available;
  	};
- 	// A saved field keeps its own label until the author chooses a replacement.
+-	// A saved field keeps its own label until the author chooses a replacement.
 -	const properties = sourceProperties(source).filter(
 -		(property) =>
 -			property.name === field || issueFor(property, via) !== "field",
 -	);
 -	const nameIssue = issueFor({ name: propertyName }, via);
-+	const properties = sourceProperties(source).filter((property) => {
-+		if (property.name === field) return true;
++	// Only the saved source owns the current label. A pending source
++	// offers its own eligible properties with no implicit selection.
++	const savedProperties = sourceProperties(column);
++	const properties = (destination ? sourceProperties(source) : savedProperties).filter((property) => {
++		if (!destination && property.name === field) return true;
 +		const issue = issueFor(property, source);
 +		return issue !== "field" && issue !== "other-row";
 +	});
 +	const nameIssue = issueFor({ name: propertyName }, source);
-+	const nextProperty = (one: Source) => {
-+		const candidates = sourceProperties(one);
-+		return (
-+			candidates.find((p) => p.name === field && canChoose(p, one)) ??
-+			candidates.find((p) => canChoose(p, one))
-+		);
++	const chooseProperty = (next: string) => {
++		if (stale) return;
++		if (destination)
++			onSourceChange?.(destination.via, next, destination.readFrom, next === field ? showOwner : undefined);
++		else if (showOwner && next !== field && onSourceChange)
++			onSourceChange(via, next, readFrom);
++		else onFieldChange(next);
++		setDraft(undefined);
++	};
++	const changeSource = (next: Source) => {
++		if (stale || !onSourceChange) return;
++		if (sourceProperties(next).some((p) => p.name === field && canChoose(p, next))) {
++			onSourceChange(next.via, field, next.readFrom, showOwner);
++			setDraft(undefined);
++		} else {
++			setDraft({
++				...startingPoint,
++				destination: next,
++				caseType: columnPropertyCaseType(next, currentCaseType, caseTypes),
++			});
++		}
 +	};
  	const chooseSource = (key: string | null) => {
  		if (key === "add-link") {
- 			setLink("");
-@@ -198,19 +183,22 @@ export function ColumnFieldRow({
- 		if (next === undefined || onSourceChange === undefined) return;
- 		setEditingLink(false);
- 		setEditingName(false);
+-			setLink("");
+-			setEditingLink(true);
++			setDraft({ ...startingPoint, link: "" });
+ 			return;
+ 		}
+ 		const next = sources.find((one) => one.key === key);
+-		if (next === undefined || onSourceChange === undefined) return;
+-		setEditingLink(false);
+-		setEditingName(false);
 -		const keeps = sourceProperties(next).some(
 -			(property) => property.name === field && canChoose(property, next.via),
 -		);
-+		const property = nextProperty(next);
-+		if (!property) return;
- 		onSourceChange(
- 			next.via,
+-		onSourceChange(
+-			next.via,
 -			keeps ? field : "",
-+			property.name,
- 			next.readFrom,
+-			next.readFrom,
 -			keeps ? showOwner : undefined,
-+			property.name === field ? showOwner : undefined,
- 		);
+-		);
++		if (next) changeSource(next);
  	};
  	const linkValid =
  		CASE_LIST_LINK_NAME_PATTERN.test(link) &&
  		(via !== undefined || link !== "user");
-+	const newLink = editingLink && linkValid
-+		? ([...(via ?? []), { identifier: link }] as ColumnVia)
-+		: undefined;
-+	const linkedProperty = newLink && nextProperty({ via: newLink });
++	const newLink =
++		draft?.link !== undefined && linkValid
++			? ([...(via ?? []), { identifier: link }] as ColumnVia)
++			: undefined;
++	const canLink = newLink && sourceProperties({ via: newLink }).some(
++		(property) => canChoose(property, { via: newLink }),
++	);
  
  	const inheritedHeader = propertyDisplayLabelForName(
  		field,
-@@ -267,12 +255,10 @@ export function ColumnFieldRow({
+-		properties,
++		savedProperties,
+ 		projectProse,
+ 	);
+ 	const usesInheritedHeader = header.trim() === "";
+@@ -223,7 +240,7 @@ export function ColumnFieldRow({
+ 			{onSourceChange !== undefined && currentCaseType !== undefined ? (
+ 				<div>
+ 					<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>From</div>
+-					<Select value={source?.key ?? "self"} onValueChange={chooseSource}>
++					<Select value={source.key} onValueChange={chooseSource} disabled={draft !== undefined}>
+ 						<SelectTrigger
+ 							className="min-h-11 w-full"
+ 							aria-label="Read information from"
+@@ -248,7 +265,7 @@ export function ColumnFieldRow({
+ 							</SelectItem>
+ 						</SelectContent>
+ 					</Select>
+-					{editingLink && (
++					{draft?.link !== undefined && (
+ 						<div className="mt-2 space-y-2">
+ 							<label htmlFor={`${id}-link`} className="text-sm">
+ 								Link name on the case
+@@ -256,7 +273,8 @@ export function ColumnFieldRow({
+ 							<Input
+ 								id={`${id}-link`}
+ 								value={link}
+-								onChange={(event) => setLink(event.target.value)}
++								disabled={stale}
++								onChange={(event) => setDraft({ ...draft, link: event.target.value })}
+ 							/>
+ 							{link && !linkValid && (
+ 								<p className="text-xs text-nova-rose">
+@@ -267,59 +285,57 @@ export function ColumnFieldRow({
  							)}
  							<div className="flex gap-2">
  								<Button
 -									disabled={!linkValid}
-+									disabled={!linkedProperty}
++									disabled={stale || !canLink}
  									onClick={() => {
 -										onSourceChange(
 -											[...(via ?? []), { identifier: link }] as ColumnVia,
 -											field,
 -										);
-+										if (!linkedProperty) return;
-+										onSourceChange(newLink, linkedProperty.name);
- 										setEditingLink(false);
+-										setEditingLink(false);
++										if (newLink && canLink) changeSource({ via: newLink });
  									}}
  								>
-@@ -311,7 +297,7 @@ export function ColumnFieldRow({
- 					}}
+ 									Use this link
+ 								</Button>
+-								<Button variant="ghost" onClick={() => setEditingLink(false)}>
++								<Button variant="ghost" onClick={() => setDraft(undefined)}>
+ 									Cancel
+ 								</Button>
+ 							</div>
+ 						</div>
+ 					)}
+-					<p className="mt-1.5 text-[12px] leading-4 text-nova-text-muted">
+-						Choose whose information appears in this column.
++					<p role="status" className="mt-1.5 text-[12px] leading-4 text-nova-text-muted">
++						{stale
++							? "This column changed. You can cancel and choose again."
++							: destination
++								? `This column still uses “${inheritedHeader}”. Choose information from this source to finish the change.`
++								: "Choose whose information appears in this column."}
+ 					</p>
+ 				</div>
+ 			) : null}
+ 			<div>
+ 				<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>Information from</div>
+-				<PropertyPicker
++				{!stale && <PropertyPicker
+ 					caseType={readCaseType}
+ 					sourceProperties={properties}
+ 					onCreateNew={
+-						via === undefined || readCaseType !== undefined
++						!source.via || readCaseType !== undefined || draft?.link !== undefined
+ 							? undefined
+-							: () => {
+-									setPropertyName(field);
+-									setEditingName(true);
+-								}
++							: () => setDraft({ ...startingPoint, destination, property: destination ? "" : field })
+ 					}
+ 					createNewLabel="Use a property by name"
+-					value={field === "" ? undefined : field}
+-					onChange={(next) => {
+-						if (showOwner && next !== field && onSourceChange)
+-							onSourceChange(via, next, readFrom);
+-						else onFieldChange(next);
+-					}}
++					value={destination || field === "" ? undefined : field}
++					onChange={chooseProperty}
  					filter={propertyFilter}
  					admit={(property) => {
 -						const issue = issueFor(property, via);
@@ -1117,6 +1474,57 @@ index fce64b641..5102aacfb 100644
  						return issue
  							? { admitted: false, reason: issueLine(issue) }
  							: { admitted: true };
+ 					}}
+ 					invalid={fieldInvalid}
+ 					ariaLabel="Information from"
+-				/>
+-				{editingName && (
++				/>}
++				{destination && draft?.property === undefined && (
++					<Button className="mt-2" variant="ghost" onClick={() => setDraft(undefined)}>
++						Cancel
++					</Button>
++				)}
++				{draft?.property !== undefined && (
+ 					<div className="mt-2 space-y-2">
+ 						<label htmlFor={`${id}-property`} className="text-sm">
+ 							Property name on the related case
+@@ -327,29 +343,27 @@ export function ColumnFieldRow({
+ 						<Input
+ 							id={`${id}-property`}
+ 							value={propertyName}
+-							onChange={(event) => setPropertyName(event.target.value)}
++							disabled={stale}
++							onChange={(event) => setDraft({ ...draft, property: event.target.value })}
+ 						/>
+ 						{propertyName && nameIssue && (
+ 							<p className="text-xs text-nova-rose">{issueLine(nameIssue)}</p>
+ 						)}
+ 						<div className="flex gap-2">
+ 							<Button
+-								disabled={nameIssue !== undefined}
+-								onClick={() => {
+-									onFieldChange(propertyName);
+-									setEditingName(false);
+-								}}
++								disabled={stale || nameIssue !== undefined}
++								onClick={() => chooseProperty(propertyName)}
+ 							>
+ 								Use this property
+ 							</Button>
+-							<Button variant="ghost" onClick={() => setEditingName(false)}>
++							<Button variant="ghost" onClick={() => setDraft(undefined)}>
+ 								Cancel
+ 							</Button>
+ 						</div>
+ 					</div>
+ 				)}
+ 				<InlineError errors={errors ?? []} />
+-				{field === "owner_id" && onSourceChange && (
++				{!draft && field === "owner_id" && onSourceChange && (
+ 					<div className="mt-3">
+ 						<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>Show owner as</div>
+ 						<Select
 diff --git a/components/builder/case-list-config/cards/column/DateColumnCard.tsx b/components/builder/case-list-config/cards/column/DateColumnCard.tsx
 index 440d552fd..612d2fe4b 100644
 --- a/components/builder/case-list-config/cards/column/DateColumnCard.tsx
@@ -1372,26 +1780,23 @@ index 1416b8267..1378b4ea3 100644
  			propertyFilter={acceptsPhoneColumn}
  			errors={errors}
 diff --git a/components/builder/case-list-config/cards/column/PlainColumnCard.tsx b/components/builder/case-list-config/cards/column/PlainColumnCard.tsx
-index 1ba355f9c..29cab07ad 100644
+index 1ba355f9c..aea36bb22 100644
 --- a/components/builder/case-list-config/cards/column/PlainColumnCard.tsx
 +++ b/components/builder/case-list-config/cards/column/PlainColumnCard.tsx
-@@ -40,8 +40,13 @@ export function PlainColumnCard({
+@@ -38,10 +38,8 @@ export function PlainColumnCard({
+ 		value.via,
+ 		value.readFrom,
  	);
- 	const labelBlocked =
- 		property &&
+-	const labelBlocked =
+-		property &&
 -		columnPropertyIssue(property, automatic, ctx, value.via) ===
 -			"saved-field-sort";
-+		columnPropertyIssue(
-+			property,
-+			automatic,
-+			ctx,
-+			value.via,
-+			value.readFrom,
-+		) === "saved-field-sort";
++	const labelIssue =
++		property && columnPropertyIssue(property, automatic, ctx, value.via, value.readFrom);
  	const canShowSavedValue =
  		hasColumnPropertyName({ name: value.field }) && isChoice(property);
  	const setSource = (
-@@ -64,12 +69,9 @@ export function PlainColumnCard({
+@@ -64,12 +62,9 @@ export function PlainColumnCard({
  	return (
  		<div className="space-y-4">
  			<ColumnFieldRow
@@ -1406,7 +1811,7 @@ index 1ba355f9c..29cab07ad 100644
  				onFieldChange={(field) =>
  					setSource(
  						value.via,
-@@ -78,7 +80,6 @@ export function PlainColumnCard({
+@@ -78,16 +73,20 @@ export function PlainColumnCard({
  						field === value.field ? value.showOwner : undefined,
  					)
  				}
@@ -1414,6 +1819,22 @@ index 1ba355f9c..29cab07ad 100644
  				onHeaderChange={(header) => onChange({ ...value, header })}
  				errors={errors}
  			/>
+ 			{canShowSavedValue && (
+ 				<div>
+ 					<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>Show choices as</div>
+-					{labelBlocked ? (
++					{labelIssue ? (
+ 						<InspectorHint>
+-							Saved values are shown. {SAVED_FIELD_SORT_REASON}
++							Saved values are shown.{" "}
++							{labelIssue === "saved-field-sort"
++								? SAVED_FIELD_SORT_REASON
++								: value.via && ctx.searchIsEffective
++									? "Search results can’t show choice labels from a linked case."
++									: "Choice labels aren’t available for every case that uses this field."}
+ 						</InspectorHint>
+ 					) : (
+ 						<SegmentedRow
 diff --git a/components/builder/case-list-config/columnEditorSchemas.ts b/components/builder/case-list-config/columnEditorSchemas.ts
 index 87a5d18af..6de17012a 100644
 --- a/components/builder/case-list-config/columnEditorSchemas.ts
@@ -1427,30 +1848,32 @@ index 87a5d18af..6de17012a 100644
  	);
  }
 diff --git a/components/builder/case-list-config/columnSources.ts b/components/builder/case-list-config/columnSources.ts
-index b1983af15..8059666f5 100644
+index b1983af15..b691227e5 100644
 --- a/components/builder/case-list-config/columnSources.ts
 +++ b/components/builder/case-list-config/columnSources.ts
-@@ -5,12 +5,14 @@
+@@ -5,13 +5,16 @@
  // catalog's parent chain, and the column's own walk where none of those is
  // it. Pure, so the picker's offer is a function of the catalog alone.
  
 +import { freeze } from "immer";
  import {
  	type BlueprintDoc,
++	type CaseListOrderProperty,
  	type CaseType,
  	type Column,
  	type ColumnVia,
  	columnPropertyCaseType,
-+	plainColumn,
  	type PropertyColumn,
++	plainColumn,
  	sameColumnVia,
  	USERCASE_CASE_TYPE,
-@@ -21,25 +23,65 @@ import {
+ 	type UserProperty,
+@@ -21,25 +24,117 @@ import {
  	CASE_LIST_LINK_NAME_PATTERN,
  	declaredCaseRelations,
  } from "@/lib/domain/caseRelations";
-+import { caseTypeIn } from "@/lib/domain/caseTypes";
- import { columnRelations } from "@/lib/domain/columnRelation";
+-import { columnRelations } from "@/lib/domain/columnRelation";
++import { columnRelations, commonReachedPropertyType } from "@/lib/domain/columnRelation";
  import { withStandardCaseProperties } from "@/lib/domain/expression/context";
 -import { detailColumnCaseType } from "@/lib/domain/expression/detailRowScope";
 +import {
@@ -1465,6 +1888,43 @@ index b1983af15..8059666f5 100644
 -/** A shared column can read a different row on each screen. A link starts
 - * at that row. A table row has no case properties to offer. */
 -export function columnEditorCaseType(
++export interface ColumnPropertyRow {
++	readonly key: string;
++	readonly property: (name: string) => CaseListOrderProperty | undefined;
++}
++
++/** A single destination keeps the declared property, including an unknown
++ * type. Other links can only supply a common type, never choice labels.
++ * Group declarations once so every candidate can check the same scope. */
++function propertyRow(
++	key: string,
++	open: boolean,
++	types: readonly string[],
++	catalog: ReadonlyMap<string,CaseType>,
++): ColumnPropertyRow {
++	if (!open && types.length === 1) {
++		const properties = new Map<string,CaseListOrderProperty>(catalog.get(types[0])?.properties.map(p => [p.name,p]));
++		return {key, property: name => properties.get(name)};
++	}
++	const opinions = new Map<string, CaseListOrderProperty["data_type"][]>();
++	if (!open) {
++		for (const owner of types) {
++			for (const field of catalog.get(owner)?.properties ?? []) {
++				const group = opinions.get(field.name) ?? [];
++				group.push(field.data_type);
++				opinions.set(field.name, group);
++			}
++		}
++	}
++	return {
++		key,
++		property(name) {
++			const group = opinions.get(name) ?? [];
++			return {name, data_type: commonReachedPropertyType(name,open || group.length < types.length,group)};
++		},
++	};
++}
++
 +/** The active row supplies the wording. Resolve the same link independently
 + * from every other row that will read the selected property. */
 +export function columnEditorRows(
@@ -1480,11 +1940,12 @@ index b1983af15..8059666f5 100644
 -	if (!menu || surface === "list") return listCaseType;
 -	return detailColumnCaseType(doc, menu, column, listCaseType) ?? "";
 +	if (!menu) return { currentCaseType: listCaseType };
-+	const detail = detailColumnRowScope(doc,menu,column);
++	const detail = detailColumnRowScope(doc, menu, column);
 +	// A table tab cannot read a property of the selected case, even
 +	// when the inspector is open on the Results side of a shared field.
-+	if (detail && detail.kind !== "case") return {currentCaseType:""};
-+	const currentCaseType = surface === "list" || !detail ? listCaseType : detail.caseType ?? "";
++	if (detail && detail.kind !== "case") return { currentCaseType: "" };
++	const currentCaseType =
++		surface === "list" || !detail ? listCaseType : (detail.caseType ?? "");
 +	// Ask about a property candidate even when switching from a calculation
 +	// or case_id. A hidden tile's sort can start reading Results again.
 +	const candidate = plainColumn(column.uuid, "case_name", "", {
@@ -1501,16 +1962,31 @@ index b1983af15..8059666f5 100644
 +	).filter((name) => name !== currentCaseType);
 +	if (!others.length) return { currentCaseType };
 +	// Keep the walk and catalog work outside the loop over properties.
-+	const direct = others.map((origin) => caseTypeIn(caseTypes, origin));
-+	const paths = new WeakMap<ColumnVia, (CaseType | undefined)[]>();
++	const catalog = new Map(caseTypes.map(type => [type.name,type]));
++	const scopes = new Map<string,ColumnPropertyRow>();
++	let relations: ReturnType<typeof columnRelations> | undefined;
++	const row = (origin:string, via?:ColumnVia) => {
++		const {open,types} = via
++			? (relations ??= columnRelations(caseTypes)).reached(origin,via)
++			: {open:false,types:[origin]};
++		const key = JSON.stringify([open,types]);
++		let known = scopes.get(key);
++		if(!known) {
++			known = propertyRow(key,open,types,catalog);
++			scopes.set(key,known);
++		}
++		return known;
++	};
++	let direct: ColumnPropertyRow[] | undefined;
++	const paths = new WeakMap<ColumnVia, ColumnPropertyRow[]>();
 +	const otherRows = (via: ColumnVia | undefined) => {
-+		if (!via) return direct;
++		if (!via) {
++			direct ??= others.map(origin => row(origin));
++			return direct;
++		}
 +		const known = paths.get(via);
 +		if (known) return known;
-+		const rows = others.map((origin) => {
-+			const name = columnPropertyCaseType({ via }, origin, caseTypes);
-+			return name === undefined ? undefined : caseTypeIn(caseTypes, name);
-+		});
++		const rows = others.map(origin => row(origin,via));
 +		paths.set(via, rows);
 +		return rows;
 +	};
@@ -1518,7 +1994,7 @@ index b1983af15..8059666f5 100644
  }
  
  /** Case views may read the worker's own record, including worker information
-@@ -55,6 +97,9 @@ export function caseViewWorkerRecord(
+@@ -55,6 +150,9 @@ export function caseViewWorkerRecord(
  	]);
  	if (!record)
  		throw new Error("The case-view catalog lost the worker’s record.");
@@ -1563,7 +2039,7 @@ index 6e6b26eb4..98343c412 100644
  		? ` The starting value will also be removed because ${SEARCH_INPUT_TYPE_LABELS[pending.next.type]} can't use it.`
  		: "";
 diff --git a/components/builder/case-list-config/seeds.ts b/components/builder/case-list-config/seeds.ts
-index a6cd7b4c2..62ef6fbd9 100644
+index a6cd7b4c2..0b43dab09 100644
 --- a/components/builder/case-list-config/seeds.ts
 +++ b/components/builder/case-list-config/seeds.ts
 @@ -25,6 +25,7 @@ import {
@@ -1574,14 +2050,14 @@ index a6cd7b4c2..62ef6fbd9 100644
  	DATE_FORMAT_PRESET_DEFINITIONS,
  	dateColumn,
  	effectiveDataType,
-@@ -41,6 +42,7 @@ import {
- 	type SimpleSearchInputDef,
- 	simpleSearchInputDef,
- } from "@/lib/domain";
-+import { casePropertyOf } from "@/lib/domain/caseTypes";
- import { literal, now, term } from "@/lib/domain/expression";
- import {
- 	PLATFORMS,
+@@ -52,6 +53,7 @@ import {
+ 	propertyDisplayLabel,
+ 	propertyFallbackDisplayLabel,
+ } from "@/lib/domain/propertyDisplay";
++import type { ColumnPropertyRow } from "./columnSources";
+ import { isSearchableCaseProperty } from "./searchRequestProperties";
+ import { newUuid } from "./uuid";
+ import type { CaseDisplaySurface } from "./workspaceProjection";
 @@ -235,6 +237,11 @@ export function seedCalculatedColumn(slots?: {
  }
  
@@ -1590,7 +2066,7 @@ index a6cd7b4c2..62ef6fbd9 100644
 +	 * An open link can read an undeclared name but supplies no choice labels. */
 +	readonly otherRows?: (
 +		via: ColumnVia | undefined,
-+	) => readonly (CaseType | undefined)[];
++	) => readonly ColumnPropertyRow[];
  	readonly platforms?: readonly Platform[];
  	/** The display that owns the sort before a change of kind. */
  	readonly currentKind?: ColumnKind;
@@ -1603,10 +2079,10 @@ index a6cd7b4c2..62ef6fbd9 100644
 +	const native = hasColumnPropertyName(property);
 +	if (context.otherRows && !readFrom) {
 +		for (const row of context.otherRows(via)) {
-+			const other = row && casePropertyOf(row, property.name);
++			const other = row.property(property.name);
 +			if (
-+				(row && !other) ||
-+				!columnKindAcceptsPropertyType(column.kind, other?.data_type) ||
++				!other ||
++				!columnKindAcceptsPropertyType(column.kind, other.data_type) ||
 +				(!native && !hqStoresColumnAsExpression(column, other)) ||
 +				(via &&
 +					context.searchIsEffective &&
@@ -1624,12 +2100,16 @@ index a6cd7b4c2..62ef6fbd9 100644
  	// Showing a hidden field or returning from a Search Only tile to rows
  	// makes a second saved sort name the displayed expression. A time
  	// interval or choice label can't serve as that key. A shown link
-@@ -282,14 +311,15 @@ export function columnPropertyIssue(
+@@ -282,14 +311,19 @@ export function columnPropertyIssue(
  					hqStoresColumnAsExpression(column, property))))
  	)
  		return "saved-field-sort" as const;
 -	if (hasColumnPropertyName(property)) return;
-+	if (via && context.searchIsEffective && hqStoresColumnAsExpression(column, property))
++	if (
++		via &&
++		context.searchIsEffective &&
++		hqStoresColumnAsExpression(column, property)
++	)
 +		return "field" as const;
 +	if (native) return;
  	if (
@@ -1685,39 +2165,47 @@ index 3e754e5d6..103072ee9 100644
   * The column a Default order choice puts to the gate and then commits, before
   * it takes its rule. A field that is off the list comes back onto it in one
 diff --git a/components/builder/case-list-config/workspaceProjection.ts b/components/builder/case-list-config/workspaceProjection.ts
-index 10206792a..2775ce11c 100644
+index 10206792a..35d89b03a 100644
 --- a/components/builder/case-list-config/workspaceProjection.ts
 +++ b/components/builder/case-list-config/workspaceProjection.ts
-@@ -23,7 +23,7 @@ import {
+@@ -23,7 +23,11 @@ import {
  	orderedColumns,
  } from "@/lib/domain";
  import { detailTabMembership } from "@/lib/domain/detailTabs";
 -import { detailWalkTabs } from "@/lib/domain/expression/detailRowScope";
-+import { detailWalkTabs, tabOnReveal } from "@/lib/domain/expression/detailRowScope";
++import {
++	detailWalkTabs,
++	tabOnReveal,
++	unsortedTilePropertyHiddenFromResults,
++} from "@/lib/domain/expression/detailRowScope";
  
  export type CaseDisplaySurface = "list" | "detail";
  
-@@ -140,7 +140,13 @@ export function removeColumnFromDisplay(
+@@ -140,7 +144,14 @@ export function removeColumnFromDisplay(
  		if (column.uuid !== uuid) return column;
  		const action = hideColumnControl(column, surface, tile);
  		if (action.disabledReason) return column;
 -		if (surface === "detail") return { ...column, visibleInDetail: false };
-+		if (surface === "detail") return {
-+			...column, visibleInDetail: false,
-+			// An unsorted field hidden on a tile emits no Results field.
-+			// Keep the record it reads when its last display goes away.
-+			...(tile && column.visibleInList === false && !column.sort &&
-+				column.kind !== "calculated" && !column.readFrom && {notOnList:true as const}),
-+		};
++		if (surface === "detail")
++			return {
++				...column,
++				visibleInDetail: false,
++				...(unsortedTilePropertyHiddenFromResults(tile, column) && {
++					notOnList: true as const,
++				}),
++			};
  		return {
  			...column,
  			visibleInList: false,
-@@ -240,13 +246,13 @@ export function deleteColumnDisabledReason(
+@@ -240,13 +251,16 @@ export function deleteColumnDisabledReason(
  
  /** Results reads the selected case. A hidden link that reads a tab's
   * records can be restored to Details without changing its meaning. */
 -export function resultsLinkDisabledReasons(config: CaseListConfig) {
-+export function resultsLinkDisabledReasons(config: CaseListConfig,choices?:DetailChoiceGuards) {
++export function resultsLinkDisabledReasons(
++	config: CaseListConfig,
++	choices?: DetailChoiceGuards,
++) {
  	const reasons = new Map<Uuid, string>();
  	if (!config.detailTabs) return reasons;
  	const walks = detailWalkTabs(config);
@@ -1775,10 +2263,21 @@ index 5afe750b5..21abab39d 100644
  	const {
  		inline: { commitMany },
 diff --git a/content/docs/case-workspace.mdx b/content/docs/case-workspace.mdx
-index c5d6f70ec..045b68d5b 100644
+index c5d6f70ec..8445c546f 100644
 --- a/content/docs/case-workspace.mdx
 +++ b/content/docs/case-workspace.mdx
-@@ -1900,6 +1900,10 @@ or a check, or the Search button needs a display condition, the sidebar shows
+@@ -372,6 +372,10 @@ address beside each member. In the column's **From** menu, choose the
+ household link, then choose the address. **Follow another link** lets you
+ continue from the household to another case.
+ 
++When you change **From**, Nova keeps the same property if the new case
++can supply it. Otherwise, you can choose a replacement under **Information
++from** or cancel to keep the column as it was.
++
+ An app can also have older cases with links its current forms never create.
+ **Choose another link** lets you enter the link name those cases carry.
+ **Use a property by name** lets you enter the information to show when the
+@@ -1900,6 +1904,10 @@ or a check, or the Search button needs a display condition, the sidebar shows
  its summary and opens the same full condition editor in the center. The
  condition is never duplicated in both places.
  
@@ -1790,10 +2289,46 @@ index c5d6f70ec..045b68d5b 100644
  apostrophe (`'`), which CommCare HQ's date column has no way to store. A curved
  one (’) works.
 diff --git a/e2e/lib/case-workspace-surface-client.tsx b/e2e/lib/case-workspace-surface-client.tsx
-index 10e6542d5..04e4dda3b 100644
+index 10e6542d5..f39a1c344 100644
 --- a/e2e/lib/case-workspace-surface-client.tsx
 +++ b/e2e/lib/case-workspace-surface-client.tsx
-@@ -188,6 +188,25 @@ if (scenario.startsWith("search"))
+@@ -97,7 +97,11 @@ if (scenario === "map") {
+ 	);
+ }
+ // Clients belong to households, whose address a column can show.
+-if (scenario === "related" || scenario === "search-direct-parent") {
++if (
++	scenario === "related" ||
++	scenario === "search-direct-parent" ||
++	scenario === "search-linked-choice"
++) {
+ 	caseTypes[0] = { ...caseTypes[0], parent_type: "household" } as CaseType;
+ 	caseTypes.push({
+ 		name: "household",
+@@ -172,13 +176,15 @@ if (scenario === "photo-link") {
+ 		"View photo",
+ 	);
+ }
+-if (scenario === "choice-labels-and-values") {
+-	caseTypes[0]?.properties.push({
+-		name: "village",
+-		label: proseText("Village"),
+-		data_type: "single_select",
+-		options: [{ value: "south", label: proseText("Southern district") }],
+-	});
++if (scenario === "choice-labels-and-values" || scenario === "search-linked-choice") {
++	for (const type of caseTypes) {
++		type.properties.push({
++			name: "village",
++			label: proseText("Village"),
++			data_type: "single_select",
++			options: [{ value: "south", label: proseText("Southern district") }],
++		});
++	}
+ 	config.columns = [
+ 		plainColumn(nameId, "village", "Village"),
+ 		plainColumn(dobId, "village", "Village code"),
+@@ -188,6 +194,25 @@ if (scenario.startsWith("search"))
  	config.searchInputs = [
  		simpleSearchInputDef(searchId, "name", "Name", "text", "case_name"),
  	];
@@ -1820,7 +2355,7 @@ index 10e6542d5..04e4dda3b 100644
  	config.searchInputs = [
  		simpleSearchInputDef(
 diff --git a/e2e/tests/browser/case-workspace-surface.spec.ts b/e2e/tests/browser/case-workspace-surface.spec.ts
-index 6f88da2a6..9e4d484cf 100644
+index 6f88da2a6..16ea09bfb 100644
 --- a/e2e/tests/browser/case-workspace-surface.spec.ts
 +++ b/e2e/tests/browser/case-workspace-surface.spec.ts
 @@ -447,6 +447,34 @@ test("native Search chooser filters, recovers focus, and creates the selected ty
@@ -1858,6 +2393,112 @@ index 6f88da2a6..9e4d484cf 100644
  test("direct parent Search keeps its match when a field is renamed or relabeled", async ({
  	page,
  }) => {
+@@ -2004,6 +2032,80 @@ test("a column shows information of the case above the listed one", async ({
+ 	});
+ });
+ 
++test("changing a column source waits for a replacement property and preserves its sort", async ({ page }) => {
++	await page.goto(`${peer.origin}?scenario=related`);
++	await page.getByRole("button", { name: "Set default order", exact: true }).click();
++	await page.getByRole("combobox", { name: "Add to default order" }).click();
++	await page.getByRole("option", { name: "Birth date", exact: true }).click();
++	await page.locator(DOB_SELECT).first().click();
++	const before = await savedModule(page);
++	expect(savedDob(before)).toMatchObject({
++		field: "dob", header: "Birth date", sort: { direction: "asc", priority: 0 },
++	});
++	const from = page.getByRole("combobox", { name: "Read information from" });
++	const property = page.getByRole("button", { name: /^Information from:/ });
++	await from.click();
++	await page.getByRole("option", { name: "The household above it" }).click();
++	await expect(property).toHaveText("Choose information");
++	expect(await savedModule(page)).toEqual(before);
++	await page.getByRole("button", { name: "Cancel", exact: true }).click();
++	await expect(from).toHaveText("This case");
++	await expect(property).toContainText("Birth date");
++	expect(await savedModule(page)).toEqual(before);
++
++	// Typing the very same link must not silently pick Household name either.
++	await from.click();
++	await page.getByRole("option", { name: "Choose another link" }).click();
++	await page.getByLabel("Link name on the case").fill("parent");
++	await page.getByRole("button", { name: "Use this link" }).click();
++	await expect(property).toHaveText("Choose information");
++	expect(await savedModule(page)).toEqual(before);
++	await property.click();
++	await page.getByRole("menuitem", { name: /^Address/ }).click();
++	await expect(property).toContainText("Address");
++	expect(savedDob(await savedModule(page))).toEqual({
++		...savedDob(before), via: [{ identifier: "parent" }], field: "address",
++	});
++});
++
++test("changing a column source respects Search choice labels and a peer’s edit", async ({ page }) => {
++	await page.goto(`${peer.origin}?scenario=search-linked-choice`);
++	await page.getByRole("button", { name: "Results", exact: true }).click();
++	await page.locator('[data-case-column-select="00000000-0000-7000-8000-000000006001"]').first().click();
++	const before = await savedModule(page);
++	const from = page.getByRole("combobox", { name: "Read information from" });
++	const household = page.getByRole("option", { name: "The household above it" });
++	const property = page.getByRole("button", { name: /^Information from:/ });
++	await from.click();
++	await household.click();
++	await expect(property).toHaveText("Choose information");
++	await property.click();
++	await expect(page.getByRole("menuitem", { name: /^Address/ })).toBeVisible();
++	await expect(page.getByRole("menuitem", { name: /^Village/ })).toHaveCount(0);
++	await page.keyboard.press("Escape");
++	expect(await savedModule(page)).toEqual(before);
++
++	await page.getByRole("button", { name: "Peer changes label" }).click();
++	await expect(page.getByText("This column changed. You can cancel and choose again.")).toBeVisible();
++	await expect(property).toHaveCount(0);
++	await page.getByRole("button", { name: "Cancel", exact: true }).click();
++	await expect(from).toHaveText("This case");
++	await expect(property).toContainText("Village");
++	const original = before.caseListConfig.columns[0];
++	expect((await savedModule(page)).caseListConfig.columns[0]).toEqual({...original, header: "Peer label"});
++
++	// Both cases declare Village. Its saved value works on a linked case
++	// in Search, so changing the source can keep it without another choice.
++	await page.getByRole("button", { name: "Saved values", exact: true }).click();
++	await from.click();
++	await household.click();
++	await expect(page.getByText(/Search results can’t show choice labels from a linked case/)).toBeVisible();
++	await expect(page.getByRole("button", { name: "Choice labels", exact: true })).toHaveCount(0);
++	expect((await savedModule(page)).caseListConfig.columns[0]).toEqual({
++		...original, header: "Peer label", via: [{ identifier: "parent" }], showChoice: "saved-value",
++	});
++});
++
+ test("a column follows an older case link and keeps its stored property name", async ({
+ 	page,
+ }) => {
+diff --git a/lib/agent/blueprintHelpers.ts b/lib/agent/blueprintHelpers.ts
+index 87c305542..afdf63781 100644
+--- a/lib/agent/blueprintHelpers.ts
++++ b/lib/agent/blueprintHelpers.ts
+@@ -82,6 +82,7 @@ import {
+ 	isOwnerOnlyCaseSearchConfig,
+ 	slugifyId,
+ } from "@/lib/domain";
++import { unsortedTilePropertyHiddenFromResults } from "@/lib/domain/expression/detailRowScope";
+ import { formContentUuid } from "@/lib/domain/formEntryCases";
+ import {
+ 	removeByUuid,
+@@ -385,6 +386,12 @@ export function updateColumnMutation(
+ 		};
+ 	}
+ 	const nextColumn = { ...replacement, uuid: columnUuid };
++	if (
++		current.visibleInDetail !== false &&
++		nextColumn.visibleInDetail === false &&
++		unsortedTilePropertyHiddenFromResults(mod.caseListConfig?.tile, nextColumn)
++	)
++		nextColumn.notOnList = true;
+ 	const mutations: Mutation[] = [];
+ 	if (!columnContentEqualIgnoringGranularSlots(current, nextColumn)) {
+ 		mutations.push({
 diff --git a/lib/commcare/CLAUDE.md b/lib/commcare/CLAUDE.md
 index 614149e63..2df91418f 100644
 --- a/lib/commcare/CLAUDE.md
@@ -1874,6 +2515,47 @@ index 614149e63..2df91418f 100644
  detail uses its own field position and row type. In a local archive choice
  labels use `calculated_property` like the header, so adding options grows
  the suite and its language files linearly. `optionLocaleStems` pairs each
+diff --git a/lib/commcare/__tests__/appStringKeys.test.ts b/lib/commcare/__tests__/appStringKeys.test.ts
+index 017ccdb5f..c7a93bdd7 100644
+--- a/lib/commcare/__tests__/appStringKeys.test.ts
++++ b/lib/commcare/__tests__/appStringKeys.test.ts
+@@ -10,6 +10,8 @@ import { describe, expect, it } from "vitest";
+ import {
+ 	defaultAppStringsHeldText,
+ 	GENERATED_APP_STRING_PATTERNS,
++	generatedAppStringPattern,
++	generatedAppStringPatternSpells,
+ 	hqCatalogMayHold,
+ 	translationKeyOwner,
+ } from "../appStringKeys";
+@@ -66,6 +68,27 @@ describe("translationKeyOwner", () => {
+ 		expect(translationKeyOwner("xmodules.m0", NO_CODES)).toBe("target");
+ 	});
+ 
++	it("keeps whole keys distinct from generated prefixes", () => {
++		for (const pattern of GENERATED_APP_STRING_PATTERNS)
++			expect(generatedAppStringPatternSpells(pattern, sample(pattern)), pattern).toBe(true);
++		const form = "forms.m#f#";
++		expect(generatedAppStringPattern("forms.m3f12.icon")).toBe(form);
++		expect(generatedAppStringPatternSpells(form, "forms.m3f12.icon")).toBe(false);
++		for (const key of ["forms.mf12", "forms.m3f", "forms.m٣f12", "formsXm3f12"])
++			expect(generatedAppStringPatternSpells(form, key), key).toBe(false);
++
++		const column = "m#.*.*_*_*.enum.*";
++		const short = "m0.case_short.case_if(x.y  's_1', $nova_text_0, stage)_2.enum.k0";
++		expect(generatedAppStringPattern(short)).toBe(column);
++		expect(generatedAppStringPatternSpells(column, "m0..__.enum.")).toBe(true);
++		expect(generatedAppStringPatternSpells(column, short.replace(".enum.", ".enum:"))).toBe(false);
++		expect(generatedAppStringPatternSpells(column, short.replace("s_1", "🌍"))).toBe(true);
++		for (const line of ["\n", "\r", "\u2028", "\u2029"]) {
++			expect(generatedAppStringPatternSpells(column, short + line)).toBe(false);
++			expect(generatedAppStringPattern(short.replace("s_1", line))).toBeUndefined();
++		}
++	});
++
+ 	it("asks the language codes one lookup a key, never a walk of them", () => {
+ 		// Plausible failure: a key judged by walking every language, which an HQ app's long
+ 		// language list makes keys times languages on every read and publish of it.
 diff --git a/lib/commcare/__tests__/appStrings.test.ts b/lib/commcare/__tests__/appStrings.test.ts
 index f5b87b678..e134421b5 100644
 --- a/lib/commcare/__tests__/appStrings.test.ts
@@ -1910,6 +2592,100 @@ index d0915f74c..3b39d632d 100644
  	["required", "phone", true, { checkCode: "row-scope" }],
  	["validation", "phone", true, { checkCode: "row-scope" }],
  ] as const)(
+diff --git a/lib/commcare/appStringKeys.ts b/lib/commcare/appStringKeys.ts
+index 014060b7d..7f4d02fb2 100644
+--- a/lib/commcare/appStringKeys.ts
++++ b/lib/commcare/appStringKeys.ts
+@@ -44,20 +44,46 @@ const APP_STRING_ID_PREFIX = "app-string-id:";
+ /** Both a generated pattern and a runtime UI-catalog key: the target's. */
+ const TARGET_OWNED_PATTERN = "android.package.name.*";
+ 
+-function escapeLiteral(text: string): string {
+-	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+-}
+-
+-/** One surface pattern as HQ's `re.match` reads it: anchored at the start only, or, `whole`, at
+- *  both ends, as the id function the pattern is registered for spells a key. */
+-function patternMatcher(pattern: string, whole = false): RegExp {
+-	let source = "^";
+-	for (const char of pattern) {
+-		if (char === "*") source += ".*";
+-		else if (char === "#") source += "[0-9]+";
+-		else source += escapeLiteral(char);
+-	}
+-	return new RegExp(whole ? `${source}$` : source);
++/** HQ matches a prefix. A producer's own spelling must match the whole key.
++ * An option key can contain a long calculation with many underscores. A
++ * backtracking .* for each part of *.*_*_*.alt_text.* tries every split
++ * before discovering that an enum key has no .alt_text. Keep just one
++ * match bit per pattern position, updated once per character of the key. */
++function patternMatcher(pattern: string, whole = false): (key: string) => boolean {
++	const first = pattern.search(/[*#]/);
++	if (first < 0)
++		return (key) => whole ? key === pattern : key.startsWith(pattern);
++	const prefix = pattern.slice(0, first);
++	const tail = pattern.slice(first);
++	return (key) => {
++		if (!key.startsWith(prefix)) return false;
++		// matched[i] means the first i characters of the pattern tail
++		// match the input so far. Only a run of stars can match no input.
++		const matched = new Array<boolean>(tail.length + 1).fill(false);
++		matched[0] = true;
++		for (let i = 0; tail[i] === "*"; i++) matched[i + 1] = true;
++		for (let at = first; at < key.length; at++) {
++			if (!whole && matched[tail.length]) return true;
++			const char = key[at];
++			const digit = char >= "0" && char <= "9";
++			const text = /./.test(char);
++			let previous = matched[0];
++			matched[0] = false;
++			let live = false;
++			for (let i = 0; i < tail.length; i++) {
++				const same = matched[i + 1];
++				// A star can also be skipped after consuming this character.
++				// A digit run must consume at least one ASCII digit.
++				if (tail[i] === "*") matched[i + 1] = matched[i] || (same && text);
++				else if (tail[i] === "#") matched[i + 1] = digit && (previous || same);
++				else matched[i + 1] = previous && tail[i] === char;
++				previous = same;
++				live ||= matched[i + 1];
++			}
++			if (!live) return false;
++		}
++		return matched[tail.length];
++	};
+ }
+ 
+ /**
+@@ -70,7 +96,7 @@ export function generatedAppStringPatternSpells(
+ 	pattern: string,
+ 	key: string,
+ ): boolean {
+-	return patternMatcher(pattern, true).test(key);
++	return patternMatcher(pattern, true)(key);
+ }
+ 
+ /** The generated patterns, from the surface, in its order. */
+@@ -88,7 +114,7 @@ const GENERATED_MATCHERS = GENERATED_APP_STRING_PATTERNS.map((pattern) =>
+ /** The first generated pattern `key` matches at its start, as HQ's `re.match` reads it; undefined
+  *  where it matches none. */
+ export function generatedAppStringPattern(key: string): string | undefined {
+-	const index = GENERATED_MATCHERS.findIndex((matcher) => matcher.test(key));
++	const index = GENERATED_MATCHERS.findIndex((matches) => matches(key));
+ 	return index < 0 ? undefined : GENERATED_APP_STRING_PATTERNS[index];
+ }
+ 
+@@ -108,9 +134,7 @@ export function translationKeyOwner(
+ 	// This title is also part of the training runtime catalog. A project
+ 	// space owns its catalog wording independently of its apps.
+ 	if (written === "training.root.title") return "target";
+-	if (GENERATED_MATCHERS.some((matcher) => matcher.test(written))) {
+-		return "generated";
+-	}
++	if (generatedAppStringPattern(written) !== undefined) return "generated";
+ 	return codes.has(written) ? "language-name" : "target";
+ }
+ 
 diff --git a/lib/commcare/reader/CLAUDE.md b/lib/commcare/reader/CLAUDE.md
 index 440f84424..c316ead96 100644
 --- a/lib/commcare/reader/CLAUDE.md
@@ -1931,10 +2707,26 @@ index 440f84424..c316ead96 100644
  No generated key folds into the text its output is based on: a fold would change every other
  place that text feeds. A key one of the document's generated wording units writes
 diff --git a/lib/commcare/reader/__tests__/heldTexts.test.ts b/lib/commcare/reader/__tests__/heldTexts.test.ts
-index 8c952c70d..9b78fa81e 100644
+index 8c952c70d..90f643ed8 100644
 --- a/lib/commcare/reader/__tests__/heldTexts.test.ts
 +++ b/lib/commcare/reader/__tests__/heldTexts.test.ts
-@@ -1843,6 +1843,89 @@ describe("an app translation over a choice's label", () => {
+@@ -43,6 +43,7 @@ import {
+ 	NO_SEARCH_SCREEN_TITLE,
+ 	plainColumn,
+ } from "@/lib/domain/modules";
++import { proseText } from "@/lib/domain/prose";
+ import { SEARCH_RUNTIME_VALIDATION_MESSAGES } from "@/lib/domain/searchRuntimeValidationMessages";
+ import { casePropertyOptionTranslationUnitId } from "@/lib/domain/translationUnits";
+ import type { Uuid } from "@/lib/domain/uuid";
+@@ -50,6 +51,7 @@ import { localAppStringTable } from "../../appStrings";
+ import { compileCcz } from "../../compiler";
+ import { expandDoc } from "../../expander";
+ import { localeFileIssue, readLocaleFileAsCore } from "../../localeFile";
++import { projectTranslationsForTarget } from "../../targetOverlay";
+ import { runValidation } from "../../validator/runner";
+ import { choiceLabelDoc, patients, uuid } from "../caseList/__tests__/fixtures";
+ import { holdText, unheldText } from "../heldText";
+@@ -1843,6 +1845,89 @@ describe("an app translation over a choice's label", () => {
  		};
  	};
  
@@ -2024,6 +2816,43 @@ index 8c952c70d..9b78fa81e 100644
  	it("uses the stored column's spelling until publish and keeps a dormant destination from taking over", async () => {
  		const source = KEY.replace("stage  'a'", "stage'a'");
  		const body = exportedBody(choiceLabelDoc());
+@@ -1885,6 +1970,36 @@ describe("an app translation over a choice's label", () => {
+ 		expect(expandDoc(canonical.doc).translations?.fr[KEY]).toBe("Actif");
+ 	});
+ 
++	it("reads and republishes a single label from a long choice calculation", async () => {
++		const built = editDoc(choiceLabelDoc(), (draft) => {
++			const stage = draft.caseTypes?.[0].properties.find(({name}) => name === "stage");
++			if (!stage?.options) throw new Error("Missing stage choices");
++			for (let i = 1; i < 96; i++)
++				stage.options.push({ value: `stage_${i}`, label: proseText(`Stage ${i}`) });
++		});
++		const body = exportedBody(built);
++		const field = String(get(body, ["modules",0,"case_details","short","columns",1,"field"]));
++		expect(field).toContain("'stage_95'");
++		const key = `m0.case_short.case_${field.replaceAll("=", "")}_2.enum.knova_text_0000000000`;
++		const translations = body.translations as Record<string,Texts>;
++		translations.fr = { ...translations.fr, [key]: "Actif" };
++		const { doc } = await readOptions(body);
++		const sent = expandDoc(doc);
++		const local = "m0.case_short.case_calculated_property_2.enum.knova_text_0000000000";
++		expect(localAppStringTable(doc,[]).languages.fr[local]).toBe("Actif");
++		expect(sent.translations?.fr[key]).toBe("Actif");
++
++		// A column moved to another position drops the old generated
++		// override on update. The project's own catalog stays with HQ.
++		const earlier = key.replace("_2.enum.", "_3.enum.");
++		const current = {
++			langs: sent.langs,
++			translations: { fr: { [earlier]: "Précédent", "home.start": "Accueil" } },
++		};
++		const updated = projectTranslationsForTarget(sent,current,{languageNames:"target"});
++		expect(updated?.fr).toEqual({ [key]: "Actif", "home.start": "Accueil" });
++	});
++
+ 	it("keeps the exact HQ expression on publish and uses the short key only in the archive", async () => {
+ 		const local =
+ 			"m0.case_short.case_calculated_property_2.enum.knova_text_0000000000";
 diff --git a/lib/commcare/reader/caseList/details.ts b/lib/commcare/reader/caseList/details.ts
 index 7969decce..d9ae7b1a1 100644
 --- a/lib/commcare/reader/caseList/details.ts
@@ -2340,6 +3169,75 @@ index 762b7cb1a..f046e3992 100644
  	/**
  	 * Lookup wire naming from the validated definitions snapshot. Present
  	 * only on the local-CCZ path; lookup carriers in calculated columns
+diff --git a/lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts b/lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
+index 1745d970e..2ed146c21 100644
+--- a/lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
++++ b/lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "vitest";
+ import { testUuid } from "@/__tests__/helpers/uuid";
+-import { editDoc } from "@/lib/__tests__/docHelpers";
++import { editDoc, f } from "@/lib/__tests__/docHelpers";
+ import { expandDoc } from "@/lib/commcare/expander";
+ import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
+ import {
+@@ -18,12 +18,13 @@ import {
+ 	linkColumn,
+ 	plainColumn,
+ 	proseText,
++	simpleSearchInputDef,
+ 	tileCell,
+ } from "@/lib/domain";
+-import { eq, prop, term } from "@/lib/domain/expression";
++import { eq, literal, prop, term } from "@/lib/domain/expression";
+ import { nativeDetailNames } from "../columnRelation";
+ import { detailTabPartition } from "../detailTabPartition";
+-import { admittedCaseListDoc, findings } from "./caseListRuleFixture";
++import { admittedCaseListDoc, findings, withColumns, withSearchInputs } from "./caseListRuleFixture";
+ 
+ const id = testUuid("property");
+ const field = "aΩprobe";
+@@ -80,6 +81,40 @@ function add(column: Column, tiled = false) {
+ 	);
+ }
+ 
++it("checks linked labels in Search when only a form declares the destination", () => {
++	const base = admittedCaseListDoc({
++		additionalForms:[{name:"Visit",type:"followup",fields:[f({kind:"text",id:"note"})]}],
++		caseTypes:[{name:"patient",properties:[]},{
++			name:"household",properties:[
++				{name:"district",label:proseText("District"),data_type:"text"},
++				{name:"aΩarea",label:proseText("Area"),data_type:"single_select",
++					options:[{value:"n",label:proseText("North")}]},
++			],
++		}],
++	});
++	const doc = editDoc(base,draft=>{
++		const form = draft.forms[draft.formOrder[base.moduleOrder[0]][1]];
++		(form.caseOperations ??= []).push({
++			uuid:testUuid("set-site"),id:"update_patient",action:"update",caseType:"patient",
++			target:{kind:"expression",expr:term(literal("other-patient"))},
++			links:[{identifier:"site",targetType:"household",relationship:"child",
++				target:{kind:"expression",expr:term(literal("household-id"))}}],
++		});
++	});
++	const column = (name:string) => withColumns(doc,[{
++		...plainColumn(id,name,"Area"),via:[{identifier:"site"}],
++	}]);
++	const search = (name:string) => withSearchInputs(column(name),[
++		simpleSearchInputDef(testUuid("find-patient"),"patient_name","Name","text","case_name"),
++	]);
++	expect(findings(column("aΩarea"))).toEqual([]);
++	expect(findings(search("district"))).toEqual([]);
++	expect(findings(search("aΩarea"))).toMatchObject([{
++		code:"CASE_LIST_COLUMN_RELATION_INVALID",
++		details:{reason:"search",columnUuid:id},
++	}]);
++});
++
+ describe("hidden native name", () => {
+ 	const hidden = { visibleInList: false, visibleInDetail: false } as const;
+ 	const off = { ...hidden, notOnList: true } as const;
 diff --git a/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts b/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts
 index 272c977cc..c1a57afb7 100644
 --- a/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts
@@ -2370,14 +3268,18 @@ index 272c977cc..c1a57afb7 100644
  			if (resolvedType === undefined) continue;
  			if (columnKindAcceptsPropertyType(col.kind, resolvedType)) continue;
 diff --git a/lib/commcare/validator/rules/case-list/columnRelation.ts b/lib/commcare/validator/rules/case-list/columnRelation.ts
-index 849862572..2ddf8e55b 100644
+index 849862572..1d02d62a8 100644
 --- a/lib/commcare/validator/rules/case-list/columnRelation.ts
 +++ b/lib/commcare/validator/rules/case-list/columnRelation.ts
-@@ -26,10 +26,12 @@ import {
+@@ -25,11 +25,16 @@ import {
+ 	canBindWorkerColumnField,
  	columnPropertyCaseType,
  } from "@/lib/domain/columnRelation";
++import {
++	type DetailChoiceGuards,
++	detailChoiceGuards,
++} from "@/lib/domain/detailChoiceGuards";
  import { detailTabMembership } from "@/lib/domain/detailTabs";
-+import { detailChoiceGuards, type DetailChoiceGuards } from "@/lib/domain/detailChoiceGuards";
  import {
  	columnCaseScopes,
  	detailTabCaseTypes,
@@ -2386,7 +3288,24 @@ index 849862572..2ddf8e55b 100644
  	usesRetainedDetailTab,
  } from "@/lib/domain/expression/detailRowScope";
  import { moduleCaseListOrderPlan } from "../../../suite/case-list/orderPlanOptions";
-@@ -168,6 +170,25 @@ export function nativeDetailNames(
+@@ -150,11 +155,14 @@ function relationReason(
+ 	// the worker doesn't hold reads blank for every case Search finds. A
+ 	// property field is re-rooted at the results roster and reads correctly.
+ 	if (offersSearch) {
+-		const reached = columnPropertyCaseType(column, origin, doc.caseTypes ?? []);
++		// A link written only by a form can still supply the option
++		// labels that make HQ keep this column as an expression.
++		const types = validationContextFor(doc).augmentedCaseTypes;
++		const reached = columnPropertyCaseType(column, origin, types);
+ 		const property =
+ 			reached === undefined
+ 				? undefined
+-				: casePropertyIn(doc.caseTypes, reached, column.field);
++				: casePropertyIn(types, reached, column.field);
+ 		if (hqStoresColumnAsExpression(column, property)) return "search";
+ 	}
+ 	return undefined;
+@@ -168,6 +176,25 @@ export function nativeDetailNames(
  	mod: Module,
  	moduleUuid: Uuid,
  	doc: BlueprintDoc,
@@ -2412,7 +3331,7 @@ index 849862572..2ddf8e55b 100644
  ): ValidationError[] {
  	const config = mod.caseListConfig;
  	if (!config) return [];
-@@ -200,7 +221,7 @@ export function nativeDetailNames(
+@@ -200,7 +227,7 @@ export function nativeDetailNames(
  	}
  
  	const errors: ValidationError[] = [];
@@ -2421,11 +3340,11 @@ index 849862572..2ddf8e55b 100644
  	for (const [index, column] of config.columns.entries()) {
  		if (!needsCheck(column)) continue;
  		const raw =
-@@ -247,13 +268,15 @@ function detailPropertyCheck(
+@@ -247,13 +274,16 @@ function detailPropertyCheck(
  	const caseType = detailTabCaseTypes(doc, mod.uuid, mod.caseType);
  	const types = validationContextFor(doc).augmentedCaseTypes;
  	let restored: ReturnType<typeof detailWalkTabs> | undefined;
-+	let choices:DetailChoiceGuards|undefined;
++	let choices: DetailChoiceGuards | undefined;
  	return (column: Exclude<Column, { kind: "calculated" }>) => {
  		if (column.visibleInDetail === false && column.visibleInList !== false)
  			return false;
@@ -2433,8 +3352,9 @@ index 849862572..2ddf8e55b 100644
  		if (membership && !tab && usesRetainedDetailTab(column)) {
  			restored ??= detailWalkTabs(config);
 -			tab = restored.get(column.uuid);
-+			if (doc.localization && column.kind === "plain") choices ??= detailChoiceGuards(doc, mod.uuid);
-+			tab = tabOnReveal(config,column.uuid,choices,restored);
++			if (doc.localization && column.kind === "plain")
++				choices ??= detailChoiceGuards(doc, mod.uuid);
++			tab = tabOnReveal(config, column.uuid, choices, restored);
  		}
  		// Only a unique destination can supply option labels. An open
  		// relation has no labels, so it needs no projected property catalog.
@@ -2541,10 +3461,10 @@ index a035622b6..f1301ec0a 100644
  	const plan = caseListOrderPlan(config, caseProperties, options);
  
 diff --git a/lib/commcare/validator/rules/module.ts b/lib/commcare/validator/rules/module.ts
-index c99083911..4e2a6bca1 100644
+index c99083911..2c5a0d904 100644
 --- a/lib/commcare/validator/rules/module.ts
 +++ b/lib/commcare/validator/rules/module.ts
-@@ -11,12 +11,16 @@ import {
+@@ -11,13 +11,17 @@ import {
  	advancedKindBlockerSentence,
  	advancedKindBlockers,
  	type BlueprintDoc,
@@ -2556,11 +3476,12 @@ index c99083911..4e2a6bca1 100644
  	type Uuid,
  } from "@/lib/domain";
 +import { documentAnswerBy } from "@/lib/domain/answers";
+ import { caseParentSelectionVerdict } from "@/lib/domain/caseParentSelection";
 +import { columnRunsOnResults } from "@/lib/domain/expression/detailRowScope";
 +import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
- import { caseParentSelectionVerdict } from "@/lib/domain/caseParentSelection";
  import { effectiveAppLocalization } from "@/lib/domain/localization";
  import { retainedNavigationPackageProblem } from "@/lib/domain/mediaPlacement";
+ import {
 @@ -25,6 +29,7 @@ import {
  	navigationMediaProblem,
  	navigationMediaProblemText,
@@ -2582,7 +3503,7 @@ index c99083911..4e2a6bca1 100644
  import { csqlPredicateRepresentability } from "./case-list/csqlPredicateRepresentability";
  import { dateAddOnDeviceCompatibility } from "./case-list/dateAddOnDeviceCompatibility";
  import { dateColumnPattern } from "./case-list/dateColumnPattern";
-@@ -338,18 +347,136 @@ function parentCaseSelection(
+@@ -338,18 +347,137 @@ function parentCaseSelection(
  
  /**
   * The rules that read a column's order rule. The commit gate runs them in
@@ -2674,7 +3595,8 @@ index c99083911..4e2a6bca1 100644
 +			// Results origin with the same rules as a full commit.
 +			const previous = byId.get(choice.uuid);
 +			if (
-+				previous && !columnRunsOnResults(mod, previous) &&
++				previous &&
++				!columnRunsOnResults(mod, previous) &&
 +				!choice.notOnList &&
 +				choice.kind !== "calculated"
 +			) {
@@ -2815,15 +3737,21 @@ index ea6b335a0..a2b1c745e 100644
  	let current = translatedList();
  	const column = { moduleUuid: current.moduleOrder[0], uuid: area };
 diff --git a/lib/doc/__tests__/casePropertyRenames.test.ts b/lib/doc/__tests__/casePropertyRenames.test.ts
-index 31cabc4f0..c6a05008d 100644
+index 31cabc4f0..599cde9ab 100644
 --- a/lib/doc/__tests__/casePropertyRenames.test.ts
 +++ b/lib/doc/__tests__/casePropertyRenames.test.ts
-@@ -9,7 +9,11 @@ import {
+@@ -3,13 +3,17 @@ import { describe, expect, it } from "vitest";
+ import { testUuid } from "@/__tests__/helpers/uuid";
+ import { editDoc } from "@/lib/__tests__/docHelpers";
+ import { casePropertyRenameImpact } from "@/lib/doc/casePropertyRenameImpact";
++import { reviewCasePropertyRenames } from "@/lib/doc/casePropertyRenameReview";
+ import {
+ 	CasePropertyRenamePlanError,
+ 	invertCasePropertyRenameMutation,
  	planCasePropertyRenames,
  	type RenameCasePropertiesMutation,
  } from "@/lib/doc/casePropertyRenames";
 -import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
-+import { reviewCasePropertyRenames } from "@/lib/doc/casePropertyRenameReview";
 +import {
 +	describeCommitFindings,
 +	mutationCommitVerdict,
@@ -3071,19 +3999,39 @@ index 31cabc4f0..c6a05008d 100644
  		const doc = relatedDoc(false);
  		const next = apply(
 diff --git a/lib/doc/caseDetailTabMutations.ts b/lib/doc/caseDetailTabMutations.ts
-index 8d3330233..1723b1dce 100644
+index 8d3330233..98e2f231d 100644
 --- a/lib/doc/caseDetailTabMutations.ts
 +++ b/lib/doc/caseDetailTabMutations.ts
-@@ -21,7 +21,7 @@ import {
- 	type DetailChoiceGuards,
- 	detailChoiceGuards,
- 	includeSharedChoiceMenus,
--} from "./detailChoiceGuards";
+@@ -7,21 +7,22 @@ import {
+ 	type Uuid,
+ } from "@/lib/domain";
+ import { formerTabs } from "@/lib/domain/columnOptionOwners";
++import {
++	type DetailChoiceGuard,
++	type DetailChoiceGuards,
++	detailChoiceGuards,
++	includeSharedChoiceMenus,
 +} from "@/lib/domain/detailChoiceGuards";
+ import { type DetailTab, detailTabMembership } from "@/lib/domain/detailTabs";
+ import type { Expression } from "@/lib/domain/expression";
+ import {
+ 	detailTabRowScope,
+ 	detailWalkTabs,
++	unsortedTilePropertyHiddenFromResults,
+ 	usesRetainedDetailTab,
+ } from "@/lib/domain/expression/detailRowScope";
+ import { columnAddMutation } from "./caseListColumnMutations";
+ import { deepEqual } from "./deepEqual";
+-import {
+-	type DetailChoiceGuard,
+-	type DetailChoiceGuards,
+-	detailChoiceGuards,
+-	includeSharedChoiceMenus,
+-} from "./detailChoiceGuards";
  import { withDetailFieldLayout } from "./detailFieldVisibility";
  import { sequenceMovesTo } from "./mutations/sequence";
  import type { Mutation } from "./types";
-@@ -228,7 +228,7 @@ export function reorderDetailTabFields(
+@@ -228,7 +229,7 @@ export function reorderDetailTabFields(
  export {
  	type DetailChoiceGuards,
  	detailChoiceGuards,
@@ -3092,6 +4040,84 @@ index 8d3330233..1723b1dce 100644
  
  /** The saved Details position still supplies the wording and the row a
   * reveal will read, even when Results reads the same link from the menu. */
+@@ -273,10 +274,14 @@ export function changedStoredWalk(
+ 		(column.kind === "plain" &&
+ 			column.visibleInDetail === false &&
+ 			formerOwner(finalChoice?.(column.uuid)));
++	const unmarkedHide = (column: Column) =>
++		column.visibleInDetail === false &&
++		!column.notOnList &&
++		unsortedTilePropertyHiddenFromResults(after.tile, column);
+ 	if (
+ 		!(replacement && held(replacement)) &&
+ 		!before.columns.some(held) &&
+-		!after.columns.some(held)
++		!after.columns.some((column) => held(column) || unmarkedHide(column))
+ 	)
+ 		return;
+ 	const previous = new Map(
+@@ -327,10 +332,26 @@ export function changedStoredWalk(
+ 			old.kind === "calculated" ||
+ 			old.readFrom !== column.readFrom ||
+ 			!sameColumnVia(old.via, column.via) ||
+-			old.field !== column.field ||
+-			(!held(old) && !held(column))
++			old.field !== column.field
+ 		)
+ 			continue;
++		// Earlier clients hid only the Details display. On a tile that
++		// can silently transfer an unsorted property to the selected case,
++		// even when its position still points to the very same records tab.
++		if (
++			old.visibleInDetail !== false &&
++			unsortedTilePropertyHiddenFromResults(before.tile, old) &&
++			unmarkedHide(column) &&
++			oldTabs.get(old.uuid)?.rowSource
++		)
++			return {
++				column,
++				from: oldTabs.get(old.uuid),
++				wasHidden: false,
++				losesWording: false,
++				tileOwner: true,
++			};
++		if (!held(old) && !held(column)) continue;
+ 		// Taking a Results-only field off the list (or undoing that edit)
+ 		// transfers its menu origin to the saved position. Otherwise compare
+ 		// the Details rows independently of the field's use on Results.
+@@ -432,7 +453,7 @@ export function changedStoredWalk(
+ export interface DetailTabMoveIssue {
+ 	readonly moduleUuid: Uuid;
+ 	readonly hiddenLink?: string;
+-	readonly choice?: "choice" | "saved" | "field";
++	readonly choice?: "choice" | "saved" | "field" | "tile";
+ }
+ 
+ /** Recheck the old and new field identities at admission. A stale neighbor
+@@ -499,13 +520,16 @@ export function implicitTabMembershipChange(
+ 			return {
+ 				moduleUuid: uuid,
+ 				...(change.wasHidden && { hiddenLink: change.column.header }),
+-				choice: change.losesWording
+-					? "saved"
+-					: change.column.via
+-						? undefined
+-						: choices.has(change.column.uuid)
+-							? "choice"
+-							: "field",
++				choice:
++					"tileOwner" in change
++						? "tile"
++						: change.losesWording
++							? "saved"
++							: change.column.via
++								? undefined
++								: choices.has(change.column.uuid)
++									? "choice"
++									: "field",
+ 			};
+ 	}
+ 	for (const uuid of moved) {
 diff --git a/lib/doc/casePropertyRenameReview.ts b/lib/doc/casePropertyRenameReview.ts
 index 0a0f0eeaf..166ab0024 100644
 --- a/lib/doc/casePropertyRenameReview.ts
@@ -3175,7 +4201,7 @@ index 0a0f0eeaf..166ab0024 100644
  	};
  }
 diff --git a/lib/doc/casePropertyRenames.ts b/lib/doc/casePropertyRenames.ts
-index ae888d7e3..87ea66f2a 100644
+index ae888d7e3..304f602c3 100644
 --- a/lib/doc/casePropertyRenames.ts
 +++ b/lib/doc/casePropertyRenames.ts
 @@ -1,6 +1,6 @@
@@ -3194,7 +4220,7 @@ index ae888d7e3..87ea66f2a 100644
  	caseWriteKeyOf,
  	mapCasePropertiesInProse,
  	materializableCaseTypes,
-@@ -19,10 +20,7 @@ import {
+@@ -19,15 +20,15 @@ import {
  	translationUnitsById,
  } from "@/lib/domain";
  import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
@@ -3206,7 +4232,16 @@ index ae888d7e3..87ea66f2a 100644
  import {
  	columnPropertyScope,
  	nameAfterReachedPropertyRename,
-@@ -76,13 +74,42 @@ export interface CasePropertyRenamePlanIssue {
+ } from "@/lib/domain/columnRelation";
+-import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
++import {
++	columnCaseScopes,
++	unsortedTilePropertyHiddenFromResults,
++} from "@/lib/domain/expression/detailRowScope";
+ import {
+ 	type CaseEffectPropertyNameResolver,
+ 	mapCasePropertiesInExpression,
+@@ -76,13 +77,44 @@ export interface CasePropertyRenamePlanIssue {
  	readonly to: string;
  	readonly reason: CasePropertyRenamePlanIssueReason;
  	readonly dependent?: string;
@@ -3235,6 +4270,8 @@ index ae888d7e3..87ea66f2a 100644
 +		case "related-read-changes-meaning":
 +			return `This would change ${issue.dependent}. You can review which related cases it reads first.`;
 +		case "shared-menu-property":
++			if (issue.dependent)
++				return `This rename could change which value ${issue.dependent} shows. You can add the field back in Results or Details first.`;
 +			return `Renaming “${issue.from}” to “${issue.to}” would change what a menu reads across record types. You can review the menu field or choose another name.`;
 +		case "occupied-destination":
 +			return `“${issue.to}” already exists. Add it as another property to rename so no data is overwritten.`;
@@ -3250,7 +4287,12 @@ index ae888d7e3..87ea66f2a 100644
  				: issue.dependent
  					? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
  					: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
-@@ -145,7 +172,7 @@ export function planCasePropertyRenames(
+@@ -141,11 +173,12 @@ function issue(
+ export function planCasePropertyRenames(
+ 	doc: BlueprintDoc,
+ 	mutation: RenameCasePropertiesMutation,
++	{ checkHiddenTiles = false }: { checkHiddenTiles?: boolean } = {},
+ ):
  	| { readonly ok: true; readonly plan: CasePropertyRenamePlan }
  	| { readonly ok: false; readonly issue: CasePropertyRenamePlanIssue } {
  	const sources = new Map<string, number>();
@@ -3259,7 +4301,7 @@ index ae888d7e3..87ea66f2a 100644
  	const destinations = new Map<string, number>();
  	for (const [renameIndex, entry] of mutation.renames.entries()) {
  		if (entry.from === entry.to)
-@@ -161,8 +188,9 @@ export function planCasePropertyRenames(
+@@ -161,8 +194,9 @@ export function planCasePropertyRenames(
  			return issue(entry, renameIndex, "duplicate-source");
  		}
  		sources.set(sourceKey, renameIndex);
@@ -3271,7 +4313,7 @@ index ae888d7e3..87ea66f2a 100644
  		const destinationKey = pairKey(entry.caseType, entry.to);
  		if (destinations.has(destinationKey)) {
  			return issue(entry, renameIndex, "duplicate-destination");
-@@ -195,6 +223,16 @@ export function planCasePropertyRenames(
+@@ -195,6 +229,16 @@ export function planCasePropertyRenames(
  		const index = sources.get(pairKey(type, field));
  		return index === undefined ? undefined : mutation.renames[index]?.to;
  	};
@@ -3288,7 +4330,7 @@ index ae888d7e3..87ea66f2a 100644
  	const affected = (
  		column: Pick<PropertyColumn, "via" | "field">,
  		origin: string,
-@@ -203,9 +241,12 @@ export function planCasePropertyRenames(
+@@ -203,9 +247,12 @@ export function planCasePropertyRenames(
  		const scope = columnPropertyScope(column, origin, relations);
  		// An open link can reach both a property known only through a
  		// write and older cases whose property name cannot change.
@@ -3304,7 +4346,75 @@ index ae888d7e3..87ea66f2a 100644
  			nameAfterReachedPropertyRename(column.field, scope, newName).conflict
  		) {
  			for (const type of scope.types) {
-@@ -242,30 +283,19 @@ export function planCasePropertyRenames(
+@@ -225,47 +272,77 @@ export function planCasePropertyRenames(
+ 		if (!listing?.caseType) continue;
+ 		const results = menuRecordTypes(listing.caseType, listing.caseListConfig);
+ 		for (const col of module.caseListConfig?.columns ?? []) {
+-			if (col.kind === "calculated" || col.readFrom || !col.via) continue;
+-			// A records tab starts the walk at its own row. A shared menu
+-			// starts Results at the case supplied by its source menu.
+-			for (const origin of columnCaseScopes(doc, module, col, results)) {
+-				const conflict = affected(
+-					col,
+-					origin,
+-					`the ${col.via.map((step) => step.identifier).join(" → ")} → ${col.field} column in ${module.name}`,
+-				);
+-				if (conflict !== undefined) return { ok: false, issue: conflict };
++			if (col.kind === "calculated" || col.readFrom) continue;
++			if (col.via) {
++				// A records tab starts the walk at its own row. A shared menu
++				// starts Results at the case supplied by its source menu.
++				for (const origin of columnCaseScopes(doc, module, col, results)) {
++					const conflict = affected(
++						col,
++						origin,
++						`the ${col.via.map((step) => step.identifier).join(" → ")} → ${col.field} column in ${module.name}`,
++					);
++					if (conflict !== undefined) return { ok: false, issue: conflict };
++				}
+ 			}
++
++			// Older hides left no record of the last display. In the absence
++			// of placement or sort evidence, also ask where a Details hide
++			// would restore this field. Historical batches still replay the
++			// original Results interpretation.
++			if (
++				!checkHiddenTiles ||
++				!module.caseListConfig?.detailTabs ||
++				col.visibleInDetail !== false ||
++				col.notOnList ||
++				col.tile ||
++				!firstChangeByName.has(col.field) ||
++				!unsortedTilePropertyHiddenFromResults(module.caseListConfig.tile, col)
++			)
++				continue;
++			const details = columnCaseScopes(
++				doc,
++				module,
++				{ ...col, notOnList: true },
++				results,
++			);
++			if (details.every((type) => results.includes(type))) continue;
++			const types = [...results, ...details]
++				.flatMap((origin) => columnPropertyScope(col, origin, relations).types)
++				.filter((owner) => existingProperties.has(pairKey(owner, col.field)));
++			const scope = { types, open: false };
++			if (!nameAfterReachedPropertyRename(col.field, scope, newName).conflict)
++				continue;
++			const index = types
++				.map((type) => sources.get(pairKey(type, col.field)))
++				.find((i) => i !== undefined);
++			if (index === undefined) continue;
++			return {
++				ok: false,
++				issue: {
++					...issue(mutation.renames[index], index, "shared-menu-property").issue,
++					dependent: `“${col.header || col.field}” in “${module.name}”`,
++				},
++			};
+ 		}
+ 	}
+ 	for (const form of Object.values(doc.forms)) {
  		for (const op of form.caseOperations ?? []) {
  			for (const write of op.writes ?? []) {
  				if (!followsRestoredWritePath(write)) continue;
@@ -3348,7 +4458,7 @@ index ae888d7e3..87ea66f2a 100644
  			}
  		}
  	}
-@@ -300,6 +330,13 @@ export function planCasePropertyRenames(
+@@ -300,6 +377,13 @@ export function planCasePropertyRenames(
  	}
  	for (const menu of Object.values(doc.modules)) {
  		for (const property of moduleCaseProperties(doc, menu)) {
@@ -3362,7 +4472,7 @@ index ae888d7e3..87ea66f2a 100644
  			if (property.types.length < 2) continue;
  			const indexes = property.types.map((type) =>
  				sources.get(pairKey(type, property.name)),
-@@ -553,11 +590,12 @@ export function rewriteCasePropertyCarriers(
+@@ -553,11 +637,12 @@ export function rewriteCasePropertyCarriers(
  			});
  		}
  	}
@@ -3377,7 +4487,7 @@ index ae888d7e3..87ea66f2a 100644
  	}
  	for (const caseType of doc.caseTypes ?? []) {
  		for (const property of caseType.properties) {
-@@ -594,7 +632,7 @@ export function rewriteCasePropertyCarriers(
+@@ -594,7 +679,7 @@ export function rewriteCasePropertyCarriers(
  					mapCasePropertiesInExpression(
  						expression,
  						resolve,
@@ -3386,7 +4496,7 @@ index ae888d7e3..87ea66f2a 100644
  						resolveCaseEffect,
  					),
  				);
-@@ -634,15 +672,15 @@ export function rewriteCasePropertyCarriers(
+@@ -634,15 +719,15 @@ export function rewriteCasePropertyCarriers(
  	}
  }
  
@@ -3407,7 +4517,7 @@ index ae888d7e3..87ea66f2a 100644
  	if (source?.parent_type === undefined) return undefined;
  	if (scope === "host" && source.relationship !== "extension") {
  		return undefined;
-@@ -690,7 +728,7 @@ function rewriteAutomationContent(
+@@ -690,7 +775,7 @@ function rewriteAutomationContent(
  }
  
  function rewriteAutomationCaseProperties(
@@ -3416,7 +4526,7 @@ index ae888d7e3..87ea66f2a 100644
  	automation: Automation,
  	resolve: (caseType: string, property: string) => string | undefined,
  ): void {
-@@ -698,7 +736,11 @@ function rewriteAutomationCaseProperties(
+@@ -698,7 +783,11 @@ function rewriteAutomationCaseProperties(
  		scope: "case" | "parent" | "host";
  		property: string;
  	}): void => {
@@ -3430,7 +4540,7 @@ index ae888d7e3..87ea66f2a 100644
  		const destination = resolve(caseType, target.property);
  		if (destination !== undefined) target.property = destination;
 diff --git a/lib/doc/commitVerdicts.ts b/lib/doc/commitVerdicts.ts
-index 41f2a75ca..0ccc48814 100644
+index 41f2a75ca..881c9193e 100644
 --- a/lib/doc/commitVerdicts.ts
 +++ b/lib/doc/commitVerdicts.ts
 @@ -66,7 +66,7 @@ import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
@@ -3543,21 +4653,36 @@ index 41f2a75ca..0ccc48814 100644
  }
  
  /**
-@@ -782,6 +715,27 @@ function* prepareSteps(
+@@ -733,7 +666,9 @@ function* prepareSteps(
+ 	const renamePlan =
+ 		renameMutation === undefined
+ 			? undefined
+-			: planCasePropertyRenames(prevDoc, renameMutation);
++			: planCasePropertyRenames(prevDoc, renameMutation, {
++					checkHiddenTiles: true,
++				});
+ 	if (renamePlan !== undefined && !renamePlan.ok)
+ 		return {
+ 			mutations,
+@@ -782,6 +717,31 @@ function* prepareSteps(
  					reason: "incompatible-property-name",
  				},
  			};
 +		// A new name can make an existing Search field or saved wording
 +		// read another case type. Only the rewritten document tells us
 +		// whether the same menu would still allow the inverse.
-+		const inverse = planCasePropertyRenames(nextDoc, {
-+			kind: "renameCaseProperties",
-+			renames: renameMutation.renames.map(({ caseType, from, to }) => ({
-+				caseType,
-+				from: to,
-+				to: from,
-+			})),
-+		});
++		const inverse = planCasePropertyRenames(
++			nextDoc,
++			{
++				kind: "renameCaseProperties",
++				renames: renameMutation.renames.map(({ caseType, from, to }) => ({
++					caseType,
++					from: to,
++					to: from,
++				})),
++			},
++			{ checkHiddenTiles: true },
++		);
 +		if (!inverse.ok)
 +			return {
 +				mutations,
@@ -3571,7 +4696,34 @@ index 41f2a75ca..0ccc48814 100644
  	}
  	const refusedAt = results.findIndex((result) => result !== undefined);
  	const refusal = results[refusedAt];
-@@ -1019,7 +973,7 @@ function admissionIssueVerdict(
+@@ -898,15 +858,17 @@ function admissionIssueVerdict(
+ 				validationError(
+ 					"CASE_DETAIL_TAB_MOVE_NEEDS_GROUP",
+ 					"module",
+-					choice === "field"
+-						? "This change would make a saved field read a different case. You can keep a field above it on its tab or show it in Details first."
+-						: choice === "saved"
+-							? "Moving this field to the selected case would remove saved choice labels from Details. You can restore it to Details first."
+-							: choice === "choice"
+-								? "This change would switch which case supplies the choice labels in Details. You can keep a field above the choice on its tab or show the choice there first."
+-								: hiddenLink === undefined
+-									? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
+-									: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
++					choice === "tile"
++						? "Hiding this field would make it read the selected case instead of the record in its tab. You can hide it from Details again with the current layout."
++						: choice === "field"
++							? "This change would make a saved field read a different case. You can keep a field above it on its tab or show it in Details first."
++							: choice === "saved"
++								? "Moving this field to the selected case would remove saved choice labels from Details. You can restore it to Details first."
++								: choice === "choice"
++									? "This change would switch which case supplies the choice labels in Details. You can keep a field above the choice on its tab or show the choice there first."
++									: hiddenLink === undefined
++										? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
++										: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
+ 					{ moduleUuid },
+ 					hiddenLink === undefined && !choice
+ 						? undefined
+@@ -1019,7 +981,7 @@ function admissionIssueVerdict(
  				validationError(
  					"MUTATION_CASE_PROPERTY_RENAME_INVALID",
  					"app",
@@ -3581,15 +4733,18 @@ index 41f2a75ca..0ccc48814 100644
  					{
  						mutationIndex: String(issue.mutationIndex),
 diff --git a/lib/doc/moduleCaseProperties.ts b/lib/doc/moduleCaseProperties.ts
-index 77797e772..64b03dbbb 100644
+index 77797e772..19b79cbd1 100644
 --- a/lib/doc/moduleCaseProperties.ts
 +++ b/lib/doc/moduleCaseProperties.ts
-@@ -18,7 +18,7 @@ import { casePropertyIn } from "@/lib/domain/caseTypes";
+@@ -15,10 +15,10 @@ import { partAnswer } from "@/lib/domain/answers";
+ import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
+ import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
+ import { casePropertyIn } from "@/lib/domain/caseTypes";
++import { menuChoiceGuards } from "@/lib/domain/detailChoiceGuards";
  import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
  import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
  import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 -import { menuChoiceGuards } from "./detailChoiceGuards";
-+import { menuChoiceGuards } from "@/lib/domain/detailChoiceGuards";
  
  interface MenuProperty {
  	readonly slot:
@@ -4152,7 +5307,7 @@ index f020e44ff..2a19238b2 100644
  					sink.edge(
  						casePropertyTargetKey(caseType, target.property),
 diff --git a/lib/doc/userFacingErrors.ts b/lib/doc/userFacingErrors.ts
-index 3ccefd88b..0aa375e11 100644
+index 3ccefd88b..6b628c8a8 100644
 --- a/lib/doc/userFacingErrors.ts
 +++ b/lib/doc/userFacingErrors.ts
 @@ -1144,8 +1144,11 @@ const USER_MESSAGE_BY_CODE: Record<
@@ -4169,16 +5324,29 @@ index 3ccefd88b..0aa375e11 100644
  	MUTATION_CASE_OPERATION_INCOMPLETE: () =>
  		"That edit would leave a case change without something its action needs, so nothing was saved. Open the case change, check its action and target, and make the edit again.",
  	MUTATION_FIELD_PATCH_OVERWRITES_EDIT: () =>
+@@ -1424,6 +1427,7 @@ const USER_MESSAGE_BY_CODE: Record<
+ 		const label = e.details?.hiddenLink
+ 			? q(e.details.hiddenLink)
+ 			: "this field";
++		if (e.details?.choice === "tile") return e.message;
+ 		if (e.details?.choice === "field")
+ 			return e.details.hiddenLink === undefined
+ 				? "Hiding this field would change which case it reads. You can place another field above it on the same tab in Edit tabs."
 diff --git a/lib/doc/detailChoiceGuards.ts b/lib/domain/detailChoiceGuards.ts
-similarity index 94%
+similarity index 95%
 rename from lib/doc/detailChoiceGuards.ts
 rename to lib/domain/detailChoiceGuards.ts
-index 6d1235da3..260595b22 100644
+index 6d1235da3..1adee9a2a 100644
 --- a/lib/doc/detailChoiceGuards.ts
 +++ b/lib/domain/detailChoiceGuards.ts
-@@ -1,25 +1,12 @@
--import {
--	type AppLocalization,
+@@ -1,25 +1,19 @@
++import { documentAnswer, documentAnswerBy, partAnswer } from "./answers";
++import type { BlueprintDoc } from "./blueprint";
++import { casePropertyIn } from "./caseTypes";
++import { caseOptionNames, columnOptionOwners } from "./columnOptionOwners";
++import { effectiveCaseTypes } from "./effectiveCaseTypes";
+ import {
+ 	type AppLocalization,
 -	type BlueprintDoc,
 -	type CaseListConfig,
 -	type Column,
@@ -4186,8 +5354,8 @@ index 6d1235da3..260595b22 100644
 -	casePropertyOptionOccurrences,
 -	casePropertyOptionTranslationUnitId,
 -	effectiveCaseTypes,
--	makeTranslationUnitId,
--	translationUnitIdSegments,
+ 	makeTranslationUnitId,
+ 	translationUnitIdSegments,
 -	type Uuid,
 -} from "@/lib/domain";
 -import {
@@ -4195,45 +5363,68 @@ index 6d1235da3..260595b22 100644
 -	documentAnswerBy,
 -	partAnswer,
 -} from "@/lib/domain/answers";
--import {
++} from "./localization";
++import type { CaseListConfig, Column } from "./modules";
+ import {
 -	caseOptionNames,
 -	columnOptionOwners,
 -} from "@/lib/domain/columnOptionOwners";
-+import type { BlueprintDoc } from "./blueprint";
-+import {casePropertyIn} from "./caseTypes";
-+import {casePropertyOptionOccurrences,casePropertyOptionTranslationUnitId} from "./translationUnits";
-+import {effectiveCaseTypes} from "./effectiveCaseTypes";
-+import {type AppLocalization,makeTranslationUnitId,translationUnitIdSegments} from "./localization";
-+import type { CaseListConfig, Column } from "./modules";
++	casePropertyOptionOccurrences,
++	casePropertyOptionTranslationUnitId,
++} from "./translationUnits";
 +import type { Uuid } from "./uuid";
-+import {documentAnswer,documentAnswerBy,partAnswer} from "./answers";
-+import {caseOptionNames,columnOptionOwners} from "./columnOptionOwners";
  
  export type DetailChoiceGuard =
  	| "restorable"
 diff --git a/lib/domain/expression/detailRowScope.ts b/lib/domain/expression/detailRowScope.ts
-index 962d73a55..f898c57c4 100644
+index 962d73a55..18e15e6e8 100644
 --- a/lib/domain/expression/detailRowScope.ts
 +++ b/lib/domain/expression/detailRowScope.ts
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,11 @@
  import { isKeptAnswer, partAnswer } from "../answers";
  import type { BlueprintDoc } from "../blueprint";
  import { shortColumnDisplay } from "../caseListOrder";
 +import { formerTabs } from "../columnOptionOwners";
-+import { detailChoiceGuards, type DetailChoiceGuards } from "../detailChoiceGuards";
++import {
++	type DetailChoiceGuards,
++	detailChoiceGuards,
++} from "../detailChoiceGuards";
  import {
  	type DetailTab,
  	detailTabForColumn,
-@@ -53,7 +55,7 @@ export function detailColumnRowScope(
+@@ -53,7 +58,8 @@ export function detailColumnRowScope(
  			? saved
  			: list;
  	const tab =
 -		detailTabForColumn(layout, column.uuid) ?? retainedWalkTab(layout, column);
-+		detailTabForColumn(layout, column.uuid) ?? retainedWalkTab(doc, mod, layout, column);
++		detailTabForColumn(layout, column.uuid) ??
++		retainedWalkTab(doc, mod, layout, column);
  	return detailTabRowScope(doc, mod, tab, tables);
  }
  
-@@ -188,9 +190,24 @@ export function usesRetainedDetailTab(column: Column): boolean {
+@@ -136,6 +142,21 @@ export function columnDisplayCaseType(
+ 		: listCaseType;
+ }
+ 
++/** A tile has no hidden Results field except the one its sort reads.
++ * Hiding Details must keep an unsorted property on its own row. */
++export function unsortedTilePropertyHiddenFromResults(
++	tile: CaseListConfig["tile"],
++	column: Column,
++): boolean {
++	return (
++		!!tile &&
++		column.visibleInList === false &&
++		!column.sort &&
++		column.kind !== "calculated" &&
++		!column.readFrom
++	);
++}
++
+ export function columnRunsOnResults(mod: Module, column: Column) {
+ 	return (
+ 		column.notOnList !== true &&
+@@ -188,9 +209,40 @@ export function usesRetainedDetailTab(column: Column): boolean {
  	);
  }
  
@@ -4241,22 +5432,38 @@ index 962d73a55..f898c57c4 100644
 +const possibleFirstFields = partAnswer(
 +	"hidden fields before a records tab",
 +	(config: CaseListConfig) => formerTabs(config, detailTabMembership(config)),
-+	{heldWhileDeriving:true},
++	{ heldWhileDeriving: true },
 +);
 +
 +/** Use the same anchor as withDetailFieldLayout. Earlier apps could
 + * retain the first field immediately before its own tab. Its saved
 + * wording may be the only evidence that it belongs on that tab. */
-+export function tabOnReveal(config:CaseListConfig, id:Uuid, choices?:DetailChoiceGuards, walks = detailWalkTabs(config)) {
-+	return (choices?.get(id) === "former" ? possibleFirstFields(config).get(id) : undefined) ?? walks.get(id);
++export function tabOnReveal(
++	config: CaseListConfig,
++	id: Uuid,
++	choices?: DetailChoiceGuards,
++	walks = detailWalkTabs(config),
++) {
++	return (
++		(choices?.get(id) === "former"
++			? possibleFirstFields(config).get(id)
++			: undefined) ?? walks.get(id)
++	);
 +}
 +
-+function retainedWalkTab(doc:BlueprintDoc,mod:Module,config: CaseListConfig | undefined, column: Column) {
++function retainedWalkTab(
++	doc: BlueprintDoc,
++	mod: Module,
++	config: CaseListConfig | undefined,
++	column: Column,
++) {
  	if (!config?.detailTabs || !usesRetainedDetailTab(column)) return;
 -	return detailWalkTabs(config).get(column.uuid);
-+	const choices = doc.localization && column.kind === "plain" && config.detailTabs.length > 1
-+		? detailChoiceGuards(doc, mod.uuid) : undefined;
-+	return tabOnReveal(config,column.uuid,choices);
++	const choices =
++		doc.localization && column.kind === "plain" && config.detailTabs.length > 1
++			? detailChoiceGuards(doc, mod.uuid)
++			: undefined;
++	return tabOnReveal(config, column.uuid, choices);
  }
  
  /** A shared property must exist in each of its row scopes. A Details-only
@@ -4275,10 +5482,10 @@ index c3d7c9a1c..89fcbd6d0 100644
      - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
      - ``published_search_queries``: the final query wrappers by their menu, for changed validation tests.
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
-index 428e1e8e6..6431d7457 100644
+index 428e1e8e6..a52fdf9eb 100644
 --- a/proof/checks/column_choice_wording.py
 +++ b/proof/checks/column_choice_wording.py
-@@ -1,4 +1,7 @@
+@@ -1,8 +1,11 @@
 -"""Certify the same choice under two spellings of a calculated column in HQ's stored apps."""
 +"""Certify the same choice under two spellings of a calculated column in HQ's stored apps and builds."""
 +
@@ -4287,6 +5494,11 @@ index 428e1e8e6..6431d7457 100644
  
  from proof.checks import changes, xpath_tree
  from proof.checks.differences import pointer_token
+-from proof.rules import _xpath
++from proof.rules import _xpath, suite_cond_as_if
+ 
+ 
+ def _targets(module):
 @@ -15,7 +18,49 @@ def _targets(module):
          yield "search"
  
@@ -4408,7 +5620,7 @@ index 428e1e8e6..6431d7457 100644
  def _pairs(before, after):
      """HQ's detail_column_enum_variable uses the stored expression and one-based physical column."""
      for menu, (a, b) in enumerate(zip(before.get("modules") or [], after.get("modules") or [])):
-@@ -39,39 +138,60 @@ def _pairs(before, after):
+@@ -39,40 +138,67 @@ def _pairs(before, after):
          for screen in ("short", "long"):
              columns = (((m.get("case_details") or {}).get(screen) or {}).get("columns") or [] for m in (a, b))
              for index, (left, right) in enumerate(zip(*columns)):
@@ -4428,7 +5640,7 @@ index 428e1e8e6..6431d7457 100644
 -                variables = {token.text[1:] for token in _xpath.tokens(original) if token.kind == "VAR"}
 -                if variables != labels.keys():
 +                x, y = _bound(original, labels), _bound(published, emitted)
-+                if not x or not y or not xpath_tree.same(x, y):
++                if not x or not y or not xpath_tree.same(suite_cond_as_if.as_if(x), suite_cond_as_if.as_if(y)):
                      continue
 -                owner = f"/{menu}/case_details/{screen}/columns/{index}/field"
 +                root = f"/{menu}/case_details/{screen}/columns/{index}"
@@ -4449,15 +5661,16 @@ index 428e1e8e6..6431d7457 100644
 +    """Keep the calculation once per screen. Only actual overrides require full locale keys."""
      original, published = (app.get("translations") or {} for app in (before, after))
      languages = set(before.get("langs") or []) & set(after.get("langs") or [])
+-    found = {}
+-    for owner, a, b, old, new in _pairs(before, after):
+-        for language in languages:
 +    stored = {}
 +    for language in languages:
-+        for key in original.get(language) or {}:
++        for key in (original.get(language) or {}).keys() | (published.get(language) or {}).keys():
 +            stem, separator, variable = key.rpartition(".enum.")
 +            if separator:
 +                stored.setdefault(stem + separator, set()).add((language, variable))
-     found = {}
--    for owner, a, b, old, new in _pairs(before, after):
--        for language in languages:
++    found, active, incomplete = {}, set(), set()
 +    for owner, a, b, prior, current, variables, reminted, pairs in _pairs(before, after):
 +        reverse = {v: k for k, v in variables.items()}
 +        keys = {(code, k) for code, k in stored.get(prior, ()) if k in variables}
@@ -4474,18 +5687,26 @@ index 428e1e8e6..6431d7457 100644
 +            value, shadow, written = source.get(old), source.get(new), target.get(new)
 +            if isinstance(value, str) and value.strip() and _same_text(value, written):
 +                evidence = [value, shadow, written]
++                active.add(owner)
              elif value in (None, "") and isinstance(shadow, str) and new not in target:
 -                found[owner, old, new, language] = (a, b, None, shadow)
+-    return changes.Sites(column_choice_wording=found)
 +                evidence = [None, shadow, None]
 +            else:
 +                continue
 +            moves.setdefault(variable, [variables[variable], {}])[1][language] = evidence
-+        if moves:
-+            found[owner, prior, current] = (a, b, reminted, moves, pairs)
-     return changes.Sites(column_choice_wording=found)
++        if sum(len(languages) for _, languages in moves.values()) != len(keys):
++            incomplete.add(owner)
++        # Module.get_details projects this physical column into both Case
++        # and Search. Its ordinary strings move even on a screen with no
++        # override. A failed pairing is never an ordinary string.
++        found[owner, prior, current] = (a, b, reminted, moves, pairs)
++    eligible = active - incomplete
++    return changes.Sites(column_choice_wording={key: value for key, value in found.items() if key[0] in eligible})
  
  
-@@ -93,28 +213,213 @@ def source_sites(document, records, configuration):
+ def source_sites(document, records, configuration):
+@@ -93,28 +219,240 @@ def source_sites(document, records, configuration):
      return move_sites(*apps)
  
  
@@ -4508,7 +5729,7 @@ index 428e1e8e6..6431d7457 100644
 +
 +def _projections(field, formula, keys, stem, short):
 +    """HQ sorts template variables by name, but TranslatableEnum.sort_node uses the stored enum order."""
-+    from proof.rules import suite_cond_as_if, suite_xpath_lexemes
++    from proof.rules import suite_xpath_lexemes
 +
 +    calculated = _substituted(formula, dict.fromkeys(keys))
 +    if field is None or not calculated:
@@ -4563,10 +5784,19 @@ index 428e1e8e6..6431d7457 100644
 +
 +def _same_strings(before, after, prior, current, variables, moves):
 +    """Pair by saved choice, not suite position. A dormant destination needs its own exact source witness."""
++    from proof.checks.compare.app_strings import read_back
++
 +    if not before or before.keys() != after.keys():
 +        return None
 +    texts = {}
 +    codes = {artifact.rpartition(":")[2] for artifact in before}
++    # Keep the source evidence verbatim. The build compares the text HQ
++    # reads back from a locale line, which can lose trailing whitespace.
++    shadows = {
++        name: {code: read_back(current + new, alias) for code, (_, alias, _) in languages.items()
++               if code in codes and isinstance(alias, str)}
++        for name, (new, languages) in moves.items()
++    }
 +    for artifact, (raw, left) in before.items():
 +        language = artifact.rpartition(":")[2]
 +        _, right = after[artifact]
@@ -4590,9 +5820,9 @@ index 428e1e8e6..6431d7457 100644
 +            # A language may read the old alias from the default file. Its
 +            # own assignment can only stand for its own disclosed shadow.
 +            if language != "default" and (new in raw or dormant is not None):
-+                if shadow != dormant:
++                if shadow != shadows[name].get(language):
 +                    return None
-+            elif not any(code in codes and shadow == alias for code, (_, alias, _) in languages.items()):
++            elif shadow not in shadows[name].values():
 +                return None
 +            if shadow != value:
 +                rows["changed"][replacement] = [shadow, value]
@@ -4626,7 +5856,29 @@ index 428e1e8e6..6431d7457 100644
 +    return changes.Sites(column_choice_wording=found)
 +
 +
-+def _built_move(difference, records, owner, prior, current):
++def _field_disclosed(records, suite, owner, disclosed):
++    """Every screen of this one column needs its own build proof and every override its exact disclosures."""
++    active = False
++    for key, pair in records.items():
++        if len(key) != 3 or key[0] != owner:
++            continue
++        if not pair or not records.get((suite, *key)):
++            return False
++        _, prior, current = key
++        _, _, _, moves, _ = pair
++        for old, (new, languages) in moves.items():
++            for code, (value, _, _) in languages.items():
++                prefix = f"/app/translations/{pointer_token(code)}/"
++                if prefix + pointer_token(current + new) not in disclosed:
++                    return False
++                if value is not None:
++                    if prefix + pointer_token(prior + old) not in disclosed:
++                        return False
++                    active = True
++    return active
++
++
++def _built_move(difference, records, owner, prior, current, disclosed):
 +    suite = difference.artifact.rpartition("/")[0]
 +    suite = f"{suite}/suite.xml" if suite else "suite.xml"
 +    established = records.get((suite, owner, prior, current))
@@ -4642,13 +5894,17 @@ index 428e1e8e6..6431d7457 100644
 +            return False
 +        if path.endswith("/@id"):
 +            expected = [prior + expected[0], current + expected[1]]
-+        return actual == expected
-+    path = changes.unescaped(difference.at)
-+    if len(path) != 1 or difference.artifact not in texts:
-+        return False
-+    stem = prior if difference.kind == "removed" else current
-+    names = texts[difference.artifact].get(difference.kind, {})
-+    return path[0].startswith(stem) and names.get(path[0].removeprefix(stem)) == actual
++        if actual != expected:
++            return False
++    else:
++        path = changes.unescaped(difference.at)
++        if len(path) != 1 or difference.artifact not in texts:
++            return False
++        stem = prior if difference.kind == "removed" else current
++        names = texts[difference.artifact].get(difference.kind, {})
++        if not path[0].startswith(stem) or names.get(path[0].removeprefix(stem)) != actual:
++            return False
++    return _field_disclosed(records, suite, owner, disclosed)
 +
 +
  def holds(difference, places, sites):
@@ -4680,18 +5936,11 @@ index 428e1e8e6..6431d7457 100644
 -                and f"/app{difference.at}" in disclosed):
 -            dormant = records.get((owner, old, new, path[1]))
 -            if dormant == (a, b, None, difference.before) and difference.kind == "removed" and difference.after is None:
--                return True
 +        a, b, reminted, moves, _ = pair
 +        if difference.check == "proof2":
-+            if not _built_move(difference, records, owner, prior, current):
-+                continue
-+            # A different active label on the same column cannot authorize
-+            # replacing an undisclosed alias, even in another language.
-+            if any(f"/app/translations/{pointer_token(code)}/{pointer_token(k)}" not in disclosed
-+                   for old, (new, languages) in moves.items()
-+                   for code, (saved, shadow, _) in languages.items() if shadow is not None
-+                   for k in ([current + new] if saved is None else [prior + old, current + new])):
-+                continue
++            if _built_move(difference, records, owner, prior, current, disclosed):
+                 return True
++            continue
 +        for variable, (replacement, languages) in moves.items():
 +            old, new = prior + variable, current + replacement
 +            for language, (value, shadow, written) in languages.items():
@@ -4702,8 +5951,6 @@ index 428e1e8e6..6431d7457 100644
 +                )
 +                if f"/app{removed}" not in disclosed or f"/app{destination}" not in disclosed:
 +                    continue
-+                if difference.check == "proof2":
-+                    return True
 +                if row == (f"/modules{owner}", "changed", a, b) or row == (removed, "removed", value, None):
 +                    return True
 +                if difference.kind == "changed" and reminted.get(difference.at) == [difference.before, difference.after]:
@@ -4746,7 +5993,7 @@ index 4cec07ff5..cdd802054 100644
              found.append(build_sites(observed.a.build.files, observed.a.doc))
              if changes.has_search_order_suffix(document):
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index f621b617a..dc74a8ef0 100644
+index f621b617a..51ec64005 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
 @@ -7,6 +7,8 @@ from types import SimpleNamespace
@@ -4758,7 +6005,7 @@ index f621b617a..dc74a8ef0 100644
  
  
  CHANGE = changes.COLUMN_CHOICE_WORDING
-@@ -121,3 +123,204 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
+@@ -121,3 +123,318 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
          assert len(declare(a, b, places)) == 3
          b["modules"][0]["search_config"].update(inline_search=True, auto_launch=True)
          assert not declare(a, b, places)
@@ -4851,9 +6098,120 @@ index f621b617a..dc74a8ef0 100644
 +    assert evidence.count("Actif") == 160  # both raw values per override
 +
 +
++def _one_choice_build(field, key, *, companion=False, english="Active"):
++    """HQ gives Case and Search separate locale ids for the same saved column."""
++    keys = [key]
++    if companion:
++        other = "search_short" if ".case_short." in key else "case_short"
++        keys.append(key.replace(key.split(".")[1], other))
++    details, general, french = [], [], []
++    for locale in sorted(keys):
++        screen = locale.split(".")[1]
++        name = locale.rsplit(".", 1)[1]
++        function = field.replace("$", "$k")
++        text = (f'<text><xpath function="{function}"><variable name="{name}">'
++                f'<locale id="{locale}"/></variable></xpath></text>')
++        details.append(f'<detail id="m0_{screen}"><field/><field><template>{text}</template>'
++                       f'<sort type="string">{text}</sort></field></detail>')
++        general.append(f"{locale}={english}\n")
++        french.append(f"{locale}=Actif\n" if locale == key else f"{locale}=Active\n")
++    return {
++        "suite.xml": "<suite>" + "".join(details) + "</suite>",
++        "default/app_strings.txt": "".join(general),
++        "en/app_strings.txt": "".join(general),
++        "fr/app_strings.txt": "".join(french),
++    }
++
++
++def _next_publish(a, b, before, after, places):
++    document = SimpleNamespace(kind="corpus", next_publish=(CHANGE,), column_choice_wording_places=places)
++    saved = column_choice_wording.move_sites(a, b)
++    sites = changes.merged_sites(saved, column_choice_wording.build_sites(before, after, saved))
++    replay = changes.Sites.from_json(json.loads(json.dumps(sites.as_json())))
++    parsed = [parse_build_files(files, rules=RULES) for files in (before, after)]
++    rows = compare_parsed_builds(*parsed, check="proof2", document="choices")
++    return rows, changes.declared(document, "proof2", rows, sites=replay)[0]
++
++
++@pytest.mark.parametrize("target", ["case_short", "search_short"])
++def test_case_and_search_share_only_the_same_disclosed_physical_field(target):
++    old, new = (key.replace("case_short", target) for key in (OLD, NEW))
++    other = "search_short" if target == "case_short" else "case_short"
++    companion = new.replace(target, other)
++    a, b = app(ORIGINAL, {old: "Actif"}), app(PUBLISHED, {new: "Actif"})
++    for body in (a, b):
++        body["modules"][0]["search_config"] = {"properties": [{"name": "stage"}]}
++    before = _one_choice_build(ORIGINAL, old, companion=True)
++    after = _one_choice_build(PUBLISHED, new, companion=True)
++    places = (OWNER, f"/app/translations/fr/{old}", f"/app/translations/fr/{new}")
++    rows, held = _next_publish(a, b, before, after, places)
++    assert len(rows) == 16  # Template and sort on each screen, two keys per screen in three locales.
++    assert held == rows
++    for wrong in (tuple(p.replace(target, other) for p in places),
++                  (OWNER.replace("columns/1", "columns/0"), *places[1:])):
++        assert not _next_publish(a, b, before, after, wrong)[1]
++
++    # The overridden screen cannot cover a change to the ordinary screen.
++    fr = "fr/app_strings.txt"
++    altered = {**after, fr: after[fr].replace(f"{companion}=Active", f"{companion}=Changed")}
++    assert not _next_publish(a, b, before, altered, places)[1]
++    shadow = {**before, fr: before[fr] + f"{companion}=Dormant\n"}
++    assert not _next_publish(a, b, shadow, after, places)[1]
++    head, marker, rest = after["suite.xml"].partition(f'<detail id="m0_{other}">')
++    detail, tail = rest.split("</detail>", 1)
++    template, sort = detail.split("<sort")
++    for drift in (
++        detail.replace("'a'", "'b'", 1), detail.replace("<field/>", ""),
++        template + "<sort" + sort.replace("'a'", "'b'"),
++        template + "<sort" + sort.replace(companion, new),
++    ):
++        altered = {**after, "suite.xml": head + marker + drift + "</detail>" + tail}
++        assert not _next_publish(a, b, before, altered, places)[1]
++
++
++def test_next_publish_requires_both_paths_of_every_active_override():
++    english = "Active on list"
++    a = app(ORIGINAL, {OLD: "Actif"}, {OLD: english})
++    b = app(PUBLISHED, {NEW: "Actif"}, {NEW: english})
++    before = _one_choice_build(ORIGINAL, OLD, english=english)
++    after = _one_choice_build(PUBLISHED, NEW, english=english)
++    places = (*PLACES, f"/app/translations/en/{OLD}", f"/app/translations/en/{NEW}")
++    rows, held = _next_publish(a, b, before, after, places)
++    assert len(rows) == 8 and held == rows
++    assert not _next_publish(a, b, before, after, PLACES)[1]
++    for missing in places[1:]:
++        assert not _next_publish(a, b, before, after, tuple(p for p in places if p != missing))[1]
++
++
++def test_three_argument_cond_keeps_the_same_label_through_a_remint():
++    def stored(field, piece):
++        key = f"m0.case_short.case_{field.replace('=', '')}_2.enum.k{piece}"
++        body = app(field, {key: "Actif"})
++        column(body)["enum"][0]["key"] = piece
++        return body, key
++
++    original = "cond(_stage = 'a', $nova_text_0000000000, _stage)"
++    piece = "case_text_" + "a" * 32
++    published = f"if(_stage = 'a', ${piece}, _stage)"
++    a, old = stored(original, "nova_text_0000000000")
++    b, new = stored(published, piece)
++    places = (OWNER, f"/app/translations/fr/{old}", f"/app/translations/fr/{new}")
++    assert len(declare(a, b, places)) == 4
++    before = _one_choice_build(original, old)
++    after = _one_choice_build(published, new)
++    rows, held = _next_publish(a, b, before, after, places)
++    assert len(rows) == 12 and held == rows  # Function, variable and locale id twice, plus three pairs of strings.
++    for changed in (published.replace("'a'", "'b'"), published.replace(", _stage)", ", 'different')"),
++                    f"if(_stage = 'a', _stage, ${piece})"):
++        different, wrong = stored(changed, piece)
++        disclosed = (*places[:2], f"/app/translations/fr/{wrong}")
++        assert not declare(a, different, disclosed)
++        assert not _next_publish(a, different, before, _one_choice_build(changed, wrong), disclosed)[1]
++
++
 +@pytest.mark.parametrize("profile", [None, "default-profile"])
 +@pytest.mark.parametrize("ordered,remint,shadow", [
-+    (False, False, None), (True, False, None), (True, False, "Actif"), (True, True, "Dormant"),
++    (False, False, None), (True, False, None), (True, False, "Actif"), (True, True, "Dormant  "),
 +])
 +def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profile, ordered, remint, shadow):
 +    # The override of the first option moves the whole column's locale keys.
@@ -4906,6 +6264,9 @@ index f621b617a..dc74a8ef0 100644
 +    # Four keys per effective language unless the alias already says the same thing.
 +    assert len(rows) == (1 + ordered) * (2 + 3 * remint) + 12 - (shadow == "Actif")
 +    if remint:
++        assert any(row.at == f"/translations/fr/{destination}" and row.before == "Dormant  "
++                   for row in declare(a, b, places))
++        assert any(row.at == f"/{destination}" and row.before == "Dormant" for row in rows)
 +        register = next(change for change in changes.load() if change.change == CHANGE)
 +        for row in register.rows:
 +            if row.check == "proof2":
