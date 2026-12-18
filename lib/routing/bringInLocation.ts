@@ -31,6 +31,15 @@ const SPACE_MAX_LENGTH = 255;
 const NONE: BringInLocation = Object.freeze({ kind: "none" });
 const CHOOSE: BringInLocation = Object.freeze({ kind: "choose" });
 
+/** A retry can return an edited app. Only at birth do its current placements
+ * also tell us what HQ recorded. The app page reads both in one snapshot. */
+export function bringInNeedsPage(
+	receipt: { readonly projectId: string; readonly seq: number },
+	tabProjectId: string | undefined,
+): boolean {
+	return receipt.projectId !== tabProjectId || receipt.seq !== 1;
+}
+
 /** Reads the `hq` state of a query string: `choose`, an app's key, or anything else as `none`. */
 export function bringInLocation(search: string): BringInLocation {
 	const params = new URLSearchParams(search);

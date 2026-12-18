@@ -9,7 +9,9 @@
  */
 
 import type { IdentityMove } from "@/lib/doc/identityMoves";
-import type { Mutation } from "@/lib/doc/types";
+import type { AdmittedMutationBatch } from "@/lib/doc/mutationAdmission";
+import type { RecordedPlacementHolds } from "@/lib/doc/placementHolds";
+import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 
 /** Where the waiting batch came from: an edit, a history step, or the replay
  *  of an edit a publish overtook. */
@@ -21,6 +23,14 @@ export interface PendingIdentityMove {
 	/** Every identity the batch moves, as the dialog states them. */
 	readonly moves: readonly IdentityMove[];
 	readonly origin: IdentityMoveOrigin;
+	/** A Register file restore stays tied to the step and state the person
+	 *  reviewed. The candidate is for checking the restored files only. */
+	readonly history?: {
+		readonly recorded: AdmittedMutationBatch;
+		readonly doc: BlueprintDoc;
+		readonly recordedHolds: RecordedPlacementHolds;
+		readonly nextDoc: BlueprintDoc;
+	};
 }
 
 /** Read and write access to the one waiting batch. */

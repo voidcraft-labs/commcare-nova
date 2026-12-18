@@ -1227,6 +1227,16 @@ function createMutationSchema({
 				kind: z.literal("updateModule"),
 				uuid: uuidSchema,
 				patch: mutationModuleUpdatePatchSchema,
+				/** Restore a deleted form's setting only while the slot is empty. */
+				expectNoSavedRegister: z.literal(true).optional(),
+				/** Compare the saved setting and its use before changing its files. */
+				unusedRegisterFiles: z
+					.strictObject({
+						operation: z.enum(["remove", "restore"]),
+						expectEmitted: z.boolean(),
+						saved: moduleSchema.shape.dormantRegistrationMedia.unwrap(),
+					})
+					.optional(),
 				listedForm: z
 					.strictObject({
 						sourceUuid: uuidSchema,
@@ -1248,6 +1258,28 @@ function createMutationSchema({
 				caseSearchConfigPatch: mutationCaseSearchConfigPatchSchema.optional(),
 			})
 			.superRefine((mutation, ctx) => {
+				if (
+					mutation.expectNoSavedRegister &&
+					!mutation.patch.dormantRegistrationMedia
+				)
+					ctx.addIssue({
+						code: "custom",
+						path: ["expectNoSavedRegister"],
+						message: "Restoring Register files requires the saved setting.",
+					});
+				if (
+					mutation.unusedRegisterFiles &&
+					(Object.keys(mutation.patch).length ||
+						mutation.listedForm ||
+						mutation.ensureCaseListConfig ||
+						mutation.caseSearchConfigOperation ||
+						mutation.caseSearchConfigPatch)
+				)
+					ctx.addIssue({
+						code: "custom",
+						path: ["unusedRegisterFiles"],
+						message: "Changing unused Register files is a complete edit.",
+					});
 				if (
 					mutation.listedForm &&
 					(Object.keys(mutation.patch).length ||

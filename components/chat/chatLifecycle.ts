@@ -4,6 +4,7 @@ import type { ChatStatus } from "ai";
 import type { NovaUIMessage } from "@/lib/chat/attachmentRefs";
 import type { InputRound } from "@/lib/chat/inputRound";
 import type { ThreadDoc } from "@/lib/db/types";
+import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	blueprintDocSchema,
 	type PersistableDoc,
@@ -526,6 +527,20 @@ export interface AppMaterializationActivation {
 	} | null;
 	/** Where a brought-in app came from; null for every other birth. */
 	readonly adoption: AppAdoption | null;
+}
+
+/** The first edit can arrive before the deployment stream. At birth the HQ
+ * source and this document agree on every question, the same case as a
+ * head read in lib/deployment/publishedQuestions.ts. */
+export function hydrateCreatedApp(receipt: AppMaterializationActivation) {
+	const { blueprint, adoption, canEdit, seq } = receipt;
+	if (adoption === null || !canEdit || seq !== 1)
+		return hydratePersistedBlueprint(blueprint);
+	return hydratePersistedBlueprint(blueprint, {
+		publishedQuestions: Object.values(blueprint.fields).map(
+			(field) => field.uuid,
+		),
+	});
 }
 
 /** What a brought-in app's receipt says of where it came from. Declared

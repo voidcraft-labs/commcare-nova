@@ -25,6 +25,7 @@ import {
 } from "@/components/shadcn/dialog";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import type { PendingIdentityMove } from "@/lib/doc/pendingIdentityMove";
+import { useRegisterFileRestore } from "@/lib/routing/useRegisterFileRestore";
 import {
 	useClearPendingIdentityMove,
 	usePendingIdentityMove,
@@ -60,6 +61,7 @@ function IdentityMoveDialogContent({
 	/* The announcing flavor: a batch the freshest document now refuses is
 	 * announced as the error toast, and the dialog closes either way. */
 	const { commitStated } = useBlueprintMutations();
+	const checkRestore = useRegisterFileRestore();
 	return (
 		<DialogContent
 			className="text-left sm:max-w-lg"
@@ -84,7 +86,9 @@ function IdentityMoveDialogContent({
 				<Button
 					type="button"
 					onClick={() => {
-						commitStated(pending.batch, pending.origin);
+						checkRestore(pending, () => {
+							commitStated(pending.batch, pending.origin);
+						});
 					}}
 				>
 					Make the change

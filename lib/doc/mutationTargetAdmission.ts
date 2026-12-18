@@ -13,6 +13,10 @@ import {
 } from "@/lib/doc/openingDayAssignment";
 import { type Mutation, placementTargetKey } from "@/lib/doc/types";
 import {
+	guardsRegisterFiles,
+	registerTargetChanged,
+} from "@/lib/doc/unusedRegisterFiles";
+import {
 	type BlueprintDoc,
 	collectTranslationUnits,
 	effectiveAppLocalization,
@@ -193,6 +197,7 @@ function needsOrderedTargets(mutations: readonly Mutation[]): boolean {
 			m.kind === "updateEntryPoint" ||
 			m.kind === "removeEntryPoint" ||
 			m.kind === "holdPlacements" ||
+			guardsRegisterFiles(m) ||
 			(m.kind === "updateModule" && Object.hasOwn(m.patch, "formsFromMenu")),
 	);
 }
@@ -247,6 +252,7 @@ function orderedTargetInvalid(
 	current: Parameters<TargetGuard>[0],
 	mutation: Mutation,
 ): boolean {
+	if (registerTargetChanged(current, mutation)) return true;
 	if (mutation.kind === "setModuleMedia" && mutation.caseListItem) {
 		return !current.modules[mutation.uuid]?.caseListMenuItem;
 	} else if (

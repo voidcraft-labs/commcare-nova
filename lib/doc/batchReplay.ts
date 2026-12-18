@@ -1,6 +1,20 @@
 import type { AdmittedMutationBatch } from "./mutationAdmission";
-import { appliedBatch } from "./mutations";
+import { appliedBatch, type TargetGuard } from "./mutations";
 import type { BlueprintDoc } from "./types";
+import {
+	guardsRegisterFiles,
+	missingRegisterForm,
+	registerTargetChanged,
+} from "./unusedRegisterFiles";
+
+/** A peer changed the setting a pending edit expects. Let the server
+ * resolve the whole batch before showing any of its other changes. */
+export class RegisterFilesChanged extends Error {}
+
+const checkRegisterFiles: TargetGuard = (current, mutation) => {
+	if (registerTargetChanged(current, mutation))
+		throw new RegisterFilesChanged();
+};
 
 // A history entry can keep a command alive for a long time. Never let that
 // retain whole documents. Losing an intermediate version just costs a replay.
@@ -32,7 +46,12 @@ export function replayBatch(
 		const after = held.after.deref();
 		if (after) return after;
 	}
-	const after = appliedBatch(before, batch).doc;
+	const after = appliedBatch(
+		before,
+		batch,
+		batch.some(guardsRegisterFiles) ? checkRegisterFiles : undefined,
+	).doc;
+	if (missingRegisterForm(after, batch)) throw new RegisterFilesChanged();
 	rememberApplication(before, batch, after);
 	return after;
 }

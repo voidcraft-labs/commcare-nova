@@ -7,9 +7,13 @@ import { describe, expect, it } from "vitest";
 import { COMMCARE_SERVER_IDS } from "@/lib/commcare/servers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import { withIdentityMoves } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { canonicalAppGenesis, emptyBlueprintDoc } from "@/lib/doc/scaffolds";
-import { parseAppMaterializationReceipt } from "../chatLifecycle";
+import {
+	hydrateCreatedApp,
+	parseAppMaterializationReceipt,
+} from "../chatLifecycle";
 
 const APP_ID = "4f1d5a0c-7c3e-4c2b-9a51-2d8e6b0f3a17";
 
@@ -76,6 +80,37 @@ const adoptedReceipt = {
 };
 
 describe("the adopted receipt", () => {
+	it("reviews a submitted answer's first move before the deployment stream arrives", () => {
+		const activation = parseAppMaterializationReceipt(adoptedReceipt);
+		if (!activation) throw new Error("Expected an adopted app.");
+		const doc = hydrateCreatedApp(activation);
+		const rename = {
+			kind: "updateField",
+			uuid: genesis.fieldUuid,
+			targetKind: "text",
+			patch: { id: "visit_name" },
+		} as const;
+		expect(withIdentityMoves(doc, [rename]).moves).toMatchObject([
+			{
+				subject: { kind: "submitted-question", fieldUuid: genesis.fieldUuid },
+			},
+		]);
+		expect(toPersistableDoc(doc)).toEqual(blueprint);
+
+		for (const raw of [
+			blankReceipt,
+			designSliceReceipt,
+			{ ...adoptedReceipt, seq: 3 },
+			{ ...adoptedReceipt, canEdit: false, role: "viewer" },
+		]) {
+			const other = parseAppMaterializationReceipt(raw);
+			if (!other) throw new Error("Expected a valid receipt.");
+			expect(
+				withIdentityMoves(hydrateCreatedApp(other), [rename]).moves,
+			).toEqual([]);
+		}
+	});
+
 	it("parses with its adoption", () => {
 		expect(parseAppMaterializationReceipt(adoptedReceipt)).toEqual(
 			adoptedReceipt,

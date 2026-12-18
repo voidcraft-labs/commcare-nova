@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
@@ -443,6 +443,7 @@ describe("case-write projection watermark", () => {
 	it("advances for a whole-document reseed with no mutation proof", () => {
 		const store = createBlueprintDocStore();
 		store.getState().load(makeDoc());
+		store.getState().startTracking();
 		const baseline = store.getState().caseWriteProjectionRevision;
 		store.getState().commitDoc(
 			editDoc(makeDoc(), (draft) => {
@@ -450,6 +451,8 @@ describe("case-write projection watermark", () => {
 			}),
 		);
 		expect(store.getState().caseWriteProjectionRevision).toBe(baseline + 1);
+		expect(store.getState().canUndo).toBe(false);
+		expect(store.getState().peekCommandBatches()).toEqual([]);
 	});
 });
 
@@ -839,7 +842,13 @@ describe("createBlueprintDocStore", () => {
 		store.getState().load(makeDoc({ appName: "New" }));
 		store.getState().beginAgentWrite(); // bracket open
 		store.getState().startTracking(); // deferred — bracket still open
-		apply(store, [{ kind: "setAppName", name: "InBracket" }]);
+		const candidate = mutationCommitVerdict(
+			store.getState().doc,
+			[{ kind: "setAppName", name: "InBracket" }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		assert(candidate.ok);
+		store.getState().commitDoc(candidate.nextDoc, candidate.mutations);
 		expect(store.getState().canUndo).toBe(false);
 		store.getState().endAgentWrite(); // bracket closes → deferred release fires
 		apply(store, [{ kind: "setAppName", name: "After" }]);
@@ -854,12 +863,25 @@ describe("nested suppression ownership", () => {
 		const store = createBlueprintDocStore();
 		store.getState().load(makeDoc({ appName: "Base" }));
 		store.getState().startTracking();
+		store.getState().beginAgentWrite();
 		store.getState().beginRemoteApply();
 		store.getState().beginRemoteApply();
 		store.getState().endRemoteApply();
 		expect(store.getState().remoteFrameApplyInProgress).toBe(true);
+		// A reconciler refold can carry the peer's admitted commands as proof.
+		const peer = mutationCommitVerdict(
+			store.getState().doc,
+			[{ kind: "setAppName", name: "Peer" }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		assert(peer.ok);
+		store.getState().commitDoc(peer.nextDoc, peer.mutations);
 		store.getState().endRemoteApply();
 		expect(store.getState().remoteFrameApplyInProgress).toBe(false);
+		store.getState().endAgentWrite();
+		expect(store.getState().doc.appName).toBe("Peer");
+		expect(store.getState().canUndo).toBe(false);
+		expect(store.getState().peekCommandBatches()).toEqual([]);
 	});
 	it("releases deferred birth tracking only after every nested bracket closes", () => {
 		const store = createBlueprintDocStore();
