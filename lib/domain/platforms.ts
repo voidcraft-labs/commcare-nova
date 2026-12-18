@@ -1264,7 +1264,7 @@ export const PLATFORM_FEATURES: Readonly<
 		channel: "structure",
 		webApps: {
 			reading: "different",
-			note: "Results shows a location on a named tile or below the heading in a group of custom tiles. Other Results layouts hide it. Details shows the coordinates, and a project space with the case list map can show each case's first location on a map",
+			note: "workers see the location in Results only on a named tile or below the heading in a group of custom tiles. Details shows the coordinates. If the project space has the case list map, workers can see each case's first location on it",
 		},
 		android: { reading: "runs" },
 	},
