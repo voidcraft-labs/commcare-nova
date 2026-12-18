@@ -399,7 +399,10 @@ class HqViews:
 
     def _kept(self, request: HqRequest, url_name, asked=None, response_body=None) -> None:
         """What a walk records of a request beside HQ's answer: a submission's instance, a search's parameters."""
-        if request.method != "POST":
+        # A focused Android visit can keep the fixture even when the device
+        # fails while ordering its results. HQ reads that search from the URL.
+        keep_get = self.capture_search_fixtures and request.method == "GET" and url_name in SEARCHES
+        if request.method != "POST" and not keep_get:
             return
         if url_name in RECEIVERS:
             parts = multipart_parts(request)
@@ -414,7 +417,7 @@ class HqViews:
                 )
             )
         elif url_name in SEARCHES or url_name in {CLAIM, "case_fixture"}:
-            read = parse_qs(request.body.decode("utf-8"), keep_blank_values=True)
+            read = parse_qs(request.query if keep_get else request.body.decode("utf-8"), keep_blank_values=True)
             kept = Search(path=request.path, params=tuple((key, tuple(values)) for key, values in sorted(read.items())),
                           fixture=response_body if self.capture_search_fixtures and url_name != CLAIM else None)
             if url_name == "case_fixture":

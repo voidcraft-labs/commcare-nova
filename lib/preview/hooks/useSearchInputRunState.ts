@@ -90,8 +90,8 @@ export interface SearchInputRunState {
 		automatic?: boolean,
 	) => Record<string, string>;
 	readonly changeDraft: (next: SearchInputValues) => void;
-	/** Keep typing canceled by a snapshot refresh before its debounce. */
-	readonly holdDraft: (next: SearchInputValues) => void;
+	/** Keep typing interrupted by a refresh or by a screen covering Search. */
+	readonly holdDraft: (next: SearchInputValues, covered?: boolean) => void;
 	/** A late check may still belong to the screen before a refresh. */
 	readonly acceptsAnswers: () => boolean;
 	readonly submit: (next: SearchInputValues, automatic?: boolean) => void;
@@ -433,15 +433,20 @@ export function useSearchInputRunState(args: {
 	// An interruption before the debounce retained the edit locally. Only
 	// the same run can publish it, with the reconciled prompts and the hidden
 	// values available when the screen opens again. Consume it once.
-	const interrupted = useRef<SearchRunState | undefined>(undefined);
+	const interrupted = useRef<
+		{ previous: SearchRunState; held: SearchRunState } | undefined
+	>(undefined);
 	useEffect(() => {
-		if (opening.refreshing) return;
-		const held = interrupted.current;
+		const edit = interrupted.current;
+		// The pane's cleanup queues its draft before this effect runs. A
+		// menu can cover a ready Search without a pending data load, so
+		// the first effect can still see the state before that edit.
+		if (!edit || opening.refreshing || stored === edit.previous) return;
 		interrupted.current = undefined;
 		if (
-			held === stored &&
+			edit.held === stored &&
 			opening.ready &&
-			held.scopeKey === opening.scopeKey &&
+			stored.scopeKey === opening.scopeKey &&
 			current.responseReplaced
 		)
 			onDraftAnswers?.(moduleUuid, requestAnswers(current.draft));
@@ -475,14 +480,14 @@ export function useSearchInputRunState(args: {
 		resolveHidden: desired.resolveHidden,
 		widgetAnswers: desired.widgetAnswers,
 		requestAnswers,
-		holdDraft: (next) => {
+		holdDraft: (next, covered) => {
 			if (
-				!active.current?.refreshing ||
-				active.current.scopeKey !== args.scopeKey
+				active.current?.scopeKey !== args.scopeKey ||
+				(!active.current.refreshing && !(covered && acceptsAnswers()))
 			)
 				return;
 			const held = changeSearchRunDraft(current, current, next, false);
-			interrupted.current = held;
+			interrupted.current = { previous: current, held };
 			setStored((previous) => (previous === current ? held : previous));
 		},
 		changeDraft: (next) => {

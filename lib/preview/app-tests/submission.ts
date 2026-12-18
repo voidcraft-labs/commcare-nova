@@ -202,6 +202,7 @@ export async function submitAppTest(
 	});
 	if (!result.caseDatabasePatch)
 		throw new Error("The submission did not return its saved record state.");
+	await context.nextTask.begin();
 	// Like Preview's device journal, count only rows with a case action.
 	// A receipt may repeat an unchanged selected case from the opening.
 	const patch = result.caseDatabasePatch;
@@ -810,6 +811,7 @@ export async function submitAppTest(
 		// Preview shows on the saved form's links.
 		const refused = appTestDataRefusal(context, error);
 		if (!expectedAppTestRefusal(refused)) throw error;
+		await context.nextTask.discard();
 		return {
 			state: {
 				...state,

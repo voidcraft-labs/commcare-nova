@@ -36,11 +36,13 @@
 
 import type { CSSProperties } from "react";
 import {
+	type CaseListOrderPlan,
 	type CaseTileLayout,
 	type Column,
 	columnOnList,
 	NAMED_TILE_SLOTS,
 	tileCellFor,
+	tileCellOnlyOnAndroid,
 } from "@/lib/domain";
 import {
 	type TileCellProjection,
@@ -59,9 +61,47 @@ export interface TileResultsColumn {
 	 * has none.
 	 */
 	readonly valueHidden: boolean;
-	readonly prefixLabel?: boolean;
+	readonly prefixLabel?: string;
 	readonly rawValue?: boolean;
 	readonly namedSlot?: boolean;
+}
+
+/** Both Preview and App Tests read the same cell. Web Apps renders
+ * zero-width fields only in the body repeated for each group member. */
+export function tileValuePresentation(
+	entry: TileResultsColumn,
+	rules: PreviewPlatformRules,
+	groupedBody: boolean,
+): "hidden" | "raw" | "group-raw" | "formatted" {
+	if (entry.valueHidden) return "hidden";
+	if (
+		tileCellOnlyOnAndroid(
+			entry.column,
+			entry.column.tile,
+			entry.namedSlot === true,
+		)
+	) {
+		if (rules.searchOnlyTileCell === "drawn") return "raw";
+		return groupedBody ? "group-raw" : "hidden";
+	}
+	return entry.rawValue ? "raw" : "formatted";
+}
+
+/** A named tile prints the slot's own heading before its value. A sort
+ * label belongs to the column that authored it, so read that column's
+ * projected wording even if it is hidden from Results. A blank app string
+ * is a no-break space. An image has no prefix at all. */
+export function namedTileHeading(
+	slot: NonNullable<CaseListOrderPlan["workerSortFields"]>[number],
+	columns: ReadonlyMap<string, Column>,
+): string | undefined {
+	const source = slot.textHeading;
+	if (source === undefined) return undefined;
+	const text =
+		source === "column"
+			? columns.get(slot.column)?.header
+			: (columns.get(source.column)?.sort?.label ?? source.text);
+	return text || "\u00a0";
 }
 
 /**
@@ -79,7 +119,19 @@ export interface TileResultsColumn {
 export function tileResultsColumns(
 	listOrderedColumns: readonly Column[],
 	layout: CaseTileLayout | undefined,
+	plan?: CaseListOrderPlan,
 ): readonly TileResultsColumn[] {
+	let headings: Map<string, string> | undefined;
+	if (layout?.namedSlots && plan?.workerSortFields) {
+		headings = new Map();
+		const columns = new Map(
+			listOrderedColumns.map((column) => [column.uuid, column]),
+		);
+		for (const slot of plan.workerSortFields) {
+			const heading = namedTileHeading(slot, columns);
+			if (heading !== undefined) headings.set(slot.column, heading);
+		}
+	}
 	return listOrderedColumns.flatMap<TileResultsColumn>((column) => {
 		if (!columnOnList(column)) return [];
 		const hidden = column.visibleInList === false;
@@ -97,11 +149,15 @@ export function tileResultsColumns(
 						rawValue: layout.rawSlots?.some(
 							(slot) => layout.namedSlots?.[slot] === column.uuid,
 						),
-						prefixLabel: NAMED_TILE_SLOTS.some(
-							(slot) =>
-								slot.endsWith("Text") &&
-								layout.namedSlots?.[slot] === column.uuid,
-						),
+						prefixLabel: headings
+							? headings.get(column.uuid)
+							: NAMED_TILE_SLOTS.some(
+										(slot) =>
+											slot.endsWith("Text") &&
+											layout.namedSlots?.[slot] === column.uuid,
+									)
+								? column.header
+								: undefined,
 					}),
 				},
 			];

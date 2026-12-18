@@ -7,7 +7,13 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { createRef, useImperativeHandle, useMemo } from "react";
+import {
+	createRef,
+	useImperativeHandle,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -213,9 +219,11 @@ function openingSearch(
 	function ControlledSearch({
 		scope,
 		snapshot = lookup,
+		covered = false,
 	}: {
 		scope: string;
 		snapshot?: typeof lookup | null;
+		covered?: boolean;
 	}) {
 		const answers = useCompletedStandingSearchAnswers(doc);
 		const setStanding = useSetPreviewStandingSearchState();
@@ -256,7 +264,11 @@ function openingSearch(
 			latest,
 			setStanding,
 		}));
-		if (current.pending) return null;
+		const searchCovered = useRef(false);
+		useLayoutEffect(() => {
+			searchCovered.current = covered;
+		}, [covered]);
+		if (current.pending || covered) return null;
 		return (
 			<SearchInputForm
 				clearRef={clearRef}
@@ -274,7 +286,9 @@ function openingSearch(
 					if (rejected) rejectedPost.resolve();
 				}}
 				widgetAnswers={current.widgetAnswers}
-				onInterruptedDraft={current.holdDraft}
+				onInterruptedDraft={(next) =>
+					current.holdDraft(next, searchCovered.current)
+				}
 				onChange={(next) => {
 					onChange(next);
 					current.changeDraft(next);
@@ -319,6 +333,9 @@ function openingSearch(
 		onSubmit,
 		onChange,
 		unmount,
+		cover: (scope = "people") =>
+			rerender(<ControlledSearch scope={scope} covered />),
+		back: () => rerender(<ControlledSearch scope="people" />),
 		reopen: () => rerender(<ControlledSearch scope="revised" />),
 		clear: () => {
 			runRef.current?.clear();
@@ -327,6 +344,61 @@ function openingSearch(
 		},
 	};
 }
+
+it("keeps the last edit when a menu covers Search before the typing delay", async () => {
+	const search = openingSearch("draft");
+	vi.useFakeTimers();
+	try {
+		act(() => search.run.submit(search.run.draft));
+		const prior = search.current()?.submitted;
+		expect(prior?.get("case_name")).toBe("Ada");
+		expect(prior?.get("region")).toBe("North");
+		const name = screen.getByRole("textbox", { name: /Name/ });
+		fireEvent.input(name, { target: { value: "May" } });
+		fireEvent.input(name, { target: { value: "Maya" } });
+		// Each keystroke cancels the preceding timer. None should send
+		// the intermediate value while the worker is still typing.
+		expect(search.published).not.toHaveBeenCalled();
+		expect(search.current()?.draft.get("case_name")).toBe("Ada");
+		search.cover();
+		expect(search.current()?.latest).toMatchObject({
+			case_name: "Maya",
+			region: "North",
+		});
+		search.back();
+		await act(() => vi.advanceTimersByTimeAsync(300));
+		const returned = screen.getByRole<HTMLInputElement>("textbox", {
+			name: /Name/,
+		});
+		expect(returned.value).toBe("Maya");
+		expect(search.current()?.submitted).toBe(prior);
+		expect(search.published).toHaveBeenCalledOnce();
+		expect(search.onChange).not.toHaveBeenCalled();
+		expect(search.onSubmit).not.toHaveBeenCalled();
+	} finally {
+		search.unmount();
+		vi.useRealTimers();
+	}
+});
+
+it("discards pending typing when a menu covers a different Search", async () => {
+	const search = openingSearch("draft");
+	vi.useFakeTimers();
+	try {
+		fireEvent.input(screen.getByRole("textbox", { name: /Name/ }), {
+			target: { value: "Maya" },
+		});
+		search.cover("revised");
+		search.reopen();
+		await act(() => vi.advanceTimersByTimeAsync(300));
+		expect(search.current()?.draft.get("case_name")).toBe("Ada");
+		expect(search.current()?.latest).toBeUndefined();
+		expect(search.published).not.toHaveBeenCalled();
+	} finally {
+		search.unmount();
+		vi.useRealTimers();
+	}
+});
 
 it("gives Back an interrupted edit once with the refreshed hidden answer", async () => {
 	const search = openingSearch("draft");

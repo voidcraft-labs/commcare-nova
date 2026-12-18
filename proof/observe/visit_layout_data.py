@@ -1,5 +1,7 @@
 """Two visits with distinguishable values for the Details and persistent context reader journeys."""
 
+from dataclasses import replace
+
 from proof.observe.casedata import CaseDatabase, CaseRecord, USER_ID, USERNAME
 
 
@@ -21,3 +23,18 @@ def visits():
 
     return CaseDatabase(USER_ID, USERNAME, (), (visit("west", "Amina", "West", "Monday"),
                                                 visit("east", "Baraka", "East", "Tuesday")))
+
+
+def named_heading_visits():
+    """Valid coordinates before the named tile adds its heading."""
+    database = visits()
+    values = {
+        "visit_part_1": "https://example.org/visit",
+        "visit_part_5": "1.25 2.75",
+        "visit_part_6": "12 24 15 24 15 20",
+        "visit_part_7": "12 24 14 22",
+    }
+    return replace(database, cases=tuple(
+        replace(case, properties=tuple((key, values.get(key, value)) for key, value in case.properties))
+        for case in database.cases
+    ))

@@ -78,7 +78,7 @@ import { CaseTileGroup } from "@/components/preview/shared/CaseTileGroup";
 import { HiddenItemsReveal } from "@/components/preview/shared/HiddenItemsReveal";
 import {
 	ListFilterBox,
-	rowsMatchingFilterText,
+	readFilteredPage,
 } from "@/components/preview/shared/listFilter";
 import {
 	PinnedCaseTile,
@@ -150,7 +150,6 @@ import { STANDARD_CASE_SELECTION_MAXIMUM } from "@/lib/domain/caseSelectionLimit
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
 import { UNREADABLE_VIEWER_TIME_ZONE_TITLE } from "@/lib/domain/deviceTimeZone";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
-import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import {
 	calculatedSortWordingId,
@@ -173,7 +172,6 @@ import {
 	caseListDefaultSearchLaunch,
 	caseListDefaultSearchOpening,
 	caseListLaunchesDefaultSearch,
-	caseListReadsResults,
 	caseListScreenStep,
 	resultsConstraintContext,
 } from "@/lib/preview/caseListPhase";
@@ -187,7 +185,6 @@ import {
 	caseListPlaceOnSearch,
 } from "@/lib/preview/caseListReturn";
 import {
-	type CaseListSortChoice,
 	caseListSortAfterFilterText,
 	caseListSortOptions,
 	LIST_ORDER,
@@ -252,7 +249,10 @@ import {
 	type ClaimSearchedCasesResult,
 	isPreviewUnavailable,
 } from "@/lib/preview/engine/caseDataBindingTypes";
-import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
+import {
+	type PreviewDataRefusal,
+	readPreviewScreen,
+} from "@/lib/preview/engine/dataRefusal";
 import {
 	formDisplayVisibility,
 	navigationSelectedCase,
@@ -303,6 +303,12 @@ import {
 	useDeviceJournal,
 } from "@/lib/preview/hooks/useCaseDataBinding";
 import { useCaseListOrderPlan } from "@/lib/preview/hooks/useCaseListOrderPlan";
+import {
+	CASE_LIST_PAGE_SIZE,
+	useCaseListMenuReturnFocus,
+	useCaseListPage,
+	useCaseListSearch,
+} from "@/lib/preview/hooks/useCaseListPage";
 import { useClaimSearchedCases } from "@/lib/preview/hooks/useClaimSearchedCases";
 import { useEntryPointLaunch } from "@/lib/preview/hooks/useEntryPointLaunch";
 import { usePreviewMenuSource } from "@/lib/preview/hooks/usePreviewMenuSource";
@@ -311,7 +317,6 @@ import {
 	usePreviewStandingSearchState,
 	useSetPreviewStandingSearchState,
 } from "@/lib/preview/hooks/usePreviewStandingSearch";
-import { useRestoreScopeKey } from "@/lib/preview/hooks/useRestoreScopeKey";
 import {
 	useCaseListStepSession,
 	useSubmissionKey,
@@ -435,8 +440,6 @@ import { PreviewFormChoiceIcon, PreviewNavigationIcon } from "./MenuScreenRows";
 /** Canvas width where search sits beside the results instead of above
  *  them: the same responsive truth the running app follows. */
 const SPLIT_MIN_WIDTH = 760;
-/** Keep real case populations bounded in both the SQL payload and the DOM. */
-const CASE_LIST_PAGE_SIZE = 50;
 const UNEDITED_FILTER_BOX = { text: "", edited: false } as const;
 const EMPTY_SEARCH_INPUT_VALUES: ReadonlyMap<string, string> = new Map();
 /** Stable empty catalog slice: a fresh `[]` per render would defeat the
@@ -1303,13 +1306,6 @@ export function CaseListScreen({
 		if (moduleUuid !== undefined)
 			setPreviewSearchState(moduleUuid, manualSearch());
 	}, [reopenSearch, moduleUuid, setPreviewSearchState]);
-	/* The answer map starts empty, just like a Search submitted with every
-	 * prompt blank. Until a Search runs, Android browses the worker's own
-	 * cases. A retained submission applies only while its action is relevant. */
-	const activeSearchInputValues =
-		searchActionIsRelevant && searchRun.hasSubmitted
-			? searchRun.submitted
-			: undefined;
 	/* Registration can return to a list containing only the new case.
 	 * Formplayer can also return to an empty list after failing to select
 	 * a supplied case from a link, even when the Search itself found rows. */
@@ -1320,6 +1316,30 @@ export function CaseListScreen({
 			return [searchState.registeredCaseId];
 		return undefined;
 	}, [searchState]);
+	const standingSearch = submittedSearchOf(searchState);
+	// A menu past Results can replay the query for its forms. The chosen
+	// case still belongs to the last list. Wait for the list's own run
+	// on Back before replacing its page or taking the new answers.
+	const replayPastList =
+		searchState?.kind === "completed" && searchState.rerunPastList === true;
+	const listVisibility = !current
+		? "outgoing"
+		: heldChoices === undefined
+			? "list"
+			: "menu";
+	const listShown = listVisibility === "list";
+	const {
+		readsList,
+		active: activeSearchInputValues,
+		forPlace: searchForPlace,
+		previous: placeSeen,
+	} = useCaseListSearch(listShown, step, {
+		hasSubmitted: searchRun.hasSubmitted,
+		submitted: searchRun.submitted,
+		readsRegisteredCase: fixedResultCaseIds !== undefined,
+		standingSearch: standingSearch !== undefined,
+		searchRelevant,
+	});
 	/* A completed or submitted search's Results read HQ's search population,
 	 * not the worker's restore; so do the reads of cases chosen from them. */
 	const readsSearchResults =
@@ -1363,6 +1383,35 @@ export function CaseListScreen({
 		listPurpose,
 		readsSearchResults,
 	);
+	// A paused Search still owns its Results configuration, even on an
+	// advanced menu whose browse list has different types and exclusions.
+	const placeUsesResults =
+		fixedResultCaseIds !== undefined || searchForPlace !== undefined;
+	// The menu, quick filter and page redraws use the same surviving
+	// worker rules, including when a named tile drops a calculation.
+	const orderUsesSearch = !formsReadSearch && placeUsesResults;
+	const orderConfig = useMemo(() => {
+		if (!config?.calculatedSorts) return config;
+		return {
+			...config,
+			calculatedSorts: config.calculatedSorts.map((rule) => {
+				const value = localizedValues.get(
+					calculatedSortWordingId(rule.uuid, orderUsesSearch),
+				);
+				return typeof value === "string" ? { ...rule, label: value } : rule;
+			}),
+		};
+	}, [orderUsesSearch, config, localizedValues]);
+	const orderPlan = useCaseListOrderPlan(
+		moduleUuid,
+		orderConfig,
+		orderUsesSearch ? "search" : "case",
+	);
+	const placeExclusions = workerListExcludedOwners(
+		mod,
+		listPurpose,
+		placeUsesResults,
+	);
 	const replacementRevision = useCaseDataReplacementRevision(
 		appId,
 		caseType?.name,
@@ -1375,92 +1424,38 @@ export function CaseListScreen({
 		readonly edited: boolean;
 	}>(UNEDITED_FILTER_BOX);
 	const filterText = filterBox.text;
-	/* Paging belongs to the effective module query. A newly submitted Search or
-	 * authored config changes that query identity and synchronously derives page
-	 * zero; no effect-frame can briefly request a stale far-away page. */
-	const [pageSelection, setPageSelection] = useState<{
-		readonly scopeEpoch: number;
-		readonly moduleUuid: Uuid | undefined;
-		readonly caseTypeName: string | undefined;
-		readonly config: CaseListConfig | undefined;
-		readonly submitted: typeof activeSearchInputValues;
-		readonly excludedOwnerIdsExpression: Expression | undefined;
-		readonly replacementRevision: number;
-		readonly index: number;
-	}>({
+	const [filterRedraw, setFilterRedraw] = useState(0);
+	const previewPersonaUuid = usePreviewPersonaUuid();
+	const standingSubmission = standingSearch?.submission ?? "";
+	const {
+		restoreScopeKey,
+		selectionScopeKey,
+		draws,
+		orderDrawLoad,
+		caseTypeForPage,
+		page: casePage,
+		pageIndex: requestedPageIndex,
+		selectPage,
+		sortChoice,
+		chooseSort,
+	} = useCaseListPage({
+		appId,
 		scopeEpoch,
 		moduleUuid,
 		caseTypeName: caseType?.name,
 		config,
-		submitted: activeSearchInputValues,
-		excludedOwnerIdsExpression,
+		placeExclusions,
 		replacementRevision,
-		index: 0,
+		previewSessionId,
+		previewPersonaUuid,
+		standingSubmission,
+		visibility: listVisibility,
+		platform,
+		orderDraws: platformRules.orderDraws,
+		orderConfig: placeUsesResults ? canonicalConfig : readConfig,
+		orderPlan,
+		search: searchForPlace,
 	});
-	const pageScopeMatches =
-		pageSelection.scopeEpoch === scopeEpoch &&
-		pageSelection.moduleUuid === moduleUuid &&
-		pageSelection.caseTypeName === caseType?.name &&
-		pageSelection.config === config &&
-		pageSelection.submitted === activeSearchInputValues &&
-		pageSelection.excludedOwnerIdsExpression === excludedOwnerIdsExpression &&
-		pageSelection.replacementRevision === replacementRevision;
-	const requestedPageIndex = pageScopeMatches ? pageSelection.index : 0;
-	const casePage = useMemo(
-		() => ({
-			offset: requestedPageIndex * CASE_LIST_PAGE_SIZE,
-			limit: CASE_LIST_PAGE_SIZE,
-		}),
-		[requestedPageIndex],
-	);
-	/* The worker's picks in the list's Sort by belong to the list's query
-	 * identity and to the platform Preview plays: an authored list or
-	 * platform starts from the list's own order. A search run again keeps or
-	 * lets go the pick as the platform does (below). A pick keeps the page,
-	 * as both platforms keep the worker's place. */
-	const [sortSelection, setSortSelection] = useState<{
-		readonly scope: typeof pageSelection;
-		readonly platform: typeof platform;
-		readonly choice: CaseListSortChoice;
-	}>({ scope: pageSelection, platform, choice: LIST_ORDER });
-	const sortScopeMatches =
-		sortSelection.platform === platform &&
-		sortSelection.scope.scopeEpoch === scopeEpoch &&
-		sortSelection.scope.moduleUuid === moduleUuid &&
-		sortSelection.scope.caseTypeName === caseType?.name &&
-		sortSelection.scope.config === config &&
-		sortSelection.scope.excludedOwnerIdsExpression ===
-			excludedOwnerIdsExpression &&
-		sortSelection.scope.replacementRevision === replacementRevision;
-	const sortChoice = sortScopeMatches ? sortSelection.choice : LIST_ORDER;
-	const chooseSort = useCallback(
-		(choice: CaseListSortChoice) => {
-			setSortSelection({
-				scope: {
-					scopeEpoch,
-					moduleUuid,
-					caseTypeName: caseType?.name,
-					config,
-					submitted: activeSearchInputValues,
-					excludedOwnerIdsExpression,
-					replacementRevision,
-					index: 0,
-				},
-				platform,
-				choice,
-			});
-		},
-		[
-			caseType?.name,
-			config,
-			excludedOwnerIdsExpression,
-			moduleUuid,
-			platform,
-			replacementRevision,
-			scopeEpoch,
-			activeSearchInputValues,
-		],
-	);
 	/* The worker's place in the list (its page, filter text and pick) as
 	 * they come back to it, and as a search runs again, is the platform's
 	 * (`lib/preview/caseListReturn.ts`, `PreviewPlatformRules.caseListReturn`).
@@ -1469,20 +1464,11 @@ export function CaseListScreen({
 	 * moves nothing. A step back keeps the place in Web Apps and shows a new
 	 * list on Android; a forward step (a submission landing here, a menu, a
 	 * crumb, Home) starts it afresh on both. */
-	const listShown = current && heldChoices === undefined;
 	const [lookupVisit, setLookupVisit] = useState(0);
 	const [textAtDetails, setTextAtDetails] = useState<string | undefined>(
 		undefined,
 	);
-	const [placeSeen, setPlaceSeen] = useState<{
-		readonly shown: boolean;
-		readonly search: typeof activeSearchInputValues;
-	}>({ shown: listShown, search: activeSearchInputValues });
-	if (
-		placeSeen.shown !== listShown ||
-		placeSeen.search !== activeSearchInputValues
-	) {
-		setPlaceSeen({ shown: listShown, search: activeSearchInputValues });
+	if (placeSeen.shown !== listShown || placeSeen.search !== searchForPlace) {
 		const place: CaseListPlace = {
 			page: requestedPageIndex,
 			filter: filterBox,
@@ -1490,7 +1476,7 @@ export function CaseListScreen({
 		};
 		let next = place;
 		// Search again clears the submission but keeps the pick on Web Apps.
-		if (placeSeen.search !== activeSearchInputValues)
+		if (placeSeen.search !== searchForPlace)
 			next = searchActionIsRelevant
 				? caseListPlaceOnSearch(next, platformRules.caseListReturn)
 				: { ...next, sort: LIST_ORDER };
@@ -1519,49 +1505,16 @@ export function CaseListScreen({
 			}
 		}
 		if (next.filter !== filterBox) setFilterBox(next.filter);
-		const scopeNow = {
-			scopeEpoch,
-			moduleUuid,
-			caseTypeName: caseType?.name,
-			config,
-			submitted: activeSearchInputValues,
-			excludedOwnerIdsExpression,
-			replacementRevision,
-		};
-		if (next.page !== requestedPageIndex)
-			setPageSelection({ ...scopeNow, index: next.page });
-		if (next.sort !== sortChoice)
-			setSortSelection({
-				scope: { ...scopeNow, index: 0 },
-				platform,
-				choice: next.sort,
-			});
+		if (next.page !== requestedPageIndex) selectPage(next.page);
+		if (next.sort !== sortChoice) chooseSort(next.sort);
 	}
 	const deferFocus = useDeferredFocus();
 	const choosePage = useCallback(
 		(index: number) => {
-			setPageSelection({
-				scopeEpoch,
-				moduleUuid,
-				caseTypeName: caseType?.name,
-				config,
-				submitted: activeSearchInputValues,
-				excludedOwnerIdsExpression,
-				replacementRevision,
-				index: Math.max(0, index),
-			});
+			selectPage(index);
 			deferFocus(() => resultsTitleRef.current?.focus());
 		},
-		[
-			caseType?.name,
-			config,
-			excludedOwnerIdsExpression,
-			moduleUuid,
-			replacementRevision,
-			scopeEpoch,
-			activeSearchInputValues,
-			deferFocus,
-		],
+		[selectPage, deferFocus],
 	);
 	const [openCase, setOpenCase] = useState<{
 		readonly row: CaseRowWithCalculated;
@@ -1686,7 +1639,6 @@ export function CaseListScreen({
 	const routeCaseReplaced =
 		routeCaseId !== undefined &&
 		routeRevisionRef.current.revision !== replacementRevision;
-	const stateScopeKey = `${scopeEpoch}:${moduleUuid ?? ""}`;
 	const stateScopeRef = useRef({ scopeEpoch, moduleUuid });
 	const stateBelongsToModule =
 		stateScopeRef.current.scopeEpoch === scopeEpoch &&
@@ -1716,7 +1668,6 @@ export function CaseListScreen({
 		navigate.replace({ kind: "cases", moduleUuid });
 	}, [routeCaseReplaced, moduleUuid, navigate, setPreviewSelectedCase]);
 
-	const previewPersonaUuid = usePreviewPersonaUuid();
 	const lookup = canonicalConfig?.deviceLookup;
 	const lookupRun = uuidSchema.safeParse(previewSessionId).data;
 	const commandModule = requestingModuleUuid ?? moduleUuid;
@@ -2072,17 +2023,6 @@ export function CaseListScreen({
 		lastAutomaticLookup.current = automaticLookupKey;
 		void startAutomaticLookup();
 	}, [automaticLookupKey]);
-	// What this worker's device holds is derived from their assignment and the
-	// place tree, and neither is an argument to the read. Sign both into the
-	// request so an assignment edit or a place move re-asks instead of serving
-	// the previous worker's rows.
-	const restoreScopeKey = useRestoreScopeKey(previewPersonaUuid);
-	/* A claim is a case row the store holds, so the restore scope follows
-	 * what the worker owns and a claim never retires the choice that made
-	 * it: the device's next read holds the claimed case. */
-	const standingSearch = submittedSearchOf(searchState);
-	const standingSubmission = standingSearch?.submission ?? "";
-	const selectionScopeKey = `${standingSubmission}\u0000${stateScopeKey}\u0000${restoreScopeKey}\u0000${previewSessionId}`;
 	const openedSearchResult = usePreviewSearchResultDetail(previewSessionId);
 	const openEntryResult =
 		openCase?.resultDetail?.scope === selectionScopeKey ? openCase : undefined;
@@ -2382,14 +2322,6 @@ export function CaseListScreen({
 	});
 	const csqlRuntime =
 		deviceValues.kind === "ready" ? deviceValues.value : undefined;
-	/* Back can rebuild a list before its Search prompts open. Keep the
-	 * worker's own cases and their actions off that Search while it restores. */
-	const readsList = caseListReadsResults(step, {
-		hasSubmitted: searchRun.hasSubmitted,
-		readsRegisteredCase: fixedResultCaseIds !== undefined,
-		standingSearch: standingSearch !== undefined,
-		searchRelevant,
-	});
 	/* MenuSessionFactory.rebuildSessionFromFrame checks the case against
 	 * the references. If it stops here, EntityScreen.initListSubScreen
 	 * leaves the list empty. A filter or sort requests the full list.
@@ -2412,11 +2344,14 @@ export function CaseListScreen({
 	const waitsForFilter = unqueried && !frameAutoSelect;
 	const {
 		state: listState,
+		waitingForOrder,
+		waitingForAnswers,
 		fetching,
 		queryConstraintSource,
 		reload: reloadCases,
 	} = useCases({
 		appId,
+		outgoing: !current || replayPastList,
 		...(lookupMatchesHere && {
 			androidLookupReceipt: lookupMatchesHere.receipt,
 			androidLookupDisplay: activeLookup ? "matches" : "all",
@@ -2439,7 +2374,7 @@ export function CaseListScreen({
 			deviceValues.kind === "lookup-failed" ||
 			deviceValues.kind === "unavailable"
 				? undefined
-				: caseType?.name,
+				: caseTypeForPage,
 		...(fixedResultCaseIds === undefined
 			? {}
 			: { caseIds: fixedResultCaseIds }),
@@ -2495,7 +2430,14 @@ export function CaseListScreen({
 		...(csqlRuntime !== undefined && { csqlRuntime }),
 		chosenCaseIds: stepSession.chosenCaseIds,
 		sortChoice,
+		filterBeforeSort: filterText !== "",
+		filterRedraw,
+		orderDrawLoad,
 	});
+	// A redraw can leave the previous rows on screen even before the
+	// request starts. Every way to choose a row must wait for its result.
+	const resultsBusy =
+		waitingForOrder || waitingForAnswers || fetching || validatingSelection;
 	const soleCase =
 		listState.kind === "rows" &&
 		listState.totalCount === 1 &&
@@ -2787,36 +2729,22 @@ export function CaseListScreen({
 	// Results and Details are independent compositions: each reads its OWN
 	// sequence, so rearranging one running-app screen cannot silently
 	// rearrange the other.
-	const listOrderedColumns =
-		config === undefined
-			? []
-			: orderedColumns(config, "list").map((column) =>
-					projectWorkerColumn(column, claimsAtResult, false, localizedValues),
-				);
-	const shownColumns = listOrderedColumns.filter(
-		(col) => col.visibleInList ?? true,
-	);
-	const visibleColumns = shownColumns.filter(ordinaryCaseResultCell);
-	/* The quick filter matches what a device's search matches: every field's
-	 * text, the hidden fields and the order plan's carriers included, an
-	 * image map's field by the path a device holds for its image. */
-	const orderConfig = useMemo(() => {
-		if (!config?.calculatedSorts) return config;
+	const { listOrderedColumns, shownColumns, visibleColumns } = useMemo(() => {
+		const listOrderedColumns =
+			config === undefined
+				? []
+				: orderedColumns(config, "list").map((column) =>
+						projectWorkerColumn(column, claimsAtResult, false, localizedValues),
+					);
+		const shownColumns = listOrderedColumns.filter(
+			(col) => col.visibleInList ?? true,
+		);
 		return {
-			...config,
-			calculatedSorts: config.calculatedSorts.map((rule) => {
-				const value = localizedValues.get(
-					calculatedSortWordingId(rule.uuid, claimsAtResult),
-				);
-				return typeof value === "string" ? { ...rule, label: value } : rule;
-			}),
+			listOrderedColumns,
+			shownColumns,
+			visibleColumns: shownColumns.filter(ordinaryCaseResultCell),
 		};
-	}, [claimsAtResult, config, localizedValues]);
-	const orderPlan = useCaseListOrderPlan(
-		moduleUuid,
-		orderConfig,
-		claimsAtResult ? "search" : "case",
-	);
+	}, [config, claimsAtResult, localizedValues]);
 	/* The list's Sort by, as the platform Preview plays lists it, over the
 	 * plan in the language Preview shows. */
 	const sortOptions = useMemo(
@@ -2825,12 +2753,12 @@ export function CaseListScreen({
 				? []
 				: caseListSortOptions({
 						plan: orderPlan,
-						columns: config.columns,
+						columns: listOrderedColumns,
 						rules: platformRules.sortMenu,
 						tiled: config.tile !== undefined,
 						choice: sortChoice,
 					}),
-		[config, orderPlan, platformRules.sortMenu, sortChoice],
+		[config, listOrderedColumns, orderPlan, platformRules.sortMenu, sortChoice],
 	);
 	const pickSort = useCallback(
 		(column: string) => {
@@ -2861,7 +2789,11 @@ export function CaseListScreen({
 	 * NO square (the wire gives it no `<style>`, so the device draws an empty
 	 * zero-size item); it is carried only so ordering keeps working, which is
 	 * why the set is derived here rather than from `visibleColumns`. */
-	const tileColumns = tileResultsColumns(listOrderedColumns, config?.tile);
+	const tileColumns = tileResultsColumns(
+		listOrderedColumns,
+		config?.tile,
+		orderPlan,
+	);
 	const tileProjection = projectTileGrid(tileColumns.map((c) => c.column));
 	/* Presence of the layout is the switch; an unplaced tile has no geometry
 	 * to draw, so Results keeps the row layout rather than rendering an empty
@@ -3054,17 +2986,39 @@ export function CaseListScreen({
 	/* The held menu takes focus as it shows, as a menu reached by choosing a
 	 * case does. It shows again each time the worker steps back to it. */
 	const heldMenuShown = stateBelongsToModule && heldChoices !== undefined;
+	const onSubScreen =
+		multiFormMenuChoices !== undefined ||
+		displayedFormMenuCase !== null ||
+		displayedOpenCase !== null ||
+		detailCaseId !== undefined;
+	// A menu covers Search even on desktop. On a narrow screen Details
+	// covers it too. The form's old cleanup needs this committed visibility
+	// to distinguish covering the pane from ordinary typing.
+	const coversSearch = heldMenuShown || (!split && onSubScreen);
+	const searchCovered = useRef(false);
+	useLayoutEffect(() => {
+		searchCovered.current =
+			current && accessPhase === "authorized" && coversSearch;
+	}, [current, accessPhase, coversSearch]);
 	/* A step back off the menu, by its Back, the strip's or the browser's,
 	 * returns focus to the case it was opened for, while the list is the
 	 * screen on show. */
 	const listOnScreen = loc.kind === "cases" && loc.moduleUuid === moduleUuid;
-	const heldMenuWasShownRef = useRef(heldMenuShown);
 	useEffect(() => {
-		const wasShown = heldMenuWasShownRef.current;
-		heldMenuWasShownRef.current = heldMenuShown;
 		if (heldMenuShown) focusNextFrame(() => formMenuBackRef.current);
-		else if (wasShown && listOnScreen) restoreResultsFocus();
-	}, [focusNextFrame, heldMenuShown, listOnScreen, restoreResultsFocus]);
+	}, [focusNextFrame, heldMenuShown]);
+	useCaseListMenuReturnFocus({
+		visibility: listOnScreen ? listVisibility : "outgoing",
+		scope: selectionScopeKey,
+		waiting: resultsBusy || state.kind === "loading" || state.kind === "idle",
+		// The run takes a replay in the effect below. Until then even
+		// a settled page can still show the previous Search answers.
+		awaitingReplay: () =>
+			standingSearch !== undefined &&
+			searchRun.refusal === undefined &&
+			heldSearchRef.current !== submittedSearchKey(standingSearch),
+		restore: restoreResultsFocus,
+	});
 	/** Choosing the cases opens the menu as a step of its own, an entry at
 	 *  the list's URL after the list (`navigate.holdPreviewMenu`). A choice
 	 *  made on a case's details replaces them: a device leaves the details
@@ -3175,7 +3129,7 @@ export function CaseListScreen({
 			groupedResult === undefined ? undefined : groupedPageRows(groupedResult),
 		[groupedResult],
 	);
-	const matchedRows = useMemo(() => {
+	const { rows: matchedRows, refusal: filterRefusal } = useMemo(() => {
 		const allRows = groupedRows?.rows ?? loadedRows;
 		// Web Apps refreshes the current list after a stopped icon action and
 		// suppresses the rejected row during that visit.
@@ -3183,16 +3137,19 @@ export function CaseListScreen({
 			iconHiddenRows?.scope === selectionScopeKey
 				? allRows.filter((row) => !iconHiddenRows.ids.has(row.case_id))
 				: allRows;
-		if (activeLookup) return rows;
-		return rowsMatchingFilterText(
-			visibleColumns,
+		if (activeLookup) return { rows, refusal: undefined };
+		// The worker plan can reach a named tile's heading or hidden key
+		// even when the ordinary row has no corresponding cell.
+		return readFilteredPage(
+			listOrderedColumns,
 			rows,
 			filterText,
 			resultsDisplayContext,
 			orderPlan,
 			{
 				fuzzy: fuzzyListSearch,
-				rules: platformRules.listFilter,
+				rules: platformRules,
+				optimizations: config?.optimizations,
 				edited: filterBox.edited,
 				imageReference,
 				sortChoice,
@@ -3207,12 +3164,13 @@ export function CaseListScreen({
 		sortChoice,
 		groupedRows,
 		loadedRows,
-		visibleColumns,
+		listOrderedColumns,
 		filterText,
 		filterBox.edited,
 		resultsDisplayContext,
 		orderPlan,
-		platformRules.listFilter,
+		platformRules,
+		config?.optimizations,
 	]);
 	const matchingGroups = useMemo(
 		() =>
@@ -3304,6 +3262,8 @@ export function CaseListScreen({
 					})
 				: caseCount(totalMatchingCases);
 	const pagerSummary = message("showingResults", { count: range });
+	const showPager =
+		state.kind === "rows" && !filterRefusal && pagedUnitTotal > settledPageSize;
 	const announcedResultCount = filterActive
 		? visibleResultCount
 		: message(pageLocalFilter ? "showingResults" : "resultsFound", {
@@ -3536,6 +3496,10 @@ export function CaseListScreen({
 			heldSearchRef.current = undefined;
 		}
 		if (moduleUuid === undefined || !current) return;
+		if (replayPastList) {
+			heldSearchRef.current = undefined;
+			return;
+		}
 		/* Follow the standing context only after any refreshed data has
 		 * been reconciled with the answers this screen holds. */
 		if (searchRun.pending === true || searchRun.refusal !== undefined) return;
@@ -3558,6 +3522,7 @@ export function CaseListScreen({
 	}, [
 		current,
 		moduleUuid,
+		replayPastList,
 		searchTask,
 		searchState,
 		searchRun,
@@ -3674,6 +3639,7 @@ export function CaseListScreen({
 		if (
 			!autoSelectSingle ||
 			!current ||
+			resultsBusy ||
 			automaticallyChosen.current === automaticStep ||
 			!soleCase ||
 			filterText
@@ -3690,6 +3656,7 @@ export function CaseListScreen({
 		autoSelectSingle,
 		automaticStep,
 		current,
+		resultsBusy,
 		soleCase,
 		filterText,
 		rowAction,
@@ -3716,7 +3683,7 @@ export function CaseListScreen({
 			(lookupOpensHere &&
 				(!activeLookupSetup || "error" in activeLookupSetup)) ||
 			heldMenuShown ||
-			fetching ||
+			resultsBusy ||
 			state.kind !== "rows" ||
 			automaticSelectionCount === 0 ||
 			automaticSelectionCount > selectionMaximum ||
@@ -3740,7 +3707,7 @@ export function CaseListScreen({
 		activeLookupSetup,
 		lookupOpensHere,
 		heldMenuShown,
-		fetching,
+		resultsBusy,
 		state,
 		automaticSelectionCount,
 		selectionMaximum,
@@ -4187,7 +4154,7 @@ export function CaseListScreen({
 		}
 	};
 	const toggleMultipleCase = (row: CaseRowWithCalculated) => {
-		if (validatingSelection) return;
+		if (resultsBusy) return;
 		const choice = choiceOf(row);
 		const alreadySelected = selectedChoices.some(
 			(selected) => selected.caseId === choice.caseId,
@@ -4206,7 +4173,7 @@ export function CaseListScreen({
 		);
 	};
 	const chooseVisibleCases = () => {
-		if (validatingSelection) return;
+		if (resultsBusy) return;
 		const selectableRows =
 			tileCards === undefined
 				? filteredRows
@@ -4330,6 +4297,7 @@ export function CaseListScreen({
 			csqlRuntime,
 			chosenCaseIds: stepSession.chosenCaseIds,
 			sortChoice,
+			orderDrawLoad,
 			viewerTimeZone: viewerTimeZone(),
 			...(selectionJournal && {
 				deviceJournal: {
@@ -4802,7 +4770,9 @@ export function CaseListScreen({
 							onPostErrors={searchRun.recordPostErrors}
 							widgetAnswers={searchRun.widgetAnswers}
 							onChange={searchRun.changeDraft}
-							onInterruptedDraft={searchRun.holdDraft}
+							onInterruptedDraft={(next) =>
+								searchRun.holdDraft(next, searchCovered.current)
+							}
 							onSubmit={submitSearch}
 							submitLabel={searchButton}
 							localizeValidationMessage={localizeSearchValidationMessage}
@@ -5239,7 +5209,7 @@ export function CaseListScreen({
 				>
 					{mod.name}
 				</h1>
-				{state.kind === "rows" && (
+				{state.kind === "rows" && !filterRefusal && (
 					<>
 						<span
 							data-results-count
@@ -5463,6 +5433,7 @@ export function CaseListScreen({
 					</Button>
 				)}
 			{((state.kind === "rows" && loadedRows.length > 0) ||
+				waitingForOrder ||
 				emptyFrame ||
 				(frameBrowse && !unqueried)) && (
 				<div className="mb-3">
@@ -5491,18 +5462,27 @@ export function CaseListScreen({
 							if (lookupFrame && lookupRun)
 								setLookupUsesText({ frame: lookupFrame, run: lookupRun });
 							setFilterBox({ text, edited: true });
-							if (lookupFrame && text !== filterText) choosePage(0);
+							if (text === filterText) return;
+							if (lookupFrame) choosePage(0);
+							// Filter this page narrows the rows already here. Dropping a
+							// sort pick or drawing again could replace the page itself.
+							if (pageLocalFilter) return;
 							const sortAfter = caseListSortAfterFilterText(
 								sortChoice,
 								platformRules.sortMenu,
 							);
-							if (text !== filterText && sortAfter !== sortChoice)
-								chooseSort(sortAfter);
+							// Resetting the sort already requests fresh values.
+							if (sortAfter !== sortChoice) chooseSort(sortAfter);
+							else if (draws && platformRules.orderDraws === "per-request")
+								// Read after the new filter state commits, including on Clear.
+								setFilterRedraw((revision) => revision + 1);
 						}}
-						resultCount={filterActive ? matchingFilterCount : undefined}
+						resultCount={
+							filterActive && !filterRefusal ? matchingFilterCount : undefined
+						}
 						scope={pageLocalFilter ? "page" : "results"}
 					/>
-					{pageLocalFilter && (
+					{pageLocalFilter && !filterRefusal && (
 						<p className="mt-2 text-xs leading-relaxed text-nova-text-muted">
 							{message("pageFilterScope", {
 								count: caseCount(loadedRows.length),
@@ -5522,7 +5502,7 @@ export function CaseListScreen({
 							type="button"
 							variant="outline"
 							onClick={chooseVisibleCases}
-							disabled={fetching || validatingSelection}
+							disabled={resultsBusy}
 						>
 							{message("chooseAllShown")}
 						</Button>
@@ -5539,9 +5519,12 @@ export function CaseListScreen({
 			)}
 			{config &&
 				state.kind === "rows" &&
+				!filterRefusal &&
 				deviceValues.kind !== "unavailable" && (
 					<CaseMap
-						config={config}
+						busy={resultsBusy}
+						listOrderedColumns={listOrderedColumns}
+						orderPlan={orderPlan}
 						platform={platform}
 						confirmed={caseListMapConfirmed}
 						rows={filteredRows}
@@ -5551,6 +5534,7 @@ export function CaseListScreen({
 				)}
 			<ResultsBody
 				emptyFrame={emptyFrame}
+				filterRefusal={filterRefusal}
 				state={
 					/* The device's cases the search reads didn't load: the
 					 * Results can't be read until they do. */
@@ -5608,9 +5592,9 @@ export function CaseListScreen({
 								maximum: selectionMaximum,
 							}
 				}
-				busy={fetching || validatingSelection}
+				busy={resultsBusy}
 			/>
-			{manualMultipleSelection && (
+			{manualMultipleSelection && !filterRefusal && (
 				<MultiSelectionTray
 					choices={selectedChoices}
 					maximum={selectionMaximum}
@@ -5662,7 +5646,7 @@ export function CaseListScreen({
 						})}
 				</p>
 			)}
-			{state.kind === "rows" && pagedUnitTotal > settledPageSize && (
+			{showPager && (
 				<nav
 					aria-label={message("resultsPages")}
 					className="mt-4 flex flex-wrap items-center justify-between gap-3"
@@ -5702,14 +5686,6 @@ export function CaseListScreen({
 		</div>
 	);
 
-	/* Right-hand pane priority mirrors the running app's screen stack: the
-	 * form menu (post-selection) sits above the detail confirm, which sits
-	 * above the results list. */
-	const onSubScreen =
-		multiFormMenuChoices !== undefined ||
-		displayedFormMenuCase !== null ||
-		displayedOpenCase !== null ||
-		detailCaseId !== undefined;
 	/* A read Core makes as this screen loads that refuses data the device
 	 * lacks stops it on a phone: the Search action's condition stops the list,
 	 * and a Search screen's starting or hidden value stops the search, which a
@@ -5757,7 +5733,9 @@ export function CaseListScreen({
 				>
 					{/* Stacked + a sub-screen open = the narrow experience: the
 					 *  sub-screen takes the whole canvas, search waits behind Back. */}
-					{(split || !onSubScreen) && searchPane}
+					{/* A form menu replaces the query sidebar even on desktop
+					 * (Web Apps showMenu and isSidebarEnabled). */}
+					{!coversSearch && searchPane}
 					{step === "search" && !onSubScreen ? null : multiFormMenuChoices !==
 						undefined ? (
 						multiFormMenuPane
@@ -5878,12 +5856,18 @@ function CasesLoading() {
 function ResultsBody({
 	workerEmptyText,
 	emptyFrame,
+	filterRefusal,
 	...props
 }: Parameters<typeof ResultsContent>[0] & {
 	readonly workerEmptyText?: string;
 	readonly emptyFrame: boolean;
+	readonly filterRefusal?: PreviewDataRefusal;
 }) {
 	const message = useWorkerMessage();
+	if (filterRefusal && props.state.kind === "rows")
+		return (
+			<PreviewDataRefusalPanel surface="filter" reason={filterRefusal.reason} />
+		);
 	const stopped = emptyFrame && props.state.kind === "idle";
 	const content = stopped ? (
 		<CaseListEmptyNotice

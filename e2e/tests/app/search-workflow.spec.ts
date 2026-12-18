@@ -565,17 +565,19 @@ test("a list lets its Search action's search, and a Search screen asked for agai
 	});
 });
 
-test("clearing a completed desktop search requests all matches and keeps the cleared answers on Back", {
-	tag: "@seed:search-standing",
-}, async ({ scenario, page }) => {
-	const { searchStanding } = seedFor(scenario, "search-standing");
-	const { clinic, finding, searched, other, prompt } = SEARCH_STANDING_SEED;
-	await page.setViewportSize({ width: 1280, height: 900 });
+async function openDesktopSearch(
+	page: Page,
+	searchStanding: { appId: string; route: string },
+	menu:
+		| typeof SEARCH_STANDING_SEED.searching
+		| typeof SEARCH_STANDING_SEED.finding,
+) {
+	const { clinic, prompt } = SEARCH_STANDING_SEED;
 	const editor = await openWorkflowSetting(
 		page,
 		buildUrl(searchStanding.route, {
 			kind: "search-config",
-			moduleUuid: finding.moduleUuid,
+			moduleUuid: menu.moduleUuid,
 		}),
 	);
 	const saved = page.waitForResponse(
@@ -595,14 +597,66 @@ test("clearing a completed desktop search requests all matches and keeps the cle
 	const menuItem = (name: string) =>
 		main.getByRole("button", { name: new RegExp(`^${name}\\b`) });
 	await menuItem(clinic.name).click();
-	await menuItem(finding.name).click();
+	await menuItem(menu.name).click();
 	const rows = main
 		.getByRole("list", { name: "Cases", exact: true })
 		.getByRole("listitem");
 	await expect(rows).toHaveCount(2);
 	const search = main.getByRole("search", { name: "Search" });
 	const answer = search.getByRole("textbox", { name: prompt.label });
-	await answer.fill(searched.answer);
+	return { main, menuItem, rows, search, answer };
+}
+
+async function continueWithPendingAnswer(
+	page: Page,
+	{ main, search, answer }: Awaited<ReturnType<typeof openDesktopSearch>>,
+	next: string,
+) {
+	const proceed = main.getByRole("button", { name: "Continue", exact: true });
+	await expect(proceed).toBeVisible();
+	// Wide enough for side-by-side Search and Details. The menu reached
+	// from Details has no sidebar to submit another patient's search.
+	await expect(search).toBeVisible();
+	await proceed.click({ trial: true });
+	// Continue covers the field before its 300 ms typing delay expires.
+	// Keyboard activation works while animation frames are paused.
+	await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"));
+	try {
+		await answer.fill(next);
+		await expect(answer).toHaveValue(next);
+		await proceed.press("Enter");
+		await expect(main.locator("[data-form-menu-case-title]")).toBeVisible();
+		await expect(search).toHaveCount(0);
+		await expect(
+			main.getByRole("button", { name: "Clear search" }),
+		).toHaveCount(0);
+	} finally {
+		await page.clock.resume();
+	}
+}
+
+test("a desktop form menu replaces Search and Back returns focus to the chosen patient", {
+	tag: "@seed:search-standing",
+}, async ({ scenario, page }) => {
+	const { searchStanding } = seedFor(scenario, "search-standing");
+	const { searching, searched, other } = SEARCH_STANDING_SEED;
+	await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+	await page.setViewportSize({ width: 1800, height: 900 });
+	const desktop = await openDesktopSearch(page, searchStanding, searching);
+	const { main, rows, search, answer } = desktop;
+	const second = rows
+		.nth(1)
+		.getByRole("button", { name: /^View details for / });
+	await second.click();
+	await expect(answer).toHaveValue("");
+	await continueWithPendingAnswer(page, desktop, searched.answer);
+	await page.goBack();
+	await expect(second).toBeFocused();
+	// The draft comes back alongside the results of the original search.
+	await expect(answer).toHaveValue(searched.answer);
+	await expect(rows).toHaveCount(2);
+	await expect(rows.filter({ hasText: searched.caseName })).toHaveCount(1);
+	await expect(rows.filter({ hasText: other.caseName })).toHaveCount(1);
 	await search
 		.getByRole("button", { name: "Search All Cases", exact: true })
 		.click();
@@ -611,7 +665,14 @@ test("clearing a completed desktop search requests all matches and keeps the cle
 	await main.getByRole("button", { name: "Clear search" }).click();
 	await expect(answer).toHaveValue("");
 	await expect(rows).toHaveCount(2);
-	await expect(rows.filter({ hasText: other.caseName })).toHaveCount(1);
+});
+
+/** Delay the real response for one patient query. Other reads proceed normally. */
+async function holdPatientResults(
+	page: Page,
+	moduleUuid: string,
+	value: string,
+) {
 	const manifest = JSON.parse(
 		readFileSync(".next/server/server-reference-manifest.json", "utf8"),
 	) as {
@@ -627,45 +688,138 @@ test("clearing a completed desktop search requests all matches and keeps the cle
 			.map(([id]) => id),
 	);
 	expect(loadCases.size).toBeGreaterThan(0);
+	const requests = removableRoutes(page);
+	const release = Promise.withResolvers<void>();
+	const queries: (string | undefined)[] = [];
+	let status: number | undefined;
+	let delivered = false;
+	await requests.route("**/build/**", async (route) => {
+		const request = route.request();
+		const actionId = request.headers()["next-action"];
+		if (!actionId || !loadCases.has(actionId)) return route.continue();
+		const args: unknown = request.postDataJSON();
+		const query: unknown = Array.isArray(args) ? args[0] : undefined;
+		if (
+			typeof query !== "object" ||
+			query === null ||
+			!("moduleUuid" in query) ||
+			query.moduleUuid !== moduleUuid ||
+			!("inputValues" in query)
+		)
+			return route.continue();
+		const inputs = query.inputValues as Record<string, string> | undefined;
+		const answer = inputs?.[SEARCH_STANDING_SEED.prompt.name];
+		queries.push(answer);
+		if (answer !== value) return route.continue();
+		const response = await route.fetch();
+		status = response.status();
+		await release.promise;
+		await route.fulfill({ response });
+		delivered = true;
+	});
+	return {
+		queries,
+		waitForResults: () =>
+			expect
+				.poll(() => ({ queries, status }))
+				.toEqual({ queries: expect.arrayContaining([value]), status: 200 }),
+		deliver: async () => {
+			release.resolve();
+			await expect.poll(() => delivered).toBe(true);
+		},
+		dispose: async () => {
+			release.resolve();
+			await requests.removeAll();
+		},
+	};
+}
+
+test("Back from a desktop form menu replays the latest manual search and focuses its first match", {
+	tag: "@seed:search-standing",
+}, async ({ scenario, page }) => {
+	const { searchStanding } = seedFor(scenario, "search-standing");
+	const { searching, searched, other } = SEARCH_STANDING_SEED;
+	await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+	await page.setViewportSize({ width: 1800, height: 900 });
+	const desktop = await openDesktopSearch(page, searchStanding, searching);
+	const { rows, search, answer } = desktop;
+	const replay = await holdPatientResults(
+		page,
+		searching.moduleUuid,
+		other.answer,
+	);
+	try {
+		await answer.fill(searched.answer);
+		await search
+			.getByRole("button", { name: "Search All Cases", exact: true })
+			.click();
+		await expect(rows).toHaveCount(1);
+		await expect(rows.first()).toContainText(searched.caseName);
+		expect(replay.queries).toContain(searched.answer);
+		const details = rows.getByRole("button", { name: /^View details for / });
+		await details.click();
+		await expect(answer).toHaveValue(searched.answer);
+		await continueWithPendingAnswer(page, desktop, other.answer);
+
+		// Back replays a manual query with the latest answers. The original
+		// patient is absent, so the first match must receive focus on arrival.
+		expect(replay.queries).not.toContain(other.answer);
+		await page.goBack();
+		await expect(answer).toHaveValue(other.answer);
+		await replay.waitForResults();
+		await expect(rows.filter({ hasText: other.caseName })).toHaveCount(0);
+		// Let the returning pane's first focus frame run without the new row.
+		await page.evaluate(
+			() =>
+				new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+		);
+		await replay.deliver();
+		await expect(rows).toHaveCount(1);
+		await expect(rows.first()).toContainText(other.caseName);
+		await expect(details).toBeFocused();
+	} finally {
+		await replay.dispose();
+	}
+});
+
+test("clearing a completed desktop search requests all matches and keeps the cleared answers on Back", {
+	tag: "@seed:search-standing",
+}, async ({ scenario, page }) => {
+	const { searchStanding } = seedFor(scenario, "search-standing");
+	const { finding, searched, other } = SEARCH_STANDING_SEED;
+	await page.setViewportSize({ width: 1280, height: 900 });
+	const { main, menuItem, rows, search, answer } = await openDesktopSearch(
+		page,
+		searchStanding,
+		finding,
+	);
+	await answer.fill(searched.answer);
+	await search
+		.getByRole("button", { name: "Search All Cases", exact: true })
+		.click();
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText(searched.caseName);
+	await main.getByRole("button", { name: "Clear search" }).click();
+	await expect(answer).toHaveValue("");
+	await expect(rows).toHaveCount(2);
+	await expect(rows.filter({ hasText: other.caseName })).toHaveCount(1);
 	// Return an actual older query after Clear, including when the worker has
 	// already left the list. The response must never reopen its results or errors.
 	for (const leave of [false, true]) {
-		const requests = removableRoutes(page);
-		const release = Promise.withResolvers<void>();
-		let olderReady = false;
-		let olderDelivered = false;
-		await requests.route("**/build/**", async (route) => {
-			const request = route.request();
-			const actionId = request.headers()["next-action"];
-			if (!actionId || !loadCases.has(actionId)) return route.continue();
-			const args: unknown = request.postDataJSON();
-			const query: unknown = Array.isArray(args) ? args[0] : undefined;
-			if (
-				typeof query !== "object" ||
-				query === null ||
-				!("moduleUuid" in query) ||
-				query.moduleUuid !== finding.moduleUuid ||
-				!("inputValues" in query)
-			)
-				return route.continue();
-			const inputs = query.inputValues as Record<string, string> | undefined;
-			if (inputs?.[prompt.name] !== other.answer) return route.continue();
-			const response = await route.fetch();
-			olderReady = true;
-			await release.promise;
-			await route.fulfill({ response });
-			olderDelivered = true;
-		});
+		const older = await holdPatientResults(
+			page,
+			finding.moduleUuid,
+			other.answer,
+		);
 		try {
 			await answer.fill(other.answer);
 			await search
 				.getByRole("button", { name: "Search All Cases", exact: true })
 				.click();
-			await expect.poll(() => olderReady).toBe(true);
+			await older.waitForResults();
 			await main.getByRole("button", { name: "Clear search" }).click();
 			if (leave) await page.goBack();
-			release.resolve();
-			await expect.poll(() => olderDelivered).toBe(true);
+			await older.deliver();
 			if (leave) {
 				await expect(menuItem(finding.name)).toBeVisible();
 				await page.goForward();
@@ -673,8 +827,7 @@ test("clearing a completed desktop search requests all matches and keeps the cle
 			await expect(answer).toHaveValue("");
 			await expect(rows).toHaveCount(2);
 		} finally {
-			release.resolve();
-			await requests.removeAll();
+			await older.dispose();
 		}
 	}
 	await page.goBack();

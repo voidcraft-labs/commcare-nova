@@ -133,6 +133,7 @@ final class Screens {
         Device.prefer(request.optJSONObject("preferences"));
         found.put("home", Home.read());
         Lists.searches = request.optJSONArray("searches");
+        Lists.captureSortRows = request.optBoolean("captureSortRows");
         Lists.lookupReturns = request.optJSONArray("caseLookupReturns");
         Lists.lookupReturnsByDetail = request.optJSONObject("caseLookupReturnsByDetail");
         Lists.legacyLookupMode = request.has("caseLookupLegacyMode")

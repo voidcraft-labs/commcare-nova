@@ -47,12 +47,14 @@ list of its own.
   `call`, `here()`, pattern match and record conditional; the scope a held
   cell names, and the collection, scope, supply and type rules, stay in the
   checker. The builder's menus read the same cells. A device list's filter
-  (as a test of each case) and the calculated sort of a menu without Search
+  (as a test of each case) and the calculated sort on any menu
   (as each case's value) hold the functions Core evaluates again for every
   case (`caseRowDraws.ts`): `random()` and `uuid()`, which draw, and
   `sleep()`, which waits and returns its second argument; a record rule types
   `sleep(ms, value)` as `value` (`typeChecker.ts`), and the case store
-  returns that value without waiting.
+  returns that value without waiting. If Search also sends the list filter
+  to HQ, the filter cannot use any of these three calls. This restriction
+  leaves the device's calculated sort unchanged.
 - `admission.ts` / `admission.generated.json` — every cell in one record,
   site by site with the slots each site holds.
 - `vectors.ts` — the function vectors: every Core function's base calls,

@@ -18,10 +18,11 @@ function trimmedCoreNumberText(value: AliasableExpression<unknown>) {
 export function coreNumber(
 	value: AliasableExpression<unknown>,
 	viewerTimeZone: string | undefined,
+	dayNumberEpoch?: "utc" | "device-zone",
 ): RawBuilder<unknown> {
 	const zone = sqlViewerTimeZone(viewerTimeZone);
 	return bindOnce("core_number_text", trimmedCoreNumberText(value), (text) =>
-		coreNumberOfText(text, zone),
+		coreNumberOfText(text, zone, dayNumberEpoch),
 	);
 }
 
@@ -34,11 +35,16 @@ export function coreSortNumber(
 	value: AliasableExpression<unknown>,
 	comparison: "integer" | "decimal",
 	viewerTimeZone: string | undefined,
+	dayNumberEpoch?: "utc" | "device-zone",
 ): readonly [RawBuilder<unknown>, RawBuilder<unknown>] {
 	const zone = sqlViewerTimeZone(viewerTimeZone);
+	// EntitySorter passes text to both toDouble and toInt. A date string
+	// goes through daysSinceEpoch: midnight in the reader's zone, measured
+	// from the JVM's static epoch, initialized before Formplayer receives
+	// a browser zone. A typed Date passed to toDouble follows another path.
 	const trimmed = trimmedCoreNumberText(value);
 	const numericKey = (text: AliasableExpression<unknown>) => {
-		const parsed = coreNumberOfText(text, zone);
+		const parsed = coreNumberOfText(text, zone, dayNumberEpoch);
 		return comparison === "integer" ? sql`trunc(${parsed})` : parsed;
 	};
 	return [
@@ -56,7 +62,9 @@ export function coreSortNumber(
 function coreNumberOfText(
 	text: AliasableExpression<unknown>,
 	zone: string,
+	dayNumberEpoch: "utc" | "device-zone" | undefined,
 ): RawBuilder<unknown> {
+	const epochZone = dayNumberEpoch === "utc" ? "UTC" : zone;
 	// Calendar reads year, month and day separately. Force the ISO order even when
 	// the source did not pad them. Java split discards trailing empty dash segments.
 	const part = (i: number) =>
@@ -69,7 +77,7 @@ function coreNumberOfText(
                         - floor((extract(year from ${day}) - (extract(month from ${day}) <= 2)::integer) / 400) - 2)::integer
         else ${day} end)`;
 		const midnight = javaWallInstant(zone, sql`(${historicalDay})::timestamp`);
-		const epoch = javaWallInstant(zone, sql`timestamp '1970-01-01'`);
+		const epoch = javaWallInstant(epochZone, sql`timestamp '1970-01-01'`);
 		return sql<unknown>`floor(extract(epoch from (${midnight} - ${epoch})) / 86400 + 0.5)`;
 	});
 	return sql<unknown>`(case

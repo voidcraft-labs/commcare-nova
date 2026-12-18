@@ -674,18 +674,22 @@ export function groupedTileHeaderForBodyColumn<T extends string>(
 }
 
 /**
- * Whether a Results tile cell draws only on Android. HQ writes an
+ * Whether a Results tile cell draws only on Android. A named tile's
+ * template supplies its own field without a width, including locations
+ * (`icon_text_grid.xml`). On a custom tile HQ writes an
  * `invisible` field (a cell marked `androidOnly`) and an `address` (a map
  * location) with a zero template width (`detail_screen.py::HideShortColumn`):
  * Web Apps hides a zero-width field on ordinary tiles and in group headings.
- * The platform gate keeps these fields out of grouped bodies on Web Apps.
+ * In a grouped body Web Apps draws the raw value for each member.
  * Android draws the value at its cell (`EntityViewTile.addFieldView`).
  */
 export function tileCellOnlyOnAndroid(
 	column: Pick<Column, "kind">,
 	cell: TileCell | undefined,
+	namedSlot: boolean,
 ): boolean {
 	return (
+		!namedSlot &&
 		cell !== undefined &&
 		(cell.androidOnly === true || column.kind === "map-location")
 	);

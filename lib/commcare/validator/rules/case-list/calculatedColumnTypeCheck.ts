@@ -1,5 +1,10 @@
 /** Project semantic findings from this saved slot, preserving its owning validation code. */
-import type { BlueprintDoc, Module, Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	defaultSortBlanks,
+	type Module,
+	type Uuid,
+} from "@/lib/domain";
 import {
 	checkExpression,
 	slotContext,
@@ -272,6 +277,24 @@ export function calculatedColumnTypeCheck(
 	for (const [index, rule] of (
 		mod.caseListConfig?.calculatedSorts ?? []
 	).entries()) {
+		// Direction and blank placement can arrive in separate patches. Check
+		// the stored shape required by calculatedSortSchema after the whole
+		// batch, including when one edit lands over a collaborator's change.
+		if (rule.blanks === defaultSortBlanks(rule.direction)) {
+			errors.push(
+				validationError(
+					"CASE_LIST_CALCULATED_SORT_TYPE_ERROR",
+					"module",
+					`The direction of an order calculation in "${mod.name}" already puts blank values ${rule.blanks}. In Default order, you can choose the direction again, then check Blank values.`,
+					{ moduleUuid, moduleName: mod.name },
+					{
+						sortUuid: rule.uuid,
+						shape: "default-blanks",
+						slot: `caseListConfig.calculatedSorts[${index}].blanks`,
+					},
+				),
+			);
+		}
 		const context = slotContext(
 			doc,
 			{
