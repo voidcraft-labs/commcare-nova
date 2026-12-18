@@ -21,7 +21,11 @@ import type {
 	ExpressionContext,
 	LookupDefinitionIndex,
 } from "@/lib/domain/expression/context";
-import { slotContext } from "@/lib/domain/expression/context";
+import {
+	searchInputOf,
+	searchInputPositions,
+	slotContext,
+} from "@/lib/domain/expression/context";
 import {
 	comparisonOperands,
 	comparisonPlan,
@@ -218,6 +222,9 @@ export interface ExpressionClaim {
 	/** The index of the registration the claim is for, in `pending`; -1 for a
 	 *  claim of a form's own declaration. */
 	readonly source: number;
+	/** A syntax use specific to one spelling of a joined column. A slot's
+	 * own claim and uses of identical text apply at both occurrences. */
+	readonly occurrence?: "first" | "second";
 	readonly entryId: string;
 	readonly place: HqPlace;
 	readonly key: string;
@@ -376,6 +383,7 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 function slotHolder(
 	doc: BlueprintDocShape,
 	ref: SlotContextRef,
+	searchPosition: number | undefined,
 ): { readonly holder: Holder; readonly key: string } | undefined {
 	const owner =
 		ref.entity === "field"
@@ -401,6 +409,12 @@ function slotHolder(
 			if (segment.endsWith("[]")) {
 				const list = (holder as Holder)[segment.slice(0, -2)];
 				if (!Array.isArray(list)) holder = undefined;
+				else if (segment === "searchInputs[]")
+					holder =
+						searchPosition !== undefined &&
+						namedElement(list[searchPosition], ref)
+							? list[searchPosition]
+							: undefined;
 				else if (ref.slot === "android_app_input")
 					holder = list.filter((element) => element?.name === ref.member.name)[
 						ref.member.occurrence
@@ -450,7 +464,7 @@ function proseTemplate(
 /** Where each registration's tree is written: a slot, or the part of a
  *  prose template the i-th registration under that template names. */
 type Site =
-	| { readonly kind: "slot" }
+	| { readonly kind: "slot"; readonly searchPosition?: number }
 	| { readonly kind: "translation" }
 	| { readonly kind: "prose"; readonly part: number };
 
@@ -461,8 +475,25 @@ function sitesOf(
 	const seen = new Map<string, number>();
 	return pending.map((registration) => {
 		const ref = registration.ref;
-		if (!isProseSlotRef(ref))
-			return slotHolder(doc, ref) === undefined ? undefined : { kind: "slot" };
+		if (!isProseSlotRef(ref)) {
+			// Binding replaces expressions without moving fields. Remember
+			// the position on the settled list before writing into any draft.
+			let searchPosition: number | undefined;
+			if (
+				ref.entity === "module" &&
+				"member" in ref &&
+				"searchInputUuid" in ref.member
+			) {
+				const inputs = doc.modules[ref.uuid]?.caseListConfig?.searchInputs;
+				if (!inputs) return undefined;
+				searchPosition = searchInputPositions(inputs).get(
+					ref.member.searchInputUuid,
+				);
+			}
+			return slotHolder(doc, ref, searchPosition) === undefined
+				? undefined
+				: { kind: "slot", searchPosition };
+		}
 		if (registration.translatedOutput === true) return { kind: "translation" };
 		const key = JSON.stringify(ref);
 		const ordinal = seen.get(key) ?? 0;
@@ -528,7 +559,7 @@ function written(
 			)
 				continue;
 			if (site.kind === "slot") {
-				const held = slotHolder(draft, registration.ref);
+				const held = slotHolder(draft, registration.ref, site.searchPosition);
 				if (held !== undefined) held.holder[held.key] = tree;
 				continue;
 			}
@@ -586,9 +617,9 @@ function registrationName(
 			);
 			if (parameter) return parameter.name;
 		} else if ("member" in ref && "searchInputUuid" in ref.member) {
-			const uuid = ref.member.searchInputUuid;
-			const input = config?.searchInputs.find(
-				(candidate) => candidate.uuid === uuid,
+			const input = searchInputOf(
+				config?.searchInputs,
+				ref.member.searchInputUuid,
 			);
 			if (input !== undefined) return input.name;
 		}
@@ -1771,7 +1802,6 @@ export function* readExpressionsSteps(
 		}
 		const name = registrationName(checked, registration);
 		// The uses the text makes, before HQ's interpolation, held or not.
-		const source = textSyntax(registration.text);
 		const context = contextOf(checked, registration.ref);
 		const facts =
 			context === undefined
@@ -1783,16 +1813,17 @@ export function* readExpressionsSteps(
 						refused.get(index),
 						outcome,
 					);
-		const uses =
+		const usesOf = (spelling: PendingExpression) =>
 			context === undefined || facts === undefined
 				? []
 				: registrationUses(
-						registration,
-						source,
+						spelling,
+						textSyntax(spelling.text),
 						outcome.kind === "held" ? outcome.tree : undefined,
 						context,
 						facts,
 					);
+		const uses = usesOf(registration);
 		// The keys this registration's claims hold: one claim per key at a node.
 		const claimed = new Set<string>();
 		if (outcome.kind === "held") {
@@ -1932,15 +1963,29 @@ export function* readExpressionsSteps(
 				});
 			}
 		}
-		for (const use of uses)
-			if (!claimed.has(use.key))
-				claims.push({
-					source: index,
-					entryId: use.entryId,
-					place: registration.place,
-					key: use.key,
-					detail: { name },
-				});
+		const claimUses = (
+			list: readonly SurfaceUse[],
+			occurrence?: ExpressionClaim["occurrence"],
+		) => {
+			for (const use of list)
+				if (!claimed.has(use.key))
+					claims.push({
+						source: index,
+						entryId: use.entryId,
+						place: registration.place,
+						key: use.key,
+						detail: { name },
+						...(occurrence && { occurrence }),
+					});
+		};
+		if (registration.alsoText === undefined) claimUses(uses);
+		else {
+			claimUses(uses, "first");
+			claimUses(
+				usesOf({ ...registration, text: registration.alsoText }),
+				"second",
+			);
+		}
 	});
 	claims.push(...declarationClaims(checked, pending, env, held));
 	const userFields = new Set<string>();

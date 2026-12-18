@@ -15,6 +15,7 @@ import {
 	type Column,
 	calculatedColumn,
 	caseListColumnRuns,
+	caseListColumnValueType,
 	caseListOrderPlan,
 	caseListOrdersByMapping,
 	columnSort,
@@ -29,6 +30,7 @@ import {
 	plainColumn,
 	type Uuid,
 } from "@/lib/domain";
+import { ownedSnapshot } from "@/lib/domain/answers";
 import { prop, term } from "@/lib/domain/expression";
 
 const CATALOG: readonly CaseListOrderProperty[] = [
@@ -111,6 +113,57 @@ function summary(result: CaseListOrderPlan) {
 }
 
 const IMAGE = asMediaAssetId(testUuid("order-plan-image"));
+
+describe("case-list property lookups", () => {
+	it.each([8, 64])(
+		"reads a settled catalog linearly for %i columns",
+		(size) => {
+			let reads = 0;
+			const catalog = ownedSnapshot(
+				"case-list choices",
+				Array.from(
+					{ length: size },
+					(_, index): CaseListOrderProperty => ({
+						get name() {
+							reads++;
+							return `choice_${index}`;
+						},
+						data_type: "single_select",
+						options: [{ value: "yes" }],
+					}),
+				),
+			);
+			const columns = catalog.map(({ name }) =>
+				plainColumn(id(name), name, name),
+			);
+			const settings = options();
+			reads = 0;
+			const result = caseListOrderPlan(list(columns), catalog, settings);
+			expect(result.fields.map((field) => field.wire)).toEqual(
+				Array(size).fill("expression"),
+			);
+			const types = columns.map((column) =>
+				caseListColumnValueType(column, catalog, settings),
+			);
+			expect(types).toEqual(Array(size).fill("single_select"));
+			expect(reads).toBeLessThanOrEqual(3 * size);
+		},
+	);
+
+	it("follows the first matching property as an open related catalog changes", () => {
+		const column = plainColumn(id("age"), "age", "Age", {
+			via: [{ identifier: "parent" }],
+		});
+		const properties: CaseListOrderProperty[] = [
+			{ name: "age", data_type: "int" },
+			{ name: "age", data_type: "text" },
+		];
+		const settings = options({ relatedProperties: () => properties });
+		expect(caseListColumnValueType(column, [], settings)).toBe("int");
+		properties[0] = { name: "weight", data_type: "decimal" };
+		expect(caseListColumnValueType(column, [], settings)).toBe("text");
+	});
+});
 
 describe("the key each column kind keeps as field 0 of an unsorted list", () => {
 	it.each<[string, Column, string | undefined, "property" | "expression"]>([

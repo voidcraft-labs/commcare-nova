@@ -133,6 +133,70 @@ export const promptLookupFixtures = buildLookupFixtures(
 	promptLookupNaming,
 	promptLookupRows,
 );
+/** The manager's saved address offers South. The browser's empty picker
+ * withdraws it when Search posts the widgets, even without an edit. */
+export function addressChoiceSearch() {
+	const village = testUuid("opening-village");
+	const fields: SearchInputDef[] = [
+		{
+			uuid: village,
+			kind: "address",
+			type: "address",
+			name: "village",
+			label: "Village",
+			savedDefault: "Old address",
+		},
+		simpleSearchInputDef(
+			testUuid("opening-district"),
+			"district",
+			"District",
+			"select",
+			"district",
+			{
+				default: term(literal("south")),
+				options: {
+					kind: "query",
+					tableId,
+					rows: {
+						kind: "table-rows",
+						tableId,
+						where: [gt(count(term(input(village))), literal(0))],
+					},
+					rowLabel: term(tableColumn(tableId, labelId)),
+					rowValue: term(tableColumn(tableId, valueId)),
+				},
+			},
+		),
+		simpleSearchInputDef(
+			testUuid("opening-worker-name"),
+			"case_name",
+			"Name",
+			"text",
+			"case_name",
+			{ default: term(literal("Ada")) },
+		),
+	];
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseSearchConfig: {},
+				caseListConfig: { ...caseListConfig([]), searchInputs: fields },
+			},
+		],
+	});
+	return {
+		doc,
+		fields,
+		lookup: {
+			projectRevision: revision,
+			definitions: [definition],
+			rowsByTable: promptLookupRows,
+		},
+	};
+}
+
 export const promptScenarios = [
 	"prompt-widgets",
 	"prompt-checkboxes",

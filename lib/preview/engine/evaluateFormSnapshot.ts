@@ -73,8 +73,8 @@ import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
 import { openingRecordChoices } from "./namedFormOpeningRecords";
 import { openingCaseAssignments } from "./openingCaseAssignments";
-import { openingSearchAnswers } from "./openingSearchAnswers";
 import { searchInputInstanceValues } from "./runtimeBindings";
+import { evaluateOpeningSearchSnapshot } from "./searchEvaluation";
 import {
 	availablePages,
 	pagesToValidate,
@@ -396,28 +396,30 @@ async function runFormSnapshot(
 	};
 	let engine: FormEngine;
 	try {
-		const providedSearchAnswers = context.searchAnswers ?? input.searchAnswers;
-		const searchAnswers = authorized?.startingSearchAnswers
-			? new Map(authorized.startingSearchAnswers)
-			: providedSearchAnswers === undefined && authorized
-				? openingSearchAnswers({
-						doc,
-						form: input.formUuid,
-						module: module.uuid,
-						device: context.device,
-						identity: context.identity,
-						lookup: previewLookupData(context.lookup),
-						cases: context.cases,
-						parentChoices: authorized.parentChoices,
-					})
-				: searchInputInstanceValues(
-						module.caseListConfig?.searchInputs ?? [],
-						new Map(
-							providedSearchAnswers?.map(({ name, value }) => [name, value]),
-						),
-						/* Supplied answers name a range's parts as a caller does. */
-						"tool",
-					);
+		let searchAnswers: ReadonlyMap<string, string> | undefined;
+		if (authorized?.startingSearchAnswers)
+			searchAnswers = new Map(authorized.startingSearchAnswers);
+		else if (context.searchAnswers)
+			searchAnswers = new Map(
+				context.searchAnswers.map(({ name, value }) => [name, value]),
+			);
+		else if (input.searchAnswers === undefined && authorized)
+			searchAnswers = await evaluateOpeningSearchSnapshot({
+				doc,
+				form: input.formUuid,
+				module: module.uuid,
+				device: context.device,
+				identity: context.identity,
+				lookup: previewLookupData(context.lookup),
+				cases: context.cases,
+				parentChoices: authorized.parentChoices,
+			});
+		else
+			searchAnswers = searchInputInstanceValues(
+				module.caseListConfig?.searchInputs ?? [],
+				new Map(input.searchAnswers?.map(({ name, value }) => [name, value])),
+				{ tool: true },
+			);
 		engine = new FormEngine(
 			{
 				...engineInput,

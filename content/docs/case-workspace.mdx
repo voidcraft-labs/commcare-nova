@@ -89,9 +89,11 @@ count in the calculation. Positions follow the order returned by Search, even
 when you change how the list displays the matches.
 
 A case opened from the ordinary list uses that column’s ordinary calculation.
-In Web Apps, a Search calculation can also read answers the worker submitted
-to Search. Preview a completed Search and an ordinary opening of the same case
-to check the values on both paths.
+In Web Apps, a column can also read answers from Search. Those answers stay
+with the case when the worker opens Details, including when the column sets
+the sort order. For example, an automatic search can show a starting address
+in Results and Details. If the worker presses **Search** with the picker
+empty, the same column shows a blank address on both screens.
 
 ## Search with an Android app
 
@@ -315,7 +317,15 @@ For a text column that reads a choice, **Show choices as** offers **Choice label
 and **Saved values**. A label follows the worker’s language. A saved value shows
 the code from the case, including a value the app no longer offers. A list can
 show both side by side. When you order by one of these columns, it uses the
-version you chose for that column.
+version you chose for that column. A menu that lists another menu’s forms
+can show the labels and sort by the codes, even if the other menu shows
+only the case name.
+
+Results and a tab showing child cases can use the same column with
+different labels. For example, a household and a visit can both have
+a **Status**. The household list shows the household’s choice labels.
+The **Visits** tab shows each visit’s labels, even when the saved codes
+are the same.
 
 ## Show information from a linked case
 
@@ -657,6 +667,12 @@ also read a value from a particular position in those cases. Preview uses the
 worker’s current restore order. A device with a different sync history can
 have a different order, so a position can refer to a different case.
 
+A check can also filter the values it reads from a case. A condition
+such as **Age is 17** keeps matching values. A number selects a position,
+starting at 1. Text alone won’t select a value. If you use a series of
+fallbacks, the last one needs to work even when every earlier value is
+blank. Nova checks this when you move or remove a fallback.
+
 **Address search** lets workers choose a place in Web Apps. A text field or
 a choice field can fill from part of that address. Its
 **Fill from an address** setting lets you pick an address field and the
@@ -667,7 +683,7 @@ matches. A single-choice field uses the matched option’s displayed position as
 When several fields share exactly the same address subscription, Web Apps updates them together. This includes the address fields, their saved order, the parts, and any suffix from HQ. Fields brought in with different suffixes keep their selections separate. If any is a text field, every field receives the component text as its value. For a group of choice fields, Web Apps looks for one matching label across the entire group. The first field determines whether Web Apps adds a value to the selection or assigns a position.
 On Android, a single-choice Search field can show only one selected row. If two rows a worker can see together have the same saved value, choosing that value stops the Search screen. The rows can share a value when a filter offers them separately. Web Apps can display shared values in its single-choice field.
 
-A hidden text field can also receive part of an address. In Web Apps, its answer can change which choices another Search field offers. Clearing Search also clears that hidden answer.
+A hidden text field can also receive part of an address. In Web Apps, its answer can change which choices another Search field offers. Clearing Search also clears that hidden answer. If a check on a hidden field stops a search, Preview names the field and shows the message below the questions.
 The project space needs advanced case search and the Geocoder plan feature.
 To use an address picker to fill another search field, use a picker name
 without hyphens. The picker can still collect an address when its name
@@ -690,6 +706,15 @@ the change, Nova keeps their edit. You can open the setting again to review
 the updated fields. Preview follows the same search behavior.
 A text field brought in from CommCare HQ may clear when a worker picks or clears its linked address. Nova keeps this behavior when the saved selector refers to a part the address does not supply. On Android, workers enter the linked fields themselves.
 An address field can have a starting calculation, including one brought in from CommCare HQ. In Web Apps, Search calculations can read that value as the screen opens. The picker opens blank. When the worker searches from the screen, Web Apps sends the receiving fields’ answers and leaves the address out. Android skips the address field and its starting calculation.
+
+After **Continue with the new case**, Web Apps can run a Search again without
+showing the picker. On a menu that opens on Search, the address field's
+starting value can then filter cases by the property with the same name.
+An address excluded from the request still supplies its starting value to
+calculations.
+Opening a form from a link can also run Search without showing its fields.
+Web Apps uses the starting answers, including an answer set to empty text.
+
 When you remove an address field, Nova shows the fields that fill from it.
 Review each link and choose a different address field or **No address field**.
 
@@ -760,12 +785,42 @@ Each field keeps its own answer and validation rule.
 
 A Search validation can use `.` to read the answer being checked. Use a
 named Search field reference to read another answer or write a required
-condition. Web Apps runs Search checks. Android sends the answer without
-running them. An Android app can keep a check brought in from CommCare HQ that calls
+condition. Web Apps checks answers before sending the search. Android sends
+the search even when a field fails a check. An Android app can keep a check
+brought in from CommCare HQ that calls
 `current()`. Use the field's current answer if the check needs to run in Web
 Apps. When publishing adds a check for a value HQ cannot receive, Web Apps
 keeps the field's existing validation message. The publish review identifies
 the added check.
+
+When a Search field is required based on a worker’s saved cases, its rule
+can count matching cases or select a property by position. To check the
+value of that property against another value on the same case, you can
+use a Search validation.
+
+Web Apps and Android both evaluate Search rules when the screen opens.
+If a starting answer fails a check, Search can still open. If a
+starting answer supplies an invalid pattern to a rule, Search can’t open.
+Preview names the field so you can review its starting value and the
+pattern in the field or Search filter.
+
+For example, a Search condition that compares text may need an answer
+without a mix of single and double quotation marks. Web Apps shows a
+message on the field. On Android that search finds no matches and the
+worker can edit the answer on the same screen. A field that sends the
+answer directly under the property’s own name can still match text with
+both kinds of quotation marks.
+
+For a filter that counts child cases, a worker can enter a whole number
+such as `2`. If the worker enters a date such as `2026-01-01` instead,
+the device can send it to HQ, where the search fails. Preview shows the
+error. The worker can correct the answer and search again. Registration
+after an empty search is available only when the search succeeds.
+
+If you change how a Search field matches while previewing a case list,
+Preview can use the same answers to show what the updated search finds.
+After a search finds no matches on Android, you can press **Search** again
+with the same answers. Changing a field label alone keeps the previous search.
 
 ### Search filters and project space matching
 
@@ -884,6 +939,11 @@ counts or reads restored records, Preview settings can record whether the
 destination's restore contains the worker's profile record. Choose **Absent**
 when the destination's restore excludes it.
 
+When an imported rule counts a property on those records, **Case conditions**
+choose which records to use. **Value conditions** narrow the values to count
+on the chosen records. You can change which Search answer a condition counts
+without changing the other conditions or the record's position.
+
 Preview uses the selected destination's search settings. A search returns up to
 500 records, or 1,500 when the destination has the higher limit. When a form
 uses those results, a condition on the device can hide a record that the
@@ -936,8 +996,33 @@ answered, and the field shows as needing attention without saying why.
 Both the required condition and the check are
 decided on the Search screen itself, so they can look at this field, the other
 search fields (a field that has not been answered reads as blank), fixed
-values, and current-user information. A required condition can also count
-all cases on the worker's device. It can count one record type and narrow
+values, and current-user information.
+
+**Count answers or cases** lets you check whether Web Apps received an
+answer. For example, you can require a name when the phone field's count
+is greater than zero. Skipping the phone field gives a count of 0.
+Choosing **Search for blank** gives a count of 1, even though the answer
+reads as blank. A starting value that gives empty text also counts as 1
+when Search opens. An automatic search keeps that starting value.
+If the worker presses **Search** with the box empty, it counts as 0
+unless they choose **Search for blank**. A form or a later Search
+that reads those answers sees the same counts in Web Apps.
+
+On Android, Search keeps a starting value of empty text when the worker
+edits another field. It still counts as one answer, so a filter can find
+only cases where that property is blank. If the worker clears the field,
+its count drops to zero.
+
+A required field still needs an answer in the box
+that the worker sees. If a check stops the search, the message stays
+until the worker changes an answer. Web Apps then checks the answers
+on screen.
+
+Search checks brought in from CommCare HQ keep their
+messages, including a check that asks people to use only one kind of
+quotation mark.
+
+A condition can also count all cases on the worker's device. It can count one record type and narrow
 that count by matching a text property against entered text or another
 text property on the same case. A **matches a
 pattern** condition tests the answer against a regular expression. Use `^`
@@ -965,6 +1050,12 @@ can choose a district and then choose a village in that district. Changing the
 district updates the villages and clears a village selection that no longer
 appears. On a multiple-choice field, selections that are still offered stay
 selected.
+
+On Android, typing a district name or changing a date leaves the current
+choices in place. If the worker searches now, the search includes the
+village they already selected. Changing a dropdown or checkbox refreshes
+the dropdowns and clears answers that no longer match. The checkbox
+list can still show a check mark for an answer the search no longer sends.
 
 CommCare reads the choice tables as the Search screen opens. If a table has
 no rows, Preview explains why the search could not open. CommCare refreshes
@@ -1075,9 +1166,15 @@ Each choice says what workers see:
   form, even when the answer was filled in. A rule that takes a different
   branch can still use the returned cases.
 
-In Preview, **Search again** returns to the search fields. Choosing a field
-keeps your typing there, even while the screen finishes opening. In Web Apps,
-your **Sort by** choice carries over to the next search.
+A menu that lists another menu's forms can have its own Search fields.
+Both menus search the same record type. If a field matches a property on
+a linked case, Nova checks whether the project space supports that search.
+
+In Preview, **Search again** returns to the search fields. In Web Apps it
+restores the starting answers, including hidden ones. **Clear** empties
+those answers, even on a screen with no visible fields. Your **Sort by**
+choice carries over to the next search. Choosing a field keeps your typing
+there, even while the screen finishes opening.
 
 If a form asks for two records from the same list, each choice starts
 its own search. A search can find a record linked to a different parent.
@@ -1114,6 +1211,19 @@ field, the canvas says the menu opens on the cases the search finds, and
 **Cases available** decides what workers see. While a saved Search button
 condition is false, a menu whose forms don't read the search opens on its case
 list.
+
+In both Web Apps and Android, a Search filter can use a pattern to choose
+which cases to request. For example, workers whose usernames start with
+`a` can see cases in the north village and everyone else can see cases
+in the south village. The app checks the username before sending the search.
+Preview and App Tests use the same rule when the worker picks a record
+that needs to be added to their device.
+CommCare HQ can't check a pattern against each case in the search.
+
+When a filter uses a data table to check an answer, Preview waits for the
+table before opening Search. If the table doesn't load, **Try again**
+reloads it. When the table refreshes while you're working, Preview keeps
+what you typed and the answers you used for your last search.
 
 A condition that counts child cases in online Search follows the relationship
 and child filter saved in CommCare HQ. To find records that have no qualifying
@@ -1187,23 +1297,28 @@ yet. The form opens with that search's answers, so a field can start from what
 the worker typed: a default value of `#search/patient_name` seeds the name from
 the name search field, and a hidden search field's value, such as a search
 time, can be saved to a case property as a record that the search happened.
-After submit, choose **Continue with the new case** to open the menu’s forms
-with that case selected, or return to Results. In Web Apps, a form opened
-after **Continue with the new case** runs the search again with each search
-field's starting value, not what the worker searched for, and opens only when
-that search finds the new case. Preview does the same and says when it
-doesn't, with one difference: where Web Apps still holds results for that
-same search, it reads them instead of searching again. That happens in a menu
+After submit, **Continue with the new case** opens the menu’s forms with
+that case selected. You can also return to Results. In Web Apps, a form
+opened after **Continue with the new case** runs the search again with
+each field's starting value. The form opens only when that search finds
+the new case. On a menu that opens on Search, a field
+sent directly to the project space with an empty starting value can narrow
+the results to cases where that property is blank. A field with no starting
+value adds no filter of its own.
+
+Preview runs the search again and says when it can't find the new case.
+Web Apps can reuse earlier results for the same search. That happens in a menu
 that skips to Results when the worker searched again before registering, and
 in a menu that opens on Search when the worker earlier searched with its
 starting values. Those results don't include the new case, so Web Apps shows
-"Could not select case" and opens no form, while Preview runs the search again
-and opens it. In a menu that skips to Results, that search runs as the Results
-the menu opens on do: no search field's answer is sent on its own, and a
-required field left empty doesn't stop it. A field's starting value still
-narrows the search wherever Nova matches that field itself, which is every
-field except an exact match on the property it's named after, and wherever a
-hidden field or a search filter reads it. A form there that reads a search answer, such as
+"Could not select case" and opens no form. Preview can open the form if
+the new search finds that case.
+
+In a menu that skips to Results, the new search runs the same way as the
+opening search. Web Apps sends no search field's answer on its own, and
+a required field left empty doesn't stop it. A starting value can still narrow
+the search through a calculated match or a search filter that reads it.
+A form there that reads a search answer, such as
 `#search/patient_name`, reads the starting value, and stops when no search
 field has a starting value. Web Apps shows those Results
 with no record and no **Register**. Search again to find the registered case.
@@ -1482,6 +1597,15 @@ Some apps brought in from CommCare HQ show several record types in the case list
 In a Web Apps menu where workers start with Search, a Details-only calculated value can show the text Search sends for one Text, Date, Date range, Barcode, single-choice, or multiple-choice prompt. When the worker selects several choices, it shows their saved values in the order the question displays them, separated by `#,#`. A hidden Text or choice field can show its submitted starting value here. When a prompt matches a property on a related case, Details shows the value the worker sent for that prompt. A Date range uses the value sent with Search, for example `__range__2025-03-01__2025-03-31`. With a plain calculated value that starts from literal text, choose the field under **Submitted Search answer**. You can add text before or after the value, and set the text that appears when the worker opens an ordinary case. A missing value contributes empty text. Choose **Fixed text** to show wording on Search results without reading a field.
 
 A plain calculated column shown only on Results can also show any of those submitted answers when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place. In a mobile-only app, Android keeps the returned cases and cannot display the submitted Search answers in these columns.
+
+In Web Apps, a calculated column can use the answers from the Search that
+opened Results. When a worker opens Details, the calculation keeps those
+answers. A starting value used by an automatic Search can be different
+from what the worker sends when they search again.
+
+For an app brought in from CommCare HQ, review shows where publishing
+will add a check for missing answers. If the check would move the sort to
+another column or remove it, Nova stops before bringing in the app.
 
 A Results or Details calculation brought in from CommCare HQ can use a rule to choose between a
 returned case and a submitted answer. On Android, a branch that uses the

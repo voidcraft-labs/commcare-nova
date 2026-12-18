@@ -22,6 +22,7 @@ import {
 	type ExpressionContext,
 	type LookupDefinitionIndex,
 	type LookupTypeIndex,
+	searchInputOf,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
@@ -1625,8 +1626,9 @@ function printSlotWith(
 			case "search_input_predicate":
 				throw new Error("A search filter row prints as CSQL, never here.");
 			default: {
-				const input = mod.caseListConfig?.searchInputs.find(
-					(candidate) => candidate.uuid === ref.member.searchInputUuid,
+				const input = searchInputOf(
+					mod.caseListConfig?.searchInputs,
+					ref.member.searchInputUuid,
 				);
 				if (input === undefined)
 					throw new Error(

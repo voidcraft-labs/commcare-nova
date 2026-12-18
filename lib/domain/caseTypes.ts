@@ -16,40 +16,45 @@ import {
 	standardCasePropertyDisplayLabel,
 } from "./standardCaseProperties";
 
-// Writer checks ask for a declaration per destination. Preserve the first
-// match of each scan even while checking an invalid catalog with duplicates.
+// Writer checks and case-list columns ask for one declaration at a time.
+// Keep the first match even in an invalid catalog with duplicate names.
+// Positions work for both full declarations and the order plan's narrower rows.
 // Inference builds a fresh catalog for a pass and never edits it, so its
 // open arrays can share the indexes during that derivation only.
-function firstNamed<T extends { readonly name: string }>(rows: readonly T[]) {
-	const first = new Map<string, T>();
-	for (const row of rows) {
-		const name = row.name;
-		if (!first.has(name)) first.set(name, row);
-	}
-	return first;
-}
-
-const typesByName = partAnswer("case types by name", firstNamed<CaseType>, {
-	heldWhileDeriving: true,
-});
-const propertiesByName = partAnswer(
-	"case properties by name",
-	firstNamed<CaseProperty>,
+const firstPositionByName = partAnswer(
+	"case declarations by name",
+	(rows: readonly { readonly name: string }[]) => {
+		const first = new Map<string, number>();
+		for (const [position, row] of rows.entries()) {
+			const name = row.name;
+			if (!first.has(name)) first.set(name, position);
+		}
+		return first;
+	},
 	{ heldWhileDeriving: true },
 );
+
+export function caseDeclarationNamed<T extends { readonly name: string }>(
+	rows: readonly T[] | null | undefined,
+	name: string,
+): T | undefined {
+	if (!rows?.length) return undefined;
+	const position = firstPositionByName(rows).get(name);
+	return position === undefined ? undefined : rows[position];
+}
 
 export function caseTypeIn(
 	caseTypes: readonly CaseType[] | null | undefined,
 	caseType: string,
 ): CaseType | undefined {
-	return caseTypes ? typesByName(caseTypes).get(caseType) : undefined;
+	return caseDeclarationNamed(caseTypes, caseType);
 }
 
 export function casePropertyOf(
 	type: CaseType,
 	property: string,
 ): CaseProperty | undefined {
-	return propertiesByName(type.properties).get(property);
+	return caseDeclarationNamed(type.properties, property);
 }
 
 export function casePropertyIn(

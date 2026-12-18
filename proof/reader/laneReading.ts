@@ -295,6 +295,12 @@ export type LaneReading =
 			 *  rows, as the birth leaves it in the Project (`bornLookup`). Absent on a read back,
 			 *  whose tables are the corpus document's own. */
 			readonly lookup?: LookupFixtureDataSnapshot;
+			/** A matched read can edit and publish again using the accepted
+			 * table definitions. It has no new fixture rows to install. */
+			readonly matchedLookup?: Extract<
+				LookupValidationContext,
+				{ kind: "available" }
+			>;
 			/** A first reading's files: each the document holds, and the path CommCare HQ keeps
 			 *  each under, as the birth records them. Absent on a read back, whose files are the
 			 *  corpus document's own. */
@@ -1159,6 +1165,10 @@ async function readBack(
 		firstPublish: [],
 		firstPublishPlaces: [],
 		...readBackRecordRows(draft, modules),
+		...(stored.lookup.kind === "available" &&
+			stored.lookup.definitions.length && {
+				matchedLookup: stored.lookup,
+			}),
 		sameFile: files.sameFile,
 		asked: asked(),
 		claims,

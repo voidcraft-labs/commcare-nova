@@ -49,7 +49,7 @@ import { previewCaseListOrderLocale } from "../engine/caseListOrder";
 import { previewSessionValues } from "../engine/identity";
 import {
 	previewCaseStoreBindings,
-	withSearchInputExpressionValues,
+	searchInputInstanceValues,
 } from "../engine/runtimeBindings";
 import {
 	restoreSearchCalculation,
@@ -81,7 +81,7 @@ import { type AppTestContext, appTestSearchResultWorld } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
 import { appTestEntrySearch, appTestListPurpose } from "./records";
-import type { AppTestSessionState } from "./types";
+import type { AppTestScreen, AppTestSessionState } from "./types";
 
 /** Details addresses the selected identity, not its old Results page/filter. */
 export async function appTestDetails(
@@ -117,7 +117,7 @@ export async function appTestDetails(
 		screen.caseId,
 		searched,
 		screen.source.taskCases ?? state.deviceCases,
-		screen.source.searchAnswers,
+		screen.source,
 		entry
 			? formEntryParentCase(
 					entry.next.under,
@@ -164,12 +164,18 @@ export async function appTestDetails(
 		columns,
 		submittedSearchResultDetailAnswers(
 			columns,
-			new Map(
-				screen.source.searchAnswers?.map(({ name, value }) => [name, value]),
+			searchInputInstanceValues(
+				mod.caseListConfig?.searchInputs ?? [],
+				new Map(
+					screen.source.searchAnswers?.map((row) => [row.name, row.value]),
+				),
+				{
+					tool: true,
+					opening: screen.source.searchEntry?.defaultSearch,
+					searchAnswerSource: context.rules.searchAnswerSource,
+				},
 			),
-			screen.source.searchEntry?.defaultSearch === true,
 			mod.caseListConfig?.searchInputs,
-			"tool",
 		),
 	);
 	const retained = searched
@@ -368,7 +374,7 @@ function displayRowArgs(
 	caseId: string,
 	searched: boolean,
 	deviceCases: AppTestSessionState["deviceCases"],
-	answers?: readonly { name: string; value: string }[],
+	source?: Extract<AppTestScreen, { kind: "records" }>,
 	parentCase?: ReturnType<typeof parentCaseConstraint>,
 	purpose?: WorkerListPurpose,
 ) {
@@ -377,6 +383,7 @@ function displayRowArgs(
 	if (!menu?.caseType || !config)
 		throw new AppTestActionError("This case layout is unavailable.");
 	const caseType = menu.caseType;
+	const selecting = source && context.doc.modules[source.moduleUuid];
 	return {
 		appId: scope.appId,
 		caseType,
@@ -392,10 +399,14 @@ function displayRowArgs(
 			previewSessionValues(context.identity, context.device),
 			context.rules,
 			config.searchInputs,
-			withSearchInputExpressionValues(
-				config.searchInputs,
-				new Map(answers?.map((row) => [row.name, row.value])),
-				"tool",
+			searchInputInstanceValues(
+				selecting?.caseListConfig?.searchInputs ?? config.searchInputs,
+				new Map(source?.searchAnswers?.map((row) => [row.name, row.value])),
+				{
+					tool: true,
+					opening: source?.searchEntry?.defaultSearch,
+					searchAnswerSource: context.rules.searchAnswerSource,
+				},
 			),
 			context.clock.timeZone,
 			null,
@@ -457,14 +468,11 @@ export async function appTestFormCaseContext(
 		(frame) =>
 			frame.kind === "records" && frame.moduleUuid === chosen.moduleUuid,
 	);
-	const answers =
-		chosen.moduleUuid === screen.moduleUuid
-			? (screen.searchAnswers ??
-				(history?.kind === "records" ? history.searchAnswers : undefined))
-			: history?.kind === "records"
-				? history.searchAnswers
-				: undefined;
-	const searched = moduleFormsReadSearch(selecting) && answers !== undefined;
+	// The tile reads the completed Search of the list that selected this case.
+	// A registration's projected form answers belong to its empty search.
+	const selection = history?.kind === "records" ? history : undefined;
+	const searched =
+		moduleFormsReadSearch(selecting) && selection?.searchAnswers !== undefined;
 	const row = await readDisplayRow(
 		context,
 		scope,
@@ -472,7 +480,7 @@ export async function appTestFormCaseContext(
 		chosen.caseId,
 		searched,
 		state.deviceCases,
-		answers,
+		selection,
 	);
 	const expanded = !!inline && screen.contextExpanded === true;
 	const base = {
@@ -511,10 +519,9 @@ export async function appTestFormCaseContext(
 		chosen.caseId,
 		searched,
 		state.deviceCases,
-		answers,
+		selection,
 	);
-	const resultSnapshot =
-		history?.kind === "records" ? history.resultSnapshot : undefined;
+	const resultSnapshot = selection?.resultSnapshot;
 	const detailResultSnapshot =
 		resultSnapshot &&
 		detailSearchSnapshot(

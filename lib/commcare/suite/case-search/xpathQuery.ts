@@ -51,7 +51,7 @@
 // computed values.
 
 import {
-	inertLookupWireNaming,
+	identityLookupWireNaming,
 	type LookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
 import { w } from "@/lib/commcare/xpath/wire/builders";
@@ -65,7 +65,20 @@ import {
 } from "@/lib/domain/expression/children";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { compilerBugMessage } from "@/lib/domain/expression/errors";
+import {
+	type AstMapHooks,
+	mapExpressionAst,
+} from "@/lib/domain/expression/mapAst";
+import {
+	asTemporalType,
+	type TemporalType,
+} from "@/lib/domain/expression/temporalType";
+import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
+import {
+	walkExpression,
+	walkExpressionNodes,
+} from "@/lib/domain/expression/walk";
 import { isDedicatedOwnerFilter } from "@/lib/domain/modules";
 import {
 	readsSearchField,
@@ -77,7 +90,12 @@ import {
 	searchRuntimeValidationMessage,
 } from "@/lib/domain/searchRuntimeValidationMessages";
 import { collectRelatedCaseQueries, emitCsql } from "../../csql/emitter";
-import { csqlPositionKey, csqlRuntimeRoots } from "../../csql/positions";
+import {
+	csqlPositionAt,
+	csqlPositionKey,
+	csqlPositions,
+	csqlRuntimeRoots,
+} from "../../csql/positions";
 import { checkCsqlRepresentability } from "../../csql/representability";
 import {
 	dedupeRuntimeRejections,
@@ -85,6 +103,7 @@ import {
 	type RuntimeCsqlRejection,
 } from "../../csql/segment";
 import type { ModuleExpressionContexts } from "../../expressionContext";
+import { rethrowWorkStop } from "../../workMeter";
 import {
 	combineRuntimeCsqlPromptValidations,
 	getAdvancedArmPredicates,
@@ -163,7 +182,9 @@ export function xpathQueryRequestValues(
  * wrapper sends `match-none()` for it, and the search finds nothing.
  */
 export function buildRuntimeCsqlPromptValidations(
-	emission: ComposedXPathQuery | undefined,
+	emission: Partial<ComposedXPathQuery> | undefined,
+	/** Retain each guard's input spelling rules for Preview's evaluator. */
+	rejectionsByTest?: Map<WireExpr, RuntimeCsqlRejection>,
 ): ReadonlyMap<string, RuntimeCsqlPromptValidation> {
 	if (emission === undefined) return new Map();
 	const obligations = new Map<
@@ -191,6 +212,7 @@ export function buildRuntimeCsqlPromptValidations(
 						serializeWire(entry.test, { target: "suite" }).text === text,
 				)
 			) {
+				rejectionsByTest?.set(test, rejection);
 				entries.push({
 					kind,
 					test,
@@ -266,6 +288,24 @@ export function composeXPathQueryEmission(
 ): ComposedXPathQuery | undefined {
 	const clauses = composeXPathQueryClauses(caseListConfig, caseType, contexts);
 	if (clauses === undefined) return undefined;
+	return emitXPathQueryClauses(
+		caseListConfig,
+		clauses,
+		lookupNaming,
+		searchInputInstanceId,
+		datumId,
+	);
+}
+
+/** Emit already composed clauses in their original slots. Preview can
+ * inspect the guards before all server argument types are available. */
+export function emitXPathQueryClauses(
+	caseListConfig: CaseListConfig,
+	clauses: readonly XPathQueryClause[],
+	lookupNaming?: LookupWireNaming,
+	searchInputInstanceId?: `search-input:${string}`,
+	datumId?: (ref: DatumRef) => string | undefined,
+): ComposedXPathQuery {
 	const bindings = {
 		searchInputInstanceId,
 		...(datumId === undefined ? {} : { datumId }),
@@ -551,6 +591,108 @@ function assertNoBareSearchInputRefs(expression: Expression): void {
 	visit(expression, [], new Set());
 }
 
+function readsTable(expression: Expression): boolean {
+	let reads = false;
+	walkExpression(expression, {
+		visitExpression(node) {
+			if (node.kind === "table-lookup" || node.kind === "table-rows")
+				reads = true;
+		},
+		visitTerm(term) {
+			if (term.kind === "table-column") reads = true;
+		},
+	});
+	return reads;
+}
+
+/** The server picks date-add or datetime-add from its operand's type.
+ * Until a lookup supplies that type, inspect both possible spellings.
+ * Only the function name changes: the device checks its arguments and
+ * the same branch and presence conditions in either case. */
+function lookupDateChecks(clause: XPathQueryClause) {
+	const positions = csqlPositions(clause.expression);
+	const unresolved = new Set<string>();
+	walkExpressionNodes(clause.expression, (node, path) => {
+		if (
+			node.kind === "date-add" &&
+			node.searchResult === undefined &&
+			csqlPositionAt(positions, path) === "server-value" &&
+			asTemporalType(
+				scalarDataType(typeOf(node.date, clause.context)?.data),
+			) === undefined &&
+			readsTable(node.date)
+		)
+			unresolved.add(csqlPositionKey(path));
+	});
+	if (unresolved.size === 0) return;
+	return (searchResult: TemporalType): XPathQueryClause => {
+		const hooks: AstMapHooks = {
+			mapExpression(node, path) {
+				if (
+					node.kind === "date-add" &&
+					node.searchResult === undefined &&
+					unresolved.has(csqlPositionKey(path))
+				)
+					return mapExpressionAst({ ...node, searchResult }, hooks, path);
+			},
+		};
+		return {
+			...clause,
+			expression: mapExpressionAst(clause.expression, hooks),
+		};
+	};
+}
+
+/** Inspect the checks on the device and the related-case functions a
+ * Search requires, even when the caller has no table definitions yet.
+ * Never use either alternative to emit a request. */
+export function inspectXPathQueryChecks(
+	config: CaseListConfig,
+	caseType: string | undefined,
+	contexts: XPathQueryContexts,
+	lookupNaming?: LookupWireNaming,
+	datumId?: (ref: DatumRef) => string | undefined,
+) {
+	const clauses = composeXPathQueryClauses(config, caseType, contexts);
+	if (!clauses) return;
+	const naming = lookupNaming ?? identityLookupWireNaming();
+	const checks = (rows: readonly XPathQueryClause[]) => {
+		const { result, written } = collectRelatedCaseQueries(() =>
+			emitXPathQueryClauses(config, rows, naming, undefined, datumId),
+		);
+		return {
+			runtimeRejections: result.runtimeRejections ?? [],
+			usesRelatedLookup: written.size > 0,
+		};
+	};
+	try {
+		return checks(clauses);
+	} catch (error) {
+		rethrowWorkStop(error);
+		if (lookupNaming !== undefined) throw error;
+		const alternatives = clauses.map(lookupDateChecks);
+		if (!alternatives.some(Boolean)) throw error;
+		// Two alternatives, regardless of how many operands lack types.
+		// The mapper shares unchanged subtrees and retains every gate.
+		const inspect = (type: TemporalType) =>
+			checks(
+				clauses.map((clause, index) => alternatives[index]?.(type) ?? clause),
+			);
+		const date = inspect("date");
+		const datetime = inspect("datetime");
+		// Both sets are already deduplicated by condition, kind and prompt.
+		const a = date.runtimeRejections;
+		const b = datetime.runtimeRejections;
+		if (
+			date.usesRelatedLookup !== datetime.usesRelatedLookup ||
+			a.length !== b.length ||
+			dedupeRuntimeRejections([...a, ...b]).length !== a.length
+		)
+			throw error;
+		return date;
+	}
+}
+
 /**
  * Whether a search's own filter reads related cases, which HQ's case search
  * refuses outright without `CASE_SEARCH_RELATED_LOOKUPS`
@@ -560,8 +702,8 @@ function assertNoBareSearchInputRefs(expression: Expression): void {
  * CSQL emitter which of those functions it wrote, so the answer is the wire's
  * own: an ancestor case-id comparison, which the emitter writes as
  * `ancestor-exists`, needs the flag, and a `count` the emitter inlines as an
- * on-device number does not. Lookup names never decide a function call, so
- * the inert naming stands in for the definitions snapshot.
+ * on-device number does not. A date calculation may need the same
+ * type-independent inspection as a prompt's validation.
  */
 export function xpathQueryUsesRelatedLookup(
 	caseListConfig: CaseListConfig,
@@ -570,15 +712,12 @@ export function xpathQueryUsesRelatedLookup(
 	datumId?: (ref: DatumRef) => string | undefined,
 ): boolean {
 	return (
-		collectRelatedCaseQueries(() =>
-			composeXPathQueryEmission(
-				caseListConfig,
-				caseType,
-				contexts,
-				inertLookupWireNaming(),
-				undefined,
-				datumId,
-			),
-		).written.size > 0
+		inspectXPathQueryChecks(
+			caseListConfig,
+			caseType,
+			contexts,
+			undefined,
+			datumId,
+		)?.usesRelatedLookup === true
 	);
 }

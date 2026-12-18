@@ -57,6 +57,12 @@ through the projection `lib/commcare/suite/case-search/xpathQuery.ts` reads for
 the wire. Calculated columns and sort keys, ordinary and grouped, compile under
 the columns half, the filter under the filter half.
 
+In Preview, `TermBindings.presentSearchInputs` identifies the answer nodes in
+the completed Search. `when-input-present` counts an initialized empty answer
+or a checked blank as present and a cleared widget as absent. All three read
+as empty text through `searchInputs`. Callers that omit the set use map
+membership for presence, including a bound null.
+
 For a custom numeric property, Search ranges read HQ's numeric index and
 equality reads its exact saved spelling. Calendar ranges use the date index,
 which can also contain a retained timestamp. When only the original text

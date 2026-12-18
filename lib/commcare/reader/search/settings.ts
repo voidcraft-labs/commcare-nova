@@ -18,6 +18,7 @@ import {
 	firstAdditionalRecordTypeLostOnEditorSave,
 	NO_SEARCH_SCREEN_TITLE,
 	type OrdinaryCaseSearchConfig,
+	type SearchInputDef,
 	searchResultsNameSchema,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -42,7 +43,7 @@ import {
 	readDedicatedOrder,
 } from "../../suite/case-search/requestOrder";
 import { normalizeSpace } from "../../suite/wire";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import {
 	type FormSyntax,
 	formSyntaxKey,
@@ -1637,10 +1638,24 @@ function searchSlotKey(ref: SearchSlotRef): string {
 		: ref.slot;
 }
 
+/** A proposal may change any field's rule. Index that proposal's own
+ * fields, retaining the first match just as a lookup in list order did. */
+function inputsByUuid<T extends { readonly uuid: string }>(
+	inputs: readonly T[] | undefined,
+): ReadonlyMap<string, T> {
+	const fields = new Map<string, T>();
+	if (!inputs) return fields;
+	chargeWork("visit", inputs.length);
+	for (const input of inputs)
+		if (!fields.has(input.uuid)) fields.set(input.uuid, input);
+	return fields;
+}
+
 /** The tree `mod` holds in one of its search slots. */
 function searchSlotTree(
 	mod: Module,
 	ref: SearchSlotRef,
+	fields: ReadonlyMap<string, SearchInputDef>,
 ): Expression | undefined {
 	if ("parameterUuid" in ref) {
 		const config = mod.caseSearchConfig;
@@ -1657,9 +1672,7 @@ function searchSlotTree(
 			? config.searchButtonDisplayCondition
 			: undefined;
 	}
-	const input = mod.caseListConfig?.searchInputs.find(
-		(one) => one.uuid === ref.searchInputUuid,
-	);
+	const input = fields.get(ref.searchInputUuid);
 	if (input === undefined) return undefined;
 	switch (ref.slot) {
 		case "search_choice_rows":
@@ -1707,7 +1720,11 @@ function searchSlotTree(
  * another tree there than the one held (a candidate without the runtime guard's conjunct), which
  * prints as an export does.
  */
-function heldSearchLevels(ctx: ReadContext, mod: Module): SearchConfigRewrites {
+function heldSearchLevels(
+	ctx: ReadContext,
+	mod: Module,
+	fields: ReadonlyMap<string, SearchInputDef>,
+): SearchConfigRewrites {
 	const held = new Map<string, { tree: Expression; level: PrintLevel }>();
 	const registrations = ctx.pending.list();
 	for (const index of ctx.pending.of("module", mod.uuid)) {
@@ -1728,7 +1745,7 @@ function heldSearchLevels(ctx: ReadContext, mod: Module): SearchConfigRewrites {
 	return (ref) => {
 		const one = held.get(searchSlotKey(ref));
 		if (one === undefined) return undefined;
-		const tree = searchSlotTree(mod, ref);
+		const tree = searchSlotTree(mod, ref, fields);
 		return tree !== undefined && sameJson(tree, one.tree)
 			? levelControl(one.level)
 			: undefined;
@@ -1757,13 +1774,14 @@ function searchDifference(
 	validationDifferences?: Set<string>,
 ): string | undefined {
 	const inputs = readProjectionInputs(ctx);
+	const byUuid = inputsByUuid(mod.caseListConfig?.searchInputs);
 	const ours = printed(
 		projectCaseListForHq(
 			mod,
 			withReadTexts(doc, ctx.translations),
 			inputs.assets,
 			inputs.lookupNaming,
-			heldSearchLevels(ctx, mod),
+			heldSearchLevels(ctx, mod, byUuid),
 		).searchConfig,
 	) as JsonObject;
 	const codes = appCodes(ctx);
@@ -1844,9 +1862,8 @@ function searchDifference(
 	let firstField: string | undefined;
 	for (const [index, prompt] of promptsA.entries()) {
 		let projected = promptsB[index] as JsonObject;
-		const field = mod.caseListConfig?.searchInputs.find(
-			(entry) => entry.uuid === uuidAt.get(prompt.pointer),
-		);
+		const uuid = uuidAt.get(prompt.pointer);
+		const field = uuid === undefined ? undefined : byUuid.get(uuid);
 		const ours = objectMembers(projected.validations) ?? [];
 		const stored = objectMembers(prompt.one.validations) ?? [];
 		if (
@@ -2044,14 +2061,20 @@ export function projectedRuntimeGuards(
 		rethrowWorkStop(error);
 		return guards;
 	}
+	// A group can use the same name as a field. Keep the first field
+	// under each name even when it has no check.
+	const byName = new Map<string, JsonObject>();
+	chargeWork("visit", properties.length);
+	for (const property of properties)
+		if (
+			isJsonObject(property) &&
+			property.is_group !== true &&
+			typeof property.name === "string" &&
+			!byName.has(property.name)
+		)
+			byName.set(property.name, property);
 	for (const prompt of asked) {
-		const property = properties.find(
-			(one) =>
-				isJsonObject(one) && one.is_group !== true && one.name === prompt.name,
-		);
-		const printedChecks = isJsonObject(property)
-			? property.validations
-			: undefined;
+		const printedChecks = byName.get(prompt.name)?.validations;
 		const check = Array.isArray(printedChecks) ? printedChecks[0] : undefined;
 		const guard = isJsonObject(check) ? check.test : undefined;
 		const texts =
@@ -2343,6 +2366,7 @@ export function settleSearchSettings(
 	module: DraftModule,
 	cursor: JsonCursor,
 	prompts: readonly PromptReading[],
+	guardRewrites: Set<string>,
 ): void {
 	const place = searchPlace(module);
 	const original = ctx.doc;
@@ -2407,10 +2431,11 @@ export function settleSearchSettings(
 				)
 					field.validation.keepMessage = true;
 		});
+	const initial = inputsByUuid(
+		start.modules[module.uuid]?.caseListConfig?.searchInputs,
+	);
 	const ruled = prompts.flatMap((prompt) => {
-		const entry = start.modules[module.uuid]?.caseListConfig?.searchInputs.find(
-			(one) => one.uuid === prompt.uuid,
-		);
+		const entry = initial.get(prompt.uuid);
 		return prompt.validationRule === undefined ||
 			entry === undefined ||
 			entry.kind === "hidden" ||
@@ -2432,9 +2457,11 @@ export function settleSearchSettings(
 		});
 		if (changes.length === 0) return doc;
 		return withCandidate(doc, (draft) => {
-			const inputs = draft.modules[module.uuid]?.caseListConfig?.searchInputs;
+			const inputs = inputsByUuid(
+				draft.modules[module.uuid]?.caseListConfig?.searchInputs,
+			);
 			for (const change of changes) {
-				const one = inputs?.find((input) => input.uuid === change.uuid);
+				const one = inputs.get(change.uuid);
 				if (
 					one === undefined ||
 					one.kind === "hidden" ||
@@ -2473,17 +2500,14 @@ export function settleSearchSettings(
 		ctx.doc = candidate;
 		for (const pointer of addedGuards) {
 			const path = `${pointer}/validations`;
-			if (
-				!ctx.facts.rewrites.some(
-					(row) => row.id === "search-value-guards" && row.pointer === path,
-				)
-			)
-				ctx.facts.rewrites.push({
-					id: "search-value-guards",
-					place,
-					key: "schema:CaseSearchProperty.validations",
-					pointer: path,
-				});
+			if (guardRewrites.has(path)) continue;
+			guardRewrites.add(path);
+			ctx.facts.rewrites.push({
+				id: "search-value-guards",
+				place,
+				key: "schema:CaseSearchProperty.validations",
+				pointer: path,
+			});
 		}
 	};
 	const chosen = new Map<string, number>();
@@ -2534,8 +2558,9 @@ export function settleSearchSettings(
 			readerDefect.emissionThrew(place, "projectCaseListForHq"),
 		);
 	else if (first !== undefined && !ctx.accounting.hasFindingAt(place)) {
+		const originalInputs = inputsByUuid(list?.searchInputs);
 		const guarded = prompts.filter(({ cursor, uuid }) => {
-			const input = list?.searchInputs.find((one) => one.uuid === uuid);
+			const input = originalInputs.get(uuid);
 			return (
 				asReadValidationDifferences.has(cursor.pointer) &&
 				runtimeGuards.has(cursor.pointer) &&

@@ -53656,6 +53656,7 @@
 			"call:translate/node-test",
 			"call:upper-case/node-test",
 			"call:uuid/node-test",
+			"arm:matches-pattern",
 			"arm:if/condition"
 		],
 		"record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row": [
@@ -53684,9 +53685,6 @@
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
-		],
-		"pattern-match-unavailable>search-row": [
-			"arm:matches-pattern"
 		],
 		"arm-unavailable:record-pattern-length>search-row": [
 			"arm:matches-pattern/empty"
@@ -54268,7 +54266,6 @@
 			"call:atan2/literal",
 			"call:boolean-from-string/literal",
 			"call:ceiling/literal",
-			"call:contains/literal",
 			"call:cos/literal",
 			"call:count-selected/literal",
 			"call:ends-with/literal",
@@ -54572,6 +54569,7 @@
 			"call:boolean/node-test",
 			"call:boolean-from-string/node-test",
 			"call:ceiling/node-test",
+			"call:contains/literal",
 			"call:contains/node-test",
 			"call:cos/node-test",
 			"call:count-selected/node-test",
@@ -54598,7 +54596,6 @@
 		],
 		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
 			"call:atan2/typed",
-			"call:contains/typed",
 			"call:ends-with/typed",
 			"call:is-selected/typed",
 			"call:max/arity-2-typed",
@@ -54635,6 +54632,9 @@
 			"call:cond/arity-5",
 			"call:cond/arity-5-typed",
 			"call:cond/node-test"
+		],
+		"case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
+			"call:contains/typed"
 		],
 		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:decrypt-string)": [
 			"call:decrypt-string/literal",
@@ -54819,7 +54819,6 @@
 			"call:atan2/literal",
 			"call:boolean-from-string/literal",
 			"call:ceiling/literal",
-			"call:contains/literal",
 			"call:cos/literal",
 			"call:count-selected/literal",
 			"call:ends-with/literal",
@@ -55123,6 +55122,7 @@
 			"call:boolean/node-test",
 			"call:boolean-from-string/node-test",
 			"call:ceiling/node-test",
+			"call:contains/literal",
 			"call:contains/node-test",
 			"call:cos/node-test",
 			"call:count-selected/node-test",
@@ -55149,7 +55149,6 @@
 		],
 		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
 			"call:atan2/typed",
-			"call:contains/typed",
 			"call:ends-with/typed",
 			"call:is-selected/typed",
 			"call:max/arity-2-typed",
@@ -55186,6 +55185,9 @@
 			"call:cond/arity-5",
 			"call:cond/arity-5-typed",
 			"call:cond/node-test"
+		],
+		"case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
+			"call:contains/typed"
 		],
 		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:decrypt-string)": [
 			"call:decrypt-string/literal",
@@ -58982,6 +58984,7 @@
 			"call:translate/node-test",
 			"call:upper-case/node-test",
 			"call:uuid/node-test",
+			"arm:matches-pattern",
 			"arm:if/condition"
 		],
 		"record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row": [
@@ -59010,9 +59013,6 @@
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
-		],
-		"pattern-match-unavailable>search-row": [
-			"arm:matches-pattern"
 		],
 		"arm-unavailable:record-pattern-length>search-row": [
 			"arm:matches-pattern/empty"

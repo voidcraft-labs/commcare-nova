@@ -135,7 +135,7 @@ import { InlineError } from "../../primitives/CardShell";
 import { ChoiceValuePicker } from "../../primitives/ChoiceValuePicker";
 import { FormCasePropertyPicker } from "../../primitives/FormCasePropertyPicker";
 import { PropertyRefPicker } from "../../primitives/PropertyRefPicker";
-import { searchInputDisplayLabel } from "../../searchInputPresentation";
+import { searchInputLabels } from "../../searchInputPresentation";
 import {
 	SESSION_CONTEXT_CHOICES,
 	type SessionUserReference,
@@ -174,7 +174,7 @@ import {
 
 export { termHasMeaningfulContent } from "../../termEditorModel";
 
-import { finiteLiteralDraft, planLiteralDraft } from "../../literalDraft";
+import { planLiteralDraft } from "../../literalDraft";
 
 /** Default Term-arm value: a `term(literal(""))`. The empty literal
  *  renders the typed text input directly; authors who want a different
@@ -1562,6 +1562,10 @@ function InputRefMenu({
 }: InputRefMenuProps) {
 	const ctx = usePredicateEditContext();
 	const triggerRef = useRef<HTMLButtonElement>(null);
+	const label = useMemo(
+		() => searchInputLabels(ctx.knownInputs),
+		[ctx.knownInputs],
+	);
 	const items = useMemo(
 		() =>
 			ctx.knownInputs.filter(
@@ -1574,12 +1578,7 @@ function InputRefMenu({
 	const current = items.find((i) => i.uuid === value);
 	const hasSavedValue = value !== undefined;
 	const currentMissing = hasSavedValue && current === undefined;
-	const currentLabel =
-		current !== undefined
-			? searchInputDisplayLabel(current.uuid, ctx.knownInputs)
-			: hasSavedValue
-				? searchInputDisplayLabel(value, ctx.knownInputs)
-				: undefined;
+	const currentLabel = hasSavedValue ? label(value) : undefined;
 	const triggerClass = [
 		"group h-auto min-h-11 w-full justify-between rounded-lg border bg-nova-deep/50 px-3 py-2 text-sm text-nova-text whitespace-normal dark:bg-nova-deep/50 dark:not-disabled:hover:bg-nova-deep/50",
 		invalid
@@ -1661,7 +1660,7 @@ function InputRefMenu({
 									}
 								>
 									<span className="min-w-0 flex-1 break-words">
-										{searchInputDisplayLabel(it.uuid, ctx.knownInputs)}
+										{label(it.uuid)}
 									</span>
 									{it.data_type && (
 										<span className="text-xs text-nova-text-muted">
@@ -2050,6 +2049,7 @@ function LiteralBodyInput({
 				<LiteralNumberInput
 					value={value}
 					onChange={onChange}
+					nonEmpty={nonEmpty}
 					invalid={invalid}
 				/>
 			);
@@ -2174,17 +2174,17 @@ function LiteralTextInput({
 	);
 }
 
-/** Numeric literal input: commits on blur, accepting finite integers
- *  and decimals. Empty input commits a `literal(null)` so the type
- *  checker treats the slot as the absent-or-null compatibility case;
- *  malformed drafts remain visible with an inline correction. */
+/** Clearing an optional number commits null. A required position keeps
+ * the saved number and shows the empty draft for correction. */
 function LiteralNumberInput({
 	value,
 	onChange,
+	nonEmpty,
 	invalid,
 }: {
 	readonly value: Literal;
 	readonly onChange: (next: Literal) => void;
+	readonly nonEmpty: boolean;
 	readonly invalid: boolean;
 }) {
 	const initial = typeof value.value === "number" ? String(value.value) : "";
@@ -2198,18 +2198,13 @@ function LiteralNumberInput({
 			setShowNumberError(false);
 		}
 	}, [initial, draft]);
-	// Commit gating + qualifier preservation: same shape as
-	// `LiteralTextInput`. The numeric input's no-op gate compares
-	// the draft against the source's serialized form so a focus
-	// pulse on an untouched input doesn't fire. Empty input emits a
-	// `literal(null)` carrying the source's qualifier: the type
-	// checker treats null as universally compatible per
-	// `typesCompatible`'s `_any` rule.
-	const commit = useCallback(() => {
-		const plan = planLiteralDraft({ value, draft, kind: "decimal" });
+	const planNumber = (next: string) =>
+		planLiteralDraft({ value, draft: next, kind: "decimal", nonEmpty });
+	const commit = () => {
+		const plan = planNumber(draft);
 		setShowNumberError(plan.kind === "rejected");
 		if (plan.kind === "commit") onChange(plan.value);
-	}, [draft, onChange, value]);
+	};
 	const effectiveInvalid = invalid || showNumberError;
 	return (
 		<div>
@@ -2221,10 +2216,7 @@ function LiteralNumberInput({
 				onChange={(event) => {
 					const next = event.target.value;
 					setDraft(next);
-					if (
-						showNumberError &&
-						(next.trim() === "" || finiteLiteralDraft(next) !== undefined)
-					) {
+					if (showNumberError && planNumber(next).kind !== "rejected") {
 						setShowNumberError(false);
 					}
 				}}

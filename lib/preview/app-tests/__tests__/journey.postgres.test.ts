@@ -49,9 +49,11 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	advancedSearchInputDef,
+	type BlueprintDoc,
 	calculatedColumn,
 	collectTranslationUnits,
 	columnSort,
+	hiddenSearchInputDef,
 	makeTranslationUnitId,
 	mapLayerColumn,
 	mapLocationColumn,
@@ -61,9 +63,12 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	count,
 	eq,
 	formField,
+	gt,
 	input,
+	isIn,
 	literal,
 	matchAll,
 	prop,
@@ -1600,12 +1605,103 @@ it.each(["basic", "home", "new-case"] as const)(
 	},
 );
 
+it("keeps the last Search checks when clearing a field restores the opening draft", async () => {
+	const phone = testUuid("search-phone");
+	const total = count(term(input(phone)));
+	const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+	config.searchInputs = [
+		simpleSearchInputDef(phone, "phone", "Phone", "text", "phone", {
+			default: term(literal("")),
+		}),
+		simpleSearchInputDef(NAME_INPUT, "case_name", "Name", "text", "case_name", {
+			required: { when: gt(total, literal(0)), message: "Please add a name." },
+		}),
+		simpleSearchInputDef(
+			testUuid("search-code"),
+			"code",
+			"Code",
+			"text",
+			"code",
+			{
+				required: {
+					when: eq(total, literal(0)),
+					message: "Please add a code.",
+				},
+			},
+		),
+	];
+	const doc = buildDoc({
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [
+			{
+				name: "person",
+				properties: [
+					{ name: "phone", label: "Phone" },
+					{ name: "code", label: "Code" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: config,
+				caseSearchConfig: { formsReadSearch: true },
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	let current = await startAppTest(scope, {
+		requestId: "start",
+		expectedBlueprintSeq: 0,
+		input: { purpose: "Repeat a search after clearing a field" },
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `step-${current.step}`,
+			expectedStep: current.step,
+			action,
+		});
+		return current.observation;
+	};
+	await step({ kind: "menu", moduleUuid: doc.moduleOrder[0] });
+	const check = async (value?: string) => {
+		const observed = await step({
+			kind: "search",
+			answers: value === undefined ? [] : [{ name: "case_name", value }],
+		});
+		return z
+			.object({ errors: z.record(z.string(), z.string()) })
+			.parse(observed.search).errors;
+	};
+	expect(await check()).toEqual({ case_name: "Please add a name." });
+	expect(await check()).toEqual({ case_name: "Please add a name." });
+	expect(await check("Ada")).toEqual({ code: "Please add a code." });
+	expect(await check("")).toEqual({ code: "Please add a code." });
+	expect(await check()).toEqual({ code: "Please add a code." });
+});
+
 it.each([
 	["off", false, false],
 	["on", true, false],
 	["on with a required field", true, true],
 ] as const)(
-	"clears a completed search and refreshes its records only when enabled (%s)",
+	"offers Clear for a submitted name only while the Search pane stays beside Results (%s)",
 	async (_label, searchOnClear, required) => {
 		const doc = editDoc(noMatchesDoc(), (doc) => {
 			const mod = doc.modules[HOST_MODULE];
@@ -1625,70 +1721,61 @@ it.each([
 							: { ...input, required: {} },
 				);
 		});
-		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-		await h.seedAppWithBlueprint(doc, {
-			id: scope.appId,
-			owner: scope.actorUserId,
-			projectId: scope.projectId,
-		});
-		let current = await startAppTest(scope, {
-			requestId: "start",
-			expectedBlueprintSeq: 0,
-			input: {
-				purpose: "Clear a completed search",
-				scenario: {
-					records: [
-						{ id: "first", caseType: "patient", name: "Maya" },
-						{ id: "second", caseType: "patient", name: "Nia" },
-					],
-				},
-			},
-		});
-		const step = async (action: AppTestAction) => {
-			current = await continueAppTest(scope, {
-				testId: current.testId,
-				requestId: `step-${current.step}`,
-				expectedStep: current.step,
-				action,
-			});
-			return current.observation;
+		const { step, search } = await startPatientSearch(doc);
+		const typed = await search("Nia");
+		const oneMatch = {
+			screen: "results",
+			search: { answers: [{ name: "patient_name", value: "Nia" }] },
+			results: { rows: [{ case_id: "nia" }] },
 		};
-		await step({ kind: "menu", moduleUuid: HOST_MODULE });
-		const typed = await step({
-			kind: "search",
-			answers: [{ name: "patient_name", value: "Maya" }],
-		});
+		expect(typed).toMatchObject(oneMatch);
+		const allMatches = {
+			screen: "results",
+			completed: true,
+			search: { answers: [], errors: {} },
+			results: {
+				rows: expect.arrayContaining([
+					expect.objectContaining({ case_id: "maya-1" }),
+					expect.objectContaining({ case_id: "maya-2" }),
+					expect.objectContaining({ case_id: "nia" }),
+				]),
+			},
+		};
+		if (!searchOnClear) {
+			// Search again opens blank. The submitted name only belongs to
+			// Results, so even a direct Clear must leave that page intact.
+			expect(typed.actions).not.toContain("clearSearch");
+			expect(typed.controls).not.toHaveProperty("clearSearch");
+			expect(await step({ kind: "clearSearch" })).toMatchObject({
+				completed: false,
+				error: "This screen has no search to clear.",
+			});
+			expect(await step({ kind: "observe" })).toMatchObject(oneMatch);
+			expect(await step({ kind: "search", answers: [] })).toMatchObject(
+				allMatches,
+			);
+			return;
+		}
 		expect(typed).toMatchObject({
-			results: { rows: [expect.objectContaining({ case_name: "Maya" })] },
+			actions: expect.arrayContaining(["clearSearch"]),
+			controls: { clearSearch: "Clear search" },
 		});
 		const cleared = await step({ kind: "clearSearch" });
-		expect(cleared).toMatchObject({ search: { answers: [] } });
-		if (searchOnClear && !required) {
+		expect(cleared.actions).not.toContain("clearSearch");
+		if (required) {
 			expect(cleared).toMatchObject({
-				screen: "results",
-				results: {
-					rows: expect.arrayContaining([
-						expect.objectContaining({ case_name: "Maya" }),
-						expect.objectContaining({ case_name: "Nia" }),
-					]),
-				},
+				screen: "search",
+				search: { answers: [], errors: {} },
 			});
-		} else {
-			expect(cleared).toMatchObject({ screen: "search" });
 			expect(cleared.results).toBeUndefined();
-			expect(cleared).toMatchObject({ search: { answers: [], errors: {} } });
-		}
+		} else expect(cleared).toMatchObject(allMatches);
 	},
 );
 
-it("returns a Register from a list whose forms read the search to that search keyed to the new case, listing no row", async () => {
-	/* The Patients list always offers Registration's form, Back to this list.
-	 * The return frame runs Patients' search again over the registered case
-	 * alone (HQ's `case_fixture` query) and ends there, and Formplayer
-	 * rebuilds such a frame without the list's rows
-	 * (`MenuSessionFactory.rebuildSessionFromFrame`,
-	 * `EntityScreen.initListSubScreen`): Results list neither that case nor
-	 * the earlier search's matches (`proof/formplayer/test_search.py`). */
+async function openPatients(
+	workflow: "searchFirst" | "skipToResults",
+	selection?: "multiple",
+) {
 	const offered = testUuid("journey-offered-registration");
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
 	let doc = buildDoc({
@@ -1707,6 +1794,7 @@ it("returns a Register from a list whose forms read the search to that search ke
 				caseType: "patient",
 				caseListConfig: {
 					...list,
+					...(selection && { selection: { kind: selection, maximum: 5 } }),
 					searchInputs: [
 						simpleSearchInputDef(
 							NAME_INPUT,
@@ -1714,10 +1802,14 @@ it("returns a Register from a list whose forms read the search to that search ke
 							"Patient name",
 							"text",
 							"case_name",
+							{ required: { message: "Please add a name." } },
 						),
 					],
 				},
-				caseSearchConfig: { formsReadSearch: true },
+				caseSearchConfig: {
+					formsReadSearch: true,
+					...(workflow === "skipToResults" && { workflow }),
+				},
 				forms: [
 					{
 						uuid: FOLLOWUP_FORM,
@@ -1758,6 +1850,10 @@ it("returns a Register from a list whose forms read the search to that search ke
 			afterSubmit: "case-list",
 		};
 	});
+	return { ...(await startPatientSearch(doc)), offered };
+}
+
+async function startPatientSearch(doc: BlueprintDoc) {
 	admitNoMatchesDoc(doc);
 	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 	await h.seedAppWithBlueprint(doc, {
@@ -1774,6 +1870,7 @@ it("returns a Register from a list whose forms read the search to that search ke
 				records: [
 					{ id: "maya-1", caseType: "patient", name: "Maya" },
 					{ id: "maya-2", caseType: "patient", name: "Maya" },
+					{ id: "nia", caseType: "patient", name: "Nia" },
 				],
 			},
 		},
@@ -1788,13 +1885,201 @@ it("returns a Register from a list whose forms read the search to that search ke
 		});
 		return current.observation;
 	};
+	if (doc.appSettings.runsOnlyOn === "android") {
+		await step({ kind: "continue" });
+	}
 	await step({ kind: "menu", moduleUuid: HOST_MODULE });
-	expect(
-		await step({
+	const search = (value: string) =>
+		step({
 			kind: "search",
-			answers: [{ name: "patient_name", value: "Maya" }],
-		}),
-	).toMatchObject({
+			answers: [{ name: "patient_name", value }],
+		});
+	return { step, search };
+}
+
+it.each([
+	["Search again", "strict", false, false],
+	["Search again after automatic Results", "", false, true],
+	["Search beside Results", "strict", true, false],
+] as const)(
+	"clears the only starting answer when a hidden value blocks an untouched Search (%s)",
+	async (_label, startingValue, searchOnClear, skipToResults) => {
+		const mode = testUuid("search-mode");
+		const message = "Please add a name.";
+		const doc = editDoc(noMatchesDoc(), (doc) => {
+			const menu = doc.modules[HOST_MODULE];
+			menu.caseSearchConfig = {
+				formsReadSearch: true,
+				...(skipToResults && { workflow: "skipToResults" as const }),
+				...(searchOnClear && { searchOnClear: true as const }),
+			};
+			const list = menu.caseListConfig;
+			if (!list) throw new Error("The patients menu needs a list.");
+			list.searchInputs = [
+				hiddenSearchInputDef(
+					mode,
+					"mode",
+					"Mode",
+					term(literal(startingValue)),
+				),
+				simpleSearchInputDef(
+					NAME_INPUT,
+					"patient_name",
+					"Patient name",
+					"text",
+					"case_name",
+					{
+						required: {
+							when: gt(count(term(input(mode))), literal(0)),
+							message,
+						},
+					},
+				),
+			];
+		});
+		const { step } = await startPatientSearch(doc);
+		const press = () => step({ kind: "search", answers: [] });
+		const blocked = {
+			screen: "search",
+			completed: false,
+			search: {
+				questions: [{ name: "patient_name" }],
+				answers: [],
+				errors: { patient_name: message },
+			},
+			actions: expect.arrayContaining(["clearSearch"]),
+			controls: { clearSearch: "Clear search" },
+		};
+		expect(await press()).toMatchObject(blocked);
+		// Observing a failed manual search must never launch the default
+		// query again. Even an empty starting node still blocks another press.
+		if (skipToResults) expect(await press()).toMatchObject(blocked);
+		const cleared = await step({ kind: "clearSearch" });
+		expect(cleared).toMatchObject({
+			screen: searchOnClear ? "results" : "search",
+			completed: true,
+			search: { answers: [], errors: {} },
+		});
+		expect(cleared.actions).not.toContain("clearSearch");
+		expect(await step({ kind: "clearSearch" })).toMatchObject({
+			completed: false,
+			error: "This screen has no search to clear.",
+		});
+		const found = await press();
+		expect(found).toMatchObject({ screen: "results", completed: true });
+
+		// A press in the pane beside Results keeps the cleared widgets.
+		// Search again instead restores the hidden answer, even a blank one.
+		if (searchOnClear) {
+			expect(found.actions).not.toContain("clearSearch");
+			await step({ kind: "home" });
+			await step({ kind: "menu", moduleUuid: HOST_MODULE });
+		} else {
+			expect(found).toMatchObject({
+				actions: expect.arrayContaining(["clearSearch"]),
+				controls: { clearSearch: "Search again → Clear search" },
+			});
+			expect(await step({ kind: "clearSearch" })).toMatchObject({
+				screen: "search",
+				completed: true,
+				search: { answers: [], errors: {} },
+			});
+			expect(await press()).toMatchObject({
+				screen: "results",
+				completed: true,
+			});
+		}
+		expect(await press()).toMatchObject(blocked);
+		await step({ kind: "finish" });
+	},
+);
+
+it.each(["searchFirst", "skipToResults"] as const)(
+	"keeps a rejected Search on its prompts after a successful Search (%s)",
+	async (workflow) => {
+		const { step, search, offered } = await openPatients(workflow, "multiple");
+		expect(await search("Nia")).toMatchObject({
+			screen: "results",
+			results: { rows: [{ case_id: "nia" }] },
+			registration: { uuid: offered },
+			actions: expect.arrayContaining(["checkRecords"]),
+		});
+		const check = { kind: "checkRecords" as const, caseIds: ["nia"] };
+		expect(await step({ ...check, checked: true })).toMatchObject({
+			checkedCount: 1,
+		});
+		expect(await step({ ...check, checked: false })).toMatchObject({
+			checkedCount: 0,
+		});
+		const rejected = await search("");
+		expect(rejected).toMatchObject({
+			screen: "search",
+			completed: false,
+			search: { answers: [], errors: { patient_name: "Please add a name." } },
+			actions: expect.arrayContaining(["search"]),
+		});
+		expect(rejected.results).toBeUndefined();
+		expect(rejected.registration).toBeUndefined();
+		const staleActions: AppTestAction[] = [
+			{ ...check, checked: false },
+			{ kind: "select", caseIds: ["nia"] },
+			{ kind: "page", offset: 50 },
+			{ kind: "form", formUuid: offered },
+		];
+		for (const action of staleActions) {
+			expect(rejected.actions).not.toContain(action.kind);
+			expect(await step(action)).toMatchObject({ completed: false });
+		}
+		expect(await search("Maya")).toMatchObject({
+			screen: "results",
+			completed: true,
+			results: { rows: [{ case_name: "Maya" }, { case_name: "Maya" }] },
+			registration: { uuid: offered },
+		});
+	},
+);
+
+it("keeps Android on Search without Register or paging after zero matches", async () => {
+	const doc = editDoc(noMatchesDoc(), (doc) => {
+		doc.appSettings.runsOnlyOn = "android";
+	});
+	const { step, search } = await startPatientSearch(doc);
+	const empty = await search("Zed");
+	expect(empty).toMatchObject({
+		screen: "search",
+		completed: true,
+		results: { kind: "empty" },
+	});
+	expect(empty.registration).toBeUndefined();
+	expect(empty.actions).not.toContain("clearSearch");
+	expect(await step({ kind: "clearSearch" })).toMatchObject({
+		completed: false,
+		error: "This screen has no Clear button.",
+	});
+	expect(empty.actions).not.toContain("form");
+	expect(empty.actions).not.toContain("page");
+	expect(await step({ kind: "form", formUuid: REGISTER_FORM })).toMatchObject({
+		completed: false,
+	});
+	expect(await step({ kind: "page", offset: 50 })).toMatchObject({
+		completed: false,
+	});
+	expect(await search("Nia")).toMatchObject({
+		screen: "results",
+		results: { rows: [{ case_id: "nia" }] },
+	});
+});
+
+it("returns a Register from a list whose forms read the search to that search keyed to the new case, listing no row", async () => {
+	/* The Patients list always offers Registration's form, Back to this list.
+	 * The return frame runs Patients' search again over the registered case
+	 * alone (HQ's `case_fixture` query) and ends there, and Formplayer
+	 * rebuilds such a frame without the list's rows
+	 * (`MenuSessionFactory.rebuildSessionFromFrame`,
+	 * `EntityScreen.initListSubScreen`): Results list neither that case nor
+	 * the earlier search's matches (`proof/formplayer/test_search.py`). */
+	const { step, search, offered } = await openPatients("searchFirst");
+	expect(await search("Maya")).toMatchObject({
 		screen: "results",
 		results: { kind: "rows", rows: [expect.anything(), expect.anything()] },
 		registration: { uuid: offered },
@@ -6877,6 +7162,144 @@ function ticketSearchAuthor() {
 	return makeAuthoringHarness({}, doc);
 }
 
+it("runs the default Search when Sync first enables it and resumes a submitted Search when it returns", {
+	timeout: 30_000,
+}, async () => {
+	const { moduleUuid } = PREVIOUS_TASK_SEED.caseFirst;
+	const repairs = PREVIOUS_TASK_SEED.formsFirst.moduleUuid;
+	const author = ticketSearchAuthor();
+	expect(
+		await author.call("addPersonas", { personas: [{ name: "Other worker" }] }),
+	).not.toHaveProperty("error");
+	const doc = editDoc(author.currentDoc(), (doc) => {
+		const menu = doc.modules[moduleUuid];
+		if (!menu.caseListConfig) throw new Error("Missing ticket list");
+		menu.caseListConfig.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("ticket-id"),
+				"case_id",
+				"Ticket ID",
+				"text",
+				"case_id",
+				{ required: { message: "Please add a ticket ID." } },
+			),
+		];
+		menu.caseSearchConfig = {
+			workflow: "skipToResults",
+			searchButtonDisplayCondition: isIn(
+				count({
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							{ kind: "case-row-type" },
+							{ kind: "case-type", caseType: "repair" },
+						),
+					],
+				}),
+				literal(1),
+				literal(3),
+			),
+		};
+	});
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	const [other] = Object.values(doc.personas ?? {});
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	let current = await startAppTest(scope, {
+		requestId: "sync-tickets",
+		expectedBlueprintSeq: 0,
+		input: {
+			platform: "web-apps",
+			purpose: "Keep a ticket Search while Sync hides and restores the action",
+			sessions: [{ id: "held" }, { id: "writer" }],
+			scenario: {
+				records: [
+					{ id: "local", caseType: "ticket", name: "Local ticket" },
+					{ id: "remote", caseType: "ticket", name: "Remote ticket" },
+				],
+			},
+			owners: [
+				{
+					recordId: "remote",
+					owner: { kind: "persona", personaUuid: other.uuid },
+				},
+			],
+		},
+	});
+	const advance = async (sessionId: string, ...actions: AppTestAction[]) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `sync-tickets-${current.step}`,
+			expectedStep: current.step,
+			actions: actions.map((action) => ({ sessionId, action })),
+		});
+		expect(current.observation.error).toBeUndefined();
+		return current.observation;
+	};
+	const register = async (name: string) => {
+		const saved = await advance(
+			"writer",
+			{ kind: "home" },
+			{ kind: "menu", moduleUuid: repairs },
+			{ kind: "form", formUuid: doc.formOrder[repairs][1] },
+			{ kind: "answer", answers: [{ path: "name", value: name }] },
+			{ kind: "submit" },
+		);
+		expect(saved.savedInTest).toBe(true);
+	};
+	const browse = {
+		screen: "browse",
+		results: { rows: [{ case_id: "local" }] },
+		actions: expect.not.arrayContaining(["search"]),
+	};
+	expect(await advance("held", { kind: "menu", moduleUuid })).toMatchObject(
+		browse,
+	);
+	await register("First repair");
+	// The other worker's ticket never arrived on this device. Only the
+	// automatic Search can return it, bypassing the required prompt.
+	expect(await advance("held", { kind: "sync" })).toMatchObject({
+		screen: "results",
+		results: {
+			rows: expect.arrayContaining([
+				expect.objectContaining({ case_id: "local" }),
+				expect.objectContaining({ case_id: "remote", heldOnDevice: false }),
+			]),
+		},
+	});
+	const narrowed = {
+		screen: "results",
+		results: { rows: [{ case_id: "remote", heldOnDevice: false }] },
+	};
+	expect(
+		await advance("held", {
+			kind: "search",
+			answers: [{ name: "case_id", value: "remote" }],
+		}),
+	).toMatchObject(narrowed);
+	await register("Second repair");
+	expect(await advance("held", { kind: "sync" })).toMatchObject(browse);
+	expect(await advance("held", { kind: "observe" })).toMatchObject(browse);
+	// A fresh default Search would return both tickets. The worker's
+	// submitted Search still narrows the results to the other worker's ticket.
+	await register("Third repair");
+	expect(await advance("held", { kind: "sync" })).toMatchObject(narrowed);
+	expect(await advance("held", { kind: "search", answers: [] })).toMatchObject({
+		screen: "search",
+		search: { errors: { case_id: "Please add a ticket ID." } },
+	});
+	// A hidden Search cannot keep its error in front of the local list.
+	await register("Fourth repair");
+	expect(await advance("held", { kind: "sync" })).toMatchObject(browse);
+	await advance("held", { kind: "finish" });
+});
+
 it.each(["direct", "Back to Details"])(
 	"opens another worker's ticket in Web Apps with a Search claim after Previous (%s)",
 	async (route) => {
@@ -8457,10 +8880,22 @@ it.each([
 );
 
 async function patientClaimJourney(
-	prompt?: "case_name" | "patient_name" | "manual with clock",
+	prompt?:
+		| "case_name"
+		| "patient_name"
+		| "manual with clock"
+		| "beside Results with clock",
 ) {
-	const manualClock = prompt === "manual with clock";
+	const manualClock =
+		prompt === "manual with clock" || prompt === "beside Results with clock";
 	const fixture = editDoc(noMatchesDoc(), (doc) => {
+		if (prompt === "beside Results with clock") {
+			doc.modules[HOST_MODULE].caseSearchConfig = {
+				formsReadSearch: true,
+				workflow: "skipToResults",
+				searchOnClear: true,
+			};
+		}
 		if (prompt && !manualClock) {
 			const patients = doc.modules[HOST_MODULE];
 			if (!patients.caseListConfig) throw new Error("Missing patient list");
@@ -8571,47 +9006,53 @@ async function patientClaimJourney(
 	return { openPatients, advance, claimRows, alice, testId: current.testId };
 }
 
-it("replays a hidden clock value when claiming a Web Apps manual Search result", async () => {
-	const { openPatients, advance, claimRows, alice } =
-		await patientClaimJourney("manual with clock");
-	const answers = [{ name: "patient_name", value: "Maya" }];
-	const found = await advance([
-		openPatients("alice"),
-		{ action: { kind: "search", answers } },
-	]);
-	expect(found).toMatchObject({
-		screen: "results",
-		search: { questions: [{ name: "patient_name" }], answers },
-		results: { rows: [{ case_id: "p-bob", heldOnDevice: false }] },
-	});
-	expect(JSON.stringify(found.search)).not.toContain("=observed:");
-	const continued = await advance([
-		{ action: { kind: "select", caseIds: ["p-bob"] } },
-		{ action: { kind: "continue" } },
-	]);
-	expect(continued).toMatchObject({
-		screen: "menu",
-		selected: [{ caseId: "p-bob" }],
-	});
-	expect(JSON.stringify(continued)).not.toContain("=observed:");
-	expect(continued).not.toHaveProperty("selected.0.searchSource");
-	expect(await claimRows()).toEqual([]);
-	// The inline claim must replay the Search clock when the form opens.
-	expect(
-		await advance([{ action: { kind: "form", formUuid: FOLLOWUP_FORM } }]),
-	).toMatchObject({
-		screen: "form",
-		questions: expect.arrayContaining([
-			expect.objectContaining({ path: "seen_name", value: "Maya" }),
-			expect.objectContaining({
-				path: "seen_time",
-				value: expect.stringMatching(/^\d\d:\d\d:\d\d\.\d{3}$/),
-			}),
-		]),
-	});
-	expect(await claimRows()).toEqual([{ owner_id: alice.uuid, host: "p-bob" }]);
-	await advance([{ action: { kind: "finish" } }]);
-});
+it.each(["manual with clock", "beside Results with clock"] as const)(
+	"replays a hidden clock value when claiming a Web Apps Search result (%s)",
+	async (prompt) => {
+		const { openPatients, advance, claimRows, alice } =
+			await patientClaimJourney(prompt);
+		const opened = await advance([openPatients("alice")]);
+		expect(opened.screen).toBe(
+			prompt === "manual with clock" ? "search" : "results",
+		);
+		const answers = [{ name: "patient_name", value: "Maya" }];
+		const found = await advance([{ action: { kind: "search", answers } }]);
+		expect(found).toMatchObject({
+			screen: "results",
+			search: { questions: [{ name: "patient_name" }], answers },
+			results: { rows: [{ case_id: "p-bob", heldOnDevice: false }] },
+		});
+		expect(JSON.stringify(found.search)).not.toContain("=observed:");
+		const continued = await advance([
+			{ action: { kind: "select", caseIds: ["p-bob"] } },
+			{ action: { kind: "continue" } },
+		]);
+		expect(continued).toMatchObject({
+			screen: "menu",
+			selected: [{ caseId: "p-bob" }],
+		});
+		expect(JSON.stringify(continued)).not.toContain("=observed:");
+		expect(continued).not.toHaveProperty("selected.0.searchSource");
+		expect(await claimRows()).toEqual([]);
+		// The inline claim must replay the Search clock when the form opens.
+		expect(
+			await advance([{ action: { kind: "form", formUuid: FOLLOWUP_FORM } }]),
+		).toMatchObject({
+			screen: "form",
+			questions: expect.arrayContaining([
+				expect.objectContaining({ path: "seen_name", value: "Maya" }),
+				expect.objectContaining({
+					path: "seen_time",
+					value: expect.stringMatching(/^\d\d:\d\d:\d\d\.\d{3}$/),
+				}),
+			]),
+		});
+		expect(await claimRows()).toEqual([
+			{ owner_id: alice.uuid, host: "p-bob" },
+		]);
+		await advance([{ action: { kind: "finish" } }]);
+	},
+);
 
 it.each(["case_name", "patient_name"] as const)(
 	"replays the inline automatic Search with a %s prompt at claim time",

@@ -30,6 +30,7 @@ import {
 	searchInputInstanceValues,
 } from "@/lib/preview/engine/runtimeBindings";
 import type { PreviewSearchEnvironment } from "@/lib/preview/engine/searchExpressionEvaluation";
+import type { SearchOpeningCheck } from "@/lib/preview/engine/searchInputConstraints";
 import {
 	openSearchRunState,
 	withHiddenValues,
@@ -225,14 +226,16 @@ export function formSearchAnswers(args: {
 		return searchInputInstanceValues(
 			searchInputs,
 			new Map(Object.entries(admission.answers)),
+			{ opening: searchState?.kind === "completed" && searchState.automatic },
 		);
 	if (admission.kind !== "not-applicable" || !formsReadSearch) return undefined;
 	return formReadsCompletedSearch(searchState, args.openedByLink)
 		? searchInputInstanceValues(
 				searchInputs,
 				new Map(Object.entries(searchState.answers)),
+				{ opening: searchState.automatic },
 			)
-		: searchInputInstanceValues(searchInputs, defaults);
+		: searchInputInstanceValues(searchInputs, defaults, { opening: true });
 }
 
 /**
@@ -281,8 +284,11 @@ export function readFormSearchAnswers(args: {
 				readonly environment: PreviewSearchEnvironment;
 		  }
 		| undefined;
-}): PreviewScreenRead<SearchInputValues | undefined> {
+}): PreviewScreenRead<SearchInputValues | undefined> & {
+	readonly checkOpening?: SearchOpeningCheck;
+} {
 	let defaults = NO_STARTING_VALUES;
+	let checkOpening: SearchOpeningCheck | undefined;
 	if (formOpensSearchScreen(args) && args.world !== undefined) {
 		const { session, environment } = args.world;
 		/* The query step seeds each hidden prompt's value beside the starting
@@ -295,12 +301,20 @@ export function readFormSearchAnswers(args: {
 				session,
 				environment,
 			);
-			return withHiddenValues(state.defaults, state.resolveHidden());
+			return {
+				defaults: withHiddenValues(state.defaults, state.resolveHidden()),
+				checkOpening: state.checkOpening,
+			};
 		});
 		if (opened.kind === "refused") return opened;
-		defaults = opened.value;
+		defaults = opened.value.defaults;
+		checkOpening = opened.value.checkOpening;
 	}
-	return { kind: "read", value: formSearchAnswers({ ...args, defaults }) };
+	return {
+		kind: "read",
+		value: formSearchAnswers({ ...args, defaults }),
+		...(checkOpening && { checkOpening }),
+	};
 }
 
 /** Whether a form of a menu whose forms read the search reads its module's

@@ -275,9 +275,7 @@ function relatedCaseSearchReasons(doc: BlueprintDoc, module: Module): string[] {
 	}
 	const expressions = moduleExpressionContexts(doc, module.uuid);
 	const reasons: string[] = [];
-	const service = projectSearchOf(
-		menuWithInheritedCaseSettings(doc, module.uuid) ?? module,
-	);
+	const service = projectSearchOf(module);
 	const nativeTargets = [
 		...(list.searchFilters ?? []).flatMap((row) =>
 			"target" in row ? [row.target] : [],
@@ -656,7 +654,7 @@ export function projectSpaceCompatibilityProbePlan(
 		if (advancedReasons.length > 0) advancedSearchRequired = true;
 		for (const reason of advancedReasons) addReason("case-search", reason);
 		for (const reason of searchLands
-			? relatedCaseSearchReasons(doc, module)
+			? relatedCaseSearchReasons(doc, effectiveMenu ?? module)
 			: []) {
 			addReason("related-case-search", reason);
 		}

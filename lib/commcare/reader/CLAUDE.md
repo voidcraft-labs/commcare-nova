@@ -377,6 +377,14 @@ settles. A read back of a Nova document is compared with `canonDocument` of it, 
 rows applied once. `__tests__/canon.test.ts` holds one pair per row with every file of both exports
 equal, the local archive's included, and names the test of each row that has its own.
 
+When the first matching Results field takes a sort rule, its translated
+Sort by name follows the rule. The displayed headers still belong to
+their columns. Joining Results and Details can give the rule and the
+header different sources. Index each side once and choose the first
+unused match in Details order. Carry each translation with its own
+source through a change of column identity, including a swap. Both tab
+anchors and a row tab's ordering fields follow their Details identities.
+
 A new row:
 
 1. is written by the reader module that makes the choice and registered in the list, after any
@@ -897,14 +905,25 @@ as a device shows it (the text before a carriage return, each `\#` a `#`, each `
 `holdText`) less the characters
 up to U+0020 at both ends unless it is only spaces, and for a role whose translation is never blank
 (`translationRoleRequiresNonblank`) a blank-looking language beside a source that holds text takes
-the source's text. A Search field's validation message is held apart from the runtime guard's text
+the source's text.
+
+When Search contains a date calculation on a lookup, reviewing its prompt
+checks can precede loading the table definitions. `inspectXPathQueryChecks`
+can supply those checks only if both date interpretations give the same
+guards and use the same related cases. Publishing the query still needs
+the actual types. A Search field's validation message is held apart from the runtime guard's text
 joined after it (`search/prompts.ts::readValidation`, `search/guardSplit.ts::sharedGuardText`); where
 no language's message tells whether the guard is joined, the whole test is the rule, its refusal
 waits for the search settle (`PendingExpression.deferRefusal`), and a test ending with the guard the
 projection joins to the field (`search/settings.ts::runtimeGuardEndings`) is `unrecognized` at its
 message, which keeps it out, rather than refused for the guard's reads, and the rule before the
 guard is read on its own, its refusal standing beside the message's where Nova cannot hold it
-either (`search/index.ts::untoldRuleRefusal`). Where a message does name a guard's sentence, alone
+either. `search/index.ts::readChecks` binds independent checks together. A
+failed prefix gets a separate pass over just the full checks that need it.
+A rejected message gets a diagnostic reading that commits no declarations.
+Neither pass reopens a removed validation permanently unless its rule binds.
+Claims, levels and rewrites follow each registration back to its own source.
+Where a message does name a guard's sentence, alone
 or after the field's own, the split holds only where it is the guard Nova's publish joins to that
 field (`search/settings.ts::projectedRuntimeGuards`): the stored test ends with that guard's
 clauses and the sentence is that guard's, or the guard read alone holds part of its clauses, which
@@ -990,6 +1009,20 @@ A plain Results-only column can read an offered text prompt from Search in
 Web Apps. The menu opens Search first and has no local list entry. The column
 keeps the prompt identifier and emits the exact result-input path for the
 Search list. A skipped prompt contributes empty text.
+
+When a menu lists another menu's forms, its own Search matches the
+source menu's case type. After draft assembly, derive that type with
+`menuWithInheritedCaseSettings` for field paths, date inference, clause
+placement, generated checks and the comparison with emitted rows.
+The declared type stays on the source and the Search stays on the listing.
+
+A Search check that counts answers binds the named field's UUID, including
+in a test for both kinds of quotation marks. Even a fully typed check can
+include a generated guard. The reader settles its claims after comparing
+the saved clauses with the guard the field's request actually generates.
+On an unguarded field the full test and all its wording belong to that field.
+A refusal of a provisional prefix waits too. A numeric count at the start of
+an `and` group can pass in the complete check even when it fails alone.
 
 A Search prompt can count every case in the worker’s restore, restrict the
 count to a type, or filter by properties before counting. These checks use
@@ -1689,6 +1722,36 @@ one formula on both details joins into one column (`details.ts::sameProposal`). 
 the reading then settles a column over the answers alone to the shape an edit stores
 (`caseList/index.ts::settleSearchAnswerColumns`, `canonicalSearchAnswerColumn`): search-only
 where it can run, ordinary where a sort, a tile or a case list menu item keeps it from running.
+When that step moves a formula, the comparison with HQ follows its original
+slot for the spelling of each read. Both screens must still reproduce the
+source with the unchanged expression tree. A column with separate ordinary
+and Search calculations keeps each spelling on its own branch.
+When Results and Details share a calculation, each saved field owns its
+XPath uses and any change listed in review. A calculation or mapping
+condition can bind once even when one screen spells a call `cond` and
+the other spells it `if`. Each screen claims only the syntax it stores.
+For a calculated column, comparison already reads `cond` as nested
+`if`. Keep that reading while testing a guard within a branch.
+Two spellings that differ by guards around Search answers can share a
+column only when both bind to the same tree and reproduce their own
+source. Check the actual exported
+fields too. HQ assigns a positional sort to the first matching field text.
+A rewrite that moves the sort to another header or loses it stops the read.
+This includes guards on session values. On a menu listing another menu's
+forms the same rules apply, using the source menu's case type and the
+listing menu's own Results fields and Search. Compare the source rule's
+original position even when the reading already put the rule on the first
+matching column. In a Details tab showing related records, use the row's
+case type even when the column also appears on Results. A shared column
+can show different choices for the same property name on each screen.
+Read the values, labels and translations from each screen's own field.
+Results and ordinary Details take their choice labels from the menu's
+primary type. Additional record types can supply the property value
+without inheriting those labels. Hidden fields, including a tab's ordering
+fields, supply no labels. Two fields showing labels for the same case
+type and property must still agree when printed back.
+A qualified read of the result's own property keeps the query instance
+in both exports.
 So a sorted column over the answers reads back ordinary and an unsorted one search-only, and the
 `search-answer-column-shape` canonical choice moves a document holding the other shape to the
 one the reading returns.

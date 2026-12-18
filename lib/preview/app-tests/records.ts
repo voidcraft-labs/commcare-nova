@@ -13,10 +13,12 @@ import {
 	menuEntriesAreAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { settledEditOf } from "@/lib/domain/settled";
 import type { PreviewEntryChoice } from "@/lib/session/types";
+import { caseListStep } from "../caseListPhase";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import {
 	androidSearchResultColumns,
@@ -38,10 +40,12 @@ import {
 import { searchResultsSnapshotFromInstance } from "../engine/searchResultsSnapshot";
 import {
 	recordsReadSearch,
+	type ServerSearchRequest,
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
 import { previewPlatformRules } from "../platform";
+import { searchAfterClear } from "../searchStanding";
 import type { WorkerListPurpose } from "../workerModule";
 import {
 	type AppTestContext,
@@ -51,6 +55,7 @@ import {
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
 import {
+	appTestCanContinue,
 	appTestFormOpening,
 	appTestParentRequestOf,
 	isCaseListMenuItemList,
@@ -295,10 +300,47 @@ function appTestRouteSearchAnswers(
 		);
 		answers.set(
 			frame.moduleUuid,
-			Object.fromEntries(searchInputInstanceValues(inputs, values, "tool")),
+			Object.fromEntries(
+				searchInputInstanceValues(inputs, values, {
+					tool: true,
+					opening: frame.searchEntry?.defaultSearch,
+					searchAnswerSource: context.rules.searchAnswerSource,
+				}),
+			),
 		);
 	}
 	return answers;
+}
+
+/** On desktop Web Apps the pane that searches after Clear stays beside
+ * Results. An automatic selection has no such pane. */
+export function appTestSearchAfterClear(
+	context: AppTestContext,
+	screen: RecordsScreen,
+) {
+	const module = menuWithInheritedCaseSettings(context.doc, screen.moduleUuid);
+	if (!module) return false;
+	const automaticSelection =
+		!screen.formEntry &&
+		module.caseListConfig?.selection?.autoSelect === true &&
+		appTestCanContinue(context, screen);
+	return searchAfterClear(
+		effectiveCaseSearchConfig(module)?.searchOnClear === true &&
+			!automaticSelection,
+		context.rules,
+		context.device.windowWidth,
+	);
+}
+
+export function appTestNeedsSearchAgain(
+	context: AppTestContext,
+	screen: RecordsScreen,
+) {
+	return (
+		screen.visibleList === "results" &&
+		context.rules.searchAnswerSource === "widgets" &&
+		!appTestSearchAfterClear(context, screen)
+	);
 }
 
 /**
@@ -310,18 +352,33 @@ export async function prepareAppTestRecords(
 	context: AppTestContext,
 	scope: AppTestScope,
 	state: AppTestSessionState,
-	answers?: readonly { name: string; value: string }[],
+	press?: ServerSearchRequest["answers"] | "clearSearch" | "observe",
 ) {
 	const screen = state.screen;
 	if (screen.kind !== "records")
 		throw new AppTestActionError("Open a record list first.");
+	const reopen =
+		press !== undefined &&
+		press !== "observe" &&
+		appTestNeedsSearchAgain(context, screen);
+	const answers = typeof press === "string" ? undefined : press;
 	const registeredCaseId =
-		answers === undefined ? screen.registeredCaseId : undefined;
+		!reopen && answers === undefined ? screen.registeredCaseId : undefined;
 	const listsNoRow =
 		registeredCaseId !== undefined && screen.listsNoRow === true
 			? (true as const)
 			: undefined;
 	const world = appTestSearchWorld(context, scope, state);
+	// Search and Clear both need Search again when Results hides the pane.
+	// Formplayer opens a fresh manager with null inputs in that case
+	// (MenuSessionRunnerService.answerQueryPrompts). Sync can restore an
+	// earlier submission only while the same Search still stands.
+	const submitted = reopen
+		? undefined
+		: (screen.searchAnswers ?? screen.dormantSearch?.submitted);
+	const entry = reopen
+		? undefined
+		: (screen.searchEntry ?? screen.dormantSearch?.entry);
 	/* The Search evaluation names its own reads' surfaces (the Search
 	 * action's condition the list's, the Search screen's the search's); what
 	 * is left is the Results read, the list's, as Preview shows it. */
@@ -335,8 +392,14 @@ export async function prepareAppTestRecords(
 				...(screen.formEntry
 					? { formEntry: appTestFormEntryRead(screen.formEntry) }
 					: { listPurpose: appTestListPurpose(context, screen) }),
-				submitted: screen.searchAnswers,
-				entry: screen.searchEntry,
+				submitted,
+				entry,
+				searchReopened: reopen,
+				checkSearchAgain:
+					press === "observe" &&
+					submitted !== undefined &&
+					context.rules.searchClear &&
+					!appTestSearchAfterClear(context, screen),
 				promptObservations: "capture",
 				answers,
 				registeredCaseId,
@@ -362,18 +425,30 @@ export async function prepareAppTestRecords(
 					? screen.partialFrame
 					: undefined,
 			searchAnswers: search.submitted,
+			dormantSearch:
+				!search.relevant && submitted !== undefined
+					? { submitted, entry }
+					: undefined,
 			completedInlineSearch: undefined as true | undefined,
 			resultDetails: undefined as Extract<
 				AppTestSessionState["screen"],
 				{ kind: "records" }
 			>["resultDetails"],
-			searchEntry: {
-				draft: search.draft,
-				errors: search.errors,
-				...(search.defaultSearch && { defaultSearch: true as const }),
-				...(screen.searchEntry?.cleared &&
-					!search.hasSubmitted && { cleared: true as const }),
-			},
+			// Browsing alone never creates a Search entry or keeps a
+			// rejected prompt in front of the local list.
+			searchEntry:
+				search.relevant && search.paneRefusal === undefined
+					? {
+							draft: search.draft,
+							errors: search.errors,
+							...(search.responseReplaced && {
+								responseReplaced: true as const,
+							}),
+							...(search.defaultSearch && { defaultSearch: true as const }),
+							...(screen.searchEntry?.cleared &&
+								!search.hasSubmitted && { cleared: true as const }),
+						}
+					: undefined,
 			registeredCaseId,
 			listsNoRow,
 			offset: answers === undefined ? screen.offset : 0,
@@ -388,9 +463,8 @@ export async function prepareAppTestRecords(
  * chose the case it registered (`searchesFromStart`): the menu's Search
  * screen built afresh and run as the replay runs it, from every field's
  * starting value and every hidden value, as the menu's default search where
- * its query is one (`registrationReturnSearch.ts`). The Search screen
- * completes for the form (`completeForForm`) with no answer given, which is
- * exactly that run.
+ * its query is one (`registrationReturnSearch.ts`). Formplayer has no
+ * posted widget dictionary on this replay, even on a Search-first menu.
  */
 export async function appTestStartingSearch(
 	context: AppTestContext,
@@ -401,7 +475,7 @@ export async function appTestStartingSearch(
 	return readingSurface("search", () =>
 		serverRecordsRead(
 			appTestSearchWorld(context, scope, state),
-			{ moduleUuid, completeForForm: true, promptObservations: "capture" },
+			{ moduleUuid, registrationReturn: true, promptObservations: "capture" },
 			(reason) =>
 				new AppTestActionError(
 					reason === "parent-required"
@@ -416,10 +490,10 @@ export async function appTestRecords(
 	context: AppTestContext,
 	scope: AppTestScope,
 	state: AppTestSessionState,
-	answers?: readonly { name: string; value: string }[],
+	press?: ServerSearchRequest["answers"] | "observe",
 	automaticMaximum?: number,
 ) {
-	const prepared = await prepareAppTestRecords(context, scope, state, answers);
+	const prepared = await prepareAppTestRecords(context, scope, state, press);
 	const { state: next, search, searched, read, refusal } = prepared;
 	const screen = next.screen;
 	const menu = context.doc.modules[screen.moduleUuid];
@@ -433,10 +507,8 @@ export async function appTestRecords(
 		resultColumns.length > 0
 			? submittedSearchResultDetailAnswers(
 					resultColumns,
-					new Map(search.submitted?.map(({ name, value }) => [name, value])),
-					search.defaultSearch === true,
+					search.expressionValues,
 					menu.caseListConfig?.searchInputs,
-					"tool",
 				)
 			: undefined;
 	const boundedFlatClose =
@@ -553,17 +625,34 @@ export async function appTestRecords(
 				retainSearchCalculation(id, row.calculated[id] ?? null),
 			),
 		}));
+	// Each action serializes a completed read, so its launch and search share
+	// this one attempt. No caller can provide a stale or privileged launch.
+	const outcome = result && searchOutcomeFromLoad(result);
+	// A rejected edit keeps the earlier submission but yields no list to
+	// act on. The worker stays on Search even when the menu opens on Results.
+	const step =
+		result === undefined
+			? "search"
+			: caseListStep({
+					workflow: search.workflow,
+					formsReadSearch: search.formsReadSearch,
+					searchRelevant: search.relevant,
+					searchReopened: screen.searchEntry?.cleared === true,
+					hasSubmitted: search.hasSubmitted,
+					submittedFoundNothing: result.kind === "empty",
+					rules: context.rules,
+				});
+	if (searched && moduleFormsReadSearch(menu) && outcome?.kind === "completed")
+		screen.completedInlineSearch = true;
+	screen.visibleList = step === "search" ? undefined : step;
+	const records = { state: next, step, search, searched, result };
+	if (!screen.visibleList) return { ...records, registration: undefined };
 	const candidateUuid = afterEmptySearchRegistrationFormOf(
 		context.doc,
 		screen.moduleUuid,
 	);
 	const candidate =
 		candidateUuid === undefined ? undefined : context.doc.forms[candidateUuid];
-	// Each action serializes a completed read, so its launch and search share
-	// this one attempt. No caller can provide a stale or privileged launch.
-	const outcome = result && searchOutcomeFromLoad(result);
-	if (searched && moduleFormsReadSearch(menu) && outcome?.kind === "completed")
-		screen.completedInlineSearch = true;
 	const emptySearch =
 		search.hasSubmitted &&
 		outcome?.kind === "completed" &&
@@ -614,10 +703,7 @@ export async function appTestRecords(
 			"CommCare for Android cannot open this record list because its Register icon uses a web address.",
 		);
 	return {
-		state: next,
-		search,
-		searched,
-		result,
+		...records,
 		registration:
 			admission.kind === "admitted" && candidate !== undefined
 				? {

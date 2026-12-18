@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { appCaseRelationCatalog } from "../appCaseRelations";
 import type { CaseType } from "../blueprint";
@@ -61,6 +61,55 @@ it("binds an unrestricted native property to both destinations and keeps mixed v
 		),
 	).toBe("decimal");
 });
+
+it.each([8, 64])(
+	"walks the settled catalog once for %i linked columns",
+	(size) => {
+		const doc = buildDoc({
+			caseTypes: [
+				{ name: "site", properties: [] },
+				...Array.from({ length: size }, (_, i) => ({
+					name: `visit_${i}`,
+					parent_type: "site",
+					properties: [],
+				})),
+			],
+			modules: [],
+		});
+		const catalog = doc.caseTypes;
+		if (!catalog) throw new Error("Expected linked visits");
+		const column = {
+			via: [{ identifier: "parent" }] as [{ identifier: string }],
+		};
+		const notes = vi.spyOn(CaseRelationCatalog.prototype, "note");
+		try {
+			// Direct property columns need no relation graph, even when
+			// the catalog contains a link for every menu.
+			for (let i = 0; i < size; i++)
+				expect(columnPropertyScope({}, `visit_${i}`, catalog)).toEqual({
+					types: [`visit_${i}`],
+					open: false,
+				});
+			expect(notes).not.toHaveBeenCalled();
+			for (let i = 0; i < size; i++)
+				expect(columnPropertyScope(column, `visit_${i}`, catalog)).toEqual({
+					types: ["site"],
+					open: false,
+				});
+			expect(notes).toHaveBeenCalledTimes(size);
+		} finally {
+			notes.mockRestore();
+		}
+		const open = structuredClone(catalog);
+		expect(columnPropertyScope(column, "visit_0", open).types).toEqual([
+			"site",
+		]);
+		open[1].parent_type = "elsewhere";
+		expect(columnPropertyScope(column, "visit_0", open).types).toEqual([
+			"elsewhere",
+		]);
+	},
+);
 
 it("keeps a historical index open and includes matching declarations in rename and retirement planning", () => {
 	const column = {

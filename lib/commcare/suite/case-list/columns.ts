@@ -137,7 +137,9 @@ import {
 	type CaseProperty,
 	type Column,
 	type ColumnVia,
-	casePropertyOptionOccurrence,
+	caseDeclarationNamed,
+	casePropertyIn,
+	casePropertyOptionOccurrences,
 	casePropertyOptionTranslationUnitId,
 	columnFieldText,
 	columnPropertyCaseType,
@@ -1166,30 +1168,21 @@ function imageMapAltText(
 // Per-Column dispatcher
 // ============================================================
 
-/**
- * Whether HQ JSON stores a shown property column as an expression
- * (`useXpathExpression`), as `hqJson/caseList.ts::projectColumnToDetail`
- * writes it on both details: a link, an interval, and a plain column over a
- * property that shows its options' labels (`casePropertyShowsOptionLabels`,
- * over the catalog of the case the column's walk reaches). A column over a
- * case attribute is `buildExpressionField`'s.
- */
-function hqStoresAsExpression(
+/** The header, display and sort all read the same choice labels from the
+ * catalog of the case the column reaches. */
+function plainColumnSource(
 	column: Exclude<Column, { kind: "calculated" }>,
 	ctx: CaseListEmitContext,
-): boolean {
-	if (column.kind !== "plain")
-		return hqStoresColumnAsExpression(column, undefined);
+): { caseType: string; property: CaseProperty } | undefined {
+	if (column.kind !== "plain" || column.showChoice === "saved-value")
+		return undefined;
 	const caseType = columnPropertyCaseType(column, ctx.caseType, ctx.caseTypes);
-	const properties =
+	if (caseType === undefined) return undefined;
+	const property =
 		column.via === undefined && column.readFrom === undefined
-			? ctx.caseProperties
-			: (ctx.caseTypes.find((type) => type.name === caseType)?.properties ??
-				[]);
-	return hqStoresColumnAsExpression(
-		column,
-		properties.find((candidate) => candidate.name === column.field),
-	);
+			? caseDeclarationNamed(ctx.caseProperties, column.field)
+			: casePropertyIn(ctx.caseTypes, caseType, column.field);
+	return property && { caseType, property };
 }
 
 /**
@@ -1226,10 +1219,13 @@ function propertyDisplayProjection(
 	column: Exclude<Column, { kind: "calculated" }>,
 	ctx: CaseListEmitContext,
 	position: number,
+	plainSource: ReturnType<typeof plainColumnSource>,
 ): LocalizedDisplayProjection {
 	const field = columnPropertyPath(
 		column,
-		hqStoresAsExpression(column, ctx) ? "casedb" : instanceRootFor(ctx),
+		hqStoresColumnAsExpression(column, plainSource?.property)
+			? "casedb"
+			: instanceRootFor(ctx),
 	);
 	const plain = (xpath: WireExpr): LocalizedDisplayProjection => ({
 		xpath,
@@ -1269,28 +1265,16 @@ function propertyDisplayProjection(
 	});
 	switch (column.kind) {
 		case "plain": {
-			// The property's catalog entry and options are those of the case
-			// the column's walk reaches.
-			const caseType = columnPropertyCaseType(
-				column,
-				ctx.caseType,
-				ctx.caseTypes,
-			);
-			if (caseType === undefined) return plain(plainDisplayXpath(field));
-			const property = (
-				column.via === undefined && column.readFrom === undefined
-					? ctx.caseProperties
-					: (ctx.caseTypes.find((type) => type.name === caseType)?.properties ??
-						[])
-			).find((candidate) => candidate.name === column.field);
+			if (!plainSource) return plain(plainDisplayXpath(field));
+			const { caseType, property } = plainSource;
 			if (
-				column.showChoice === "saved-value" ||
-				(property?.data_type !== "single_select" &&
-					property?.data_type !== "multi_select")
+				property.data_type !== "single_select" &&
+				property.data_type !== "multi_select"
 			) {
 				return plain(plainDisplayXpath(field));
 			}
 			const options = property.options ?? [];
+			const occurrences = casePropertyOptionOccurrences(options);
 			const projections = options.map((option, index) =>
 				variable(
 					index,
@@ -1299,7 +1283,7 @@ function propertyDisplayProjection(
 						caseType,
 						property.name,
 						option.value,
-						casePropertyOptionOccurrence(options, index),
+						occurrences[index],
 					),
 				),
 			);
@@ -1747,12 +1731,13 @@ function buildColumnFieldBody(args: {
 		};
 	}
 
-	const display = propertyDisplayProjection(column, ctx, position);
+	const source = plainColumnSource(column, ctx);
+	const display = propertyDisplayProjection(column, ctx, position, source);
 	// The header's id is the one HQ's build gives the column HQ JSON stores
 	// (`id_strings.py::detail_column_header_locale`): `calculated_property`
 	// where the column is stored as an expression, its field otherwise, in
 	// the word the target keeps the column under.
-	const headerLocaleId = hqStoresAsExpression(column, ctx)
+	const headerLocaleId = hqStoresColumnAsExpression(column, source?.property)
 		? detailCalculatedHeaderLocaleId(
 				ctx.target,
 				ctx.detailKind,
@@ -1795,7 +1780,7 @@ function buildColumnFieldBody(args: {
 	const sortEl = resolveSortElement(column, ctx, () => {
 		// A fresh projection: the sort's variables are elements of their own,
 		// never the template's.
-		const again = propertyDisplayProjection(column, ctx, position);
+		const again = propertyDisplayProjection(column, ctx, position, source);
 		return { xpath: again.xpath, variables: again.variables };
 	});
 	if (sortEl !== undefined) fieldChildren.push(sortEl);

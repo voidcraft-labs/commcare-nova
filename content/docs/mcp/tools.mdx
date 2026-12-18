@@ -285,6 +285,21 @@ linked under a named relationship. For example,
 requires an answer in Web Apps when that comparison matches any restored
 patient.
 
+In a Search check, the position of a filter matters. A filter inside
+`device-records(...)` selects cases. A filter after the property in
+`row-value(...)` selects values of that property on a restored case.
+For example, `row-value(device-record-at('patient', 1), #case/age, count(#search/age))`
+reads the first patient's age at the position given by the number of Search
+answers. Positions start at 1. To check whether the worker supplied an
+answer, use `count(#search/age) > 0`. **Search for blank** supplies one
+empty answer. Skipping a question on Web Apps supplies none.
+
+Inside a property filter, `choice-value()` reads the value you are filtering.
+For example, `stored-property('ward')` reads the ward on the case that holds
+that value. In a filter on `linked-record-id(...)`, `record-attribute('case_type')`
+reads the linked case's type and `record-attribute('relationship')` reads
+how the cases are connected.
+
 `record-type()` reads the record type of the record a rule looks at, as in
 `in(record-type(), 'visit', 'referral')`. In a case-list filter or a Search
 rule, `if(condition, rule, rule)` chooses between two rules. In a Search rule,
@@ -341,10 +356,19 @@ answers that selected those records. To try a different date range, pass both
 `name:from` and `name:to` in `searchAnswers`, using calendar dates such as
 `2024-06-01` and `2024-06-30`. On Web Apps, a field the worker also searched for
 blank adds `name:blank` set to `true`; Android's Search screen has no such box,
-so an Android check refuses it. Hidden values are worked out by the search, so
-leave them out. If a Search field already uses either of those names, use
-`=from:name` or `=to:name` for the range bound. Use `=blank:name` when
-`name:blank` belongs to a field of its own.
+so an Android check refuses it. If a Search field already uses either of those
+names, use `=from:name` or `=to:name` for the range bound. Use `=blank:name`
+when `name:blank` belongs to a field of its own.
+
+On Android, `searchAnswers` changes the fields you name, including hidden
+values that Android shows as editable fields. Leave out a field to keep
+its starting answer. An empty starting answer still counts as one answer.
+Pass an empty string to clear a text field so its answer count becomes zero.
+Give the answers in the order the worker changes them. Changing a dropdown
+can clear a choice in another field. If that choice becomes available again,
+the worker needs to select it again.
+On Web Apps, Search supplies hidden values automatically. For a form that
+reads answers without reading Results, supply the visible answers together.
 
 A worker-controlled repeat starts empty. `evaluate_form` and an app test’s
 `answer` action take `repeats`, for example `[{ "path": "visits", "count": 2 }]`.
@@ -438,10 +462,18 @@ cases from the same menu. During a form with expandable case information,
 Include `tabUuid` to choose a tab there, or send `expanded:false` to collapse it
 and return to the same form page.
 
-On a Search screen, `clearSearch` empties the fields as the Clear button does.
+In Web Apps, **Clear search** empties the Search fields, including
+hidden starting answers, even when a check stopped the first search.
+A rule can count a blank starting answer, so you can clear that answer too.
 It searches again only where the menu's `searchOnClear` applies, on a desktop
 Web Apps screen, and a required field left blank then stops that search without
 showing an error.
+
+When Results replaces the fields, another `search` action opens
+**Search again** with the starting answers. If those fields have a
+starting answer to clear, `clearSearch` offers **Search again → Clear search**.
+It opens the fields and clears their starting answers. When the fields
+stay beside Results, both actions use the answers already on screen.
 
 `continue_app_test` accepts `actions: [{sessionId?, action, expect?}, ...]` with up to eight
 ordered actions. Each produces its own step. Optional expectations can name the

@@ -8,10 +8,8 @@
 // + `<ReorderableRow>` primitives.
 //
 // Schema invariant: `values` is non-empty (`z.tuple([first], rest)`).
-// The card refuses to remove the last remaining row so the AST
-// stays parseable. New rows append a typed-null literal so the
-// type checker accepts the seed without a "values must agree on
-// type" error fired against an empty-string seed.
+// The final fallback can become the result even when blank. Check
+// edits in their containing rule before changing the list.
 
 "use client";
 
@@ -30,10 +28,16 @@ import {
 	type SlotConstraint,
 	term,
 } from "@/lib/domain/expression";
-import { usePredicateEditContext } from "../../editorContext";
+import { platformPickerLine } from "@/lib/domain/platforms";
+import { type CoalesceEdit, planCoalesceEdit } from "../../coalesceModel";
+import {
+	type ExpressionChangeAdmission,
+	usePredicateEditContext,
+} from "../../editorContext";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { expressionCardSchemas } from "../../expressionEditorSchemas";
 import { appendSlotIndex, type EditorPath } from "../../path";
+import { InlineError } from "../../primitives/CardShell";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
 import {
 	ReorderableRow,
@@ -57,6 +61,7 @@ export function coalesceDefault(
 interface CoalesceCardProps {
 	readonly value: ExpressionOfKind<"coalesce">;
 	readonly onChange: (next: Expression) => void;
+	readonly admitReplacement?: (next: Expression) => ExpressionChangeAdmission;
 	readonly path: EditorPath;
 	/** The coalesce's own result constraint propagates to every value:
 	 *  the result is whichever value resolves first, so each must
@@ -67,11 +72,16 @@ interface CoalesceCardProps {
 export function CoalesceCard({
 	value,
 	onChange,
+	admitReplacement,
 	path,
 	constraint = ANY_CONSTRAINT,
 }: CoalesceCardProps) {
 	const containerKey = useId();
 	const [moveAnnouncement, setMoveAnnouncement] = useState("");
+	const [refusal, setRefusal] = useState<{
+		readonly source: typeof value;
+		readonly message: string;
+	}>();
 	const ctx = usePredicateEditContext();
 	const rowIdentity = useStableListIdentity(value.values);
 	const valueTypes = useMemo(
@@ -79,17 +89,25 @@ export function CoalesceCard({
 		[value.values, ctx],
 	);
 
-	const apply = (
-		values: readonly Expression[],
-	): ExpressionOfKind<"coalesce"> => {
-		const [first, ...rest] = values;
-		// Runtime contract guarantees `values.length >= 1` (no path
-		// mutates the array to empty), so destructuring is sound; the
-		// `coalesce` builder's variadic-with-required-first signature
-		// ties the call together. The builder's declared return type
-		// is the precise `ExpressionOfKind<"coalesce">`
-		// arm: no narrowing cast needed.
-		return coalesce(first, ...rest);
+	const apply = (edit: CoalesceEdit) => {
+		const plan = planCoalesceEdit(
+			value,
+			edit,
+			admitReplacement ?? ((next) => ctx.admitExpressionChange?.(path, next)),
+		);
+		if (!plan) return false;
+		if (!plan.admitted) {
+			setMoveAnnouncement("");
+			const message = plan.platform
+				? platformPickerLine(plan.platform)
+				: plan.reason;
+			setRefusal({ source: value, message });
+			return false;
+		}
+		setRefusal(undefined);
+		rowIdentity.stage(plan.next.values, plan.operation);
+		onChange(plan.next);
+		return true;
 	};
 
 	const { pendingDrop } = useReorderableList({
@@ -97,46 +115,10 @@ export function CoalesceCard({
 		containerKind: "coalesce",
 		items: value.values,
 		itemKeys: rowIdentity.keys,
-		onReorder: (next, move) => {
-			rowIdentity.stage(next, {
-				kind: "move",
-				fromIndex: move.fromIndex,
-				toIndex: move.toIndex,
-			});
-			onChange(apply(next));
+		onReorder: (items, move) => {
+			apply({ kind: "move", items, move });
 		},
 	});
-
-	const updateValue = (index: number, next: Expression) => {
-		const updated = value.values.map((item, itemIndex) =>
-			itemIndex === index ? next : item,
-		);
-		rowIdentity.stage(updated, { kind: "replace" });
-		onChange(apply(updated));
-	};
-
-	const removeValue = (index: number) => {
-		if (value.values.length === 1) return;
-		const filtered = value.values.filter((_, i) => i !== index);
-		rowIdentity.stage(filtered, {
-			kind: "splice",
-			index,
-			deleteCount: 1,
-			insertCount: 0,
-		});
-		onChange(apply(filtered));
-	};
-
-	const append = () => {
-		const next = [...value.values, term(literal(null))];
-		rowIdentity.stage(next, {
-			kind: "splice",
-			index: value.values.length,
-			deleteCount: 0,
-			insertCount: 1,
-		});
-		onChange(apply(next));
-	};
 
 	const moveValue = (index: number, key: ReorderKeyboardKey) => {
 		const result = reorderByKeyboard(value.values, index, key);
@@ -147,17 +129,13 @@ export function CoalesceCard({
 			);
 			return;
 		}
-		rowIdentity.stage(result.items, {
-			kind: "move",
-			fromIndex: result.move.fromIndex,
-			toIndex: result.move.toIndex,
-		});
-		onChange(apply(result.items));
+		if (!apply({ kind: "move", ...result })) return;
 		setMoveAnnouncement(
 			`Fallback ${index + 1} moved ${towardStart ? "earlier" : "later"}`,
 		);
 	};
 
+	const errors = refusal?.source === value ? [refusal.message] : [];
 	return (
 		<div className="space-y-2">
 			<p
@@ -206,8 +184,10 @@ export function CoalesceCard({
 							<ValueRow
 								valueExpr={v}
 								isOnlyOne={value.values.length === 1}
-								onUpdate={(next) => updateValue(i, next)}
-								onRemove={() => removeValue(i)}
+								onUpdate={(next) =>
+									apply({ kind: "replace", index: i, value: next })
+								}
+								onRemove={() => apply({ kind: "remove", index: i })}
 								setHandleEl={setHandleEl}
 								onMove={(key) => moveValue(i, key)}
 								reorderLabel={`Move fallback ${i + 1} of ${value.values.length}`}
@@ -222,10 +202,11 @@ export function CoalesceCard({
 					)}
 				</ReorderableRow>
 			))}
+			<InlineError errors={errors} />
 			<Button
 				type="button"
 				variant="ghost"
-				onClick={append}
+				onClick={() => apply({ kind: "append", constraint, valueTypes })}
 				data-removal-focus-fallback
 				className="nova-add-slot w-full"
 			>

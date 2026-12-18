@@ -31,6 +31,7 @@ import {
 	previewSessionValues,
 } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
+import * as runtimeBindings from "../runtimeBindings";
 import { resolveSearchHiddenValues } from "../searchExpressionEvaluation";
 import {
 	applySearchAddressMessage,
@@ -42,6 +43,7 @@ import {
 	refreshSearchChoices,
 	restoreSearchRun,
 	searchScreenOpeningCovered,
+	untouchedSearchAnswers,
 	webSearchOpeningState,
 	withHiddenValues,
 } from "../searchRunState";
@@ -124,11 +126,66 @@ it.each([
 	},
 );
 
+it("keeps a saved address and empty defaults until Web Apps posts the widgets", () => {
+	const fields: SearchInputDef[] = [
+		input(""),
+		hiddenSearchInputDef(HIDDEN, "region", "Region", term(literal(""))),
+		{
+			uuid: testUuid("saved-address"),
+			kind: "address",
+			type: "address",
+			name: "village",
+			label: "Village",
+			savedDefault: "Market street",
+		},
+	];
+	const manager = openSearchRunState(
+		"search",
+		fields,
+		SESSION,
+		runEnvironment(fields),
+	);
+	const widgets = webSearchOpeningState(fields, manager);
+	const raw = (state: typeof widgets) =>
+		withHiddenValues(state.submitted, state.submittedHidden);
+	const direct = changeSearchRunDraft(
+		manager,
+		manager,
+		manager.defaults,
+		true,
+		true,
+	);
+	const automatic = changeSearchRunDraft(
+		widgets,
+		widgets,
+		widgets.defaults,
+		true,
+		true,
+	);
+	const restored = restoreSearchRun(widgets, widgets, raw(automatic));
+	expect(raw(direct)).toEqual(raw(automatic));
+	expect(
+		runtimeBindings.searchInputInstanceValues(fields, raw(restored), {
+			opening: true,
+		}),
+	).toEqual(
+		new Map([
+			["name", ""],
+			["region", ""],
+			["village", "Market street"],
+		]),
+	);
+	const posted = changeSearchRunDraft(widgets, widgets, restored.draft, true);
+	expect(
+		runtimeBindings.searchInputInstanceValues(fields, raw(posted)),
+	).toEqual(new Map());
+});
+
 it("carries the hidden address receiver through a pick, an address clear and submission", () => {
 	const source = testUuid("home-address");
 	const supplier = {
 		...hiddenSearchInputDef(
-			HIDDEN,
+			testUuid("address-region"),
 			"region",
 			"Region",
 			term(literal("Opening value")),
@@ -139,23 +196,28 @@ it("carries the hidden address receiver through a pick, an address clear and sub
 			parts: ["region" as const],
 		},
 	};
-	const fields = [input("Ada"), supplier];
+	const fields = [input("Ada"), supplier, searchedBy];
 	const run = webSearchOpeningState(
 		fields,
 		openSearchRunState("search", fields, SESSION, runEnvironment(fields)),
 	);
 	const before = run.widgetAnswers(run.draft);
+	expect(before.get("region")).toBe("Opening value");
 	const picked = applySearchAddressMessage(
-		before,
+		run.draft,
 		fields,
 		source,
 		{ region: "Upper valley" },
 		undefined,
 		{ searchAddressPicker: true },
 	).answers;
-	expect(
-		changeSearchRunDraft(run, run, picked, true).submittedHidden.get("region"),
-	).toBe("Upper valley");
+	expect(picked.has("searched_by")).toBe(false);
+	expect(changeSearchRunDraft(run, run, picked, true).submittedHidden).toEqual(
+		new Map([
+			["region", "Upper valley"],
+			["searched_by", "worker@example.org"],
+		]),
+	);
 	const cleared = applySearchAddressMessage(
 		picked,
 		fields,
@@ -164,9 +226,9 @@ it("carries the hidden address receiver through a pick, an address clear and sub
 		undefined,
 		{ searchAddressPicker: true },
 	).answers;
-	expect(
-		changeSearchRunDraft(run, run, cleared, true).submittedHidden.has("region"),
-	).toBe(false);
+	expect(changeSearchRunDraft(run, run, cleared, true).submittedHidden).toEqual(
+		new Map([["searched_by", "worker@example.org"]]),
+	);
 	expect(
 		applySearchAddressMessage(
 			before,
@@ -310,6 +372,24 @@ it("applies a Web Apps address to the options the worker sees and submits them i
 });
 
 describe("search run commands", () => {
+	it("refreshes unchanged defaults without reviving the old opening response", () => {
+		const opened = initial("");
+		const edited = changeSearchRunDraft(
+			opened,
+			opened,
+			new Map(opened.draft),
+			false,
+		);
+		const refreshed = reconcileSearchRunState(edited, initial("Ada"));
+		expect(refreshed.draft).toEqual(answers("Ada"));
+		expect(untouchedSearchAnswers(refreshed)).toBeUndefined();
+		const switched = reconcileSearchRunState(refreshed, initial("", "other"));
+		expect(switched.defaults).toEqual(answers(""));
+		expect(untouchedSearchAnswers(switched)).toEqual(
+			answers("").set("searched_by", "worker@example.org"),
+		);
+	});
+
 	it("acknowledges an admitted draft by identity while filtering foreign keys", () => {
 		const first = initial();
 		const submitted = answers("Manual code");
@@ -927,6 +1007,48 @@ describe("the Search screen as it opens", () => {
 				).submittedHidden.has("supplier"),
 			).toBe(false);
 		});
+		it.each([8, 64])(
+			"projects one unchanged answer set for %i choice prompts",
+			(size) => {
+				const region = inputs.find((field) => "options" in field);
+				if (
+					!region ||
+					!("options" in region) ||
+					region.options.kind !== "lookup"
+				)
+					throw new Error("Expected a table-backed region");
+				const source = input("east");
+				const options = region.options;
+				const choices = Array.from({ length: size }, (_, index) => ({
+					...region,
+					uuid: testUuid(`choice-${index}`),
+					name: `place_${index}`,
+					options: {
+						...options,
+						filter: eq(
+							term(tableColumn(options.tableId, options.valueColumnId)),
+							term({ kind: "input", searchInputUuid: source.uuid }),
+						),
+					},
+				}));
+				const fields = [source, ...choices];
+				const env = { ...runEnvironment(fields), lookup: environment.lookup };
+				const draft = new Map([["name", "east"]]);
+				for (const choice of choices) draft.set(choice.name, "east");
+				const project = vi.spyOn(runtimeBindings, "searchInputInstanceValues");
+				try {
+					const result = refreshSearchChoices(fields, draft, PLACED, env);
+					expect(result.answers).toBe(draft);
+					expect(result.choices.size).toBe(size);
+					for (const rows of result.choices.values())
+						expect(rows?.map((row) => row.label)).toEqual(["East"]);
+					expect(project).toHaveBeenCalledTimes(1);
+				} finally {
+					project.mockRestore();
+				}
+			},
+		);
+
 		it("refreshes a chain in reverse prompt order when an earlier selection loses its source", () => {
 			const region = inputs.find((field) => "options" in field);
 			if (!region || !("options" in region) || region.options.kind !== "lookup")

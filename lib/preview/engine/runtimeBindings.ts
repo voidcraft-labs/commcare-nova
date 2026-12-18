@@ -1,7 +1,12 @@
 import type { TermBindings } from "@/lib/case-store";
 import { takesMultipleSearchChoices } from "@/lib/domain/modules";
 import type { PreviewSearchSessionValues } from "./identity";
-import { readSearchAnswerKey, searchDraftKey } from "./searchDraftKeys";
+import {
+	choiceReadingKey,
+	isChoiceReading,
+	readSearchAnswerKey,
+	searchDraftKey,
+} from "./searchDraftKeys";
 import { isPromptObservation } from "./searchPromptObservations";
 // lib/preview/engine/runtimeBindings.ts
 //
@@ -28,6 +33,7 @@ import {
 	type SearchInputMode,
 	type SearchInputType,
 	searchInputRuntimeValueType,
+	searchInputSendsAnswer,
 	splitMultiSelectSearchAnswer,
 	type Uuid,
 } from "@/lib/domain";
@@ -77,10 +83,21 @@ export { ISO_DATE_PATTERN };
 
 /**
  * Search-input value bag. `<name>:from` / `<name>:to` for range
- * bounds; bare `<name>` otherwise. Empty / absent → input
- * contributes nothing.
+ * bounds; bare `<name>` otherwise. A query manager retains initialized
+ * empty answers. Clearing a field on Android removes its key.
  */
 export type SearchInputValues = ReadonlyMap<string, string>;
+
+interface SearchAnswerProjection {
+	/** The tool can spell range ends and the blank checkbox with suffixes. */
+	readonly tool?: boolean;
+	/** Core's initialized answers, before Web Apps posts its widgets. */
+	readonly opening?: boolean;
+	/** Who supplies a manual Search. An unqualified post uses Web Apps. */
+	readonly searchAnswerSource?: PreviewPlatformRules["searchAnswerSource"];
+	/** Only itemsets see the replies from the last picker refresh. */
+	readonly forChoices?: boolean;
+}
 
 type SearchInputRuntimeValueType = CasePropertyDataType;
 
@@ -134,10 +151,10 @@ export function searchInputValuesFromWire(
 export function withSearchInputExpressionValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
-	encoding?: "tool",
+	projection: SearchAnswerProjection = {},
 ): SearchInputValues {
 	let draft = inputValues;
-	if (encoding === "tool") {
+	if (projection.tool) {
 		const names = new Set(searchInputs.map((input) => input.name));
 		const converted = new Map(inputValues);
 		for (const [key, value] of inputValues) {
@@ -150,10 +167,13 @@ export function withSearchInputExpressionValues(
 	}
 	const expressionValues = new Map(draft);
 	for (const key of draft.keys())
-		if (isPromptObservation(key)) expressionValues.delete(key);
+		if (isPromptObservation(key) || isChoiceReading(key))
+			expressionValues.delete(key);
 	for (const input of searchInputs) {
 		if (input.kind !== "address") continue;
-		expressionValues.delete(input.name);
+		// Core initializes a saved address before Web Apps draws its
+		// picker. Only the posted widget map omits the address.
+		if (!projection.opening) expressionValues.delete(input.name);
 		expressionValues.delete(searchForBlankKey(input.name));
 	}
 	for (const input of searchInputs) {
@@ -192,7 +212,7 @@ export function withSearchInputExpressionValues(
 	return expressionValues;
 }
 
-/** The key Preview holds a ticked "search for blank" under: `<name>:blank`. */
+/** The draft key for a ticked "Search for blank" checkbox. */
 export function searchForBlankKey(name: string): string {
 	return searchDraftKey(name, "blank");
 }
@@ -213,20 +233,42 @@ export function searchesForBlank(
  * The values CommCare's search-input instance holds for a completed search:
  * {@link withSearchInputExpressionValues} plus the split bounds dropped, so
  * a date range is one `<name>` field, never `<name>:from` / `<name>:to`.
- * What a no-matches registration form's `#search/<name>` reads.
+ * Decide presence while the checkbox is still available. Web Apps omits
+ * blank widgets unless checked. Android's QueryRequestUiController sets
+ * the initial text before attaching its listener. Only clearing a field
+ * removes its key from the manager. Once projected, map membership answers
+ * `count(#search/<name>)`, including after the query passes to another screen.
  */
 export function searchInputInstanceValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
-	encoding?: "tool",
+	projection: SearchAnswerProjection = {},
 ): SearchInputValues {
 	const values = new Map(
-		withSearchInputExpressionValues(searchInputs, inputValues, encoding),
+		withSearchInputExpressionValues(searchInputs, inputValues, projection),
 	);
 	const ordered = new Map<string, string>();
 	for (const input of searchInputs) {
-		const value = values.get(input.name);
-		if (value !== undefined) ordered.set(input.name, value);
+		// A cleared answer still occupied its original position when the
+		// picker last refreshed. Restore it before Core orders equal buckets.
+		const prior =
+			projection.forChoices && projection.searchAnswerSource === "manager"
+				? inputValues.get(choiceReadingKey(input.name))
+				: undefined;
+		const value =
+			prior === undefined
+				? values.get(input.name)
+				: prior === "-"
+					? undefined
+					: prior.slice(1);
+		if (
+			value !== undefined &&
+			(value !== "" ||
+				projection.opening ||
+				projection.searchAnswerSource === "manager" ||
+				searchesForBlank(input, values))
+		)
+			ordered.set(input.name, value);
 		values.delete(input.name);
 		if (input.kind === "hidden") continue;
 		values.delete(searchForBlankKey(input.name));
@@ -236,7 +278,9 @@ export function searchInputInstanceValues(
 		values.delete(searchDraftKey(input.name, "starting"));
 		values.delete(searchDraftKey(input.name, "opening"));
 	}
-	return new Map([...ordered, ...values]);
+	for (const [name, value] of values)
+		if (value !== "" || projection.opening) ordered.set(name, value);
+	return ordered;
 }
 
 /**
@@ -285,11 +329,11 @@ export function bindSearchInputValuesInPredicate(
 
 /**
  * Compose every contributing search-input's runtime predicate into
- * one Expression representing the input-driven contribution. Empty /
- * absent simple inputs short-circuit per-input. Advanced predicates
+ * one Expression representing the input-driven contribution. Absent
+ * simple inputs short-circuit per-input. Advanced predicates
  * always contribute: their authored `when-input-present` nodes are
  * the sole source of input-presence gating, matching wire emission.
- * Zero-input or all-empty simple input returns `match-all` so the
+ * Zero-input or all-absent simple input returns `match-all` so the
  * caller can AND-compose unconditionally.
  *
  * `caseType` threads to every `prop(caseType, property, via?)` Term
@@ -301,6 +345,7 @@ export function composeRuntimeFilter(
 	inputValues: SearchInputValues,
 	caseType: string,
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
+	presentSearchInputs?: ReadonlySet<Uuid>,
 ): Expression {
 	const rangeErrors = dateRangeInputErrors(searchInputs, inputValues);
 	if (rangeErrors.size > 0) throw new SearchInputValuesError(rangeErrors);
@@ -320,6 +365,7 @@ export function composeRuntimeFilter(
 			knownInputUuids,
 			searchInputs,
 			caseTypeSchemas,
+			presentSearchInputs,
 		);
 		if (clause !== undefined) clauses.push(clause);
 	}
@@ -336,6 +382,7 @@ function clauseForInput(
 	knownInputUuids: ReadonlySet<Uuid>,
 	searchInputs: readonly SearchInputDef[],
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
+	presentSearchInputs?: ReadonlySet<Uuid>,
 ): Expression | undefined {
 	switch (input.kind) {
 		// A hidden input seeds the search-input instance for `input(...)`
@@ -350,6 +397,7 @@ function clauseForInput(
 				inputValues,
 				caseType,
 				caseTypeSchemas,
+				presentSearchInputs?.has(input.uuid),
 			);
 		case "advanced":
 			return buildAdvancedArmClause(
@@ -382,12 +430,14 @@ function buildSimpleArmClause(
 	inputValues: SearchInputValues,
 	caseType: string,
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
+	present = false,
 ): Expression | undefined {
 	const clause = buildAnsweredSimpleClause(
 		input,
 		inputValues,
 		caseType,
 		caseTypeSchemas,
+		present,
 	);
 	if (!searchesForBlank(input, inputValues)) return clause;
 	// CommCare HQ reads the blank beside an answer as "blank, or matches", and a
@@ -401,6 +451,7 @@ function buildAnsweredSimpleClause(
 	inputValues: SearchInputValues,
 	caseType: string,
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
+	present = false,
 ): Expression | undefined {
 	const mode = input.mode ?? defaultModeFor(input.type);
 	if (mode.kind === "range") {
@@ -414,7 +465,11 @@ function buildAnsweredSimpleClause(
 	// nothing on the deployed app, and Preview must agree rather than
 	// quietly matching the trimmed spelling.
 	const value = inputValues.get(input.name);
-	if (value === undefined || value === "") return undefined;
+	if (value === undefined) return undefined;
+	// A generated XPath comparison uses whenInput, so the node alone
+	// enables it. A native blank search uses the separate checkbox below.
+	if (value === "" && (!present || searchInputSendsAnswer(input)))
+		return undefined;
 
 	const property = prop(caseType, input.property, input.via);
 	switch (mode.kind) {
@@ -675,8 +730,9 @@ function substituteInputInPredicate(
 
 /**
  * Project the authenticated Preview session into the case-store compiler's
- * runtime binding vocabulary. Search-input expressions read the submitted
- * value (or CommCare's blank value for an unanswered known prompt); closed
+ * runtime binding vocabulary. The completed search-input instance supplies
+ * both the present nodes and their text. A known prompt without a node
+ * still reads as empty text in a scalar expression. Closed
  * session-context fields read the authenticated worker; a worker-data key the
  * worker's device lacks is Core's refusal (`AbsentWorkerFieldError`, which
  * `dataRefusal.ts::previewDataRefusalOf` reads), and a key every device holds
@@ -692,8 +748,10 @@ export function previewCaseStoreBindings(
 	doc?: BlueprintDoc,
 ): TermBindings {
 	const boundInputs = new Map<Uuid, string>();
+	const presentSearchInputs = new Set<Uuid>();
 	for (const input of searchInputs) {
 		boundInputs.set(input.uuid, inputValues.get(input.name) ?? "");
+		if (inputValues.has(input.name)) presentSearchInputs.add(input.uuid);
 	}
 
 	const sessionContext = new Map<string, string>();
@@ -703,6 +761,7 @@ export function previewCaseStoreBindings(
 
 	return {
 		searchInputs: boundInputs,
+		presentSearchInputs,
 		sessionContext,
 		detailLanguage:
 			doc === undefined

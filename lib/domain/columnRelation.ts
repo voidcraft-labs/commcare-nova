@@ -6,9 +6,11 @@
 // `prop` read's (`expression/relationDestination.ts`): `parent` reaches the
 // catalog's parent type and every other index the type its step names.
 
+import { partAnswer } from "./answers";
 import type { CaseProperty, CaseType } from "./blueprint";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { CaseRelationCatalog } from "./caseRelations";
+import { casePropertyIn, caseTypeIn } from "./caseTypes";
 import { humanizeId } from "./idSlug";
 import type { Column, PropertyColumn } from "./modules";
 import { proseText } from "./prose";
@@ -29,11 +31,7 @@ export function reachedPropertyType(
 		column.field,
 		scope.open,
 		scope.types.map(
-			(name) =>
-				types
-					.find((type) => type.name === name)
-					?.properties.find((property) => property.name === column.field)
-					?.data_type,
+			(name) => casePropertyIn(types, name, column.field)?.data_type,
 		),
 	);
 }
@@ -51,6 +49,13 @@ export function commonReachedPropertyType(
 		: "text";
 }
 
+// Resolve every column against the links in the exact catalog handed
+// to this projection. Those can include links inferred from the forms.
+export const columnRelations = partAnswer(
+	"case links for property columns",
+	(types: readonly CaseType[]) => new CaseRelationCatalog(types).seal(),
+);
+
 export function columnPropertyScope(
 	column: Pick<PropertyColumn, "via">,
 	listCaseType: string | undefined,
@@ -58,7 +63,7 @@ export function columnPropertyScope(
 ) {
 	if (listCaseType === undefined) return { types: [], open: false };
 	if (column.via === undefined) return { types: [listCaseType], open: false };
-	return new CaseRelationCatalog(caseTypes).reached(listCaseType, column.via);
+	return columnRelations(caseTypes).reached(listCaseType, column.via);
 }
 
 /** An open native index is also a dependency of each declared case type that
@@ -176,7 +181,7 @@ export function propertiesReachedByColumn(
 	if (origin === undefined) return [];
 	const scope = columnPropertyScope(column, origin, types);
 	if (!scope.open && scope.types.length === 1)
-		return types.find((type) => type.name === scope.types[0])?.properties ?? [];
+		return caseTypeIn(types, scope.types[0])?.properties ?? [];
 	const options = new Map<string, CaseProperty[]>();
 	for (const type of types) {
 		if (!scope.open && !scope.types.includes(type.name)) continue;

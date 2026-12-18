@@ -4180,7 +4180,7 @@
 			"here": {
 				"kind": "server"
 			},
-			"pattern": false,
+			"pattern": "search-runtime",
 			"devicePrompt": false,
 			"serverSearch": "always",
 			"calls": "server-search",
@@ -4482,7 +4482,7 @@
 				]
 			},
 			"record rule": {
-				"refused by Nova: pattern-match-device": [
+				"held within search-runtime": [
 					"arm:matches-pattern"
 				]
 			},

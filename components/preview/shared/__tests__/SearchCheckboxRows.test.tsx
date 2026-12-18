@@ -8,9 +8,21 @@ import {
 	promptLookupRows,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
+	hiddenSearchInputDef,
 	joinMultiSelectSearchAnswer,
 	simpleSearchInputDef,
 } from "@/lib/domain";
+import {
+	count,
+	eq,
+	ifExpr,
+	input,
+	literal,
+	matchAll,
+	prop,
+	term,
+	whenInput,
+} from "@/lib/domain/expression";
 import {
 	ANDROID_RULES,
 	androidDevice,
@@ -20,6 +32,7 @@ import {
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
 import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
+import { useSearchInputRunState } from "@/lib/preview/hooks/useSearchInputRunState";
 import { SearchInputForm } from "../SearchInputForm";
 
 vi.mock(
@@ -28,6 +41,96 @@ vi.mock(
 		useBuilderLanguage: () => ({ language: "en" }),
 	}),
 );
+
+vi.mock("@/lib/preview/engine/openSearchRangesAction", () => ({
+	openSearchRangesAction: vi.fn(),
+}));
+
+it("keeps a local edit when a data refresh interrupts the typing delay and sends it from an Android hidden field", async () => {
+	const uuid = testUuid("name");
+	const inputs = [
+		hiddenSearchInputDef(uuid, "name", "Name", term(literal("Start"))),
+	];
+	const searchCondition = ifExpr(
+		eq(count({ kind: "worker-groups", where: [] }), literal(0)),
+		whenInput(input(uuid), eq(prop("person", "case_name"), input(uuid))),
+		matchAll(),
+	);
+	const doc = buildDoc({
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([]),
+					searchInputs: inputs,
+					searchCondition,
+				},
+			},
+		],
+	});
+	const session = previewSessionValues(
+		previewAsMe({
+			id: "worker",
+			name: "Worker",
+			email: "worker@example.org",
+		}),
+		androidDevice(),
+	);
+	const onChange = vi.fn();
+	const onSubmit = vi.fn();
+	const ready = {
+		doc,
+		moduleUuid: doc.moduleOrder[0],
+		caseDatabase: { rows: [], indices: [], workerGroups: [] },
+	};
+	const refreshing = { ...ready, caseDatabase: null };
+	function Pane({ waiting }: { waiting: boolean }) {
+		const environment = waiting ? refreshing : ready;
+		const run = useSearchInputRunState({
+			scopeKey: "people",
+			searchInputs: inputs,
+			session,
+			environment,
+			rules: ANDROID_RULES,
+		});
+		return run.pending ? null : (
+			<SearchInputForm
+				searchInputs={inputs}
+				caseType={doc.caseTypes?.[0]}
+				searchCondition={searchCondition}
+				session={session}
+				environment={environment}
+				platformRules={ANDROID_RULES}
+				value={run.draft}
+				onInterruptedDraft={run.holdDraft}
+				onChange={onChange}
+				onSubmit={onSubmit}
+			/>
+		);
+	}
+	const pane = render(<Pane waiting={false} />);
+	const name = () =>
+		screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+	const value = `O'Brien said "hello"`;
+	try {
+		fireEvent.input(name(), { target: { value } });
+		expect(name().value).toBe(value);
+		pane.rerender(<Pane waiting />);
+		expect(screen.queryByRole("textbox")).toBeNull();
+		pane.rerender(<Pane waiting={false} />);
+		expect(name().value).toBe(value);
+		expect(onChange).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Search" }));
+		await waitFor(() =>
+			expect(onSubmit).toHaveBeenCalledWith(new Map([["name", value]])),
+		);
+		expect(screen.queryByText(/quotation mark/)).toBeNull();
+	} finally {
+		pane.unmount();
+	}
+});
 
 it("keeps duplicate-code checkboxes independent during entry and restores them by submitted value", async () => {
 	if (promptLookupContext.kind !== "available")

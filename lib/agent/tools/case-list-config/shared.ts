@@ -88,7 +88,7 @@ import {
 	valueSchema,
 } from "@/lib/domain/expression";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
-import { isRestoredCaseCountSource } from "@/lib/domain/expression/ruleSets";
+import { isWorkerRestoredCaseSelection } from "@/lib/domain/expression/ruleSets";
 import {
 	readsPlainSearchName,
 	SEARCH_NAME_READ_REFUSAL,
@@ -599,8 +599,9 @@ export const SA_SEARCH_INPUT_TYPES = SEARCH_INPUT_TYPES;
 /**
  * The Search-screen boundary the commit gate also enforces, said at the
  * tool boundary so the model reads the reason beside its own call. Every
- * slot here evaluates before any case is selected. A requirement can count
- * restored cases of one type. Hidden values open before anyone answers.
+ * slot here evaluates before any case is selected. A check can count rows
+ * or properties selected from the worker's restore. The slot checker judges
+ * their filters. Hidden values open before anyone answers.
  */
 function refineSearchInputBoundary(
 	input:
@@ -660,7 +661,7 @@ function refineSearchInputBoundary(
 			mapExpression: (node) =>
 				node.kind === "count" &&
 				!isRelationPath(node.via) &&
-				isRestoredCaseCountSource(node.via)
+				isWorkerRestoredCaseSelection(node.via)
 					? term(literal(0))
 					: undefined,
 		});

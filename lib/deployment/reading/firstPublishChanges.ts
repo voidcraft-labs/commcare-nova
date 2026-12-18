@@ -17,16 +17,12 @@
  * it give one list for one choice.
  */
 
-import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
 import { inactiveInlineSearchSettings } from "@/lib/commcare/hq/listFirstSearch";
 import { unreadableMediaIdentity } from "@/lib/commcare/hq/mediaMap";
 import { projectCaseListForHq } from "@/lib/commcare/hqJson/caseList";
 import { pythonStrip } from "@/lib/commcare/localeFile";
-import {
-	identityLookupWireNaming,
-	lookupWireNaming,
-} from "@/lib/commcare/lookup/naming";
+import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { readsTrimmedSibling } from "@/lib/commcare/placement";
 import { renamedField } from "@/lib/commcare/reader/caseList/columns";
 import { generatedKeyOwner } from "@/lib/commcare/reader/generatedTranslationKeys";
@@ -38,10 +34,7 @@ import type {
 	ReadFormFacts,
 	ReadGeneratedNode,
 } from "@/lib/commcare/reader/types";
-import {
-	buildRuntimeCsqlPromptValidations,
-	composeXPathQueryEmission,
-} from "@/lib/commcare/suite/case-search/xpathQuery";
+import { moduleSearchPromptValidations } from "@/lib/commcare/suite/case-search/moduleXPathQuery";
 import {
 	type ColumnFieldWordRow,
 	targetWireIdentity,
@@ -703,6 +696,8 @@ function guardedSearchFieldPlaces(facts: FirstPublishFacts): string[] {
 		const m = Number(menu);
 		if (root === "modules" && menu !== "" && Number.isInteger(m)) menus.add(m);
 	}
+	if (menus.size === 0) return [];
+	const naming = lookupWireNaming(readerLookupNamingDefinitions(facts.lookup));
 	const order = physicalMenuOrder(facts.doc);
 	const places: string[] = [];
 	for (const m of [...menus].sort((a, b) => a - b)) {
@@ -716,22 +711,16 @@ function guardedSearchFieldPlaces(facts: FirstPublishFacts): string[] {
 			effectiveCaseSearchConfig(mod) === undefined
 		)
 			continue;
-		// Which field a guard names reads no table's name, so every table is named by its id.
-		const naming = identityLookupWireNaming();
-		const guarded = buildRuntimeCsqlPromptValidations(
-			composeXPathQueryEmission(
-				config,
-				mod.caseType,
-				moduleExpressionContexts(facts.doc, uuid, naming),
-				naming,
-			),
-		);
+		const guarded = moduleSearchPromptValidations(facts.doc, uuid, naming);
 		asList(
 			at(
 				at(asList(facts.source.raw.modules)[m], "search_config"),
 				"properties",
 			),
 		).forEach((field, index) => {
+			// A heading can share the prompt's name and wording. Only the
+			// prompt receives the validation, at its original row number.
+			if (at(field, "is_group") === true) return;
 			const name = at(field, "name");
 			if (typeof name === "string" && guarded.has(name))
 				places.push(

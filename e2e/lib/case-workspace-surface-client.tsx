@@ -33,6 +33,7 @@ import {
 	and,
 	count,
 	dateLiteral,
+	type Expression,
 	eq,
 	gt,
 	ifExpr,
@@ -198,30 +199,102 @@ if (scenario === "search-nested-parent-date")
 			},
 		),
 	];
-if (scenario === "search-required-restored-cases") {
+if (
+	scenario === "search-required-restored-cases" ||
+	scenario === "search-required-filtered-cases"
+) {
+	const filtered = scenario === "search-required-filtered-cases";
+	const where: Expression[] = [
+		eq({ kind: "case-row-type" }, { kind: "case-type", caseType: "patient" }),
+	];
+	if (filtered)
+		where.push(
+			and(
+				count(term(input(siblingId))),
+				eq(prop("patient", "region"), literal("North")),
+			),
+		);
 	caseTypes.push({
 		name: "household",
 		properties: [{ name: "case_name", label: proseText("Household name") }],
 	});
 	config.searchInputs = [
+		...(filtered
+			? [simpleSearchInputDef(siblingId, "name", "Name", "text", "case_name")]
+			: []),
 		simpleSearchInputDef(searchId, "region", "Region", "text", "region", {
 			required: {
 				when: gt(
-					count({
-						kind: "cases",
-						source: "casedb",
-						where: [
-							eq(
-								{ kind: "case-row-type" },
-								{ kind: "case-type", caseType: "patient" },
-							),
-						],
-					}),
-					literal(0),
+					count({ kind: "cases", source: "casedb", where }),
+					literal(filtered ? 1 : 0),
 				),
 				message: "Give a region",
 			},
 		}),
+	];
+}
+if (
+	scenario === "search-required-property" ||
+	scenario === "search-checked-property"
+) {
+	const required = scenario === "search-required-property";
+	const position = count(term(input(siblingId)));
+	const names = count({
+		kind: "filtered-nodes",
+		of: {
+			kind: "project",
+			of: {
+				kind: "cases",
+				source: "casedb",
+				first: true,
+				where: [
+					eq(
+						{ kind: "case-row-type" },
+						{ kind: "case-type", caseType: "patient" },
+					),
+				],
+			},
+			value: prop("patient", "case_name"),
+		},
+		// HQ interpolates relative steps in a requirement. A validation
+		// can also test the property itself and the case that owns it.
+		where: required
+			? [position]
+			: [
+					eq({ kind: "choice-row-node" }, literal("Amina")),
+					eq(
+						{ kind: "restored-property", name: "region", parentRow: true },
+						literal("North"),
+					),
+					position,
+				],
+	});
+	config.searchInputs = [
+		simpleSearchInputDef(siblingId, "name", "Name", "text", "case_name"),
+		simpleSearchInputDef(
+			uuidSchema.parse("00000000-0000-7000-8000-000000006008"),
+			"stage",
+			"Status",
+			"text",
+			"stage",
+		),
+		simpleSearchInputDef(
+			searchId,
+			"region",
+			"Region",
+			"text",
+			"region",
+			required
+				? {
+						required: { when: gt(names, literal(0)), message: "Give a region" },
+					}
+				: {
+						validation: {
+							rule: gt(names, literal(0)),
+							message: "Check the region",
+						},
+					},
+		),
 	];
 }
 if (scenario === "search-date")

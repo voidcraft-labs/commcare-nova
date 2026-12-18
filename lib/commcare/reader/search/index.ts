@@ -6,6 +6,7 @@
  * search written back by the production projection (`settings.ts`).
  */
 
+import type { Draft } from "immer";
 import {
 	type BlueprintDoc,
 	type BlueprintDocShape,
@@ -19,12 +20,15 @@ import {
 	type CasePropertyDataType,
 	effectiveDataType,
 } from "@/lib/domain/casePropertyTypes";
+import { casePropertyIn } from "@/lib/domain/caseTypes";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { CASE_TYPE_PATTERN } from "@/lib/domain/expression/types";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type {
 	CaseSearchConfig,
 	OrdinaryCaseSearchConfig,
 	SearchFilter,
+	SearchInputDef,
 } from "@/lib/domain/modules";
 import { produce } from "@/lib/domain/produce";
 import { recordFromEntries } from "@/lib/domain/records";
@@ -54,7 +58,8 @@ import {
 	requestOrderText,
 } from "../../suite/case-search/requestOrder";
 import { simpleArmNeedsXPathQueryEmission } from "../../suite/case-search/simpleArmDerivation";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
+import type { ClaimSite } from "../accounting";
 import { withCandidate } from "../candidate";
 import {
 	appCodes,
@@ -78,7 +83,7 @@ import {
 	take,
 } from "../claims";
 import type { DraftApp, DraftModule, ReadContext } from "../context";
-import { readExpressions } from "../expressions";
+import { type ExpressionReading, readExpressions } from "../expressions";
 import { readExpression } from "../expressions/readExpression";
 import {
 	scanReads,
@@ -1537,7 +1542,7 @@ function declareDateFieldsBeforeBinding(
 	};
 	for (const module of app.modules) {
 		const reading = readings.get(module.uuid);
-		const mod = doc.modules[module.uuid];
+		const mod = menuWithInheritedCaseSettings(doc, module.uuid);
 		const caseType = mod?.caseType;
 		if (reading === undefined || !reading.whole || caseType === undefined)
 			continue;
@@ -1700,9 +1705,12 @@ function takeBackWriterTypedDeclarations(
  */
 function fieldsOverAnotherType(ctx: ReadContext, reading: SearchReading): void {
 	const doc = ctx.doc;
-	const mod = doc?.modules[reading.module.uuid];
-	if (doc === undefined || mod === undefined) return;
-	const properties = propertyTypes(doc, mod.caseType);
+	const mod = doc && menuWithInheritedCaseSettings(doc, reading.module.uuid);
+	if (doc === undefined || mod?.caseType === undefined) return;
+	chargeWork("visit", reading.prompts.length);
+	const prompts = new Map(
+		reading.prompts.map((prompt) => [prompt.uuid, prompt]),
+	);
 	const native = new Set<Uuid>();
 	for (const input of mod.caseListConfig?.searchInputs ?? []) {
 		if (
@@ -1712,8 +1720,10 @@ function fieldsOverAnotherType(ctx: ReadContext, reading: SearchReading): void {
 		)
 			continue;
 		const allowed = SEARCH_INPUT_TYPE_PROPERTY_TYPES[input.type];
-		const property = properties.find(
-			(property) => property.name === input.property,
+		const property = casePropertyIn(
+			effectiveCaseTypes(doc),
+			mod.caseType,
+			input.property,
 		);
 		// As at the gate, a declared property with no concrete writer
 		// type has text semantics. A missing property is a separate finding.
@@ -1726,7 +1736,7 @@ function fieldsOverAnotherType(ctx: ReadContext, reading: SearchReading): void {
 		native.add(input.uuid);
 		// The prompt's name is a use of this class too: it names a property the field's type does
 		// not fit.
-		const prompt = reading.prompts.find((one) => one.uuid === input.uuid);
+		const prompt = prompts.get(input.uuid);
 		if (prompt !== undefined)
 			ctx.accounting.claimEntryClass(
 				{ json: prompt.cursor, key: "name" },
@@ -1786,11 +1796,31 @@ function coverUnsettledRows(ctx: ReadContext, reading: SearchReading): void {
  * search accepted by the projection.
  */
 export function settleSearches(ctx: ReadContext, app: DraftApp): void {
+	const differingRows = new Set<Uuid>();
+	let settled: SearchReading[];
 	try {
-		settleEachSearch(ctx, app);
+		settled = settleSearchChecks(ctx, app, differingRows);
 	} finally {
 		// A check's refusal no settle reached stands as the expression stage made it.
 		settleDeferredRefusals(ctx);
+	}
+	const guardRewrites = new Set<string>();
+	if (settled.length > 0) {
+		chargeWork("visit", ctx.facts.rewrites.length);
+		for (const row of ctx.facts.rewrites)
+			if (row.id === "search-value-guards" && row.pointer !== undefined)
+				guardRewrites.add(row.pointer);
+	}
+	for (const { module, cursor, prompts } of settled) {
+		// A rejected prefix can bind as part of the complete check. Wait for
+		// that verdict before letting a finding explain a mismatch in the
+		// request rows, which the settings comparison does not examine.
+		const place = searchPlace(module);
+		if (differingRows.has(module.uuid) && !ctx.accounting.hasFindingAt(place))
+			ctx.accounting.circumstance("unrecognized", place, {
+				name: "schema:DefaultCaseSearchProperty.defaultValue",
+			});
+		settleSearchSettings(ctx, module, cursor, prompts, guardRewrites);
 	}
 }
 
@@ -1829,10 +1859,148 @@ export function settleSearchButtonConditions(
 	}
 }
 
-function settleEachSearch(ctx: ReadContext, app: DraftApp): void {
-	if (ctx.doc === undefined) return;
+type VisibleInput = Exclude<Draft<SearchInputDef>, { kind: "hidden" }>;
+interface CheckField {
+	readonly module: DraftModule;
+	readonly prompt: PromptReading;
+}
+interface CheckRule extends CheckField {
+	readonly registration: PendingExpression;
+}
+
+/** Each field owns one check. Walk each affected menu's inputs once per
+ * pass, including when a provisional refusal removed many validations. */
+function editChecks<T extends CheckField>(
+	doc: BlueprintDoc,
+	fields: readonly T[],
+	edit: (field: VisibleInput, check: T) => void,
+): BlueprintDoc {
+	if (!fields.length) return doc;
+	const menus = Map.groupBy(fields, ({ module }) => module.uuid);
+	return withCandidate(doc, (draft) => {
+		for (const [uuid, checks] of menus) {
+			const inputs = draft.modules[uuid]?.caseListConfig?.searchInputs ?? [];
+			chargeWork("visit", inputs.length + checks.length);
+			const byUuid = new Map(checks.map((check) => [check.prompt.uuid, check]));
+			for (const field of inputs) {
+				const check = byUuid.get(field.uuid);
+				if (check && field.kind !== "hidden") edit(field, check);
+			}
+		}
+	});
+}
+
+interface ReadCheck {
+	readonly registration: PendingExpression;
+	readonly expression: ExpressionReading["bound"][number];
+	readonly claims: ExpressionReading["claims"];
+	readonly circumstances: ExpressionReading["circumstances"];
+	readonly rewrites: ExpressionReading["rewrites"];
+	readonly level: ReturnType<ExpressionReading["levels"]["get"]>;
+}
+
+/** A check reads answers, never another field's validation. Bind the
+ * independent rules together against one catalog. A rejected trial must
+ * leave a previously absent validation absent. A diagnostic pass over a
+ * rejected message reads the original slots and commits no changes. */
+function readChecks(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	checks: readonly CheckRule[],
+	diagnostic = false,
+) {
+	const readings = new Map<PendingExpression, ReadCheck>();
+	if (checks.length === 0) return { doc, readings };
+	const opened: CheckRule[] = [];
+	const trial = diagnostic
+		? doc
+		: editChecks(doc, checks, (field, check) => {
+				if (field.validation) return;
+				field.validation = { rule: pendingPlaceholder("condition") };
+				opened.push(check);
+			});
+	const result = readExpressions(
+		trial,
+		checks.map(({ registration }) => registration),
+		expressionEnvOf(ctx),
+	);
+	const claims = Map.groupBy(result.claims, (row) => row.source);
+	const circumstances = Map.groupBy(result.circumstances, (row) => row.source);
+	const rewrites = Map.groupBy(result.rewrites, (row) => row.source);
+	chargeWork(
+		"visit",
+		checks.length +
+			result.claims.length +
+			result.circumstances.length +
+			result.rewrites.length,
+	);
+	let accepted = false;
+	for (const [index, { registration }] of checks.entries()) {
+		const expression = result.bound[index];
+		if (expression !== undefined) accepted = true;
+		readings.set(registration, {
+			registration,
+			expression,
+			level: result.levels.get(index),
+			claims: claims.get(index) ?? [],
+			circumstances: circumstances.get(index) ?? [],
+			rewrites: rewrites.get(index) ?? [],
+		});
+	}
+	if (diagnostic || !accepted) return { doc, readings };
+	const failed = opened.filter(
+		(check) => readings.get(check.registration)?.expression === undefined,
+	);
+	return {
+		doc: editChecks(result.doc, failed, (field) => {
+			delete field.validation;
+		}),
+		readings,
+	};
+}
+
+function recordCheck(
+	ctx: ReadContext,
+	index: number,
+	check: ReadCheck,
+	at: ClaimSite,
+) {
+	const { expression, registration, level } = check;
+	// The batch source is local to this pass. The pending registry uses
+	// the slot's original position across the entire app.
+	const claims = check.claims.map((claim) => ({ ...claim, source: index }));
+	for (const claim of claims) applyExpressionClaim(ctx, claim, at);
+	for (const row of check.circumstances)
+		applyExpressionCircumstance(ctx, { ...row, source: index }, at);
+	if (expression === undefined) return;
+	ctx.pending.replaceOutcome(index, {
+		expression,
+		claims,
+		claim: claims.find((claim) => claim.key === registration.key),
+		...(level === undefined ? {} : { level }),
+	});
+	for (const { source: _source, ...rewrite } of check.rewrites)
+		recordExpressionRewrite(ctx, index, rewrite);
+}
+
+interface ToldCheck extends CheckRule {
+	readonly told: NonNullable<PromptReading["toldGuard"]>;
+	readonly prefixRefused: boolean;
+	readonly messageAsTold: boolean;
+	readonly keepMessage: boolean;
+	readonly guardPositions?: number[];
+}
+
+type DropProvisionalCheck = (index: number, pointer: string) => void;
+
+function settleSearchChecks(
+	ctx: ReadContext,
+	app: DraftApp,
+	differingRows: Set<Uuid>,
+): SearchReading[] {
+	if (ctx.doc === undefined) return [];
 	const readings = READINGS.get(ctx);
-	if (readings === undefined) return;
+	if (readings === undefined) return [];
 	ctx.doc = takeBackWriterTypedDeclarations(ctx, ctx.doc);
 	const placed: SearchReading[] = [];
 	for (const module of app.modules) {
@@ -1847,21 +2015,39 @@ function settleEachSearch(ctx: ReadContext, app: DraftApp): void {
 			coverUnsettledRows(ctx, reading);
 			continue;
 		}
-		if (!reading.usesProjectSearch)
-			classifySearchRows(ctx, module, {
+		if (!reading.usesProjectSearch) {
+			const { rowsDiffer } = classifySearchRows(ctx, module, {
 				rows: reading.rows,
 				prompts: reading.prompts,
 				formsReadSearch: reading.formsReadSearch,
 				zeroInput: reading.zeroInput,
 				markersOnly: reading.markersOnly,
 			});
-		if (!reading.usesProjectSearch) fieldsOverAnotherType(ctx, reading);
+			if (rowsDiffer) differingRows.add(module.uuid);
+			fieldsOverAnotherType(ctx, reading);
+		}
 		placed.push(reading);
 	}
-	const settled = settleToldChecks(ctx, placed);
-	settleUntoldChecks(ctx, settled);
-	for (const reading of settled)
-		settleSearchSettings(ctx, reading.module, reading.cursor, reading.prompts);
+	// Both passes can rebind checks. Remove their provisional rewrites in
+	// one pass, preserving replacements appended at the very same pointers.
+	const original = ctx.facts.rewrites.length;
+	const replaced = new Set<string>();
+	const dropCheck: DropProvisionalCheck = (index, pointer) => {
+		dropDeferredClaims(ctx, index);
+		replaceDeferredRefusal(ctx, index);
+		replaced.add(`${pointer}/test`);
+	};
+	const settled = settleToldChecks(ctx, placed, dropCheck);
+	settleUntoldChecks(ctx, settled, dropCheck);
+	if (original && replaced.size) {
+		chargeWork("visit", ctx.facts.rewrites.length);
+		ctx.facts.rewrites = ctx.facts.rewrites.filter((row, index) => {
+			if (index >= original) return true;
+			const { pointer } = row;
+			return pointer === undefined || !replaced.has(pointer);
+		});
+	}
+	return settled;
 }
 
 /** A told check read as its message tells: Nova's guard alone, or the field's rule before it. */
@@ -1870,7 +2056,10 @@ function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
 	prompt.toldGuard.recordText(true);
 	if (prompt.validationRule === undefined)
 		prompt.toldGuard.check.derived("test", PROMPT_CLAIMS.validationGuard);
-	else settleDeferredClaims(ctx, prompt.validationRule);
+	else {
+		settleDeferredClaims(ctx, prompt.validationRule);
+		settleDeferredRefusal(ctx, prompt.validationRule);
+	}
 }
 
 /**
@@ -1884,7 +2073,7 @@ function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
  * another's. Wherever the message's word is not borne out, the guard's clauses and sentence are
  * the field's own, and CommCare runs the check whole: Web Apps refuses an answer it fails before
  * searching (`RemoteQuerySessionManager.validateUserAnswers`, the same on every search), and
- * Android runs no check. So the check is read as one whose message names no guard is
+ * Android submits even when the check fails. So the rule is read like an untold check
  * (`settleUntoldChecks`), held where Nova types it and refused for its own reason where not:
  * - on a field Nova doesn't guard, the whole test is the rule and the whole text its message;
  * - on a field Nova guards whose test holds none of the guard's clauses in place, the whole test
@@ -1894,6 +2083,8 @@ function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
  * - on a field Nova guards whose test holds the guard's clauses under another sentence, or in
  *   another place, the clauses before and around them are the rule, placed as stored, with the
  *   whole text kept as the field's own.
+ * Where removing the guard leaves no valid condition, the whole check can still bind.
+ * The writer skips guard clauses already in the rule and joins the wording independently.
  * Returns `readings` with each check read so holding its rule's registration where the rule is
  * held (`PromptReading.validationRule`, which a guard read alone had none of) and, where its
  * message is the whole text, that text, the one the settle compares the projection's with
@@ -1902,22 +2093,27 @@ function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
 function settleToldChecks(
 	ctx: ReadContext,
 	readings: readonly SearchReading[],
+	dropCheck: DropProvisionalCheck,
 ): SearchReading[] {
-	return readings.map((reading) => {
+	const doc = ctx.doc;
+	if (!doc) return readings.slice();
+	const checks: ToldCheck[] = [];
+	for (const reading of readings) {
 		const told = reading.prompts.filter(
 			(prompt) => prompt.toldGuard !== undefined,
 		);
-		const mod = ctx.doc?.modules[reading.module.uuid];
-		if (told.length === 0 || ctx.doc === undefined || mod === undefined)
-			return reading;
-		const guards = projectedRuntimeGuards(ctx, ctx.doc, mod, told);
-		const settled = new Map<PromptReading, PromptReading>();
+		const mod = doc.modules[reading.module.uuid];
+		if (told.length === 0 || mod === undefined) continue;
+		const guards = projectedRuntimeGuards(ctx, doc, mod, told);
 		for (const prompt of told) {
 			const own = prompt.toldGuard;
 			if (own === undefined) continue;
 			const index = prompt.validationRule;
-			// A rule the expression stage refused stands refused for its own reason, guard or not.
-			const ruleHeld = index === undefined || claimsDeferred(ctx, index);
+			// A provisional prefix can be a numeric count. Only the
+			// complete check decides whether it stands in a boolean test.
+			const refused = index !== undefined && refusalDeferred(ctx, index);
+			const pending =
+				index === undefined || claimsDeferred(ctx, index) || refused;
 			const stored = own.check.peek("test");
 			const guard = guards.get(prompt.cursor.pointer);
 			const ending =
@@ -1925,13 +2121,21 @@ function settleToldChecks(
 					? undefined
 					: guardEnding(stored, guard.test);
 			const named = guard?.message.key === own.key;
+			const matchesSplit =
+				ending !== undefined &&
+				named &&
+				ending.guardPositions === undefined &&
+				ending.whole === (index === undefined);
+			// The sentence splits off the last conjunct. The generated guard can
+			// have several. A prefix that binds may still contain a generated
+			// clause, which must disappear with the query that required it.
+			const samePrefix =
+				matchesSplit &&
+				(index === undefined || ctx.pending.list()[index].text === ending.rule);
 			if (
-				!ruleHeld ||
+				!pending ||
 				typeof stored !== "string" ||
-				(ending !== undefined &&
-					named &&
-					ending.guardPositions === undefined &&
-					ending.whole === (index === undefined)) ||
+				(samePrefix && !refused) ||
 				// Part of the guard alone, whose first publish adds the rest (`search-value-guards`).
 				(guard !== undefined &&
 					named &&
@@ -1941,14 +2145,16 @@ function settleToldChecks(
 				toldGuardAsRead(ctx, prompt);
 				continue;
 			}
-			// The sentence is the guard's Nova joins, whose clauses the publish joins to the rule.
+			// The writer joins the sentence even when the author's complete
+			// rule already contains the guard and it adds no more clauses.
 			const messageAsTold =
-				guard !== undefined &&
-				ending === undefined &&
-				named &&
-				index !== undefined;
-			const held = readToldCheck(ctx, reading.module, prompt, own, index, {
-				rule: ending?.rule ?? stored,
+				named && index !== undefined && (ending === undefined || matchesSplit);
+			checks.push({
+				module: reading.module,
+				prompt,
+				told: own,
+				registration: { ...own.whole, text: ending?.rule ?? stored },
+				prefixRefused: samePrefix && refused,
 				messageAsTold,
 				keepMessage: guard !== undefined && !messageAsTold,
 				...(ending?.rule !== undefined &&
@@ -1956,117 +2162,94 @@ function settleToldChecks(
 						guardPositions: ending.guardPositions,
 					}),
 			});
-			settled.set(prompt, {
-				...prompt,
-				...(held !== undefined && { validationRule: held }),
-				...(!messageAsTold && { validationText: own.texts }),
-			});
 		}
-		if (settled.size === 0) return reading;
-		return {
-			...reading,
-			prompts: reading.prompts.map((prompt) => settled.get(prompt) ?? prompt),
-		};
-	});
-}
-
-/**
- * `prompt`'s told check read as its field's own (`settleToldChecks`): `rule`, the source's text of
- * the stored test or of its clauses around Nova's guard, as the field's one rule, its claims made
- * at the check's test, with the message as told apart from the guard's sentence
- * (`messageAsTold`) or the whole stored text, kept as the field's own beside Nova's guard where
- * `keepMessage`. Returns the rule's registration where the rule is held.
- */
-function readToldCheck(
-	ctx: ReadContext,
-	module: DraftModule,
-	prompt: PromptReading,
-	told: NonNullable<PromptReading["toldGuard"]>,
-	ruleIndex: number | undefined,
-	how: {
-		readonly rule: string;
-		readonly messageAsTold: boolean;
-		readonly keepMessage: boolean;
-		readonly guardPositions?: number[];
-	},
-): number | undefined {
-	const held = ctx.doc;
-	if (held === undefined) return undefined;
-	told.recordText(how.messageAsTold);
-	const at = { json: told.check, key: "test" };
-	if (ruleIndex !== undefined) {
-		dropDeferredClaims(ctx, ruleIndex);
-		// The expression stage's records of the rule told apart describe a tree no longer held.
-		const path = `${told.check.pointer}/test`;
-		const rewrites = ctx.facts.rewrites;
-		for (let i = rewrites.length - 1; i >= 0; i--)
-			if (rewrites[i]?.pointer === path) rewrites.splice(i, 1);
 	}
-	const registration = { ...told.whole, text: how.rule };
-	const index = ruleIndex ?? ctx.pending.register(registration, at);
-	const trial = withCandidate(held, (draft) => {
-		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
-			(one) => one.uuid === prompt.uuid,
-		);
-		if (field && field.kind !== "hidden" && !field.validation)
-			field.validation = { rule: pendingPlaceholder("condition") };
-	});
-	const result = readExpressions(trial, [registration], expressionEnvOf(ctx));
-	const claims = result.claims.filter((claim) => claim.source === 0);
-	for (const claim of claims) applyExpressionClaim(ctx, claim, at);
-	for (const row of result.circumstances)
-		if (row.source === 0) applyExpressionCircumstance(ctx, row, at);
-	const expression = result.bound[0];
-	if (expression === undefined) return undefined;
-	const level = result.levels.get(0);
-	ctx.pending.replaceOutcome(index, {
-		expression,
-		claims,
-		claim: claims.find((claim) => claim.key === registration.key),
-		...(level === undefined ? {} : { level }),
-	});
-	for (const { source, ...rewrite } of result.rewrites)
-		if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
-	const asRead = held.modules[module.uuid]?.caseListConfig?.searchInputs.find(
-		(one) => one.uuid === prompt.uuid,
+	if (!checks.length) return readings.slice();
+	const first = readChecks(
+		ctx,
+		doc,
+		checks.filter((check) => !check.prefixRefused),
 	);
-	const message = how.messageAsTold
-		? asRead?.kind === "hidden"
-			? undefined
-			: asRead?.validation?.message
-		: sourceText(ctx, told.texts);
-	ctx.doc = withCandidate(result.doc, (draft) => {
-		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
-			(one) => one.uuid === prompt.uuid,
-		);
-		if (field === undefined || field.kind === "hidden") return;
-		field.validation = {
-			rule: expression as never,
-			...(message !== undefined &&
-				message !== "" && {
-					message,
-					...(how.keepMessage && { keepMessage: true as const }),
-				}),
-			...(how.guardPositions !== undefined && {
-				guardPositions: how.guardPositions,
-			}),
-		};
-	});
-	// A told message names a guard's sentence, so it is never blank.
-	if (!how.messageAsTold && message !== "")
-		ctx.translations.set(
-			makeTranslationUnitId("search-input", prompt.uuid, "validation-message"),
-			"text",
-			translatedTexts(ctx, told.texts),
-		);
-	if (ruleIndex === undefined)
-		ctx.searchChecks.push({
-			moduleUuid: module.uuid,
-			inputUuid: prompt.uuid,
-			check: told.check,
-			place: searchPlace(module),
+	// A count is numeric alone but valid in a conjunction. Preserve the
+	// full check when the writer reproduces it without adding a second guard.
+	const retry = checks.flatMap((check) =>
+		first.readings.get(check.registration)?.expression === undefined &&
+		check.registration.text !== check.told.whole.text
+			? [{ ...check, registration: check.told.whole }]
+			: [],
+	);
+	const whole = readChecks(ctx, first.doc, retry);
+	const settled = new Map<PromptReading, PromptReading>();
+	const edits: (CheckField & { validation: VisibleInput["validation"] })[] = [];
+	for (const check of checks) {
+		const { module, prompt, told, messageAsTold } = check;
+		const full = whole.readings.get(told.whole);
+		const useWhole = full?.expression !== undefined;
+		const result = useWhole ? full : first.readings.get(check.registration);
+		if (!result) {
+			toldGuardAsRead(ctx, prompt);
+			continue;
+		}
+		const at = { json: told.check, key: "test" };
+		told.recordText(messageAsTold);
+		const previous = prompt.validationRule;
+		if (previous !== undefined) dropCheck(previous, told.check.pointer);
+		const index = previous ?? ctx.pending.register(result.registration, at);
+		recordCheck(ctx, index, result, at);
+		if (result.expression !== undefined) {
+			const asRead = prompt.input;
+			const message = messageAsTold
+				? asRead.kind === "hidden"
+					? undefined
+					: asRead.validation?.message
+				: sourceText(ctx, told.texts);
+			edits.push({
+				module,
+				prompt,
+				validation: {
+					rule: result.expression as never,
+					...(message !== undefined &&
+						message !== "" && {
+							message,
+							...(check.keepMessage && { keepMessage: true as const }),
+						}),
+					...(!useWhole &&
+						check.guardPositions !== undefined && {
+							guardPositions: check.guardPositions,
+						}),
+				},
+			});
+			if (!messageAsTold && message !== "")
+				ctx.translations.set(
+					makeTranslationUnitId(
+						"search-input",
+						prompt.uuid,
+						"validation-message",
+					),
+					"text",
+					translatedTexts(ctx, told.texts),
+				);
+			if (previous === undefined)
+				ctx.searchChecks.push({
+					moduleUuid: module.uuid,
+					inputUuid: prompt.uuid,
+					check: told.check,
+					place: searchPlace(module),
+				});
+		}
+		settled.set(prompt, {
+			...prompt,
+			...(result.expression !== undefined && { validationRule: index }),
+			...(!messageAsTold && { validationText: told.texts }),
 		});
-	return index;
+	}
+	ctx.doc = editChecks(whole.doc, edits, (field, edit) => {
+		field.validation = edit.validation;
+	});
+	return readings.map((reading) => ({
+		...reading,
+		prompts: reading.prompts.map((prompt) => settled.get(prompt) ?? prompt),
+	}));
 }
 
 /** Match a customized guard by its actual generated test after all search rows are placed.
@@ -2076,6 +2259,7 @@ function readToldCheck(
 function settleUntoldChecks(
 	ctx: ReadContext,
 	readings: readonly SearchReading[],
+	dropCheck: DropProvisionalCheck,
 ): void {
 	const doc = ctx.doc;
 	if (!doc) return;
@@ -2084,7 +2268,8 @@ function settleUntoldChecks(
 		const asked = reading.prompts.filter(
 			(prompt) =>
 				prompt.validationRule !== undefined &&
-				refusalDeferred(ctx, prompt.validationRule),
+				(refusalDeferred(ctx, prompt.validationRule) ||
+					claimsDeferred(ctx, prompt.validationRule)),
 		);
 		if (!mod || !asked.length) return [];
 		const endings = runtimeGuardEndings(ctx, doc, mod, asked);
@@ -2094,6 +2279,7 @@ function settleUntoldChecks(
 			const ending = endings.get(prompt);
 			if (!ending || !prompt.validationText) {
 				settleDeferredRefusal(ctx, index);
+				settleDeferredClaims(ctx, index);
 				return [];
 			}
 			return [
@@ -2111,6 +2297,18 @@ function settleUntoldChecks(
 	const codes = appCodes(ctx);
 	const source = sourceCode(ctx);
 	if (!source) return;
+	const trials: CheckRule[] = [];
+	const diagnostics: CheckRule[] = [];
+	const decisions: (CheckField & {
+		index: number;
+		point: Extract<ClaimSite, { json: JsonCursor }>;
+		ending: (typeof fields)[number]["ending"];
+		registration: PendingExpression | undefined;
+		kept: boolean;
+		keepOwnMessage: boolean;
+		usesNativeMessage: boolean;
+		fieldMessages: Readonly<Record<string, string>>;
+	})[] = [];
 	for (const [key, group] of groups) {
 		const sentence = group[0].ending.message.message;
 		const knownJoin = group.some(({ ending, texts }) =>
@@ -2139,8 +2337,7 @@ function settleUntoldChecks(
 			);
 		for (const { prompt, index, ending, module, texts: stored } of group) {
 			const point = ctx.pending.site(index).at;
-			const held = ctx.doc;
-			if (!held || !("json" in point)) continue;
+			if (!("json" in point)) continue;
 			const rule = ending.rule;
 			const ownMessages = recordFromEntries(
 				codes.flatMap((code) => {
@@ -2168,122 +2365,107 @@ function settleUntoldChecks(
 							(code) => stored[code] !== "" && stored[code] === texts[code],
 						)
 					: rule !== undefined && (joined || keepOwnMessage));
-			if (kept && rule) {
-				const registration = ctx.pending.list()[index];
-				const { deferRefusal: _defer, ...own } = registration;
-				// The first attempt may have removed the unbound validation. Reopen
-				// its slot without changing the surrounding Search field.
-				const trial = withCandidate(held, (draft) => {
-					const field = draft.modules[
-						module.uuid
-					]?.caseListConfig?.searchInputs.find(
-						(one) => one.uuid === prompt.uuid,
-					);
-					if (field && field.kind !== "hidden" && !field.validation)
-						field.validation = { rule: pendingPlaceholder("condition") };
-				});
-				const result = readExpressions(
-					trial,
-					[{ ...own, text: rule }],
-					expressionEnvOf(ctx),
-				);
-				const expression = result.bound[0];
-				if (expression === undefined) {
-					// The text can be retained. Report only the authored rule's
-					// failure so the transport and its message don't hide it.
+			let registration: PendingExpression | undefined;
+			if (rule) {
+				const { deferRefusal: _defer, ...own } = ctx.pending.list()[index];
+				registration = { ...own, text: rule };
+				(kept ? trials : diagnostics).push({ module, prompt, registration });
+			}
+			decisions.push({
+				module,
+				prompt,
+				registration,
+				index,
+				point,
+				ending,
+				kept,
+				usesNativeMessage,
+				keepOwnMessage,
+				fieldMessages,
+			});
+		}
+	}
+	const read = readChecks(ctx, doc, trials);
+	// If the wording cannot be held, keep the rule's independent findings
+	// as well. Its declarations and any tree it binds are diagnostic only.
+	const rejected = readChecks(ctx, doc, diagnostics, true);
+	const edits: (CheckField & { apply: (input: VisibleInput) => void })[] = [];
+	for (const {
+		prompt,
+		module,
+		registration,
+		index,
+		point,
+		ending,
+		kept,
+		usesNativeMessage,
+		keepOwnMessage,
+		fieldMessages,
+	} of decisions) {
+		if (!kept) {
+			const place = searchPlace(module);
+			const detail = { name: "schema:Assertion.text" };
+			ctx.accounting.circumstance("unrecognized", place, detail);
+			settleDeferredRefusal(
+				ctx,
+				index,
+				circumstanceFinding("unrecognized", place, detail),
+			);
+			const failure = registration && rejected.readings.get(registration);
+			if (failure && failure.expression === undefined)
+				recordCheck(ctx, index, failure, point);
+			continue;
+		}
+
+		let positions = ending.guardPositions;
+		if (registration) {
+			const result = read.readings.get(registration);
+			if (!result) throw new Error("Missing Search rule reading.");
+			if (result.expression === undefined) {
+				if (!claimsDeferred(ctx, index)) {
 					settleDeferredRefusal(ctx, index);
 					continue;
 				}
-				ctx.doc = result.doc;
-				const claims = result.claims.filter((claim) => claim.source === 0);
-				const level = result.levels.get(0);
-				ctx.pending.replaceOutcome(index, {
-					expression,
-					claims,
-					claim: claims.find((claim) => claim.key === own.key),
-					...(level === undefined ? {} : { level }),
-				});
-				for (const claim of claims) applyExpressionClaim(ctx, claim, point);
-				for (const { source, ...rewrite } of result.rewrites)
-					if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
+				// The full rule already bound. Its own clauses place the guard.
+				settleDeferredClaims(ctx, index);
+				positions = undefined;
+			} else {
+				dropCheck(index, point.json.pointer);
+				recordCheck(ctx, index, result, point);
 			}
-			// A check with no message in any language is always kept with Core's own
-			// message (`usesNativeMessage`: `guardEnding` gives every ending a whole
-			// guard or a rule), so a check left here holds text in some language that
-			// Nova cannot read as its own message beside the guard's. A check with no
-			// message that Nova's publish would print otherwise is the settings'
-			// own finding (`settings.ts::settleSearchSettings`).
-			if (!kept) {
-				const place = searchPlace(module);
-				const detail = { name: "schema:Assertion.text" };
-				ctx.accounting.circumstance("unrecognized", place, detail);
-				settleDeferredRefusal(
-					ctx,
-					index,
-					circumstanceFinding("unrecognized", place, detail),
-				);
-				if (rule) untoldRuleRefusal(ctx, held, index, rule);
-				continue;
-			}
-			ctx.doc = withCandidate(ctx.doc ?? held, (draft) => {
-				const input = draft.modules[
-					module.uuid
-				]?.caseListConfig?.searchInputs.find((one) => one.uuid === prompt.uuid);
-				if (!input || input.kind === "hidden") return;
+		}
+		if (ending.whole) dropCheck(index, point.json.pointer);
+		edits.push({
+			module,
+			prompt,
+			apply(input) {
 				if (ending.whole && !usesNativeMessage) delete input.validation;
 				else if (input.validation) {
-					if (ending.guardPositions !== undefined)
-						input.validation.guardPositions = ending.guardPositions;
-					if (usesNativeMessage) delete input.validation.message;
-					else {
+					if (positions !== undefined)
+						input.validation.guardPositions = positions;
+					if (usesNativeMessage) {
+						if (ending.whole)
+							input.validation.rule = pendingPlaceholder("condition");
+						delete input.validation.message;
+					} else {
 						input.validation.message = fieldMessages[source];
 						if (keepOwnMessage) input.validation.keepMessage = true;
 					}
 				}
-			});
-			if (!ending.whole && !usesNativeMessage)
-				ctx.translations.set(
-					makeTranslationUnitId(
-						"search-input",
-						prompt.uuid,
-						"validation-message",
-					),
-					"text",
-					translatedTexts(ctx, fieldMessages),
-				);
-			replaceDeferredRefusal(ctx, index);
-			if (ending.whole)
-				point.json.derived(point.key, PROMPT_CLAIMS.validationGuard);
-		}
+			},
+		});
+		if (!ending.whole && !usesNativeMessage)
+			ctx.translations.set(
+				makeTranslationUnitId(
+					"search-input",
+					prompt.uuid,
+					"validation-message",
+				),
+				"text",
+				translatedTexts(ctx, fieldMessages),
+			);
+		if (ending.whole)
+			point.json.derived(point.key, PROMPT_CLAIMS.validationGuard);
 	}
-}
-
-/**
- * The field's own rule of an untold check, `rule` the source's text of the conjuncts before
- * Nova's guard, read by the expression stage on its own over the settled document
- * (`expressions/index.ts::readExpressions`, under the check's registration with `rule` as its
- * text): where it is held, the message alone keeps the field out; where it is refused, each of the
- * reading's claims and `unrecognized` rows is applied to the check's node, as the expression stage
- * applies a refusal (`provisional.ts::applyExpressionClaim`, `applyExpressionCircumstance`).
- */
-function untoldRuleRefusal(
-	ctx: ReadContext,
-	doc: BlueprintDoc,
-	index: number,
-	rule: string,
-): void {
-	const registration = ctx.pending.list()[index];
-	if (registration === undefined) return;
-	const { deferRefusal: _deferred, ...own } = registration;
-	const judged = readExpressions(
-		doc,
-		[{ ...own, text: rule }],
-		expressionEnvOf(ctx),
-	);
-	if (judged.bound[0] !== undefined) return;
-	const at = ctx.pending.site(index).at;
-	for (const claim of judged.claims)
-		if (claim.source === 0) applyExpressionClaim(ctx, claim, at);
-	for (const row of judged.circumstances)
-		if (row.source === 0) applyExpressionCircumstance(ctx, row, at);
+	ctx.doc = editChecks(read.doc, edits, (field, edit) => edit.apply(field));
 }

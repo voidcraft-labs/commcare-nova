@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { DESTINATIONS_LOOKUP } from "@/lib/__tests__/lookupFixtures";
 import type { CaseRow } from "@/lib/case-store";
+import {
+	promptLookupContext,
+	promptLookupRows,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
 import type { SearchInputDef } from "@/lib/domain";
-import { simpleSearchInputDef } from "@/lib/domain";
+import { hiddenSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
 import {
 	arith,
 	concat,
@@ -16,6 +21,7 @@ import {
 	input,
 	isBlank,
 	literal,
+	matchesPattern,
 	prop,
 	sessionContext,
 	sessionUser,
@@ -24,13 +30,17 @@ import {
 } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
 import type { Expression } from "@/lib/domain/expression/types";
+import { lookupTableIdSchema } from "@/lib/domain/lookupIds";
 import {
 	androidDevice,
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
 import { XPathInvalidPathError } from "@/lib/preview/xpath/runtimeValues";
+import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
 import type { PreviewSearchSessionValues } from "../identity";
 import { previewAsMe, previewSessionValues } from "../identity";
+import { previewLookupData } from "../lookupEvaluation";
 import type { SearchInputValues } from "../runtimeBindings";
 import {
 	emitPreviewSearchPredicate,
@@ -39,6 +49,8 @@ import {
 	parseExcludedOwnerIds,
 	resolveSearchInputDefaults as resolveDefaults,
 	resolveSearchHiddenValues,
+	searchScreenInstances,
+	searchScreenWorkerInstances,
 	sessionInstancePathValue,
 } from "../searchExpressionEvaluation";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
@@ -297,16 +309,236 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-const SESSION = previewSessionValues(
-	previewAsMe({
-		id: "worker-42",
-		name: "Amina Diallo",
-		email: "amina@example.org",
-	}),
-	webAppsDevice(),
-);
+const WORKER = previewAsMe({
+	id: "worker-42",
+	name: "Amina Diallo",
+	email: "amina@example.org",
+});
+const SESSION = previewSessionValues(WORKER, webAppsDevice());
 
 describe("preview case-search expression evaluation", () => {
+	it("reads a requested earlier Search only once per choice pass", () => {
+		const parent = testUuid("district-search");
+		const other = testUuid("visit-search");
+		const suppliers = new Map([
+			[parent, "districts"],
+			[other, "visits"],
+		]);
+		const id = "search-input:results:districts";
+		const needed = new Set([id]);
+		let reads = 0;
+		const earlierSearchAnswers = new Map([
+			[
+				parent,
+				{
+					get area() {
+						reads++;
+						return "north";
+					},
+				},
+			],
+			[
+				other,
+				{
+					get area(): string {
+						throw new Error("Unexpected visit lookup");
+					},
+				},
+			],
+		]);
+		const environment = { ...searchEnvironment([]), earlierSearchAnswers };
+		const choices = searchScreenInstances(SESSION, environment);
+		const first = choices(new Map(), needed, undefined, suppliers).get(id);
+		expect(first).toBeDefined();
+		expect(
+			choices(new Map([["clinic", "A"]]), needed, undefined, suppliers).get(id),
+		).toBe(first);
+		expect(reads).toBe(1);
+		const again = searchScreenInstances(SESSION, environment);
+		expect(again(new Map(), needed, undefined, suppliers).get(id)).not.toBe(
+			first,
+		);
+		expect(reads).toBe(2);
+		const android = searchScreenInstances(
+			previewSessionValues(WORKER, androidDevice()),
+			environment,
+		);
+		expect(android(new Map(), needed, undefined, suppliers).has(id)).toBe(
+			false,
+		);
+		expect(reads).toBe(2);
+	});
+
+	it("scans the lookup catalog a bounded number of times for distinct starting tables", () => {
+		function visits(size: number) {
+			const definitions = Array.from({ length: size }, (_, index) => ({
+				...DESTINATIONS_LOOKUP.definition,
+				id: lookupTableIdSchema.parse(
+					`01912d68-783e-7000-8000-${String(index).padStart(12, "0")}`,
+				),
+				tag: `destinations_${index}`,
+			}));
+			const inputs = definitions.map((table, index) =>
+				simpleSearchInputDef(
+					testUuid(`count-destinations-${index}`),
+					`count_${index}`,
+					`Destinations ${index}`,
+					"text",
+					"case_name",
+					{
+						default: count({
+							kind: "table-rows",
+							tableId: table.id,
+							where: [],
+						}),
+					},
+				),
+			);
+			const snapshot = previewLookupData({
+				projectRevision: "1",
+				definitions,
+				rowsByTable: new Map(definitions.map(({ id }) => [id, []] as const)),
+			});
+			// Row fetches alone cannot distinguish an indexed lookup from
+			// scanning every table to find the requested one.
+			let inspected = 0;
+			const tables = new Proxy(snapshot.naming.tables, {
+				get(target, key, receiver) {
+					if (typeof key === "string" && /^\d+$/.test(key)) inspected++;
+					return Reflect.get(target, key, receiver);
+				},
+			});
+			const lookup = { ...snapshot, naming: { ...snapshot.naming, tables } };
+			const values = resolveDefaults(inputs, SESSION, {
+				...searchEnvironment(inputs),
+				lookup,
+			});
+			expect([...values.values()]).toEqual(Array(size).fill("0"));
+			return inspected;
+		}
+		expect(visits(32)).toBeLessThanOrEqual(4 * visits(8));
+	});
+
+	it.each([8, 64])(
+		"reads only Regions once per pass for %i hidden starting values",
+		(size) => {
+			if (promptLookupContext.kind !== "available")
+				throw new Error("The prompt fixture holds its lookup tables.");
+			const { definitions, projectRevision } = promptLookupContext;
+			const tableId = definitions[0].id;
+			const total = count({ kind: "table-rows", tableId, where: [] });
+			const hidden = Array.from({ length: size }, (_, index) =>
+				hiddenSearchInputDef(
+					testUuid(`region-count-${index}`),
+					`count_${index}`,
+					`Regions ${index}`,
+					total,
+				),
+			);
+			const visible = simpleSearchInputDef(
+				testUuid("visible-region-count"),
+				"regions",
+				"Regions",
+				"text",
+				"case_name",
+				{ default: total },
+			);
+			const inputs = [visible, ...hidden];
+			const lookup = previewLookupData({
+				projectRevision,
+				definitions: [...definitions, DESTINATIONS_LOOKUP.definition],
+				rowsByTable: new Map(promptLookupRows).set(
+					DESTINATIONS_LOOKUP.tableId,
+					[],
+				),
+			});
+			const environment = { ...searchEnvironment(inputs), lookup };
+			const rows = vi.spyOn(lookup.rowsByTable, "get");
+			try {
+				const values = resolveSearchHiddenValues(inputs, SESSION, environment);
+				expect([...values.values()]).toEqual(Array(size).fill("3"));
+				expect(rows.mock.calls).toEqual([[tableId]]);
+
+				// On Android the hidden prompts are editable. They start
+				// alongside the visible prompt and share its rows.
+				const android = previewSessionValues(WORKER, androidDevice());
+				const defaults = resolveDefaults(inputs, android, environment);
+				expect([...defaults.values()]).toEqual(Array(size + 1).fill("3"));
+				expect(rows.mock.calls).toEqual([[tableId], [tableId]]);
+			} finally {
+				rows.mockRestore();
+			}
+		},
+	);
+
+	it("sends a seeded answer to the pattern worker without the table that supplied it", async () => {
+		if (promptLookupContext.kind !== "available")
+			throw new Error("The prompt fixture holds its lookup tables.");
+		const { definitions, projectRevision } = promptLookupContext;
+		const tableId = definitions[0].id;
+		const hidden = hiddenSearchInputDef(
+			testUuid("region-count"),
+			"region_count",
+			"Regions",
+			count({ kind: "table-rows", tableId, where: [] }),
+		);
+		const when = matchesPattern(input(hidden.uuid), "^3$");
+		const prompt = simpleSearchInputDef(
+			testUuid("region-query"),
+			"patient",
+			"Name",
+			"text",
+			"case_name",
+			{ required: { when } },
+		);
+		const inputs = [hidden, prompt];
+		const environment = searchEnvironment(inputs);
+		const types = slotContext(environment.doc, {
+			entity: "module",
+			uuid: environment.moduleUuid,
+			slot: "search_input_required_when",
+			member: { searchInputUuid: prompt.uuid },
+		});
+		if (!types) throw new Error("Missing the name prompt.");
+		const runtime = new XPathRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
+		try {
+			// Three regions supply the count. Without the rows the hidden
+			// answer stays absent. Only the answer crosses either way.
+			for (const available of [true, false]) {
+				const lookup = previewLookupData({
+					projectRevision,
+					definitions,
+					rowsByTable: available ? promptLookupRows : new Map(),
+				});
+				const xpath = emitPreviewSearchPredicate(
+					when,
+					types,
+					{ ...environment, lookup },
+					inputs,
+					SESSION,
+				);
+				const instances = searchScreenWorkerInstances(xpath);
+				const sent = instances.secondary?.map(({ id }) => id);
+				const [table] = lookup.naming.tables;
+				expect(sent).not.toContain(table.fixtureId);
+				expect(sent).not.toContain(table.xformInstanceId);
+				const result = await runtime.request({
+					entryKey: `search:${environment.moduleUuid}`,
+					revision: 0,
+					profile: "search",
+					source: xpath.source,
+					instances,
+					dayNumberEpoch: "utc",
+				});
+				expect(result).toMatchObject({ ok: true, value: available });
+			}
+		} finally {
+			runtime.dispose();
+		}
+	});
+
 	it("evaluates explicit quotient separately from real division of a numeric prompt", () => {
 		for (const value of [10, -10]) {
 			expect(

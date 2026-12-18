@@ -18,8 +18,10 @@ import {
 	type CaseListOrderPlan,
 	type CaseType,
 	type Column,
+	caseDeclarationNamed,
 	caseListOrderPlan,
 	casePropertyShowsOptionLabels,
+	caseTypeIn,
 	EMPTY_CASE_LIST_ORDER_PLAN,
 	EXPRESSION_ONLY_COLUMN_PROPERTIES,
 	effectiveCaseSearchConfig,
@@ -34,6 +36,7 @@ import {
 	type ScalarType,
 	scalarDataType,
 } from "@/lib/domain/expression";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { resolveSearchResultDetailRoute } from "@/lib/domain/searchResultDetail";
 import {
 	type ModuleExpressionContexts,
@@ -149,7 +152,14 @@ export function hqExpressionField(
 	resultRewrites?: RewriteControl,
 ): WireExpr {
 	if (column.kind === "calculated") {
-		const inlineProperty = ownInlineResultProperty(column, mod.caseType);
+		// HQ keeps the type on the source menu even when the listing
+		// menu owns the query, the Results detail and its calculation.
+		const inlineProperty = column.inlineResultProperty
+			? ownInlineResultProperty(
+					column,
+					menuWithInheritedCaseSettings(doc, mod.uuid, mod)?.caseType,
+				)
+			: undefined;
 		if (inlineProperty !== undefined)
 			return inlineResultPropertyWire(inlineProperty);
 		if (column.searchResultDetail) {
@@ -266,12 +276,10 @@ export function columnProperty(
 	mod: Pick<Module, "caseType">,
 	caseTypes: readonly CaseType[],
 ): CaseType["properties"][number] | undefined {
-	return propertiesReachedByColumn(
-		column,
-		mod.caseType,
-		caseTypes,
+	return caseDeclarationNamed(
+		propertiesReachedByColumn(column, mod.caseType, caseTypes, column.field),
 		column.field,
-	).find((candidate) => candidate.name === column.field);
+	);
 }
 
 /** The canonical HQ print used to join an expression column to its sort rule. */
@@ -454,8 +462,9 @@ export function moduleCaseListOrderPlan(
 	const config = mod.caseListConfig;
 	if (config === undefined) return EMPTY_CASE_LIST_ORDER_PLAN;
 	const caseProperties =
-		effectiveCaseTypes(doc).find((type) => type.name === mod.caseType)
-			?.properties ?? [];
+		mod.caseType === undefined
+			? []
+			: (caseTypeIn(effectiveCaseTypes(doc), mod.caseType)?.properties ?? []);
 	return caseListOrderPlan(
 		config,
 		caseProperties,

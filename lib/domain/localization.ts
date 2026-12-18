@@ -474,6 +474,7 @@ export function translationUnitIdSegments(
 		if (
 			counted.length === 0 ||
 			!Number.isSafeInteger(length) ||
+			length < 0 ||
 			String(length) !== counted
 		)
 			return undefined;

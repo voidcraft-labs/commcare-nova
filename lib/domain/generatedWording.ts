@@ -1,20 +1,19 @@
 /** Worker wording belonging to one output of a control. The output identity
  * stays with the control even when several controls use the same starting text. */
 
-import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	type CaseMappingRow,
 	caseMappingRowUuid,
 	caseMappingTextUnit,
 } from "./caseMappingRows";
-import { columnPropertyCaseType } from "./columnRelation";
 import { walkExpressionNodes } from "./expression/walk";
-import { menuFormUuidsOf } from "./listedForms";
+import { menuFormUuidsOf, menuWithInheritedCaseSettings } from "./listedForms";
 import {
 	effectiveAppLocalization,
 	makeTranslationUnitId,
 	type TranslationUnitId,
+	translationUnitIdSegments,
 } from "./localization";
 import {
 	CASE_LIST_EMPTY_TEXT_DEFAULT,
@@ -160,13 +159,36 @@ function containsDetailLanguage(
 	return found;
 }
 
+/** One column can show different choices on Results and on a tab of child
+ * cases. Retain the owner of each hidden output alongside the active ones. */
+export interface ColumnOptionOwners {
+	readonly results: string | undefined;
+	readonly details: string | undefined;
+	readonly owners: ReadonlySet<string | undefined>;
+	/** Only previously saved outputs survive a switch to values or a tab
+	 * start moving past a hidden field. */
+	readonly retained: ReadonlySet<string | undefined>;
+}
+
 /** Inventory the independently configurable outputs at their owning controls.
  * A missing override follows its ordinary slot in the selected language. */
 export function generatedWordingUnits(
 	doc: BlueprintDoc,
 	ordinary: readonly TranslationUnit[],
+	optionOwners: ReadonlyMap<Uuid, ColumnOptionOwners>,
+	saved: ReadonlySet<TranslationUnitId>,
 ): WordingUnit[] {
 	const all = new Map(ordinary.map((unit) => [unit.id, unit]));
+	const savedOptions = new Map<string, Set<TranslationUnitId>>();
+	for (const id of saved) {
+		const parts = translationUnitIdSegments(id);
+		if (parts?.length !== 4 || parts[0] !== "generated") continue;
+		const [, column, , base] = parts;
+		if (all.get(base)?.owner.kind !== "case-property-option") continue;
+		const ids = savedOptions.get(column);
+		if (ids) ids.add(base);
+		else savedOptions.set(column, new Set([base]));
+	}
 	const byColumn = new Map<string, TranslationUnit[]>();
 	const byProperty = new Map<string, TranslationUnit[]>();
 	for (const unit of all.values()) {
@@ -216,7 +238,6 @@ export function generatedWordingUnits(
 		});
 	};
 	const app = { kind: "app" } as const;
-	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
 
 	const localization = effectiveAppLocalization(doc.localization);
 	const readsDetailLanguage = Object.values(doc.modules).some(
@@ -274,7 +295,12 @@ export function generatedWordingUnits(
 				: makeTranslationUnitId("module", moduleUuid, "badge"),
 		);
 		const search = effectiveCaseSearchConfig(mod);
-		const noCases = !mod.caseListConfig && !mod.caseType;
+		const listCaseType = menuWithInheritedCaseSettings(
+			doc,
+			moduleUuid,
+			mod,
+		)?.caseType;
+		const noCases = !mod.caseListConfig && !listCaseType;
 		// A list's own text is the default its per-output wording follows.
 		const ownText = mod.caseListConfig;
 		add(
@@ -395,18 +421,25 @@ export function generatedWordingUnits(
 				moduleUuid,
 				columnUuid: column.uuid,
 			} as const;
-			if (column.kind === "plain" && column.via !== undefined)
-				relationTypes ??= caseTypesWithRelations(doc);
-			const propertyType =
-				column.kind === "plain"
-					? columnPropertyCaseType(
-							column,
-							mod.caseType,
-							column.via === undefined
-								? (doc.caseTypes ?? [])
-								: (relationTypes ?? []),
-						)
-					: undefined;
+			const options = optionOwners.get(column.uuid);
+			const slots = [...(byColumn.get(column.uuid) ?? [])];
+			if (column.kind === "plain" && options) {
+				for (const type of options.owners) {
+					if (type === undefined) continue;
+					const key = makeTranslationUnitId(type, column.field);
+					for (const option of byProperty.get(key) ?? []) slots.push(option);
+				}
+				for (const id of savedOptions.get(column.uuid) ?? []) {
+					const option = all.get(id);
+					if (
+						option?.owner.kind === "case-property-option" &&
+						option.owner.property === column.field &&
+						!options.owners.has(option.owner.caseType) &&
+						options.retained.has(option.owner.caseType)
+					)
+						slots.push(option);
+				}
+			}
 			if (column.kind === "image-map") {
 				for (const entry of column.mapping) {
 					for (const searchView of [false, true]) {
@@ -442,15 +475,13 @@ export function generatedWordingUnits(
 					}
 				}
 			}
-			const slots = [
-				...(byColumn.get(column.uuid) ?? []),
-				...(column.kind === "plain" && propertyType !== undefined
-					? (byProperty.get(
-							makeTranslationUnitId(propertyType, column.field),
-						) ?? [])
-					: []),
-			];
 			for (const base of slots) {
+				const optionType =
+					base.owner.kind === "case-property-option"
+						? base.owner.caseType
+						: undefined;
+				const savedOnly =
+					optionType !== undefined && !options?.owners.has(optionType);
 				const source =
 					typeof base.source === "string"
 						? base.source
@@ -459,7 +490,15 @@ export function generatedWordingUnits(
 				for (const searchView of [false, true]) {
 					for (const detail of sort ? [false] : [false, true]) {
 						const role = columnWordingRole(searchView, detail);
+						if (
+							savedOnly &&
+							!saved.has(generatedWordingId(column.uuid, role, base.id))
+						)
+							continue;
 						const dormant =
+							(optionType !== undefined &&
+								optionType !==
+									(detail ? options?.details : options?.results)) ||
 							(searchView && (!search || search.formsReadSearch === true)) ||
 							(sort
 								? !columnSortLabelShows(column)
@@ -471,7 +510,14 @@ export function generatedWordingUnits(
 							own,
 							column.uuid,
 							role,
-							[...path, column.header, base.breadcrumb.at(-1) ?? column.header],
+							[
+								...path,
+								column.header,
+								...(optionType && optionType !== listCaseType
+									? [optionType]
+									: []),
+								base.breadcrumb.at(-1) ?? column.header,
+							],
 							source,
 							base.id,
 							base.id,

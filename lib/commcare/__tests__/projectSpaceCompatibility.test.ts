@@ -16,10 +16,13 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	and,
+	exists,
 	formField,
 	literal,
 	prop,
 	type RelationStep,
+	subcasePath,
 	term,
 } from "@/lib/domain/expression";
 import { type ProsePart, proseText } from "@/lib/domain/prose";
@@ -38,6 +41,7 @@ import {
 import { domainFeatureFlag } from "../surface/gates";
 import { caseListActionRolesFixture } from "./caseListActionRolesFixture";
 import { childCreate, own, placementFixture, read } from "./placementFixture";
+import { dateLookupFilter } from "./searchLookupDate";
 
 // These tests project authored feature facts over a whole document; target
 // support is supplied by probes.
@@ -175,6 +179,36 @@ describe("projectSpaceCompatibilityProbePlan", () => {
 			);
 			expect(capabilities.some(({ id }) => id === "related-case-search")).toBe(
 				required,
+			);
+		},
+	);
+
+	it.each([false, true])(
+		"checks related cases independently of a lookup date calculation (related %s)",
+		(related) => {
+			const patient = module({ caseSearchConfig: {} });
+			const config = patient.caseListConfig;
+			if (!config) throw new Error("The fixture needs a case list.");
+			const date = dateLookupFilter();
+			config.searchCondition = related
+				? and(date, exists(subcasePath("parent", "visit")))
+				: date;
+			const capabilities = requiredProjectSpaceCapabilities(
+				doc({
+					modules: { [patient.uuid]: patient },
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{ name: "dob", label: proseText("Born"), data_type: "date" },
+							],
+						},
+						{ name: "visit", parent_type: "patient", properties: [] },
+					],
+				}),
+			);
+			expect(capabilities.some(({ id }) => id === "related-case-search")).toBe(
+				related,
 			);
 		},
 	);

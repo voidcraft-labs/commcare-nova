@@ -5,6 +5,12 @@ import {
 import type { RecordQueryContext } from "@/lib/domain/expression/context";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
+import {
+	countedSearchAnswer,
+	isWorkerRestoredCaseQuery,
+	type RestoredPropertyFilter,
+	restoredPropertyNode,
+} from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
@@ -167,7 +173,11 @@ export function rowCaseType(
 		: undefined;
 }
 
-export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
+export function queryPrinter(
+	context: QueryPrintContext,
+	caseNodeTest = false,
+	propertyFilter?: RestoredPropertyFilter,
+) {
 	const identity = (
 		kind: Parameters<QueryPrintContext["name"]>[0],
 		id: string,
@@ -238,6 +248,16 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 		);
 	}
 	function term(value: Term): string {
+		// #case would acquire the query's type, or have no type to bind.
+		// Preserve the absence of a type on a standard row property.
+		if (
+			value.kind === "prop" &&
+			!value.caseType &&
+			restoredPropertyNode(value) === "property"
+		)
+			return value.property === "case_id"
+				? "record-id()"
+				: caseRowProperty("record-property", value);
 		if (value.kind === "prop" && value.searchIndexKey)
 			return call(
 				value.searchIndexKey === "step"
@@ -277,13 +297,6 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				quote(value.searchInputUuid),
 				quote(value.originalSearchContext ? "original" : "current"),
 			);
-		if (
-			value.kind === "prop" &&
-			!value.caseType &&
-			!value.via &&
-			value.property === "case_id"
-		)
-			return "record-id()";
 		const reference =
 			value.kind === "field" && value.spelling !== undefined
 				? undefined
@@ -326,6 +339,16 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "restored-links":
 				return `index/${value.identifier ?? "*"}${value.detail === "record-type" ? "/@case_type" : value.detail ? "/@relationship" : ""}`;
 			case "choice-row-node":
+				if (
+					propertyFilter === "link" &&
+					(value.detail === "record-type" || value.detail === "relationship")
+				)
+					return call(
+						"record-attribute",
+						quote(
+							value.detail === "record-type" ? "case_type" : "relationship",
+						),
+					);
 				if (value.detail === "children") return "*";
 				if (value.detail === "search-field-name") return "@name";
 				return value.detail === "record-type"
@@ -338,6 +361,11 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "search-field-nodes":
 				return `instance('${value.legacySearchInstance ? "search-input" : "search-input:results"}')/input/${value.anyChild ? "*" : "field"}`;
 			case "restored-property":
+				if (
+					propertyFilter === "link" ||
+					(value.parentRow === true) !== (propertyFilter === "property")
+				)
+					throw new Error("This property needs its own restored case.");
 				return call(
 					value.attribute ? "record-attribute" : "stored-property",
 					quote(value.name),
@@ -509,35 +537,45 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				);
 		}
 	}
+	// A node test tries the condition reading first. Bare true() and false()
+	// mean match-all and match-none there, while literal booleans emit text.
+	function nodeTest(value: Expression): string {
+		if (
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			typeof value.term.value === "boolean" &&
+			value.term.data_type === undefined
+		)
+			return call("literal", term(value.term));
+		if (
+			isConditionArm(value) ||
+			(value.kind === "call" && value.fn === "boolean")
+		)
+			return predicate(value);
+		return printValue(value);
+	}
+	const expression = caseNodeTest ? nodeTest : printValue;
 	/** A stored function spelled by its table name, its arguments in order:
 	 *  the parser reads it back at the table's arity
 	 *  (`queryExpressions.ts::tableCall`). */
 	function tableCall(value: Extract<Expression, { kind: "call" }>): string {
-		const row = functionRow(value.fn);
+		const { fn, args } = value;
+		const row = functionRow(fn);
 		return call(
-			value.fn,
-			...value.args.map((argument, index) =>
-				(row?.booleanCoercion?.includes(index) ||
-					(value.fn === "cond" &&
-						index % 2 === 0 &&
-						index < value.args.length - 1)) &&
-				isConditionArm(argument)
-					? predicate(argument)
+			fn,
+			...args.map((argument, index) =>
+				row?.booleanCoercion?.includes(index) ||
+				(fn === "cond" && index % 2 === 0 && index < args.length - 1)
+					? nodeTest(argument)
 					: expression(argument),
 			),
 		);
 	}
-	function expression(value: Expression): string {
+	function printValue(value: Expression): string {
 		if (
 			value.kind === "match" &&
 			value.mode === "starts-with" &&
 			isExpression(value.property)
-		)
-			return predicate(value);
-		if (
-			caseNodeTest &&
-			(isConditionArm(value) ||
-				(value.kind === "call" && value.fn === "boolean"))
 		)
 			return predicate(value);
 		switch (value.kind) {
@@ -554,18 +592,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "unowned":
 				return call(value.kind);
 			case "call":
-				if (value.fn === "cond")
-					return call(
-						value.fn,
-						...value.args.map((argument, index) =>
-							index % 2 === 0 &&
-							index < value.args.length - 1 &&
-							(isConditionArm(argument) ||
-								(argument.kind === "call" && argument.fn === "boolean"))
-								? predicate(argument)
-								: expression(argument),
-						),
-					);
+				if (value.fn === "cond") return tableCall(value);
 				if (
 					(caseNodeTest &&
 						value.fn !== "number" &&
@@ -589,17 +616,8 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					CASE_SEQUENCE_CALLS.has(value.fn) ||
 					CASE_BOOLEAN_CALLS.has(value.fn) ||
 					CASE_DATA_CALLS.has(value.fn)
-				) {
-					const spec = FUNCTION_REGISTRY.get(value.fn);
-					return call(
-						value.fn,
-						...value.args.map((argument, index) =>
-							spec?.booleanCoercion?.includes(index) && isConditionArm(argument)
-								? predicate(argument)
-								: expression(argument),
-						),
-					);
-				}
+				)
+					return tableCall(value);
 				if (WORKER_SEARCH_SCALAR_CALLS.has(value.fn))
 					return call(value.fn, ...value.args.map(expression));
 				return tableCall(value);
@@ -645,7 +663,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "if":
 				return call(
 					value.kind,
-					caseNodeTest ? expression(value.cond) : predicate(value.cond),
+					testOperand(value.cond),
 					expression(value.then),
 					expression(value.else),
 				);
@@ -683,15 +701,12 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				);
 			case "cases": {
 				const position = restoredCasePosition(value);
-				const printBrackets = (where: readonly Expression[]) => {
-					const rows = printerForRows(value);
-					return where.map(caseNodeTest ? rows.nodeTest : rows.predicate);
-				};
 				if (value.source === "search-results") {
 					if (value.supplier !== undefined)
 						throw new Error(
 							"This expression needs the current Search's results.",
 						);
+					const rows = printerForRows(value);
 					return call(
 						position === undefined ? "search-results" : "search-result-at",
 						quote(
@@ -702,29 +717,27 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 									: "matches",
 						),
 						...(position === undefined ? [] : [String(position)]),
-						...printBrackets(value.where),
+						...value.where.map(caseNodeTest ? rows.nodeTest : rows.predicate),
 					);
 				}
 				const caseType = rowCaseType(value);
+				const rows =
+					caseType === undefined || position !== undefined
+						? printerForRows(value)
+						: queryPrinter(context.forRows(caseType));
+				const brackets = value.where
+					.slice(caseType === undefined ? 0 : 1)
+					.map(rows.nodeTest);
 				if (position !== undefined)
 					return call(
 						"device-record-at",
 						...(caseType === undefined ? [] : [quote(caseType)]),
 						String(position),
-						...printBrackets(
-							caseType === undefined ? value.where : value.where.slice(1),
-						),
+						...brackets,
 					);
-				if (caseType === undefined)
-					return call("device-records", ...printBrackets(value.where));
-				const rows = queryPrinter(context.forRows(caseType));
-				return call(
-					"cases",
-					quote(caseType),
-					...value.where
-						.slice(1)
-						.map(caseNodeTest ? rows.nodeTest : rows.predicate),
-				);
+				return caseType === undefined
+					? call("device-records", ...brackets)
+					: call("cases", quote(caseType), ...brackets);
 			}
 			case "table-rows":
 				return call(
@@ -733,6 +746,19 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					...value.where.map(printerForRows(value).predicate),
 				);
 			case "filtered-nodes":
+				if (
+					value.of.kind === "project" &&
+					isWorkerRestoredCaseQuery(value.of.of)
+				) {
+					const filter = restoredPropertyNode(value.of.value);
+					if (filter)
+						return call(
+							"row-value",
+							expression(value.of.of),
+							printerForRows(value.of.of).term(value.of.value),
+							...value.where.map(queryPrinter(context, true, filter).value),
+						);
+				}
 				if (
 					value.of.kind === "term" &&
 					value.of.term.kind === "session-context-nodes"
@@ -796,6 +822,11 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					`The saved ${value.kind} tree has no record value spelling.`,
 				);
 		}
+	}
+	function testOperand(value: Expression): string {
+		return caseNodeTest || countedSearchAnswer(value)
+			? expression(value)
+			: predicate(value);
 	}
 	function predicate(value: Expression): string {
 		switch (value.kind) {
@@ -866,13 +897,10 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "or":
 				return call(
 					value.kind === "and" ? "all" : "any",
-					...value.clauses.map(caseNodeTest ? expression : predicate),
+					...value.clauses.map(testOperand),
 				);
 			case "not":
-				return call(
-					value.kind,
-					caseNodeTest ? expression(value.clause) : predicate(value.clause),
-				);
+				return call(value.kind, testOperand(value.clause));
 			case "in":
 				return call(
 					value.kind,
@@ -898,7 +926,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "if":
 				return call(
 					value.kind,
-					predicate(value.cond),
+					testOperand(value.cond),
 					predicate(value.then),
 					predicate(value.else),
 				);
@@ -926,7 +954,9 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					value.kind,
 					expression(value.left),
 					typeof value.pattern === "string"
-						? quote(value.pattern)
+						? value.pattern.includes("'") && value.pattern.includes('"')
+							? call("literal", quote(value.pattern))
+							: quote(value.pattern)
 						: expression(value.pattern),
 				);
 			case "between":

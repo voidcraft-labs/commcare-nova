@@ -323,7 +323,9 @@ are described in `lib/doc/CLAUDE.md`.
 sizes for each way a document is held. `docs/architecture/whole-app-answers.md`
 records the dependencies and measurements.
 
-`columnPropertyScope` returns every known
+Direct property columns need no link index. For linked columns, the
+reader and the projection use `columnRelations` for the same settled
+catalog. `columnPropertyScope` returns every known
 destination and whether a hop can reach an unknown case. A unique destination
 supplies its property labels and options. An open link can read an existing
 property by its stored name. A missing row or property reads blank.
@@ -425,6 +427,10 @@ A case list column supplies translation units for choice labels only
 where the catalog declares options under that property name. The inventory
 checks for those names before resolving relations and writer types. If the
 column could show choices, its effective type still decides whether it does.
+A menu listing another menu's forms uses the source case type for Results.
+For a column shown only on a Details tab, use the type of the tab's rows.
+Resolve tab membership against the stored menu configuration so the
+translation inventory, export and reader can reuse the same index.
 
 ## The table of answers
 

@@ -9,7 +9,6 @@
 import {
 	type BlueprintDoc,
 	type Column,
-	makeTranslationUnitId,
 	NAMED_TILE_SLOTS,
 	type NamedTileSlot,
 	orderedColumns,
@@ -18,6 +17,8 @@ import {
 } from "@/lib/domain";
 import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	type CaseListConfig,
 	caseTileGroupingIdentifierSchema,
@@ -45,6 +46,7 @@ import { externalKey } from "../identity";
 import { reReadUuidOf } from "../identityMap";
 import { isJsonObject, type JsonCursor } from "../jsonCursor";
 import { storedColumnKind } from "./columnIdentity";
+import { joinedColumnTexts } from "./columnJoin";
 import { type JoinedDetails, persistHeldByExternalPullDown } from "./details";
 import { claimRestUnderFinding } from "./refusedWhole";
 
@@ -834,6 +836,7 @@ export function tileColumnsShownNowhereAsRead(doc: BlueprintDoc): BlueprintDoc {
 	if (changed.length === 0) return doc;
 	const effectiveTypes = effectiveCaseTypes(doc);
 	const reRead = reReadUuidOf(doc, DERIVED_WIRE_IDENTITY);
+	const { moveSortLabels } = joinedColumnTexts(doc);
 	return withCandidate(doc, (draft) => {
 		for (const uuid of changed) {
 			const config = draft.modules[uuid]?.caseListConfig;
@@ -863,12 +866,19 @@ export function tileColumnsShownNowhereAsRead(doc: BlueprintDoc): BlueprintDoc {
 				),
 				...carried.map((column) => column.uuid),
 			];
-			const source = doc.modules[uuid]?.caseListConfig;
+			const stored = doc.modules[uuid];
+			const source = stored?.caseListConfig;
 			if (source === undefined) continue;
+			const owner = menuWithInheritedCaseSettings(doc, uuid)?.caseType;
 			const kinds = new Map(
 				source.columns.map((c) => [
 					c.uuid,
-					storedColumnKind(c, doc.modules[uuid]?.caseType, effectiveTypes),
+					storedColumnKind(
+						c,
+						columnDisplayCaseType(doc, stored, c, owner),
+						effectiveTypes,
+						source,
+					),
 				]),
 			);
 			const raw = (id: Uuid) => kinds.get(id) !== "choice-label";
@@ -886,17 +896,7 @@ export function tileColumnsShownNowhereAsRead(doc: BlueprintDoc): BlueprintDoc {
 						),
 					),
 			);
-			// A renamed column's name in Sort by keeps its translations under its new identity.
-			for (const entries of Object.values(
-				draft.localization?.translations ?? {},
-			))
-				for (const [from, to] of renamed) {
-					const was = makeTranslationUnitId("column", from, "sort-label");
-					const entry = entries[was];
-					if (entry === undefined) continue;
-					delete entries[was];
-					entries[makeTranslationUnitId("column", to, "sort-label")] = entry;
-				}
+			moveSortLabels(draft, renamed);
 		}
 	});
 }

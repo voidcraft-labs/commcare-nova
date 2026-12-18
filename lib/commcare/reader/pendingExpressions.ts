@@ -25,19 +25,22 @@ export interface PendingExpression {
 	readonly ref: SlotContextRef;
 	/** HQ's text, as the source holds it. */
 	readonly text: string;
+	/** A different spelling at the second site of a joined column. Both
+	 * occurrences bind to one slot, but each owns the uses of its syntax. */
+	readonly alsoText?: string;
 	readonly mode: ReadMode;
 	readonly place: HqPlace;
 	/** The surface key the claim is logged under: `xform:model/bind@relevant`, `schema:Detail.filter`. */
 	readonly key: string;
 	/** The expression stage's refusal of this registration waits for the stage that registered
 	 *  it, which applies it at its settle or names there what else keeps the slot out
-	 *  (`provisional.ts::settleDeferredRefusal`): a Search field's check whose message no longer
-	 *  tells whether Nova's runtime guard is joined to the rule. */
+	 *  (`provisional.ts::settleDeferredRefusal`). A saved Search message can
+	 *  suggest a guard that the actual request never generates. */
 	readonly deferRefusal?: true;
 	/** The claims the expression stage makes of this registration where it holds a tree wait for
-	 *  the stage that registered it, as a deferred refusal does: a Search field's rule read apart
-	 *  from what its message names as Nova's guard, which stands only where Nova's publish guards
-	 *  that field (`search/index.ts::settleToldChecks`). */
+	 *  the stage that registered it. A Search check may contain a guard even
+	 *  when its whole test binds and its message is custom. The published
+	 *  request determines which clauses belong to the field's own rule. */
 	readonly deferClaims?: true;
 	/** The text is one Nova's emitter writes, which the reader recognized as its own and no slot
 	 *  holds (a Save to Case block's generated binds and setvalues): the expression stage binds
@@ -99,8 +102,8 @@ export type DefaultEvent = "xforms-ready" | "jr-insert";
 export interface PendingOutcome {
 	readonly expression: Expression | undefined;
 	readonly claim: ExpressionClaim | undefined;
-	/** Every claim the expression stage made of the registration, the slot's own among them: the
-	 *  uses its text makes as well as its key's. */
+	/** The claims on this registration's primary source, including the slot
+	 *  itself and each use made by its text. */
 	readonly claims: readonly ExpressionClaim[];
 	/** The level the tree was held at, where it is not exact (`expressions/printLevel.ts`): a stage
 	 *  that prints the slot again prints it through `levelControl` of it. */
@@ -128,7 +131,7 @@ export interface PendingRegistry {
 	register(
 		expression: PendingExpression,
 		at: ClaimSite,
-		options?: { readonly event?: DefaultEvent },
+		options?: RegistrationOptions,
 	): number;
 	/** Every registration, in registration order: what `readExpressions` takes. */
 	list(): readonly PendingExpression[];
@@ -140,12 +143,16 @@ export interface PendingRegistry {
 	/** The index of the first registration read from `attribute` of `element`, where one was. */
 	firstAt(element: object, attribute: string): number | undefined;
 	/** The node the registration at `index` was read from, and its event where it is a default. */
-	site(index: number): {
-		readonly at: ClaimSite;
-		readonly event?: DefaultEvent;
-	};
+	site(index: number): RegistrationOptions & { readonly at: ClaimSite };
 	/** What the expression stage answered for the registration at `index`. */
 	outcome(index: number): PendingOutcome;
+}
+
+interface RegistrationOptions {
+	readonly event?: DefaultEvent;
+	/** A second physical occurrence of the same expression. Results and Details
+	 * can share a column but each owns its uses and first-publish changes. */
+	readonly alsoAt?: Extract<ClaimSite, { readonly json: unknown }>;
 }
 
 /** The registry a reading holds, with the one write the expression stage makes. */
@@ -178,7 +185,7 @@ const NOTHING_BOUND: PendingOutcome = Object.freeze({
 
 export function pendingRegistry(): AnsweredPendingRegistry {
 	const expressions: PendingExpression[] = [];
-	const sites: { readonly at: ClaimSite; readonly event?: DefaultEvent }[] = [];
+	const sites: ReturnType<PendingRegistry["site"]>[] = [];
 	let outcomes: PendingOutcome[] = [];
 	const byEntity = new Map<string, number[]>();
 	const entityKey = (entity: string, uuid: string) => `${entity}/${uuid}`;
@@ -192,9 +199,7 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 	return {
 		register(expression, at, options) {
 			expressions.push(expression);
-			sites.push(
-				options?.event === undefined ? { at } : { at, event: options.event },
-			);
+			sites.push({ at, ...options });
 			const index = expressions.length - 1;
 			const key = entityKey(expression.ref.entity, expression.ref.uuid);
 			const indices = byEntity.get(key);
@@ -243,6 +248,7 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 			const own = new Map<number, ExpressionClaim>();
 			const every = new Map<number, ExpressionClaim[]>();
 			for (const claim of claims) {
+				if (claim.occurrence === "second") continue;
 				const all = every.get(claim.source);
 				if (all === undefined) every.set(claim.source, [claim]);
 				else all.push(claim);

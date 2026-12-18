@@ -13,7 +13,10 @@ list of its own.
   `call` arm or as arms of its own, whether the record dialect parses it,
   its case-store compiler group, whether a form's case change computes it
   (and in which members), and whether the worker's Search settings evaluate
-  it. `textArguments` names the positions Core reads as text and nothing
+  it. `finiteNumber` marks calls whose numeric result is always finite.
+  A restored Search filter uses this to stop at a present value in
+  `coalesce`. The `integral` flag alone allows NaN, as with `int`.
+  `textArguments` names the positions Core reads as text and nothing
   else, where a number, a yes or no or a date fails for every input
   (`__tests__/textArguments.test.ts` holds each to Core's failure in the
   function vector golden). No cell refuses such a value: CommCare holds it

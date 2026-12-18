@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { v7 as uuidv7 } from "uuid";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
@@ -9,10 +9,14 @@ import {
 	type CaseType,
 	calculatedColumn,
 	proseText,
+	type SearchInputScreenPredicateSlot,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
 	checkExpression,
+	count,
+	eq,
+	gt,
 	ifExpr,
 	inferRecordQuery,
 	literal,
@@ -59,7 +63,7 @@ import {
 	parseQueryValue,
 	type QueryBindings,
 } from "../queryExpressions";
-import { recordDialectRoundTrip } from "../recordRoundTrip";
+import { recordDialectRoundTrip, recordSlotScope } from "../recordRoundTrip";
 
 const knownIds = new Set<string>();
 const lookupIds = new Map<string, string>();
@@ -368,6 +372,8 @@ it("preserves authored values when a read result is submitted back as an edit", 
 		"0.00000012",
 		"9007199254740991",
 		"true()",
+		"cond(literal(true()), 'adult', 'child')",
+		"boolean(literal(false()))",
 		"null()",
 		"literal('2026-09-12', 'date')",
 		"literal('12:30:00', 'time')",
@@ -526,14 +532,508 @@ it("round-trips the current selected case ID and native row-presence guards", ()
 });
 
 it.each([
+	"count(#search/age) > 0",
+	"not(all(count(#search/age), contains(#search/age, 'a'), contains(#search/age, 'b')))",
+	"if(count(#search/age), true(), false())",
 	"contains(substring-before('North-Clinic', '-'), 'or')",
 	"text-starts-with(lower-case('NORTH'), 'no')",
 	"boolean(string-length('North'))",
+	"if(matches-pattern(session('username'), '^a'), #case/village = 'north', #case/village = 'south')",
+	"matches-pattern(session('username'), concat('^', #search/prefix))",
+	"matches-pattern(session('username'), literal(5))",
+	"matches-pattern(session('username'), literal(5, 'int'))",
 ])("round-trips the worker's Search condition %s", (source) => {
 	const condition = parseQueryPredicate(source, scope);
 	expect(parseQueryPredicate(printer.predicate(condition), scope)).toEqual(
 		condition,
 	);
+});
+
+const clientRow = eq(
+	{ kind: "case-row-type" },
+	{ kind: "case-type", caseType: "Client" },
+);
+const agePosition = count(term({ kind: "input", searchInputUuid: age.uuid }));
+
+function restoredCondition(
+	nodes: Expression,
+	slot: SearchInputScreenPredicateSlot = "required",
+) {
+	const when = gt(count(nodes), literal(0));
+	const phone = simpleSearchInputDef(
+		testUuid("phone"),
+		"phone",
+		"Phone",
+		"text",
+		"phone",
+		slot === "required"
+			? { required: { when } }
+			: { validation: { rule: when } },
+	);
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "Client",
+				properties: [
+					{ name: "age", data_type: "text", label: "Age" },
+					{ name: "phone", data_type: "text", label: "Phone" },
+				],
+			},
+		],
+		modules: [
+			{
+				uuid: previewModule,
+				name: "Clients",
+				caseType: "Client",
+				caseListConfig: {
+					...caseListConfig([{ field: "age", header: "Age" }]),
+					searchInputs: [age, phone],
+				},
+			},
+		],
+	});
+	const ref = {
+		entity: "module",
+		uuid: previewModule,
+		slot:
+			slot === "required"
+				? "search_input_required_when"
+				: "search_input_validation_rule",
+		member: { searchInputUuid: phone.uuid },
+	} as const;
+	const context = slotContext(doc, ref, new Map());
+	const bindings = recordSlotScope(doc, ref, new Map());
+	if (!context || !bindings) throw new Error("Missing Search condition.");
+	return { doc, ref, when, context, bindings };
+}
+
+it.each([
+	["device-records(count(#search/age))", false, false],
+	["cases('Client', count(#search/age))", true, false],
+	["device-record-at('Client', 2, count(#search/age))", true, true],
+] as const)(
+	"round-trips a counted Search answer as a restored-case position in %s",
+	(selection, typed, positioned) => {
+		const { doc, ref, when, context, bindings } = restoredCondition({
+			kind: "cases",
+			source: "casedb",
+			...(positioned && { restoredPosition: 2 }),
+			where: typed ? [clientRow, agePosition] : [agePosition],
+		});
+		expect(checkExpression(when, context).errors).toEqual([]);
+		expect(checkExpression(agePosition, context).errors).not.toEqual([]);
+		expect(recordDialectRoundTrip(doc, ref, when, new Map())).toBeUndefined();
+		const text = `(count(${selection}) > 0)`;
+		expect(queryPrinter(bindings).predicate(when)).toBe(text);
+		expect(parseQueryPredicate(text, bindings)).toEqual(when);
+	},
+);
+
+const restoredAge: Expression = {
+	kind: "project",
+	of: { kind: "cases", source: "casedb", first: true, where: [clientRow] },
+	value: { kind: "prop", caseType: "Client", property: "age" },
+};
+
+it.each([2, 6])(
+	"binds each Search answer once through %i nested numeric position tests",
+	(depth) => {
+		const { doc, ref, bindings } = restoredCondition(restoredAge);
+		let position = "1";
+		let switched = "count(#search/age)";
+		let nested = "count(#search/age)";
+		for (let index = 0; index < depth; index++) {
+			position = `if(numeric(${position}) > count(#search/age), 1, 2)`;
+			switched = `switch(numeric(${switched}), 1, 2, 3)`;
+			nested = `if(count(device-records(${nested})) > 0, 1, 2)`;
+		}
+		// Count actual resolution in the editor and the reader's reparse.
+		// Each numeric branch makes the condition reading try again as a
+		// value. Reopening nested compilers would double the innermost reads.
+		const references = vi.spyOn(AuthoringScope.prototype, "reference");
+		const rows = vi.spyOn(AuthoringScope.prototype, "forDeviceRecords");
+		try {
+			for (const [selection, answers] of [
+				[`device-records(${position})`, depth],
+				[`cases('Client', ${position})`, depth],
+				[`device-record-at(1, ${position})`, depth],
+				[
+					`row-value(device-record-at(1), stored-property('phone'), ${position})`,
+					depth,
+				],
+				[`device-records(${switched})`, 1],
+				[`device-records(${nested})`, 1],
+			] as const) {
+				references.mockClear();
+				rows.mockClear();
+				const rule = parseQueryPredicate(`count(${selection}) > 0`, bindings);
+				expect(references, selection).toHaveBeenCalledTimes(answers);
+				if (selection === `device-records(${nested})`)
+					expect(rows).toHaveBeenCalledTimes(depth + 1);
+				references.mockClear();
+				expect(
+					recordDialectRoundTrip(doc, ref, rule, new Map()),
+					selection,
+				).toBeUndefined();
+				const reads = references.mock.calls.filter(
+					([namespace]) => typeof namespace === "string",
+				);
+				expect(reads, selection).toHaveLength(answers);
+			}
+		} finally {
+			rows.mockRestore();
+			references.mockRestore();
+		}
+	},
+);
+
+function checkRestoredProjection(
+	nodes: Expression,
+	source: string,
+	slot: SearchInputScreenPredicateSlot = "required",
+) {
+	const { doc, ref, when, context, bindings } = restoredCondition(nodes, slot);
+	expect(checkExpression(when, context).errors).toEqual([]);
+	expect(recordDialectRoundTrip(doc, ref, when, new Map())).toBeUndefined();
+	const text = `(count(${source}) > 0)`;
+	expect(queryPrinter(bindings).predicate(when)).toBe(text);
+	expect(parseQueryPredicate(text, bindings)).toEqual(when);
+}
+
+it.each([true, false])(
+	"round-trips literal(%s()) as text and refuses it as a restored property filter",
+	(value) => {
+		const source = "row-value(device-record-at('Client', 1), #case/age";
+		const { doc, ref, when, context, bindings } = restoredCondition({
+			kind: "filtered-nodes",
+			of: restoredAge,
+			where: [term(literal(value))],
+		});
+		const text = `(count(${source}, literal(${value}()))) > 0)`;
+		expect(queryPrinter(bindings).predicate(when)).toBe(text);
+		expect(parseQueryPredicate(text, bindings)).toEqual(when);
+		expect(recordDialectRoundTrip(doc, ref, when, new Map())).toBeUndefined();
+		expect(checkExpression(when, context).errors).toMatchObject([
+			{
+				code: "expected-value",
+				path: ["left", "count", "via", "filtered-nodes", "where", 0],
+			},
+		]);
+		checkRestoredProjection(
+			{
+				kind: "filtered-nodes",
+				of: restoredAge,
+				where: [value ? { kind: "match-all" } : { kind: "match-none" }],
+			},
+			`${source}, ${value}())`,
+		);
+		checkRestoredProjection(
+			{
+				kind: "filtered-nodes",
+				of: restoredAge,
+				where: [eq({ kind: "choice-row-node" }, literal(value))],
+			},
+			`${source}, (choice-value() = literal(${value}())))`,
+			"validation",
+		);
+	},
+);
+
+it.each([
+	["device-record-at('Client', 1), #case/age, choice-value()", 0],
+	["device-record-at(1), stored-property('date_opened'), 1, choice-value()", 1],
+	[
+		"device-record-at(1), linked-record-id('parent'), record-attribute('relationship')",
+		0,
+	],
+	[
+		"cases('Client'), #case/age, choice-value() = '17', stored-property('ward')",
+		1,
+	],
+] as const)(
+	"identifies the filter that needs a condition or position in row-value(%s)",
+	(args, index) => {
+		const { context, bindings } = restoredCondition(restoredAge, "validation");
+		const rule = parseQueryPredicate(`count(row-value(${args})) > 0`, bindings);
+		expect(checkExpression(rule, context).errors).toMatchObject([
+			{
+				code: "expected-value",
+				path: ["left", "count", "via", "filtered-nodes", "where", index],
+			},
+		]);
+	},
+);
+
+it.each([
+	["if(#search/age = '17', 1, session('drift'))", ["if", "else"]],
+	["if(#search/age = '17', session('drift'), 1)", ["if", "then"]],
+	["switch(#search/age, '17', 1, session('drift'))", ["switch", "fallback"]],
+	[
+		"switch(#search/age, '17', session('drift'), 1)",
+		["switch", "cases", 0, "then"],
+	],
+	["coalesce(numeric(#search/age), session('drift'))", ["values", 1]],
+	["coalesce(int(#search/age), session('drift'))", ["values", 1]],
+	["coalesce(session('drift'), numeric(#search/age))", ["values", 0]],
+	[
+		"coalesce(if(#search/age = '17', count(#search/age), null()), session('drift'))",
+		["values", 1],
+	],
+	[
+		"coalesce(switch(#search/age, '17', 1, numeric(#search/age)), session('drift'))",
+		["values", 1],
+	],
+	[
+		"coalesce(coalesce(numeric(#search/age), null()), session('drift'))",
+		["values", 1],
+	],
+	[
+		"if(#search/age = '17', 1, coalesce(numeric(#search/age), session('drift')))",
+		["if", "else", "values", 1],
+	],
+] as const)(
+	"requires a numeric conversion on the text branch of a restored filter in %s",
+	(filter, branch) => {
+		const { context, bindings } = restoredCondition(restoredAge, "validation");
+		for (const [prefix, kind] of [
+			["device-records(", "cases"],
+			[
+				"row-value(device-record-at('Client', 1), #case/age, ",
+				"filtered-nodes",
+			],
+		] as const) {
+			const rule = (test: string) =>
+				parseQueryPredicate(`count(${prefix}${test})) > 0`, bindings);
+			expect(checkExpression(rule(filter), context).errors).toMatchObject([
+				{
+					code: "expected-value",
+					path: ["left", "count", "via", kind, "where", 0, ...branch],
+				},
+			]);
+			const numeric = rule(
+				filter.replace("session('drift')", "numeric(session('drift'))"),
+			);
+			expect(checkExpression(numeric, context).errors).toEqual([]);
+			const text = queryPrinter(bindings).predicate(numeric);
+			expect(parseQueryPredicate(text, bindings)).toEqual(numeric);
+		}
+	},
+);
+
+it.each([
+	"if(false(), session('drift'), 1)",
+	"switch('17', '16', session('drift'), 1)",
+	"coalesce(1, session('drift'))",
+	"coalesce(if(#search/age = '17', null(), 1), 2)",
+	"coalesce(if(#search/age = '17', count(#search/age), 1), session('drift'))",
+	"coalesce(switch(#search/age, '17', 1, 2), session('drift'))",
+	"coalesce(coalesce(numeric(#search/age), 0), session('drift'))",
+	"coalesce(contains(#search/age, 'x'), null())",
+	"coalesce(ends-with(#search/age, '7'), null())",
+	"coalesce(string-length(#search/age), session('drift'))",
+	"coalesce(count-selected(#search/age), session('drift'))",
+	"coalesce(position(), session('drift'))",
+	"coalesce(pi(), null())",
+])("keeps a restored filter when Core skips the fallback in %s", (filter) => {
+	const { context, bindings } = restoredCondition(restoredAge);
+	for (const nodes of [
+		`device-records(${filter})`,
+		`row-value(cases('Client'), #case/age, ${filter})`,
+	]) {
+		const rule = parseQueryPredicate(`count(${nodes}) > 0`, bindings);
+		expect(checkExpression(rule, context).errors).toEqual([]);
+	}
+});
+
+it.each([
+	"cond(#search/age = '17', 1, session('drift'))",
+	"cond(#search/age = '17', session('drift'), 1)",
+])("keeps the Search function restriction on %s inside a filter", (filter) => {
+	const { context, bindings } = restoredCondition(restoredAge);
+	const rule = parseQueryPredicate(
+		`count(row-value(cases('Client'), #case/age, ${filter})) > 0`,
+		bindings,
+	);
+	expect(checkExpression(rule, context).errors).toMatchObject([
+		{
+			code: "arm-unavailable",
+			reason: "call",
+			path: ["left", "count", "via", "filtered-nodes", "where", 0],
+		},
+	]);
+});
+
+it.each([
+	["count(#search/age)", [agePosition], "required"],
+	[
+		"(choice-value() = '17'), count(#search/age)",
+		[eq({ kind: "choice-row-node" }, literal("17")), agePosition],
+		"validation",
+	],
+] as const)(
+	"round-trips a counted Search answer as a restored-property position in %s",
+	(filters, where, slot) => {
+		checkRestoredProjection(
+			{
+				kind: "filtered-nodes",
+				of: restoredAge,
+				where: [where[0], ...where.slice(1)],
+			},
+			`row-value(device-record-at('Client', 1), #case/age, ${filters})`,
+			slot,
+		);
+	},
+);
+
+it.each([
+	["device-records()", false],
+	["cases('Client')", true],
+] as const)("keeps an untyped standard property on %s", (rows, typed) => {
+	const projection: Expression = {
+		kind: "project",
+		of: { kind: "cases", source: "casedb", where: typed ? [clientRow] : [] },
+		value: { kind: "prop", property: "case_name" },
+	};
+	const args = `${rows}, record-property('case_name')`;
+	checkRestoredProjection(projection, `row-value(${args})`);
+	checkRestoredProjection(
+		{ kind: "filtered-nodes", of: projection, where: [term(literal(1))] },
+		`row-value(${args}, 1)`,
+	);
+});
+
+it("keeps the owner, current value and nested rows distinct in restored property filters", () => {
+	const ward = { kind: "restored-property", name: "ward" } as const;
+	const inner = count({
+		kind: "cases",
+		source: "casedb",
+		where: [eq(ward, literal("east"))],
+	});
+	checkRestoredProjection(
+		{
+			kind: "filtered-nodes",
+			of: {
+				kind: "project",
+				of: { kind: "cases", source: "casedb", first: true, where: [] },
+				value: { kind: "restored-property", name: "phone" },
+			},
+			where: [
+				eq({ kind: "choice-row-node" }, literal("")),
+				eq(
+					{
+						kind: "restored-property",
+						name: "case_type",
+						attribute: true,
+						parentRow: true,
+					},
+					literal("person"),
+				),
+				eq({ ...ward, parentRow: true }, literal("north")),
+				gt(inner, literal(0)),
+				agePosition,
+			],
+		},
+		[
+			"row-value(device-record-at(1), stored-property('phone')",
+			"(choice-value() = '')",
+			"(record-attribute('case_type') = 'person')",
+			"(stored-property('ward') = 'north')",
+			"(count(device-records((stored-property('ward') = 'east'))) > 0)",
+			"count(#search/age))",
+		].join(", "),
+		"validation",
+	);
+	expect(() =>
+		printer.value({
+			kind: "filtered-nodes",
+			of: restoredAge,
+			where: [eq(ward, literal("east"))],
+		}),
+	).toThrow("This property needs its own restored case.");
+});
+
+it("keeps the target type and relationship on restored link filters", () => {
+	const link = "row-value(device-record-at(1), linked-record-id('parent')";
+	checkRestoredProjection(
+		{
+			kind: "filtered-nodes",
+			of: {
+				kind: "project",
+				of: { kind: "cases", source: "casedb", first: true, where: [] },
+				value: { kind: "case-index", identifier: "parent" },
+			},
+			where: [
+				eq(
+					{ kind: "choice-row-node", detail: "record-type" },
+					literal("household"),
+				),
+				eq(
+					{ kind: "choice-row-node", detail: "relationship" },
+					literal("child"),
+				),
+				agePosition,
+			],
+		},
+		[
+			link,
+			"(record-attribute('case_type') = 'household')",
+			"(record-attribute('relationship') = 'child')",
+			"count(#search/age))",
+		].join(", "),
+	);
+	const { bindings } = restoredCondition(restoredAge);
+	expect(() =>
+		parseQueryValue(`${link}, stored-property('ward') = 'east')`, bindings),
+	).toThrow("A link filter can read the case_type or relationship attribute.");
+});
+
+it.each([
+	["table-rows('Districts')", "#row/code"],
+	["search-results('matches')", "record-id()"],
+] as const)("refuses restored property filters on %s", (rows, property) => {
+	const args = `${rows}, ${property}`;
+	const plain = parseQueryValue(`row-value(${args})`, scope);
+	expect(plain.kind).toBe("project");
+	expect(parseQueryValue(printer.value(plain), scope)).toEqual(plain);
+	expect(() => parseQueryValue(`row-value(${args}, 1)`, scope)).toThrow(
+		"Only restored cases can take property filters",
+	);
+	expect(() =>
+		printer.value({
+			kind: "filtered-nodes",
+			of: plain,
+			where: [agePosition],
+		}),
+	).toThrow("The saved filter has no record value spelling.");
+});
+
+it.each([
+	"'age'",
+	"#search/age",
+	"listed-case-property('age', 'Client')",
+	"property('Client', 'case_name', ancestor('parent'))",
+])("refuses invalid restored property paths such as %s", (property) => {
+	expect(() =>
+		parseQueryValue(`row-value(cases('Client'), ${property}, 1)`, scope),
+	).toThrow("Choose a property, attribute or link on the restored case");
+});
+
+it("keeps a written pattern with both quotes distinct from a calculation", () => {
+	for (const pattern of [
+		`^['"]`,
+		`'"`,
+		parseQueryValue(`concat('^[', "'", '"]')`, scope),
+		parseQueryValue(`concat('', "'", '"')`, scope),
+		parseQueryValue("concat('^a')", scope),
+		parseQueryValue("#search/pattern", scope),
+	]) {
+		const rule: Expression = {
+			kind: "matches-pattern",
+			left: parseQueryValue("session('username')", scope),
+			pattern,
+		};
+		expect(parseQueryPredicate(printer.predicate(rule), scope)).toEqual(rule);
+	}
 });
 
 it("round-trips positional counts on the worker's session context", () => {

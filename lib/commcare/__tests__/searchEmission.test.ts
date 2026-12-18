@@ -11,24 +11,41 @@ import {
 	type BlueprintDoc,
 	blueprintDocSchema,
 	NO_SEARCH_SCREEN_TITLE,
+	type SearchInputScreenPredicateSlot,
 	searchInputGroupLabelUnitId,
+	simpleSearchInputDef,
 	translationUnitsById,
 } from "@/lib/domain";
 import {
+	ancestorPath,
+	count,
+	type Expression,
 	eq,
+	gt,
 	input,
 	isBlank,
 	literal,
 	prop,
+	relationStep,
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { compileCcz } from "../compiler";
 import { expandDoc } from "../expander";
+import { generatedSearchChecks } from "../generatedSearchWording";
+import { requiredProjectSpaceCapabilities } from "../projectSpaceCompatibility";
+import { canonDocument } from "../reader/canon";
+import {
+	moduleNamed,
+	readDoc,
+	readMenusOf,
+} from "../reader/menus/__tests__/menuReading";
 import { COMMCARE_SERVER_IDS, type CommCareServer } from "../servers";
 import { validateHqJson } from "../validator/hqJsonOracle";
 import { runValidation } from "../validator/runner";
 import { collectOracleInstanceRefs } from "../validator/suiteOracle";
+import { ROUTE, twoMenus } from "./menuFormRoutesFixture";
 import {
 	searchEmissionFixture,
 	searchEmissionScenarios,
@@ -67,6 +84,155 @@ const sessionRef = (id: string) =>
 const claimed = (id: string) =>
 	`count(instance('casedb')/casedb/case[@case_id = ${sessionRef(id)}])`;
 const claimUrl = "https://www.commcarehq.org/a/clinic/phone/claim-case/";
+
+const phoneField = testUuid("clinic-lookup");
+const startingDates = term(literal("2025-03-01 to 2025-03-31"));
+
+function listingSearchDoc() {
+	return editDoc(twoMenus(), (doc) => {
+		const patient = doc.caseTypes?.[0];
+		const list = doc.modules[ROUTE].caseListConfig;
+		if (!patient || !list) throw new Error("Expected a patient list.");
+		patient.properties.push(
+			{ name: "phone", label: proseText("Phone"), data_type: "text" },
+			{ name: "due", label: proseText("Due"), data_type: "date" },
+		);
+		list.searchInputs = [
+			simpleSearchInputDef(phoneField, "lookup", "Phone", "text", "phone"),
+			simpleSearchInputDef(
+				testUuid("clinic-due"),
+				"due",
+				"Due",
+				"date-range",
+				"due",
+				{
+					default: startingDates,
+				},
+			),
+		];
+	});
+}
+
+it.each([true, false])(
+	"checks related lookups for the listing menu's own derived Search (parent %s)",
+	(related) => {
+		const doc = editDoc(listingSearchDoc(), (draft) => {
+			const patient = draft.caseTypes?.[0];
+			const list = draft.modules[ROUTE].caseListConfig;
+			if (!patient || !list || !draft.caseTypes)
+				throw new Error("Expected a patient list.");
+			patient.parent_type = "household";
+			draft.caseTypes.push({
+				name: "household",
+				properties: [
+					{ name: "phone", label: proseText("Phone"), data_type: "text" },
+				],
+			});
+			list.searchInputs = [
+				simpleSearchInputDef(
+					phoneField,
+					"lookup",
+					"Phone",
+					"text",
+					"phone",
+					related
+						? { via: ancestorPath(relationStep("parent", "household")) }
+						: {},
+				),
+			];
+		});
+		const { hq } = exported(doc);
+		const [query] = hq.modules[0].search_config.default_properties;
+		expect(query.defaultValue).toContain("phone");
+		expect(query.defaultValue.includes("ancestor-exists(")).toBe(related);
+		expect(
+			requiredProjectSpaceCapabilities(doc).some(
+				({ id }) => id === "related-case-search",
+			),
+		).toBe(related);
+	},
+);
+
+it("keeps the listing menu's own Search match and guard in both exports", () => {
+	const doc = listingSearchDoc();
+	const { hq, suite } = exported(doc);
+	const [clinic, patients] = hq.modules;
+	expect(clinic.doc_type).toBe("ShadowModule");
+	expect(clinic).not.toHaveProperty("case_type");
+	expect(patients.search_config.properties).toEqual([]);
+	const search = clinic.search_config;
+	expect(search.default_properties).toMatchObject([
+		{
+			property: "_xpath_query",
+			defaultValue: expect.stringContaining("phone"),
+		},
+	]);
+	// The two linked Visit entry points also request a case claim.
+	const request = onlyXml(
+		xmlChildren(suite, "remote-request").filter(
+			(node) => one(node, "command").attributes.id === "search_command.m0",
+		),
+	);
+	const query = one(one(request, "session"), "query");
+	expect(xmlChildren(query, "data").map((node) => node.attributes)).toEqual([
+		{ key: "case_type", ref: "'patient'" },
+		{ key: "_xpath_query", ref: search.default_properties[0].defaultValue },
+	]);
+	const guard = generatedSearchChecks(doc, ROUTE).get(phoneField);
+	expect(guard?.text).toContain("single and double quotation marks");
+	const [lookup] = xmlChildren(query, "prompt");
+	expect(lookup.attributes).toMatchObject({ key: "lookup", exclude: "true()" });
+	expect(search.properties).toMatchObject([
+		{
+			name: "lookup",
+			exclude: true,
+			validations: [
+				{
+					test: one(lookup, "validation").attributes.test,
+					text: { en: guard?.text },
+				},
+			],
+		},
+		{ name: "due", input_: "daterange" },
+	]);
+});
+
+it.each(["first", "held"] as const)(
+	"keeps the listing menu's phone match and starting dates on a %s read",
+	async (mode) => {
+		const read = await readMenusOf(listingSearchDoc(), undefined, true, mode);
+		expect(read.outcome.defects).toEqual([]);
+		expect(read.findings).toEqual([]);
+		const doc = readDoc(read);
+		const clinic = moduleNamed(doc, "Clinic");
+		expect(clinic.caseType).toBeUndefined();
+		expect(clinic.formsFromMenu?.menuUuid).toBe(
+			moduleNamed(doc, "Patients").uuid,
+		);
+		expect(clinic.caseListConfig?.searchInputs).toMatchObject([
+			{ name: "lookup", kind: "simple", type: "text", property: "phone" },
+			{
+				name: "due",
+				kind: "simple",
+				type: "date-range",
+				property: "due",
+				default: startingDates,
+			},
+		]);
+		expect(
+			doc.caseTypes?.find((type) => type.name === "patient")?.properties,
+		).toContainEqual(
+			expect.objectContaining({ name: "due", data_type: "date" }),
+		);
+		expect(
+			doc.caseTypes?.find((type) => type.name === "patient")?.properties,
+		).toContainEqual(expect.objectContaining({ name: "phone" }));
+		expect(canonDocument(doc).caseTypes).toEqual(doc.caseTypes);
+		expect(expandDoc(doc).modules[0].search_config).toEqual(
+			read.app.modules[0].search_config,
+		);
+	},
+);
 
 it("keeps each query, its selection and its form answer under the supplying menu's name", () => {
 	const { suite, hq, zip } = exported(searchEmissionFixture("named-parent"));
@@ -579,6 +745,216 @@ it("rejects a Search starting value that reads another answer before answers exi
 		],
 	]);
 });
+
+function editRestoredPropertyFilter(
+	doc: BlueprintDoc,
+	slot: SearchInputScreenPredicateSlot,
+	property: string | Extract<Expression, { kind: "project" }>,
+	filter?: Expression,
+) {
+	const moduleUuid = doc.moduleOrder[0];
+	const prompt = doc.modules[moduleUuid].caseListConfig?.searchInputs[0];
+	if (prompt?.kind !== "simple") throw new Error("Missing Search prompt.");
+	const position = count(term(input(prompt.uuid)));
+	const first = (name: string): Expression => ({
+		kind: "project",
+		of: { kind: "cases", source: "casedb", first: true, where: [] },
+		value: { kind: "restored-property", name },
+	});
+	const hasProperty = (of: Expression, where: [Expression, ...Expression[]]) =>
+		gt(count({ kind: "filtered-nodes", of, where }), literal(0));
+	const condition = hasProperty(
+		typeof property === "string" ? first(property) : property,
+		filter ? [filter, position] : [position],
+	);
+	return mutationCommitVerdict(
+		doc,
+		[
+			searchInputUpdateMutation(moduleUuid, prompt, {
+				...prompt,
+				required: {
+					when:
+						slot === "required"
+							? condition
+							: hasProperty(first("phone"), [position]),
+				},
+				...(slot === "validation" && { validation: { rule: condition } }),
+			}),
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+}
+
+it.each([
+	[". = '17'", eq({ kind: "choice-row-node" }, literal("17"))],
+	[
+		"../ward = 'N'",
+		eq(
+			{ kind: "restored-property", name: "ward", parentRow: true },
+			literal("N"),
+		),
+	],
+] as const)(
+	"keeps %s in a Search check and refuses it in a requirement before saving",
+	(path, filter) => {
+		const doc = searchEmissionFixture("remote");
+		expect(
+			editRestoredPropertyFilter(doc, "required", "phone", filter),
+		).toMatchObject({
+			ok: false,
+			findings: [
+				{
+					code: "CASE_LIST_SEARCH_INPUT_REQUIRED_CONDITION_TYPE_ERROR",
+					details: { checkReason: "search-required-relative-read" },
+				},
+			],
+		});
+		const edited = editRestoredPropertyFilter(
+			doc,
+			"validation",
+			"phone",
+			filter,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		const { hq } = exported(edited.nextDoc);
+		const prompt = hq.modules[0].search_config.properties[0];
+		const position =
+			"count(instance('search-input:results')/input/field[@name = 'first_name'])";
+		expect(prompt.required?.test).toContain(`/phone[${position}]`);
+		expect(prompt.validations?.[0]?.test).toContain(
+			`/phone[${path}][${position}]`,
+		);
+	},
+);
+
+it("checks periods in restored property names where HQ interpolates a Search requirement", () => {
+	const doc = searchEmissionFixture("remote");
+	expect(
+		editRestoredPropertyFilter(doc, "required", "phone.number"),
+	).toMatchObject({
+		ok: false,
+		findings: [
+			{
+				code: "CASE_LIST_SEARCH_INPUT_REQUIRED_CONDITION_TYPE_ERROR",
+				details: { checkReason: "search-required-property-period" },
+			},
+		],
+	});
+	const required = editRestoredPropertyFilter(doc, "required", "phone.2");
+	if (!required.ok) throw new Error(JSON.stringify(required.findings));
+	const check = editRestoredPropertyFilter(doc, "validation", "phone.number");
+	if (!check.ok) throw new Error(JSON.stringify(check.findings));
+	const safe = exported(required.nextDoc).hq.modules[0].search_config;
+	const dotted = exported(check.nextDoc).hq.modules[0].search_config;
+	expect(safe.properties[0].required?.test).toContain("/phone.2[count(");
+	expect(dotted.properties[0].validations?.[0]?.test).toContain(
+		"/phone.number[count(",
+	);
+});
+
+it.each([
+	["required", "Აprobe", undefined, "/Აprobe[count("],
+	["validation", "Აprobe", undefined, "/Აprobe[count("],
+	[
+		"validation",
+		"phone",
+		eq(
+			{ kind: "restored-property", name: "Აprobe", parentRow: true },
+			literal("N"),
+		),
+		"/phone[../Აprobe = 'N']",
+	],
+] as const)(
+	"checks the %s Search filter on %s against the app’s platforms",
+	(slot, property, filter, path) => {
+		const doc = searchEmissionFixture("remote");
+		expect(
+			editRestoredPropertyFilter(doc, slot, property, filter),
+		).toMatchObject({
+			ok: false,
+			findings: [
+				{
+					code:
+						slot === "required"
+							? "CASE_LIST_SEARCH_INPUT_REQUIRED_CONDITION_TYPE_ERROR"
+							: "CASE_LIST_SEARCH_INPUT_VALIDATION_RULE_TYPE_ERROR",
+					details: { checkCode: "operation-context-value" },
+				},
+			],
+		});
+		const web = editDoc(doc, (draft) => {
+			draft.appSettings = { ...draft.appSettings, runsOnlyOn: "web-apps" };
+		});
+		const edited = editRestoredPropertyFilter(web, slot, property, filter);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		const { hq } = exported(edited.nextDoc);
+		const prompt = hq.modules[0].search_config.properties[0];
+		expect(
+			slot === "required"
+				? prompt.required?.test
+				: prompt.validations?.[0]?.test,
+		).toContain(path);
+	},
+);
+
+function restoredById(
+	name: string,
+	parentRow?: true,
+): Extract<Expression, { kind: "project" }> {
+	return {
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			where: [eq({ kind: "prop", property: "case_id" }, literal("abc"))],
+		},
+		value: { kind: "restored-property", name, ...(parentRow && { parentRow }) },
+	};
+}
+
+it.each([
+	[
+		"required",
+		"phone.number",
+		undefined,
+		{ checkReason: "search-required-property-period" },
+	],
+	["required", "Აprobe", undefined, { checkCode: "operation-context-value" }],
+	["validation", "Აprobe", undefined, { checkCode: "operation-context-value" }],
+	["required", "phone", true, { checkCode: "row-scope" }],
+	["validation", "phone", true, { checkCode: "row-scope" }],
+] as const)(
+	"refuses an invalid restored property by exact case ID in a %s Search rule (%s, parent %s)",
+	(slot, name, parentRow, details) => {
+		const code =
+			slot === "required"
+				? "CASE_LIST_SEARCH_INPUT_REQUIRED_CONDITION_TYPE_ERROR"
+				: "CASE_LIST_SEARCH_INPUT_VALIDATION_RULE_TYPE_ERROR";
+		const doc = searchEmissionFixture("remote");
+		const projection = restoredById(name, parentRow);
+		expect(editRestoredPropertyFilter(doc, slot, projection)).toMatchObject({
+			ok: false,
+			findings: [{ code, details }],
+		});
+	},
+);
+
+it.each(["required", "validation"] as const)(
+	"exports a restored property by exact case ID in a %s Search rule",
+	(slot) => {
+		const doc = searchEmissionFixture("remote");
+		const name = slot === "required" ? "phone.2" : "phone.number";
+		const edited = editRestoredPropertyFilter(doc, slot, restoredById(name));
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		const { hq } = exported(edited.nextDoc);
+		const prompt = hq.modules[0].search_config.properties[0];
+		expect(
+			slot === "required"
+				? prompt.required?.test
+				: prompt.validations?.[0]?.test,
+		).toContain(`/case[@case_id = 'abc']/${name}[count(`);
+	},
+);
 
 it.each(["inline", "remote"] as const)(
 	"keeps %s Search answers on their supplied instance in both exports",

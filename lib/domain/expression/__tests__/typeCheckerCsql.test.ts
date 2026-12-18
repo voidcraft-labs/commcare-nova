@@ -24,6 +24,7 @@ import {
 	arith,
 	between,
 	concat,
+	count,
 	dateCoerce,
 	datetimeCoerce,
 	double,
@@ -37,12 +38,14 @@ import {
 	isIn,
 	literal,
 	matchAll,
+	matchesPattern,
 	multiSelectAll,
 	multiSelectAny,
 	now,
 	prop,
 	qualifiedLiteral,
 	relationStep,
+	sessionContext,
 	sessionUser,
 	switchCase,
 	switchExpr,
@@ -150,6 +153,140 @@ const caseType = (name: string): Expression => ({
 	term: { kind: "case-type", caseType: name },
 });
 const lookup = term(input(LOOKUP));
+
+it.each([
+	"search_input_required_when",
+	"search_input_validation_rule",
+] as const)("checks contains on a Search answer in %s", (slot) => {
+	const ref: ExpressionSlotRef = {
+		entity: "module",
+		uuid: chosen.members,
+		slot,
+		member: { searchInputUuid: LOOKUP },
+	};
+	const contains = (text: Expression): Expression => ({
+		kind: "call",
+		fn: "contains",
+		args: [lookup, text],
+	});
+	expect(findings(ref, contains(term(literal("north"))))).toEqual([]);
+	expect(findings(ref, contains(member("village_name")))).toMatchObject([
+		{ code: "case-data-unavailable", path: ["call", "args", 1] },
+	]);
+});
+
+describe("a pattern the worker tests before Search", () => {
+	const search: ExpressionSlotRef = {
+		entity: "module",
+		uuid: chosen.members,
+		slot: "case_search_filter",
+	};
+	const username = sessionContext("username");
+	const village = member("village_name");
+	const north = term(literal("north"));
+	const south = term(literal("south"));
+	const choose = (test: Expression) =>
+		ifExpr(test, eq(village, north), eq(village, south));
+
+	it("can choose clauses, stand alone or choose a value in either Search condition", () => {
+		const pattern = matchesPattern(username, "^a");
+		for (const slot of [search, PREDICATE]) {
+			for (const rule of [
+				choose(pattern),
+				matchesPattern(lookup, concat(term(literal("^")), term(username))),
+				eq(village, ifExpr(pattern, north, south)),
+			])
+				expect(codes(slot, rule), said(slot, rule)).toEqual([]);
+		}
+		expect(codes(FILTER(chosen.members), choose(pattern))).toContain(
+			"pattern-match-unavailable",
+		);
+	});
+
+	it("checks a pattern on the first restored case against each worker's alphabet", () => {
+		const first = (name: string): Expression => ({
+			kind: "project",
+			of: { kind: "cases", source: "casedb", first: true, where: [] },
+			value: { kind: "restored-property", name },
+		});
+		const among = (name: string) =>
+			ifExpr(
+				gt(
+					count({
+						kind: "cases",
+						source: "casedb",
+						where: [eq({ kind: "restored-property", name }, north)],
+					}),
+					literal(0),
+				),
+				north,
+				south,
+			);
+		const web = editDoc(searchDoc(), (draft) => {
+			draft.appSettings = { ...draft.appSettings, runsOnlyOn: "web-apps" };
+		});
+		expect(
+			codes(PREDICATE, choose(matchesPattern(first("village"), "^N"))),
+		).toEqual(["arm-unavailable"]);
+		for (const [slot, restored] of [
+			[search, first],
+			[PREDICATE, among],
+		] as const) {
+			const both = choose(matchesPattern(restored("village"), "^N"));
+			expect(codes(slot, both), said(slot, both)).toEqual([]);
+			const lost = choose(matchesPattern(restored("__proto__"), "^N"));
+			expect(codes(slot, lost), said(slot, lost)).toEqual([
+				"operation-context-value",
+			]);
+			for (const rule of [
+				choose(matchesPattern(restored("Აprobe"), "^N")),
+				choose(matchesPattern(username, restored("Აprobe"))),
+				eq(
+					village,
+					ifExpr(matchesPattern(username, "^a"), restored("Აprobe"), north),
+				),
+			]) {
+				expect(codes(slot, rule), said(slot, rule)).toEqual([
+					"operation-context-value",
+				]);
+				expect(findings(slot, rule, web)).toEqual([]);
+			}
+		}
+	});
+
+	it("keeps a saved pattern inside a restored row predicate under form rules", () => {
+		const rule = eq(
+			member("age"),
+			count({
+				kind: "cases",
+				source: "casedb",
+				where: [
+					matchesPattern({ kind: "restored-property", name: "Აprobe" }, "^N"),
+				],
+			}),
+		);
+		expect(codes(search, rule), said(search, rule)).toEqual([]);
+	});
+
+	it("cannot read a candidate case as the subject or the pattern", () => {
+		for (const slot of [search, PREDICATE]) {
+			for (const test of [
+				matchesPattern(village, "^a"),
+				matchesPattern(username, village),
+			]) {
+				expect(findings(slot, choose(test))).toContainEqual(
+					expect.objectContaining({
+						code: "pattern-match-unavailable",
+						path: ["if", "cond"],
+					}),
+				);
+				expect(codes(slot, eq(village, ifExpr(test, north, south)))).toContain(
+					"pattern-match-unavailable",
+				);
+			}
+		}
+	});
+});
 
 it("uses device coercions inside the value of a server Search", () => {
 	for (const filter of [

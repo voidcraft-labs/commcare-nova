@@ -41,6 +41,7 @@ import {
 } from "@/lib/domain";
 import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
+import { casePropertyIn } from "@/lib/domain/caseTypes";
 import { openingDayDependsOnTable } from "@/lib/domain/caseWriteMark";
 import {
 	caseWriteValueField,
@@ -49,6 +50,8 @@ import {
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce } from "@/lib/domain/expression/builders";
+import { searchInputOf } from "@/lib/domain/expression/context";
+import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
 import {
 	hiddenWriterVerdict,
 	inferExpressionTypes,
@@ -65,13 +68,13 @@ import {
 	calculatedSortWordingId,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	editableLanguageEntries,
 	languageEntries,
 } from "@/lib/domain/localization";
 import { workerModuleOrder } from "@/lib/domain/moduleHierarchy";
 import {
-	caseListColumnTextShows,
 	searchHeadingWordingKeys,
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
@@ -129,6 +132,7 @@ import {
 import { fieldBindType, hiddenAnswerTypeOf } from "../xform/bindType";
 import { applicationReading, type HeldTranslationKey } from "./appShell";
 import { withBatchCandidate, withCandidate } from "./candidate";
+import { columnShowsProperty } from "./caseList/columnIdentity";
 import {
 	calculatedAttributeColumnsArePlain,
 	flagIntervalThresholdsAsRead,
@@ -1461,22 +1465,31 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 			const emittedTypes = effectiveCaseTypes(doc);
 			return withCandidate(doc, (draft) => {
 				for (const mod of Object.values(draft.modules)) {
+					const stored = doc.modules[mod.uuid];
+					const config = stored.caseListConfig;
+					if (!config) continue;
+					const caseType = menuWithInheritedCaseSettings(
+						doc,
+						mod.uuid,
+					)?.caseType;
 					for (const column of mod.caseListConfig?.columns ?? []) {
 						if (column.kind !== "plain") continue;
 						const owner = columnPropertyCaseType(
 							column,
-							mod.caseType,
+							columnDisplayCaseType(doc, stored, column, caseType),
 							doc.caseTypes ?? [],
 						);
-						const readType = caseTypes
-							.find((type) => type.name === owner)
-							?.properties.find((p) => p.name === column.field)?.data_type;
-						const emitted = emittedTypes
-							.find((type) => type.name === owner)
-							?.properties.find((p) => p.name === column.field);
+						const readType =
+							owner === undefined
+								? undefined
+								: casePropertyIn(caseTypes, owner, column.field)?.data_type;
+						const emitted =
+							owner === undefined
+								? undefined
+								: casePropertyIn(emittedTypes, owner, column.field);
 						// A shown raw property keeps its value display when the catalog subsequently gains labels.
 						if (
-							caseListColumnTextShows(column) &&
+							columnShowsProperty(column, config) &&
 							(readType === "single_select" || readType === "multi_select") &&
 							(column.showChoice === "saved-value" ||
 								!casePropertyShowsOptionLabels(emitted))
@@ -1964,10 +1977,9 @@ function claimNameChecksAdmittingBothQuotes(
 	doc: BlueprintDoc,
 ): void {
 	for (const read of ctx.searchChecks) {
-		const input = doc.modules[
-			read.moduleUuid
-		]?.caseListConfig?.searchInputs.find(
-			(candidate) => candidate.uuid === read.inputUuid,
+		const input = searchInputOf(
+			doc.modules[read.moduleUuid]?.caseListConfig?.searchInputs,
+			read.inputUuid,
 		);
 		if (input === undefined || !nameCheckAdmitsBothQuotes(input)) continue;
 		ctx.accounting.claimEntryClass(

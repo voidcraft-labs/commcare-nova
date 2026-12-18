@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { editDoc } from "@/lib/__tests__/docHelpers";
+import { simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import {
 	ancestorPath,
@@ -70,6 +71,38 @@ function relatedWriteContext() {
 }
 
 describe("an actual expression slot", () => {
+	it("shares Search declarations across validation slots and follows edits by field identity", () => {
+		const name = testUuid("search-name");
+		const code = testUuid("search-code");
+		const slot = (searchInputUuid: typeof name) => ({
+			entity: "module" as const,
+			uuid: ids.module,
+			slot: "search_input_validation_rule" as const,
+			member: { searchInputUuid },
+		});
+		const doc = editDoc(formFixture(), (draft) => {
+			const config = draft.modules[ids.module].caseListConfig;
+			if (!config) throw new Error("Missing case list");
+			config.searchInputs = [
+				simpleSearchInputDef(name, "name", "Name", "text", "case_name"),
+				simpleSearchInputDef(code, "code", "Code", "text", "external_id"),
+			];
+		});
+		const fields = requireContext(doc, slot(name)).profile.searchInputs;
+		expect(requireContext(doc, slot(code)).profile.searchInputs).toBe(fields);
+		const changed = editDoc(doc, (draft) => {
+			const config = draft.modules[ids.module].caseListConfig;
+			if (!config) throw new Error("Missing case list");
+			config.searchInputs.shift();
+			config.searchInputs[0].name = "patient_code";
+		});
+		expect(slotContext(changed, slot(name))).toBeUndefined();
+		expect(
+			requireContext(changed, slot(code)).profile.searchInputs,
+		).toMatchObject([{ uuid: code, name: "patient_code" }]);
+		expect(fields.map((input) => input.name)).toEqual(["name", "code"]);
+	});
+
 	it("exists before optional source is written but requires its owner and member", () => {
 		const doc = formFixture();
 		expect(

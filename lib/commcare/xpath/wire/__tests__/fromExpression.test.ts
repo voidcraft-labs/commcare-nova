@@ -321,6 +321,27 @@ describe("domain expressions become typed wire trees", () => {
 		]);
 	});
 
+	it("checks the current Search declarations even with an explicit name binding", () => {
+		const uuid = testUuid("search");
+		const declarations = [
+			{ uuid, name: "district", matchingOnly: true as true | undefined },
+		];
+		const source = {
+			...context,
+			types: {
+				...context.types,
+				profile: { ...context.types.profile, searchInputs: declarations },
+			},
+			bindings: { searchInputNames: new Map([[uuid, "district"]]) },
+		};
+		const read = () => toWire(term(input(uuid)), source);
+		expect(read).toThrow(
+			"A parent Search field cannot supply a formula answer.",
+		);
+		declarations[0].matchingOnly = undefined;
+		expect(read()).toMatchObject({ k: "call", fn: "if" });
+	});
+
 	it("narrows a graph-proven parent relation and holds its destination case type", () => {
 		const tree = toWire(
 			term(prop("patient", "district", anyRelationPath("parent", "household"))),

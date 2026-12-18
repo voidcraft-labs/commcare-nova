@@ -321,18 +321,6 @@ function AndOrBody({ value, onChange, path }: AndOrBodyProps) {
 				deleteCount: 1,
 				insertCount: 0,
 			});
-			if (filtered.length === 0) {
-				// All clauses removed: replace the group with the
-				// algebraic identity element. AND collapses to
-				// match-all (the conjunction identity); OR collapses
-				// to match-none (the disjunction identity). Authors
-				// then add the first new clause to rebuild.
-				onChange(value.kind === "or" ? matchNone() : matchAll());
-				return;
-			}
-			// `or(single)` / `and(single)` collapses to `single` per
-			// the reductions: the parent's onChange replaces the
-			// group with the unwrapped clause.
 			onChange(logicalClauses(value.kind, filtered));
 		},
 		[onChange, rowIdentity, value.clauses, value.kind],

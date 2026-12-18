@@ -62,6 +62,14 @@ import {
 	inSubjectConstraint,
 	type SlotConstraint,
 } from "@/lib/domain/expression";
+import { caseDatumTestAlwaysBoolean } from "@/lib/domain/expression/caseDatumNodeTest";
+import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
+import {
+	ALL_RESOLVED_TYPES,
+	countedSearchAnswer,
+	isNumeric,
+} from "@/lib/domain/expression/ruleSets";
+import { caseDatumPositionAvailable } from "@/lib/domain/expression/typeChecker";
 import { isAnsweredCall, isAnsweredDefault } from "./answeredCondition";
 import { BetweenCard, betweenDefault } from "./cards/BetweenCard";
 import { ComparisonCard, comparisonDefault } from "./cards/ComparisonCard";
@@ -104,6 +112,7 @@ import type {
 	EditorLookupTableDecl,
 	EditorLookupTableScope,
 } from "./lookupTablePresentation";
+import type { EditorPath } from "./path";
 import {
 	PATTERN_MATCH_UNAVAILABLE_REASON,
 	patternMatchingInScope,
@@ -281,6 +290,48 @@ export function isPredicateCardValue(
 		Object.hasOwn(predicateCardSchemas, value.kind) &&
 		(value.kind !== "call" || isAnsweredCall(value))
 	);
+}
+
+/** Both case and property filters need a position or a yes/no test.
+ * A function can return a boolean. A fixed position needs a number
+ * because yes/no literals and a cleared input both resolve to text. */
+const RESTORED_NODE_TEST: SlotConstraint = {
+	accepts: new Set(
+		ALL_RESOLVED_TYPES.filter((type) => isNumeric(type) || type === "boolean"),
+	),
+	nonEmpty: true,
+};
+
+/** Keep the card and the workbench on the same editor after replacement.
+ * A restored row or property can use a number as a position, even when
+ * that number no longer comes from counting a Search answer. */
+export function conditionValueUse(
+	value: Expression,
+	context: ExpressionContext,
+	path: EditorPath,
+) {
+	const search = isSearchPromptConstraint(context.slot.slot);
+	const searchCheck =
+		search &&
+		(countedSearchAnswer(value) !== undefined ||
+			(value.kind === "call" && value.fn === "contains"));
+	const source = path.at(-3);
+	const restoredFilter =
+		search &&
+		(source === "cases" || source === "filtered-nodes") &&
+		path.at(-2) === "where" &&
+		typeof path.at(-1) === "number";
+	if (!searchCheck && !restoredFilter && !caseDatumPositionAvailable(context))
+		return;
+	if (
+		isPredicateCardValue(value) &&
+		(value.kind !== "if" || caseDatumTestAlwaysBoolean(value))
+	)
+		return;
+	return {
+		searchCheck,
+		constraint: restoredFilter ? RESTORED_NODE_TEST : undefined,
+	};
 }
 
 export const CONDITION_CHOICE_UNAVAILABLE_REASON =
@@ -641,7 +692,8 @@ export const predicateCardSchemas: {
 		 * pattern match still renders and re-emits wherever it sits;
 		 * `applicable` governs the add/replace menus, never round-tripping. */
 		applicable: (ctx) =>
-			patternMatchingInScope(ctx) && hasComparableSubject(ctx),
+			patternMatchingInScope(ctx) &&
+			(!tableRowInScope(ctx) || hasComparableSubject(ctx)),
 	},
 
 	// ── Sentinels ────────────────────────────────────────────────────

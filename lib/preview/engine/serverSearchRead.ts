@@ -51,7 +51,6 @@ import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
 import { previewCaseStoreBindings } from "./runtimeBindings";
 import {
-	evaluateSearchCsqlRuntime,
 	SEARCH_CSQL_UNEVALUATED_MESSAGE,
 	searchCsqlForRead,
 } from "./searchCsqlRuntime";
@@ -86,6 +85,8 @@ export interface ServerSearchWorld {
 /** What the worker did on the records screen. */
 export interface ServerSearchRequest {
 	readonly completeForForm?: boolean;
+	/** Reopen the menu's query for a form after registering a case. */
+	readonly registrationReturn?: true;
 	readonly selectingForModuleUuid?: Uuid;
 	/** Which datum supplies the list. A form selection can precede the
 	 * commands on an Advanced menu, without a pending form entry. */
@@ -103,6 +104,9 @@ export interface ServerSearchRequest {
 	readonly endpointCaseIds?: readonly string[];
 	/** A previous completed search, including its system-generated values. */
 	readonly submitted?: readonly { name: string; value: string }[];
+	/** Open Search again without launching the menu's default query. */
+	readonly searchReopened?: boolean;
+	readonly checkSearchAgain?: boolean;
 	readonly entry?: SearchEvaluationInput["entry"];
 	/** Omitted observes the screen; an empty array presses Search with defaults. */
 	readonly answers?: readonly { name: string; value: string }[];
@@ -188,21 +192,61 @@ export async function serverRecordsRead(
 	);
 	if (!mod?.caseType) throw refuse("no-record-list");
 	const caseType = mod.caseType;
-	const search = await evaluateSearch(
+	const session = previewSessionValues(world.identity, world.device);
+	// Search checks and the request must see the same earlier selections.
+	// A form choosing a case can arrive by a different path from the menu.
+	const step = request.formEntry
+		? {
+				data: request.formEntry.sessionData,
+				chosenCaseIds: request.formEntry.chosenCaseIds,
+			}
+		: caseListStepSession(world.doc, request.moduleUuid, {
+				menuSelections: world.selections,
+				caseDatabase: world.deviceCases,
+				session,
+			});
+	const caseContext = previewMenuCaseContext(
+		previewMenuSourceOf(world.doc),
+		request.moduleUuid,
+		world.selections,
+		request.selectingForModuleUuid,
+	);
+	// An implicit form choice still needs the menu's parent. Only an
+	// explicit entry brings its own parent binding.
+	const missingParent =
+		!request.formEntry &&
+		listPurpose !== "advanced-list-item" &&
+		caseContext.requiredParentCase !== undefined;
+	const registeredCaseId = request.registeredCaseId;
+	// A registration reads by id. The connected project runs its own Search.
+	// Neither needs the ordinary Search request from the evaluation worker.
+	const projectSearch =
+		registeredCaseId === undefined && projectSearchOf(mod) !== undefined;
+	const { requestValues: wire, ...search } = await evaluateSearch(
 		world.doc,
 		{
 			moduleUuid: request.moduleUuid,
+			sessionData: step.data,
 			listPurpose,
-			registeredResult: request.registeredCaseId !== undefined,
+			registeredResult: registeredCaseId !== undefined,
+			prepareRequest:
+				!missingParent && registeredCaseId === undefined && !projectSearch,
 			language: world.language,
 			viewerTimeZone: world.timeZone,
 			submitted: request.submitted,
+			searchReopened: request.searchReopened,
+			checkSearchAgain: request.checkSearchAgain,
 			entry: request.entry,
 			answers: request.answers,
 			submittedForChoice: request.submittedForChoice,
 			openedRanges: request.openedRanges,
 			promptObservations: request.promptObservations,
 			completeForForm: request.completeForForm,
+			// Formplayer replays both frames without a query input dictionary.
+			// The link supplies only the case IDs as extra query parameters.
+			replayQuery:
+				request.registrationReturn === true ||
+				request.endpointCaseIds !== undefined,
 		},
 		{
 			identity: world.identity,
@@ -214,80 +258,44 @@ export async function serverRecordsRead(
 		},
 	);
 	const rules = previewPlatformRules(world.device.platform);
-	const session = previewSessionValues(world.identity, world.device);
 	/* Results stay hidden while the case list is on its Search screen with
 	 * nothing submitted: no results query has run there. A registration's
 	 * return runs its own query, keyed to the registered case, and shows
 	 * its Results whatever the Search screen holds. */
 	const resultVisible =
-		request.registeredCaseId !== undefined ||
+		registeredCaseId !== undefined ||
 		search.hasSubmitted ||
 		caseListStep({
 			workflow: search.workflow,
 			formsReadSearch: search.formsReadSearch,
 			searchRelevant: search.relevant,
-			searchReopened: request.entry?.cleared === true,
+			searchReopened: search.searchReopened,
 			hasSubmitted: false,
 			rules,
 		}) !== "search";
-	const caseContext = previewMenuCaseContext(
-		previewMenuSourceOf(world.doc),
-		request.moduleUuid,
-		world.selections,
-		request.selectingForModuleUuid,
-	);
-	// An implicit form choice still needs the menu's parent. Only an
-	// explicit entry brings its own parent binding.
-	if (
-		!request.formEntry &&
-		listPurpose !== "advanced-list-item" &&
-		caseContext.requiredParentCase
-	)
-		throw refuse("parent-required");
+	if (missingParent) throw refuse("parent-required");
 	/* A completed or submitted search's Results read HQ's search population,
 	 * as the browser's do; a browse list reads the session's restore. */
 	const searched = recordsReadSearch(mod, {
 		searchAnswers:
 			search.relevant && search.hasSubmitted ? search.submitted : undefined,
-		registeredCaseId: request.registeredCaseId,
+		registeredCaseId,
 	});
-	const registeredCaseId = request.registeredCaseId;
-	if (
-		resultVisible &&
-		searched &&
-		registeredCaseId === undefined &&
-		projectSearchOf(mod)
-	)
+	const readsList = resultVisible && Object.keys(search.errors).length === 0;
+	if (readsList && searched && projectSearch)
 		throw new PreviewDataRefusal({ kind: "project-search" });
-	/* The session at the list's step: what a browse filter's chosen case and
-	 * a search's runtime values read. A search's rows reach the store folded
-	 * with what this session's device works out, as the browser's do. */
-	const step = caseListStepSession(world.doc, request.moduleUuid, {
-		menuSelections: world.selections,
-		caseDatabase: world.deviceCases,
-		session,
-	});
 	const searchConfig = world.doc.modules[request.moduleUuid]?.caseListConfig;
 	const lookup = previewLookupData(world.lookup);
-	/* The case the no-matches form registered is shown by its id, as the
-	 * browser's keyed read shows it; this server holds no Java Pattern
-	 * engine, so a piece only the XPath worker runs has no value here. */
-	const wire =
-		searched && searchConfig !== undefined && registeredCaseId === undefined
-			? await evaluateSearchCsqlRuntime({
-					doc: world.doc,
-					moduleUuid: request.moduleUuid,
-					caseListConfig: searchConfig,
-					answers: search.inputValues,
-					viewerTimeZone: world.timeZone,
-					session,
-					sessionData: request.formEntry?.sessionData ?? step.data,
-					caseDatabase: world.deviceCases,
-					lookup,
-				})
-			: undefined;
+	if (wire?.dataRefusal !== undefined)
+		throw new SurfacedDataRefusal(
+			new PreviewDataRefusal({
+				kind: "empty-instance",
+				instanceId: wire.dataRefusal.instanceId,
+			}),
+			"list",
+		);
 	const searchCsql =
-		searched && searchConfig !== undefined
+		readsList && searched && searchConfig !== undefined
 			? searchCsqlForRead({
 					keyed: registeredCaseId !== undefined,
 					doc: world.doc,
@@ -297,19 +305,18 @@ export async function serverRecordsRead(
 					lookupNaming: lookup.naming,
 				})
 			: undefined;
-	/* A row this server can't work out (a pattern only the XPath worker
-	 * runs), or a device read no value reached: the same refusal the
-	 * browser's Results read gives, never a list without the row. */
+	// Web Apps shows the rejection of a calculated value even when there
+	// is no prompt to blame. Android sends that row as match-none.
 	const refusal =
-		wire?.unevaluated === true || searchCsql?.unfoldedDeviceRead === true
-			? SEARCH_CSQL_UNEVALUATED_MESSAGE
-			: searchCsql?.nativeRefusal
-				? searchRuntimeGlobalValidationMessage(searchCsql.nativeRefusal).message
-				: undefined;
-	const readsResults =
-		resultVisible &&
-		Object.keys(search.errors).length === 0 &&
-		refusal === undefined;
+		rules.searchFieldChecks && wire?.refusal !== undefined
+			? searchRuntimeGlobalValidationMessage(wire.refusal).message
+			: wire?.unevaluated === true || searchCsql?.unfoldedDeviceRead === true
+				? SEARCH_CSQL_UNEVALUATED_MESSAGE
+				: searchCsql?.nativeRefusal
+					? searchRuntimeGlobalValidationMessage(searchCsql.nativeRefusal)
+							.message
+					: undefined;
+	const readsResults = readsList && refusal === undefined;
 	/* The assigned-case exclusion is the Results read's rule: its refusal
 	 * stops the list where Preview's Results read stops, and is the list's. */
 	const inheritedOwnerRule =
@@ -384,8 +391,7 @@ export async function serverRecordsRead(
 							null,
 							world.doc,
 						),
-						chosenCaseIds:
-							request.formEntry?.chosenCaseIds ?? step.chosenCaseIds,
+						chosenCaseIds: step.chosenCaseIds,
 					},
 					lookupTableSchemas: workerLookupSchemas(
 						world.projectId,
@@ -418,7 +424,11 @@ export async function serverRecordsRead(
 													caseType,
 													moduleUuid: request.moduleUuid,
 												},
-												search.defaultSearch,
+												{
+													defaultSearch: search.defaultSearch,
+													openingSearch: search.openingSearch,
+													searchAnswerSource: rules.searchAnswerSource,
+												},
 												request.endpointCaseIds,
 												inheritedOwnerRule
 													? search.authoredExcludedOwnerIds

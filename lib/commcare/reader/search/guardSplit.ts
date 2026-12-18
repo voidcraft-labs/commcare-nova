@@ -12,8 +12,10 @@ import type {
 	BlueprintDoc,
 	LanguageTag,
 	SearchInputDef,
+	TranslationUnit,
 	TranslationUnitId,
 } from "@/lib/domain";
+import { searchInputPositions } from "@/lib/domain/expression/context";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import {
 	editableLanguageEntries,
@@ -22,14 +24,9 @@ import {
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import { SEARCH_RUNTIME_VALIDATION_MESSAGES } from "@/lib/domain/searchRuntimeValidationMessages";
 import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
-import { moduleExpressionContexts } from "../../expressionContext";
 import { generatedSearchChecks } from "../../generatedSearchWording";
 import { commCareLocalization } from "../../localization";
-import { identityLookupWireNaming } from "../../lookup/naming";
-import {
-	buildRuntimeCsqlPromptValidations,
-	composeXPathQueryEmission,
-} from "../../suite/case-search/xpathQuery";
+import { moduleSearchPromptValidations } from "../../suite/case-search/moduleXPathQuery";
 import { withCandidate } from "../candidate";
 import { translationEntryFor } from "../translations";
 
@@ -44,29 +41,36 @@ import { translationEntryFor } from "../translations";
 export function sharedGuardText(texts: readonly string[]): string | undefined {
 	const [first] = texts;
 	if (first === undefined) return undefined;
-	let longest: string | undefined;
+	// Find the shared tail once, including the separator and leaving
+	// at least one character for each field. Trying endsWith at every
+	// space would repeatedly compare the rest of the same long message.
+	let shared = first.length - 1;
+	for (const text of texts) {
+		shared = Math.min(shared, text.length - 1);
+		for (let n = 1; n <= shared; n++)
+			if (
+				first.charCodeAt(first.length - n) !== text.charCodeAt(text.length - n)
+			) {
+				shared = n - 1;
+				break;
+			}
+		if (shared < 2) return undefined;
+	}
+	let longest: number | undefined;
 	for (
-		let at = first.indexOf(" ", 1);
+		let at = first.indexOf(" ", first.length - shared);
 		at !== -1;
 		at = first.indexOf(" ", at + 1)
 	) {
-		const suffix = first.slice(at + 1);
-		if (suffix === "") continue;
-		if (
-			!texts.every(
-				(one) => one.length > suffix.length + 1 && one.endsWith(` ${suffix}`),
-			)
-		)
-			continue;
-		longest ??= suffix;
+		const tail = first.length - at;
+		if (tail === 1) break;
+		longest ??= at;
 		const clean =
-			suffix.charCodeAt(0) > 0x20 &&
-			texts.every(
-				(one) => one.charCodeAt(one.length - suffix.length - 2) > 0x20,
-			);
-		if (clean) return suffix;
+			first.charCodeAt(at + 1) > 0x20 &&
+			texts.every((one) => one.charCodeAt(one.length - tail - 1) > 0x20);
+		if (clean) return first.slice(at + 1);
 	}
-	return longest;
+	return longest === undefined ? undefined : first.slice(longest + 1);
 }
 
 /**
@@ -100,16 +104,7 @@ function guardCarriers(
 			effectiveCaseSearchConfig(mod) === undefined
 		)
 			continue;
-		// Which field a guard joins reads no table's name, so every table is named by its id.
-		const naming = identityLookupWireNaming();
-		const guards = buildRuntimeCsqlPromptValidations(
-			composeXPathQueryEmission(
-				config,
-				mod.caseType,
-				moduleExpressionContexts(doc, moduleUuid, naming),
-				naming,
-			),
-		);
+		const guards = moduleSearchPromptValidations(doc, moduleUuid);
 		for (const input of config.searchInputs) {
 			if (
 				input.kind !== "hidden" &&
@@ -120,7 +115,9 @@ function guardCarriers(
 				continue;
 			const guard = guards.get(input.name);
 			if (guard === undefined) continue;
-			out.set(guard.messageKey, [...(out.get(guard.messageKey) ?? []), input]);
+			const fields = out.get(guard.messageKey);
+			if (fields) fields.push(input);
+			else out.set(guard.messageKey, [input]);
 		}
 	}
 	return out;
@@ -214,11 +211,17 @@ export function joinedGuardsSplitAsRead(doc: BlueprintDoc): BlueprintDoc {
 			const sourceText = values.get(source);
 			if (sourceText !== undefined && current.owner.kind === "search-input") {
 				const owner = current.owner;
-				const input = draft.modules[
-					owner.moduleUuid
-				]?.caseListConfig?.searchInputs.find(
-					(one) => one.uuid === owner.searchInputUuid,
-				);
+				// The split edits wording only. Locate the field on the
+				// original list before writing to the draft at that position.
+				const before =
+					doc.modules[owner.moduleUuid]?.caseListConfig?.searchInputs;
+				const position =
+					before && searchInputPositions(before).get(owner.searchInputUuid);
+				if (position === undefined) continue;
+				const input =
+					draft.modules[owner.moduleUuid]?.caseListConfig?.searchInputs[
+						position
+					];
 				if (!input || input.kind === "hidden" || !input.validation) continue;
 				base = sourceText;
 				input.validation.message = base;
@@ -246,9 +249,16 @@ export function joinedGuardsSplitAsRead(doc: BlueprintDoc): BlueprintDoc {
 	});
 }
 
+function dormantWording(unit: TranslationUnit | undefined): boolean {
+	return (
+		unit?.generated?.dormant === true ||
+		(unit?.role === "case-property-option-label" && unit.dormant === true)
+	);
+}
+
 /**
  * The reader's canonical choice for wording absent from the wire: a hidden
- * column output, a disabled search output, or a translation of
+ * column output, a tab's former menu-case choices, a disabled search output, or a translation of
  * one of Nova's search guard sentences that no Search field of the app carries, and none. The
  * catalog of those sentences is every app's that has a Search field
  * (`translationUnits.ts`, `SEARCH_RUNTIME_VALIDATION_MESSAGES`), while an export prints only the
@@ -272,7 +282,7 @@ export function unprintedSearchWording(
 	);
 	held.add(required);
 	for (const unit of snapshotTranslationUnits(doc).values())
-		if (unit.generated?.dormant) held.add(unit.id);
+		if (dormantWording(unit)) held.add(unit.id);
 	for (const moduleUuid of doc.moduleOrder) {
 		const module = doc.modules[moduleUuid];
 		if (!module?.caseListConfig || !effectiveCaseSearchConfig(module)) continue;
@@ -310,7 +320,7 @@ export function unprintedGuardTranslationsAbsent(
 			return (
 				unit?.role === "search-runtime-validation-message" ||
 				unit?.generated?.role === "promptValidation" ||
-				unit?.generated?.dormant === true
+				dormantWording(unit)
 			);
 		}),
 	);

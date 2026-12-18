@@ -76,6 +76,9 @@ export interface FunctionSpec {
 	/** Core returns an integral Double, which `Recalculate.java::wrapData`
 	 * stores as `IntegerData`, so the call types `int`. */
 	integral?: true;
+	/** Every successful call returns a finite Double. Even an integral
+	 * conversion can return NaN, which Core's coalesce skips. */
+	finiteNumber?: true;
 	/** Core returns a Double that is whole when every argument is a whole
 	 * number or a yes/no (`FunctionUtils.toNumeric` reads `true` as 1), which
 	 * `Recalculate.java::wrapData` stores as `IntegerData`, so the call types
@@ -242,7 +245,10 @@ export const FUNCTION_ROWS = {
 	// ── Constants ─────────────────────────────────────────────────────
 	true: row(bool(0, 0), armed("constant", ["term"], dialect)),
 	false: row(bool(0, 0), armed("constant", ["term"], dialect)),
-	pi: row(num(0, 0), called("math", dialect, caseStore("math"), searchScalar)),
+	pi: row(
+		{ ...num(0, 0), finiteNumber: true },
+		called("math", dialect, caseStore("math"), searchScalar),
+	),
 
 	// ── Date/Time (dates are numbers internally — days since epoch) ──
 	today: row(num(0, 0), {
@@ -370,7 +376,7 @@ export const FUNCTION_ROWS = {
 	// ── String functions ──────────────────────────────────────────────
 	// XPathStringLengthFunc: Double.valueOf(s.length()).
 	"string-length": row(
-		{ ...num(1, 1, ["string"]), integral: true },
+		{ ...num(1, 1, ["string"]), integral: true, finiteNumber: true },
 		called(
 			"text",
 			dialect,
@@ -434,7 +440,12 @@ export const FUNCTION_ROWS = {
 	// XPathPositionFunc casts its argument to XPathNodeset and reads its first
 	// reference, so several nodes are read; the result is an integral Double.
 	position: row(
-		{ ...num(0, 1), manyArguments: onlyWith(1, 0), integral: true },
+		{
+			...num(0, 1),
+			manyArguments: onlyWith(1, 0),
+			integral: true,
+			finiteNumber: true,
+		},
 		called("aggregate"),
 	),
 
@@ -450,7 +461,12 @@ export const FUNCTION_ROWS = {
 	),
 	// XPathCountSelectedFunc: Double.valueOf(splitOnSpaces(s).length).
 	"count-selected": row(
-		{ ...num(1, 1, ["string"]), integral: true, textArguments: [0] },
+		{
+			...num(1, 1, ["string"]),
+			integral: true,
+			finiteNumber: true,
+			textArguments: [0],
+		},
 		called("selection", dialect, caseStore("selection"), searchScalar),
 	),
 	// XPathSelectedAtFunc casts its first argument to String.
