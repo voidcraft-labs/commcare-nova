@@ -7869,7 +7869,7 @@ index 1424a90b2..261fc145c 100644
  
  /** The link column `text` reads back into, where `linkColumnDisplayXpath` writes the text. */
 diff --git a/lib/commcare/reader/caseList/fieldWords.ts b/lib/commcare/reader/caseList/fieldWords.ts
-index 176882222..0e44c78bd 100644
+index 176882222..3ba322817 100644
 --- a/lib/commcare/reader/caseList/fieldWords.ts
 +++ b/lib/commcare/reader/caseList/fieldWords.ts
 @@ -7,11 +7,15 @@
@@ -7906,11 +7906,11 @@ index 176882222..0e44c78bd 100644
 +	units: ReadonlyMap<TranslationUnitId, TranslationUnit>,
 +	positions: ReadonlyMap<Uuid, number>,
 +) {
-+	type Stored = Partial<Record<ColumnScreen, {
++	type Stored = Record<ColumnScreen, {
 +		field: string;
 +		position: number;
 +		owner: string;
-+	}>>;
++	} | undefined>;
 +	const stored = new Map<Uuid, Stored>();
 +	for (const reading of caseListReadings(ctx).values()) {
 +		for (const screen of ["short", "long"] as const) {
@@ -7929,7 +7929,7 @@ index 176882222..0e44c78bd 100644
 +					raw.format !== "translatable-enum" ||
 +					typeof raw.field !== "string"
 +				) return;
-+				const pair: Stored = stored.get(uuid) ?? {};
++				const pair = stored.get(uuid) ?? { short: undefined, long: undefined };
 +				pair[screen] = {
 +					field: raw.field,
 +					position: at + 1,
@@ -15609,6 +15609,21 @@ index 9acbf62df..73f357b9f 100644
  Web Apps supplies `OK` for each relevant message when the worker submits. Android supplies it for a passive message when leaving the screen. A floating banner on Android is drawn above the questions while its trigger is hidden, so it keeps its answer. A visible confirmation box on Android starts with its stored string and gives `OK` when checked or a blank when cleared. Each answer participates in the ordinary relevance and validation cascade.
  
  Client-side form preview running entirely from the in-memory blueprint, with no
+diff --git a/lib/preview/__tests__/platformCells.ts b/lib/preview/__tests__/platformCells.ts
+index b079b3d8e..3c624bd88 100644
+--- a/lib/preview/__tests__/platformCells.ts
++++ b/lib/preview/__tests__/platformCells.ts
+@@ -205,6 +205,10 @@ export const PLATFORM_CELLS: Readonly<
+ 	// ── Refused, structural ────────────────────────────────────────────
+ 	"questions/date-and-time-xsd-datetime@web-apps":
+ 		structural("datetime-question"),
++	"forms-and-case-writes/web-apps-case-preload@android":
++		structural("web-case-preload"),
++	"expressions-and-data/web-apps-case-property-read@android":
++		expression("web-case-property-read"),
+ 	"forms-and-case-writes/basic-android-case-property-name@web-apps": structural(
+ 		"advanced-case-property-name-requires-android",
+ 	),
 diff --git a/lib/preview/engine/__tests__/caseDataBindingClient.test.ts b/lib/preview/engine/__tests__/caseDataBindingClient.test.ts
 index a9b246fb5..0b3f67133 100644
 --- a/lib/preview/engine/__tests__/caseDataBindingClient.test.ts
@@ -15808,6 +15823,19 @@ index b74e93c30..30df69f8f 100644
 +					: caseDeclarationNamed(selected.caseTypeSchemas?.get(owner)?.properties, field.field);
  			},
  			true,
+ 		);
+diff --git a/lib/publish/__tests__/firstPublishCopy.test.ts b/lib/publish/__tests__/firstPublishCopy.test.ts
+index f8376a53b..0038248a6 100644
+--- a/lib/publish/__tests__/firstPublishCopy.test.ts
++++ b/lib/publish/__tests__/firstPublishCopy.test.ts
+@@ -47,7 +47,7 @@ const SENTENCE_IDS = FIRST_PUBLISH_CHANGE_IDS.filter(
+ 
+ describe("FIRST_PUBLISH_SENTENCES", () => {
+ 	it("holds exactly one sentence for each id that has a line of its own", () => {
+-		expect(SENTENCE_IDS).toHaveLength(44);
++		expect(SENTENCE_IDS).toHaveLength(45);
+ 		expect(Object.keys(FIRST_PUBLISH_SENTENCES).sort()).toEqual(
+ 			[...SENTENCE_IDS].sort(),
  		);
 diff --git a/lib/publish/firstPublishChangeIds.ts b/lib/publish/firstPublishChangeIds.ts
 index 4e697ba8a..28a70a2a7 100644
