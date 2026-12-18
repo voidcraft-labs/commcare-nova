@@ -12,7 +12,7 @@ import pytest
 from lxml import etree
 
 from proof.android import observe
-from proof.android.client import AndroidReaderError
+from proof.android.client import FAILURE_HEADER, AndroidRequestRaised
 from proof.android.test_case_lists import _texts
 from proof.matrix.search_order_calculations import (
     COALESCE_WAIT, FAILING_WAITS, FILTER_ORDER, FILTER_TERMS, LIMIT, LOADING, MATCHES, ORDERS,
@@ -105,13 +105,18 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
             search_answers={storage: {"village": "north"}},
             search_fixtures=fixtures,
         )
-    except AndroidReaderError as error:
+    except AndroidRequestRaised as error:
         if calculation not in FAILING_WAITS:
             raise
         # An uncaught exception on the loader thread can stop the reader
         # itself. The walk records a crash it sees on its own thread.
-        stopped = str(error)
-        details = {"stopped": stopped[-5000:]}
+        stopped, header, report = error.log.rpartition(FAILURE_HEADER)
+        if header:
+            if "threads crashing off the main thread" not in report or "CommCareTestApplication.afterTest" not in report:
+                raise
+        else:
+            stopped = error.log
+        details = {"stopped": stopped[-5000:], "report": report[:1200] if header else None}
     else:
         answer = blobs.get_json(record["answer"])
         exchanges = blobs.get_json(record["hq"])
@@ -185,7 +190,9 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
     assert sorted(initial) == sorted(opened), by_name
     assert by_name["option"] == "Name" and by_name["rows"] == sorted(opened), by_name
     assert by_calculation["before"] == by_name["rows"], by_calculation
-    assert by_calculation["option"] == f"(^) {label}", by_calculation
+    descending = stage == "published" and fn == "sleep"
+    arrow = "(v)" if descending else "(^)"
+    assert by_calculation["option"] == f"{arrow} {label}", by_calculation
     assert by_calculation["rows"] == initial, listing["sorted"]
     visits = [opened]
     # Each setting opens another list. Within one, the worker enters two
@@ -200,7 +207,7 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
         # Name pick's order and appear to be a fresh draw.
         assert len({tuple(visit) for visit in visits}) > 1, visits
     else:
-        expected = [names[key] for key in MATCHES]
+        expected = [names[key] for key in (MATCHES[::-1] if descending else MATCHES)]
         assert by_calculation["rows"] == expected, by_calculation
         assert all(visit == expected for visit in visits), visits
     return initial

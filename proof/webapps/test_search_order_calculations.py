@@ -16,6 +16,7 @@ from proof.matrix.search_order_calculations import (
 from proof.webapps import hq as webapps_hq
 from proof.webapps import steps
 from proof.webapps.session import SMALL_SCREEN, Session
+from proof.webapps.test_search import HQ_SEARCH
 
 
 pytestmark = pytest.mark.reader("webapps")
@@ -37,7 +38,7 @@ def test_search_orders_the_returned_cases_again_on_each_page(
 
         def visit(stage, label):
             with project.released(formplayer_runner, database=database, label=stage) as release:
-                _pages(release, editor_driver, evidence, calculation, fn, stage, label)
+                _pages(release, database, editor_driver, evidence, calculation, fn, stage, label)
 
         publish_search_order(project, editor_driver, inline, calculation, fn, identities, evidence,
                              web=True, visit=visit)
@@ -185,9 +186,9 @@ def _check_negative_wait(lists, errors, screen):
     assert failure["exception"] in screen["alerts"], screen
 
 
-def _pages(release, editor_driver, evidence, calculation, fn, stage, label):
+def _pages(release, database, editor_driver, evidence, calculation, fn, stage, label):
     release.hq.capture_search_fixtures = True
-    turns = [0, 1, 0, 1, 0] if fn in ("random", "uuid") else [0, 1]
+    turns = [0, 1] * (4 if fn in ("random", "uuid") else 1)
     journey = [
         *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
         *steps.arrive(any_screen=True), steps.SCREEN,
@@ -201,10 +202,11 @@ def _pages(release, editor_driver, evidence, calculation, fn, stage, label):
             journey.extend([*steps.turn_to(page), steps.SCREEN])
     run = Session(release, editor_driver).run(journey, viewport=SMALL_SCREEN)
     searches = returned_cases(release.hq.searches)
-    replies = [(exchange.request_json(), exchange.json()) for exchange in run.answered("navigate_menu")]
+    replies = [(exchange, exchange.json()) for exchange in run.answered("navigate_menu")]
     errors = [answer for _, answer in replies if answer.get("status") == "error"]
     navigations = [
-        (sent, answer) for sent, answer in replies if answer.get("type") == "entities"
+        (exchange.request_json(), answer, any(HQ_SEARCH in path for _, path in exchange.asked))
+        for exchange, answer in replies if answer.get("type") == "entities"
     ]
     evidence(f"pages-{stage}", {
         "label": label, "calculation": calculation, "searches": searches, "navigations": navigations,
@@ -220,8 +222,10 @@ def _pages(release, editor_driver, evidence, calculation, fn, stage, label):
         _check_negative_wait(navigations, errors, screen)
         return
     assert not errors, errors
+    names = {case.case_id: case.name for case in database.cases}
+    expected = MATCHES[::-1] if stage == "published" and fn == "sleep" else MATCHES
     windows = []
-    for page, (sent, answer), screen in zip(turns, navigations, screens, strict=True):
+    for page, (sent, answer, searched), screen in zip(turns, navigations, screens, strict=True):
         start = page * steps.SMALL_SCREEN_PAGE
         assert sent["cases_per_page"] == steps.SMALL_SCREEN_PAGE, sent
         assert (sent["offset"] if sent["offset"] is not None else 0) == start, sent
@@ -229,15 +233,16 @@ def _pages(release, editor_driver, evidence, calculation, fn, stage, label):
         ids = [row["id"] for row in answer["entities"]]
         assert len(set(ids)) == len(ids) == steps.SMALL_SCREEN_PAGE, ids
         assert set(ids) <= set(MATCHES), ids
-        assert [row["id"] for row in screen["list"]["rows"]] == [f"row-{identity}" for identity in ids]
-        assert all(len(row["cells"]) == 1 for row in screen["list"]["rows"]), screen
+        rows = screen["list"]["rows"]
+        assert [row["id"] for row in rows] == [f"row-{identity}" for identity in ids]
+        assert [[cell["text"] for cell in row["cells"]] for row in rows] == [[names[key]] for key in ids], screen
+        if page == 1:
+            assert not searched, "The page turn must reuse the same Search response"
         if fn in (None, "sleep"):
-            assert ids == MATCHES[start:start + steps.SMALL_SCREEN_PAGE], ids
+            assert ids == expected[start:start + steps.SMALL_SCREEN_PAGE], ids
         windows.append(tuple(ids))
     if fn in ("random", "uuid"):
-        # Reordering within each fixed page would also change positions.
-        # Across five draws, the chance of always getting the same partition
-        # is 1 / choose(10, 5)^4. The two pages must share at least one ID.
-        assert len(set(windows[::2])) > 1, windows
-        first, second = (set().union(*windows[start::2]) for start in (0, 1))
-        assert first & second, windows
+        # Offset zero can start another Search. Compare only consecutive
+        # pages from the same response. Four fresh pairs all landing on
+        # complementary sets has probability 1 / choose(10, 5)^4.
+        assert any(set(first) & set(second) for first, second in zip(windows[::2], windows[1::2], strict=True)), windows

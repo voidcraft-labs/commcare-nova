@@ -117,19 +117,26 @@ def _save_list(author, app_id, calculation, label, loading=None, *, name_first=F
 
 
 def _save_pages(project, driver, inline, calculation, label, blanks, *, loading=None, default_search=False,
-                name_first=False):
+                name_first=False, descending=False):
     """Both editor sections must save, with the independent row still named."""
     menu_id = project.module_id(0)
     for section in (pages.CASE_SEARCH, pages.CASE_LIST):
         saved = pages.fresh_section_save(driver, project.unit, section, project.app_id, menu_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+    return _held_order(project, inline, calculation, label, blanks, loading=loading, default_search=default_search,
+                       name_first=name_first, descending=descending)
+
+
+def _held_order(project, inline, calculation, label, blanks, *, loading, default_search, name_first, descending):
+    """Read HQ's stored app before and after its editors can regenerate the order."""
     app = operations.held_app(project.unit, project.app_id)
     menu = app.get_module(0)
     assert not menu.case_details.short.filter, menu.case_details.short.filter
     *prior, rule = menu.case_details.short.sort_elements
     assert [(row.field, row.direction) for row in prior] == ([("client_name", "ascending")] if name_first else [])
     assert rule.field == "" and rule.sort_calculation == calculation, rule.to_json()
-    assert (rule.type, rule.direction, rule.blanks, rule.display["en"]) == ("plain", "ascending", blanks, label)
+    direction = "descending" if descending else "ascending"
+    assert (rule.type, rule.direction, rule.blanks, rule.display["en"]) == ("plain", direction, blanks, label)
     assert menu.search_config.auto_launch and menu.search_config.inline_search is inline
     defaults = [("commcare_sort", f"'{REQUEST_ORDER}'")]
     if default_search:
@@ -207,10 +214,12 @@ def _review(source, stage, target, evidence, *, name_first, web):
     })
     # A separate Web Apps menu has two disclosed changes to its request
     # order on first publish. Neither row on Clients may have a change.
-    order_changes = {change["id"] for change in declarations if change["id"].startswith("search-order-")}
-    assert order_changes == ({
-        "search-order-direction-signs-respelled", "search-order-unused-suffix-removed",
-    } if web and stage == "source" else set()), declarations
+    order_changes = [(change["id"], change["places"]) for change in declarations
+                     if change["id"].startswith("search-order-")]
+    assert sorted(order_changes) == ([
+        ("search-order-direction-signs-respelled", ["/menu/2/search_config/default_properties/0/defaultValue"]),
+        ("search-order-unused-suffix-removed", ["/menu/2/search_config/default_properties/1/defaultValue"]),
+    ] if web and stage == "source" else []), declarations
     assert not any(
         place.startswith(("/menu/0/case_details/short/sort_elements", "/menu/0/search_config/default_properties"))
         for change in declarations for place in change["places"]
@@ -284,6 +293,9 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
 
         check_loading(original)
         patch = {"label": EDITED_LABEL, "blanks": "last"}
+        # Reversing a deterministic result changes what workers actually see.
+        if calculation == "sleep(0, @case_id)":
+            patch["direction"] = "desc"
         mutation = {"kind": "updateCalculatedSort", "moduleUuid": menu, "uuid": rule["uuid"], "patch": patch}
         for stage, label, blanks in (("first", SOURCE_LABEL, "first"), ("published", EDITED_LABEL, "last")):
             adopted = outgoing["document"]
@@ -293,8 +305,10 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
             with author.step("search-order:publish" if stage == "first" else "search-order:republish"):
                 result = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
             assert result.status == 200 and result.response["success"] and result.response["app_id"] == app_id, result
-            assert _save_pages(project, driver, inline, calculation, label, blanks, loading=loading,
-                               default_search=web and loading is not None, name_first=name_first) == identities
+            order = dict(loading=loading, default_search=web and loading is not None,
+                         name_first=name_first, descending=expected["direction"] == "desc")
+            assert _held_order(project, inline, calculation, label, blanks, **order) == identities
+            assert _save_pages(project, driver, inline, calculation, label, blanks, **order) == identities
 
             # A new import mints its own IDs. The actual edit must run against
             # the adopted document after matching that same save to its IDs.
