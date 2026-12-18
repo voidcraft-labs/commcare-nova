@@ -1,0 +1,988 @@
+import { findAll } from "domutils";
+import { parseDocument } from "htmlparser2";
+import { sql } from "kysely";
+import { expect, it, vi } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { compileCczParts } from "@/lib/commcare/compileParts";
+import { expandDoc } from "@/lib/commcare/expander";
+import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
+import { columnContentSnapshot } from "@/lib/doc/caseListColumnMutations";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
+import {
+	calculatedColumn,
+	columnSort,
+	NEW_APP_SETTINGS,
+	plainColumn,
+	simpleSearchInputDef,
+	startsWithMode,
+} from "@/lib/domain";
+import {
+	concat,
+	count,
+	eq,
+	gt,
+	ifExpr,
+	input,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression";
+import { createLookupTable, getLookupDefinitions } from "@/lib/lookup/service";
+import { continueAppTest, startAppTest } from "../../app-tests/service";
+import type { AppTestAction } from "../../app-tests/types";
+import { projectCalculatedValue } from "../../columnDisplay";
+import { resolvePreviewSearchFacts } from "../../searchSettings";
+import { loadCaseDataAction, loadCasesAction } from "../caseDataBinding";
+import { searchForBlankKey } from "../runtimeBindings";
+import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+const appId = "search-branch-app";
+const actorUserId = "search-worker";
+const projectId = "search-project";
+const scope = { appId, actorUserId, projectId };
+const sessionId = "search-branch-session";
+const target = { kind: "local" } as const;
+const h = setupAppStateTestDb("search_branches_", {
+	authSchema: "migrated",
+	poolMax: 4,
+});
+vi.mock("@/lib/auth-utils", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/lib/auth-utils")>()),
+	getSession: async () => ({
+		user: { id: actorUserId, name: "Amara", email: "amara@dimagi.com" },
+		session: { id: sessionId },
+	}),
+}));
+
+const status = testUuid("search-branch-status");
+const hidden = testUuid("search-branch-hidden");
+const extra = testUuid("search-branch-extra");
+const ordinary = testUuid("search-branch-ordinary");
+const otherWorker = testUuid("search-branch-other-worker");
+
+function people() {
+	const name = prop("person", "case_name");
+	// Only Ben would fail the local calculation. The worker can reach him
+	// only through Search, which supplies a different formula.
+	const local = ifExpr(
+		eq(name, literal("Ben")),
+		{ kind: "call", fn: "count-selected", args: [term(literal(5))] },
+		term(literal("local")),
+	);
+	const hits = count({ kind: "cases", source: "search-results", where: [] });
+	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+	const fixture = buildDoc({
+		appId,
+		appSettings: NEW_APP_SETTINGS,
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: {
+					columns: [
+						...list.columns,
+						{
+							...calculatedColumn(status, "Status", local),
+							searchResultCalculation: {
+								expression: concat(term(name), term(literal(" / ")), hits),
+							},
+						},
+						{
+							...calculatedColumn(extra, "Matches", local, {
+								notOnList: true,
+								visibleInList: false,
+							}),
+							searchResultCalculation: {
+								expression: concat(term(literal("Found ")), hits),
+							},
+						},
+						{
+							// A hidden field on the list still supplies Quick Filter.
+							...calculatedColumn(hidden, "Filter", local, {
+								visibleInList: false,
+								visibleInDetail: false,
+							}),
+							searchResultCalculation: {
+								expression: concat(term(literal("Index ")), hits),
+							},
+						},
+						calculatedColumn(ordinary, "Record", term(name)),
+					],
+					listColumnOrder: [
+						...list.listColumnOrder,
+						status,
+						extra,
+						hidden,
+						ordinary,
+					],
+					detailColumnOrder: [
+						...list.detailColumnOrder,
+						status,
+						extra,
+						hidden,
+						ordinary,
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("search-branch-name"),
+							"person_name",
+							"Name",
+							"text",
+							"case_name",
+						),
+					],
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	const verdict = mutationCommitVerdict(
+		fixture,
+		[{ kind: "addPersona", persona: { uuid: otherWorker, name: "Kim" } }],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	return verdict.nextDoc;
+}
+
+it.each(["android", "web-apps"] as const)(
+	"evaluates only the chosen formula in Search results and Details on %s",
+	async (platform) => {
+		const doc = people();
+		const moduleUuid = doc.moduleOrder[0];
+		const config = doc.modules[moduleUuid].caseListConfig;
+		await h.seedProjectMember(actorUserId, projectId, "owner");
+		await h.seedAppWithBlueprint(doc, {
+			id: appId,
+			owner: actorUserId,
+			projectId,
+		});
+		await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+			VALUES (${sessionId}, ${sessionId}, ${actorUserId}, now()+interval '1 hour', now(), now())`.execute(
+			h.db(),
+		);
+		await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+			VALUES (${appId}, ${projectId}, 'a-zoe', 'person', 'Zoe', 'open', ${actorUserId}, '{}'),
+				(${appId}, ${projectId}, 'z-ben', 'person', 'Ben', 'open', ${otherWorker}, '{}')`.execute(
+			h.db(),
+		);
+		const saved = await setPreviewSearchSettings(
+			{ appId, projectId },
+			actorUserId,
+			target,
+			"0",
+			{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+		);
+		if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+		const request = {
+			appId,
+			caseType: "person",
+			moduleUuid,
+			blueprint: toRscSerializableDoc(doc),
+			caseListConfig: config,
+			page: { offset: 0, limit: 1 },
+			device: {
+				...(platform === "android" ? androidDevice() : webAppsDevice()),
+				searchConfiguration: {
+					target,
+					revision: resolvePreviewSearchFacts(saved.catalog, target).revision,
+				},
+			},
+		};
+		const local = { [status]: "local", [ordinary]: "Zoe" };
+		expect(await loadCasesAction(request)).toMatchObject({
+			kind: "rows",
+			totalCount: 1,
+			rows: [{ case_id: "a-zoe", calculated: local }],
+		});
+		const submission = crypto.randomUUID();
+		const previewRun = crypto.randomUUID();
+		const results = await loadCasesAction({
+			...request,
+			search: true,
+			searchSubmission: submission,
+			previewRun,
+			inputValues: { person_name: "Ben" },
+		});
+		const common = { [status]: "Ben / 1", [ordinary]: "Ben" };
+		const found = { ...common, [hidden]: "Index 1" };
+		const selected = { ...common, [extra]: "Found 1" };
+		expect(results).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: "z-ben", heldOnDevice: false, calculated: found }],
+		});
+		if (results.kind !== "rows" || !results.resultDetailReceipt)
+			throw new Error("Search needs a signed Details opening.");
+		const detail = (id: string, receipt?: string) =>
+			loadCaseDataAction(
+				appId,
+				"person",
+				id,
+				0,
+				config,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				true,
+				undefined,
+				request.blueprint,
+				moduleUuid,
+				true,
+				undefined,
+				request.device,
+				undefined,
+				undefined,
+				undefined,
+				receipt ? { receipt, submission, previewRun } : undefined,
+			);
+		expect(await detail("z-ben", results.resultDetailReceipt)).toMatchObject({
+			kind: "row",
+			row: { calculated: selected },
+		});
+		expect(await detail("a-zoe")).toMatchObject({
+			kind: "row",
+			row: { calculated: local },
+		});
+		if (platform === "android") {
+			// A worker can pick a headed column even without an authored sort.
+			// The first page by case ID would instead start with Zoe.
+			const sorted = await loadCasesAction({
+				...request,
+				search: true,
+				inputValues: {},
+				sortChoice: {
+					picks: [{ column: status, reversed: false }],
+					thenListOrder: true,
+				},
+			});
+			expect(sorted).toMatchObject({
+				kind: "rows",
+				totalCount: 2,
+				rows: [{ case_id: "z-ben", calculated: { [status]: "Ben / 2" } }],
+			});
+		}
+
+		let current = await startAppTest(scope, {
+			requestId: "search-branch-start",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform,
+				searchTarget: target,
+				purpose: "Open the Search result without evaluating its local formula",
+				scenario: {
+					records: [{ id: "z-ben", caseType: "person", name: "Ben" }],
+				},
+				owners: [
+					{
+						recordId: "z-ben",
+						owner: { kind: "persona", personaUuid: otherWorker },
+					},
+				],
+			},
+		});
+		const step = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				expectedStep: current.step,
+				requestId: `branch-step-${current.step}`,
+				action,
+			});
+			return current.observation;
+		};
+		try {
+			if (platform === "android") await step({ kind: "continue" });
+			expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
+				screen: platform === "android" ? "browse" : "search",
+			});
+			expect(
+				await step({
+					kind: "search",
+					answers: [{ name: "person_name", value: "Ben" }],
+				}),
+			).toMatchObject({
+				screen: platform === "android" ? "browse" : "results",
+				results: { rows: [{ case_id: "z-ben", calculated: found }] },
+			});
+			expect(await step({ kind: "select", caseIds: ["z-ben"] })).toMatchObject({
+				screen: "details",
+				record: { calculated: selected },
+			});
+		} finally {
+			await step({ kind: "finish" });
+		}
+	},
+	15_000,
+);
+
+it("keeps the mixed Search column on page two and in Web Apps Details", async () => {
+	const home = testUuid("search-home");
+	const fixture = buildDoc({
+		appId,
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [
+			{
+				name: "person",
+				properties: [
+					{ name: "district", label: "District", data_type: "text" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: {
+					columns: [
+						plainColumn(testUuid("search-name"), "case_name", "Name", {
+							sort: columnSort("asc", 0),
+						}),
+						{
+							...calculatedColumn(status, "Status", term(literal("Local"))),
+							searchResultCalculation: {
+								expression: ifExpr(
+									eq(prop("person", "case_name"), literal("Zoe")),
+									term(input(home)),
+									term(literal(1)),
+								),
+							},
+						},
+					],
+					searchInputs: [
+						simpleSearchInputDef(home, "home", "Home", "text", "district", {
+							mode: startsWithMode(),
+						}),
+					],
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	const verdict = mutationCommitVerdict(
+		fixture,
+		[],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	const doc = verdict.nextDoc;
+	const [moduleUuid] = doc.moduleOrder;
+	await h.seedProjectMember(actorUserId, projectId, "owner");
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: actorUserId,
+		projectId,
+	});
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${sessionId}, ${sessionId}, ${actorUserId}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	// Zoe comes first by ID. Ordering by Name puts the only answer read
+	// just past the 50 rows that all take the numeric branch.
+	const records = Array.from({ length: 51 }, (_, i) => ({
+		id: `person-${i}`,
+		caseType: "person",
+		name: i === 0 ? "Zoe" : `B${String(i).padStart(2, "0")}`,
+		// Reading the case property would give the whole district.
+		properties: { district: "West End" },
+	}));
+	await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+		SELECT ${appId}, ${projectId}, r.id, 'person', r.name, 'open', ${actorUserId}, r.properties
+		FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb) AS r(id text, name text, properties jsonb)`.execute(
+		h.db(),
+	);
+	const saved = await setPreviewSearchSettings(
+		{ appId, projectId },
+		actorUserId,
+		target,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+	const request = {
+		appId,
+		caseType: "person",
+		moduleUuid,
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig: doc.modules[moduleUuid].caseListConfig,
+		device: {
+			...webAppsDevice(),
+			searchConfiguration: {
+				target,
+				revision: resolvePreviewSearchFacts(saved.catalog, target).revision,
+			},
+		},
+		search: true,
+		inputValues: { home: "West" },
+		searchSubmission: crypto.randomUUID(),
+		previewRun: crypto.randomUUID(),
+	};
+	const page = (offset: number) =>
+		loadCasesAction({ ...request, page: { offset, limit: 50 } });
+	const [zoe, ...others] = records.map(({ id }) => id);
+	const first = await page(0);
+	if (first.kind !== "rows") throw new Error(JSON.stringify(first));
+	expect(first.totalCount).toBe(51);
+	expect(first.rows).toMatchObject(
+		others.map((case_id) => ({ case_id, calculated: { [status]: "1" } })),
+	);
+	const second = await page(50);
+	if (second.kind !== "rows") throw new Error(JSON.stringify(second));
+	if (!second.resultDetailReceipt)
+		throw new Error("Page two needs a signed Details opening.");
+	expect(second.rows).toMatchObject([{ case_id: zoe }]);
+	const west = { kind: "value", text: "West" };
+	expect(projectCalculatedValue(second.rows[0].calculated[status])).toEqual(
+		west,
+	);
+	const detail = await loadCaseDataAction(
+		appId,
+		"person",
+		zoe,
+		0,
+		request.caseListConfig,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		true,
+		undefined,
+		request.blueprint,
+		moduleUuid,
+		true,
+		undefined,
+		request.device,
+		undefined,
+		undefined,
+		undefined,
+		{
+			receipt: second.resultDetailReceipt,
+			submission: request.searchSubmission,
+			previewRun: request.previewRun,
+		},
+	);
+	if (detail.kind !== "row") throw new Error(JSON.stringify(detail));
+	expect(detail.row.case_id).toBe(zoe);
+	expect(projectCalculatedValue(detail.row.calculated[status])).toEqual(west);
+
+	let current = await startAppTest(scope, {
+		requestId: "mixed-search",
+		expectedBlueprintSeq: 0,
+		input: {
+			platform: "web-apps",
+			searchTarget: target,
+			purpose: "Read the submitted district on page two and in Details",
+			scenario: { records },
+		},
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			expectedStep: current.step,
+			requestId: `mixed-step-${current.step}`,
+			action,
+		});
+		return current.observation;
+	};
+	const cells = (text: string) =>
+		expect.arrayContaining([expect.objectContaining({ uuid: status, text })]);
+	try {
+		expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
+			screen: "search",
+		});
+		expect(
+			await step({
+				kind: "search",
+				answers: [{ name: "home", value: "West" }],
+			}),
+		).toMatchObject({
+			screen: "results",
+			renderedResults: {
+				rows: others.map((recordId) => ({ recordId, cells: cells("1") })),
+			},
+		});
+		expect(await step({ kind: "page", offset: 50 })).toMatchObject({
+			screen: "results",
+			renderedResults: { rows: [{ recordId: zoe, cells: cells("West") }] },
+		});
+		expect(await step({ kind: "select", caseIds: [zoe] })).toMatchObject({
+			screen: "details",
+			record: { case_id: zoe },
+			fields: cells("West"),
+		});
+	} finally {
+		await step({ kind: "finish" });
+	}
+}, 15_000);
+
+async function orderedPeople(
+	scenario: "android" | "web-apps" | "android-roster" | "android-name-first",
+	loading?: "cache" | "defer" | "defer-sibling",
+	spelling: "bare" | "string" = "bare",
+) {
+	const web = scenario === "web-apps";
+	const nameFirst = scenario === "android-name-first";
+	const branchName = nameFirst || loading === "cache" ? "Zulu" : "Ada";
+	const name = prop("person", "case_name");
+	const prompt = testUuid("sort-prompt");
+	const answer = term(input(prompt));
+	const hits = {
+		kind: "cases" as const,
+		source: "search-results" as const,
+		where: [],
+	};
+	const expression = web
+		? ifExpr(
+				gt(count(answer), literal(0)),
+				ifExpr(
+					eq(name, literal("Zoe")),
+					term(literal("a")),
+					term(literal("z")),
+				),
+				concat(term(literal("Missing ")), term(name)),
+			)
+		: scenario === "android-roster"
+			? ifExpr(
+					eq(name, literal("Ada")),
+					term(literal("Z plain")),
+					concat(
+						term(name),
+						term(literal(" / ")),
+						count(hits),
+						term(literal(" / ")),
+						{
+							kind: "call",
+							fn: "join",
+							args: [
+								term(literal(" | ")),
+								{ kind: "project", of: hits, value: name },
+							],
+						},
+					),
+				)
+			: ifExpr(
+					eq(name, literal(branchName)),
+					concat(
+						term(literal("ZZZ")),
+						spelling === "string"
+							? { kind: "call", fn: "string", args: [answer] }
+							: answer,
+					),
+					nameFirst ? term(literal("Ready")) : term(name),
+				);
+	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+	const statusColumn = {
+		...calculatedColumn(status, "Status", term(name), {
+			visibleInDetail: false,
+		}),
+		...(loading && loading !== "defer-sibling" && { loadBehavior: loading }),
+		searchResultCalculation: { expression },
+	};
+	const columns = nameFirst
+		? [...list.columns, statusColumn]
+		: [statusColumn, ...list.columns];
+	if (loading === "defer-sibling")
+		columns.push({
+			...calculatedColumn(ordinary, "Note", term(literal("Open"))),
+			loadBehavior: "defer",
+		});
+	if (scenario === "android-roster")
+		columns.push({
+			...calculatedColumn(extra, "Roster", term(name), {
+				visibleInDetail: false,
+			}),
+			searchResultCalculation: {
+				expression: {
+					kind: "call",
+					fn: "translate",
+					args: [expression, term(literal("Z")), term(literal("X"))],
+				},
+			},
+		});
+	const order = columns.map(({ uuid }) => uuid);
+	const fixture = buildDoc({
+		appId,
+		appSettings: web
+			? { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" }
+			: NEW_APP_SETTINGS,
+		caseTypes: [
+			{
+				name: "person",
+				properties: web
+					? [{ name: "district", label: "District", data_type: "text" }]
+					: [],
+			},
+		],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: {
+					columns,
+					...(loading && { optimizations: true as const }),
+					listColumnOrder: order,
+					detailColumnOrder: [...order],
+					searchInputs: [
+						web
+							? simpleSearchInputDef(
+									prompt,
+									"district",
+									"District",
+									"text",
+									"district",
+									{ allowBlank: true },
+								)
+							: simpleSearchInputDef(
+									prompt,
+									"person_name",
+									"Name",
+									"text",
+									"case_name",
+								),
+					],
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	const verdict = mutationCommitVerdict(
+		fixture,
+		[],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	const doc = verdict.nextDoc;
+	const moduleUuid = doc.moduleOrder[0];
+	await h.seedProjectMember(actorUserId, projectId, "owner");
+	await h.seedAppWithBlueprint(doc, {
+		id: appId,
+		owner: actorUserId,
+		projectId,
+	});
+	const properties = web ? { district: "" } : {};
+	await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+		SELECT ${appId}, ${projectId}, 'id-' || i, 'person',
+			CASE i WHEN 1 THEN 'Zoe' WHEN 2 THEN ${branchName} ELSE 'B' || i END,
+			'open', ${actorUserId}, ${JSON.stringify(properties)}::jsonb
+		FROM generate_series(1, ${web ? 2 : 52}::integer) AS i`.execute(h.db());
+	const saved = await setPreviewSearchSettings(
+		{ appId, projectId },
+		actorUserId,
+		target,
+		"0",
+		{
+			maximum: 500,
+			propertyMatchers: { ignoredText: [], fuzzyProperties: [] },
+		},
+	);
+	if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+	const request = {
+		appId,
+		caseType: "person",
+		moduleUuid,
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig: doc.modules[moduleUuid].caseListConfig,
+		page: { offset: 0, limit: web ? 1 : 50 },
+		device: {
+			...(web ? webAppsDevice() : androidDevice()),
+			searchConfiguration: {
+				target,
+				revision: resolvePreviewSearchFacts(saved.catalog, target).revision,
+			},
+		},
+	};
+	return { doc, request };
+}
+
+it("orders Web Apps results by the shown calculation for absent and explicitly blank answers", async () => {
+	const { request } = await orderedPeople("web-apps");
+	const byName = {
+		kind: "rows",
+		totalCount: 2,
+		rows: [{ case_name: "Ada", calculated: { [status]: "Ada" } }],
+	};
+	expect(await loadCasesAction(request)).toMatchObject(byName);
+	const absent = {
+		...byName,
+		rows: [{ case_name: "Ada", calculated: { [status]: "Missing Ada" } }],
+	};
+	expect(
+		await loadCasesAction({ ...request, search: true, inputValues: {} }),
+	).toMatchObject(absent);
+	expect(await loadCasesAction({ ...request, search: true })).toMatchObject(
+		absent,
+	);
+	expect(
+		await loadCasesAction({
+			...request,
+			search: true,
+			inputValues: { [searchForBlankKey("district")]: "true" },
+		}),
+	).toMatchObject({
+		kind: "rows",
+		totalCount: 2,
+		rows: [{ case_name: "Zoe", calculated: { [status]: "a" } }],
+	});
+});
+
+it("checks the Android sort on every eligible case before paging and only follows reached branches", async () => {
+	const { request } = await orderedPeople("android");
+	// With an empty string substituted for the unloaded answer, Ada would
+	// sort after all 50 B names and escape evaluation on the first page.
+	expect(
+		await loadCasesAction({ ...request, search: true, inputValues: {} }),
+	).toMatchObject({
+		kind: "data-refused",
+		reason: { kind: "search-answers-not-loaded" },
+	});
+	expect(
+		await loadCasesAction({
+			...request,
+			search: true,
+			inputValues: { person_name: "Zoe" },
+		}),
+	).toMatchObject({
+		kind: "rows",
+		totalCount: 1,
+		rows: [{ case_name: "Zoe", calculated: { [status]: "Zoe" } }],
+	});
+});
+
+it("checks a non-sort Android Search column on eligible cases beyond the first page", async () => {
+	const { request } = await orderedPeople("android-name-first");
+	// Name supplies the implicit order. Only Zulu's Search Status reads
+	// the unavailable answer, after the 50 B names and Zoe.
+	expect(
+		await loadCasesAction({ ...request, page: { offset: 50, limit: 50 } }),
+	).toMatchObject({
+		kind: "rows",
+		totalCount: 52,
+		rows: [{ case_name: "Zoe" }, { case_name: "Zulu" }],
+	});
+	expect(
+		await loadCasesAction({
+			...request,
+			search: true,
+			inputValues: { person_name: "Zoe" },
+		}),
+	).toMatchObject({
+		kind: "rows",
+		totalCount: 1,
+		rows: [{ case_name: "Zoe", calculated: { [status]: "Ready" } }],
+	});
+	expect(
+		await loadCasesAction({ ...request, search: true, inputValues: {} }),
+	).toMatchObject({
+		kind: "data-refused",
+		reason: { kind: "search-answers-not-loaded" },
+	});
+});
+
+const missingGuardCell =
+	"<invalid xpath: The problem was located in $calculated_property:\nInstance referenced by instance(search-input:results)/input/field has not been loaded>";
+const missingNamedAnswerCell =
+	"<invalid xpath: The problem was located in $calculated_property:\nInstance referenced by instance(search-input:results)/input/field[@name = 'person_name'] has not been loaded>";
+
+it("sorts and displays the Android cached field's error text on the affected row", async () => {
+	const { request } = await orderedPeople("android", "cache");
+	// By Name or with a blank substituted in ZZZ + answer, Zulu would be
+	// on the last page. Its error text sorts before the B names.
+	expect(
+		await loadCasesAction({
+			...request,
+			page: { offset: 0, limit: 2 },
+			search: true,
+			inputValues: {},
+		}),
+	).toMatchObject({
+		kind: "rows",
+		totalCount: 52,
+		rows: [
+			{
+				case_name: "Zulu",
+				calculated: { [status]: missingGuardCell },
+				androidSearchCellErrors: [status],
+			},
+			{ case_name: "B10", calculated: { [status]: "B10" } },
+		],
+	});
+});
+
+it.each([
+	{ loading: "defer", spelling: "bare" },
+	{ loading: "defer", spelling: "string" },
+	{ loading: "defer-sibling", spelling: "bare" },
+] as const)(
+	"keeps the Android list open for an unavailable $spelling answer with $loading",
+	async ({ loading, spelling }) => {
+		const { doc, request } = await orderedPeople(
+			"android-name-first",
+			loading,
+			spelling,
+		);
+		// Android reports the first read of the missing instance. A bare
+		// answer checks for any fields before it reads the named one.
+		const runtimeTarget = {
+			server: "production",
+			domain: "search-branch",
+			appId,
+		} as const;
+		const archive = compileCczParts(
+			expandDoc(doc, { runtimeTarget }),
+			doc.appName,
+			doc,
+			{ runtimeTarget },
+		);
+		const suite = parseDocument(archive.files["suite.xml"], { xmlMode: true });
+		const details = findAll(
+			(node) => node.name === "detail" && node.attribs.id === "m0_search_short",
+			suite.children,
+		);
+		expect(details).toHaveLength(1);
+		const formulas = findAll(
+			(node) => node.name === "xpath",
+			details[0].children,
+		).map((node) => node.attribs.function);
+		const named =
+			"instance('search-input:results')/input/field[@name = 'person_name']";
+		expect(formulas).toContainEqual(
+			expect.stringContaining(
+				spelling === "bare"
+					? `concat('ZZZ', if(count(instance('search-input:results')/input/field) > 0, ${named}, ''))`
+					: `concat('ZZZ', string(${named}))`,
+			),
+		);
+		const cell =
+			spelling === "bare" ? missingGuardCell : missingNamedAnswerCell;
+		const search = { ...request, search: true, inputValues: {} };
+		expect(
+			await loadCasesAction({ ...search, page: { offset: 0, limit: 1 } }),
+		).toMatchObject({
+			kind: "rows",
+			totalCount: 52,
+			rows: [{ case_name: "B10", calculated: { [status]: "Ready" } }],
+		});
+		expect(
+			await loadCasesAction({ ...search, page: { offset: 50, limit: 50 } }),
+		).toMatchObject({
+			kind: "rows",
+			totalCount: 52,
+			rows: [
+				{ case_name: "Zoe", calculated: { [status]: "Ready" } },
+				{ case_name: "Zulu", calculated: { [status]: cell } },
+			],
+		});
+	},
+);
+
+it("names a table used only by the ordinary formula in an optimized Android Search cell error", async () => {
+	const { doc: initial, request } = await orderedPeople(
+		"android-name-first",
+		"defer-sibling",
+		"string",
+	);
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${sessionId}, ${sessionId}, ${actorUserId}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const owner = { projectId, actorId: actorUserId, role: "owner" as const };
+	const table = await createLookupTable(owner, {
+		name: "Districts",
+		tag: "districts",
+		columns: [{ wireName: "code", label: "Code", dataType: "text" }],
+	});
+	const column = request.caseListConfig?.columns.find((c) => c.uuid === status);
+	if (column?.kind !== "calculated") throw new Error("Missing Status column.");
+	const word = { uuid: testUuid("district-count"), label: "Districts" };
+	const verdict = mutationCommitVerdict(
+		initial,
+		[
+			{
+				kind: "updateColumn",
+				moduleUuid: request.moduleUuid,
+				uuid: status,
+				column: columnContentSnapshot({
+					...column,
+					texts: [word],
+					expression: concat(
+						{ kind: "case-text", textUuid: word.uuid },
+						count({ kind: "table-rows", tableId: table.id, where: [] }),
+					),
+				}),
+			},
+		],
+		{ kind: "available", ...(await getLookupDefinitions(owner, [table.id])) },
+	);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	const doc = verdict.nextDoc;
+	const result = await loadCasesAction({
+		...request,
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig: doc.modules[request.moduleUuid].caseListConfig,
+		page: { offset: 50, limit: 50 },
+		search: true,
+		inputValues: {},
+	});
+	if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+	expect(result.rows[0].calculated[status]).toBe("Ready");
+	const error = result.rows[1].calculated[status];
+	expect(error).toContain(
+		"count(instance('item-list:districts')/districts_list/districts)",
+	);
+	expect(error).toContain(
+		"instance(search-input:results)/input/field[@name = 'person_name'] has not been loaded>",
+	);
+});
+
+it("orders Android cells with joined roster text and returns the exact field used for sorting", async () => {
+	const { request } = await orderedPeople("android-roster");
+	const result = await loadCasesAction({
+		...request,
+		// The requested page no longer exists. Use the same projected
+		// values when backing up to the last page.
+		page: { offset: 100, limit: 50 },
+		search: true,
+		inputValues: {},
+	});
+	if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+	expect(result.pageOffset).toBe(50);
+	// Ada's literal sorts before Zoe's full string. Every B name is
+	// earlier, on the first page.
+	expect(result.rows.map((row) => row.case_name)).toEqual(["Ada", "Zoe"]);
+	expect(result.rows[0].calculated[status]).toBe("Z plain");
+	const cell = String(result.rows[1].calculated[status]);
+	// The non-sort field transforms the joined names separately for each
+	// row. It still sees the complete roster when we keep just this page.
+	expect(result.rows[0].calculated[extra]).toBe("X plain");
+	expect(result.rows[1].calculated[extra]).toBe(cell.replaceAll("Z", "X"));
+	const [name, countText, roster] = cell.split(" / ");
+	expect([name, countText]).toEqual(["Zoe", "52"]);
+	expect(roster.split(" | ").sort()).toEqual(
+		["Ada", "Zoe", ...Array.from({ length: 50 }, (_, i) => `B${i + 3}`)].sort(),
+	);
+});

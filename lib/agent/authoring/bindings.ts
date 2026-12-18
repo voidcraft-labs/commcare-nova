@@ -167,8 +167,20 @@ export function authoringValueScope(
 	let enclosing = input;
 	let candidateCaseType: string | undefined;
 	let rowTable: string | undefined;
+	let columnOutput = false;
 	for (const [at, segment] of path.entries()) {
 		if (enclosing !== null && typeof enclosing === "object") {
+			// A calculated column has two possible display formulas. An
+			// independent ordering formula also has an expression, but no
+			// calculated column around it.
+			if (
+				"kind" in enclosing &&
+				enclosing.kind === "calculated" &&
+				(segment === "expression" ||
+					(segment === "searchResultCalculation" &&
+						path[at + 1] === "expression"))
+			)
+				columnOutput = true;
 			// A Details tab over child cases holds its filter beside the child
 			// type, so the filter reads each child as its row.
 			if (
@@ -193,6 +205,7 @@ export function authoringValueScope(
 	}
 	return new AuthoringScope({
 		...options,
+		columnOutput,
 		...(candidateCaseType && {
 			candidateCaseType,
 			selectedCaseType: options.currentCaseType,
@@ -238,6 +251,7 @@ export function readScopeOptions(
 
 export interface AuthoringScopeOptions {
 	doc: BlueprintDoc;
+	columnOutput?: boolean;
 	/** Only the existing record expression at the addressed edit. */
 	currentRecordExpression?: Expression;
 	formUuid?: Uuid;
@@ -276,6 +290,10 @@ function one<T>(
 /** One invocation's names and types. This is a view over the canonical document
  * and prepared declarations, never another document or mutation engine. */
 export class AuthoringScope implements QueryBindings, QueryPrintContext {
+	get columnOutput() {
+		return this.options.columnOutput;
+	}
+
 	get currentRecordExpression() {
 		return this.options.currentRecordExpression;
 	}

@@ -132,6 +132,10 @@ import {
 	SchemaNotSyncedError,
 } from "@/lib/case-store/errors";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
+import type {
+	ProjectSearchSort,
+	SearchResultInstance,
+} from "@/lib/case-store/store";
 import {
 	appendedRootCaseOperations,
 	formSharingPlan,
@@ -265,6 +269,7 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { rewriteExpressionSlotValues } from "@/lib/domain/referenceSlots";
 import { generatedCaseTypes } from "@/lib/domain/saveToCaseActions";
+import { searchResultCalculationCanRun } from "@/lib/domain/searchResultDetail";
 import { log } from "@/lib/logger";
 import type { CaseListSortChoice } from "../caseListSortMenu";
 import { previewPlatformRules } from "../platform";
@@ -337,13 +342,33 @@ export function caseCalculation(
 		},
 	});
 }
-type CaseListCalculationScope = "record" | "completed-search";
+
+/** A completed Search can supply its values outside the case query, from
+ * the captured Android response or from the selected row's saved values.
+ * Omit every such local formula, including fields only the other screen
+ * displays. Evaluating one before replacing it can fail the whole read. */
+export function projectedSearchColumns(menu: Module): ReadonlySet<string> {
+	return new Set(
+		(menu.caseListConfig?.columns ?? []).flatMap((column) =>
+			column.kind === "calculated" &&
+			searchResultCalculationCanRun(menu, column)
+				? [column.uuid]
+				: [],
+		),
+	);
+}
 
 function runtimeCalculatedColumns(
 	config: CaseListConfig | undefined,
 	locale: CaseListOrderLocale | undefined,
-	scope: CaseListCalculationScope | "detail",
-	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
+	scope: "record" | "completed-search" | "detail",
+	{
+		resultSearchAnswers,
+		projectedSearchColumns,
+	}: {
+		resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
+		projectedSearchColumns?: ReadonlySet<string>;
+	} = {},
 	order?: CaseStoreOrder,
 ) {
 	if (!config) return undefined;
@@ -358,6 +383,7 @@ function runtimeCalculatedColumns(
 	const columns = config.columns.filter(
 		(column): column is Extract<Column, { kind: "calculated" }> =>
 			column.kind === "calculated" &&
+			!projectedSearchColumns?.has(column.uuid) &&
 			(!column.inlineResultProperty || scope === "completed-search") &&
 			caseListColumnRuns(column, config) &&
 			!columnReadsDetailTabRow(config, column),
@@ -582,7 +608,7 @@ export function runningCaseSelectionQuery(
 		sort: buildCaseStoreSortKeys(
 			args.order,
 			args.caseType,
-			args.searchPopulation?.request ? "completed-search" : "record",
+			args.searchPopulation?.request ? args : undefined,
 		),
 	};
 }
@@ -688,6 +714,14 @@ export async function readCases(
 	return result;
 }
 
+function sortedResultColumns(sort: readonly CaseStoreSortKey[]) {
+	const sorted = new Set<string>();
+	for (const key of sort)
+		if (key.kind === "expression" && key.resultColumnUuid)
+			sorted.add(key.resultColumnUuid);
+	return sorted;
+}
+
 async function readCaseListPopulation(
 	store: Pick<CaseStore, "query" | "count" | "queryGrouped"> &
 		Partial<
@@ -764,12 +798,15 @@ async function readCaseListPopulation(
 		searchPopulation?: SearchPopulation;
 	},
 	retainSearchResult?: {
-		projectRows?: (
-			rows: readonly CaseRowWithCalculated[],
-			instance: import("@/lib/case-store/store").SearchResultInstance,
-		) => Promise<CaseRowWithCalculated[]>;
+		projectedSearchColumns?: ReadonlySet<string>;
+		preparePage?: (sorted: ReadonlySet<string>) => Promise<{
+			projectSort: ProjectSearchSort;
+			projectRows: (
+				rows: readonly CaseRowWithCalculated[],
+			) => CaseRowWithCalculated[];
+		}>;
 		keepInstance?: (
-			instance: import("@/lib/case-store/store").SearchResultInstance,
+			instance: SearchResultInstance,
 		) => string | undefined | Promise<string | undefined>;
 		keepDetail?: (
 			offeredPrimaryIds: readonly string[],
@@ -790,7 +827,7 @@ async function readCaseListPopulation(
 					args.caseListConfig,
 					args.order?.locale,
 					args.searchPopulation?.request ? "completed-search" : "record",
-					args.resultSearchAnswers,
+					args,
 					args.order,
 				),
 				related: runtimeRelatedReads(
@@ -843,6 +880,9 @@ async function readCaseListPopulation(
 	if (args.searchPopulation?.request) {
 		if (!store.querySearchResults)
 			throw new Error("This case store has no completed-search reader.");
+		const sort = args.datumOrder
+			? []
+			: buildCaseStoreSortKeys(args.order, args.caseType, args);
 		const query = {
 			...caseReadCore(
 				args,
@@ -852,16 +892,16 @@ async function readCaseListPopulation(
 			...(args.datumOrder
 				? { datumOrder: true as const }
 				: {
-						sort: buildCaseStoreSortKeys(
-							args.order,
-							args.caseType,
-							"completed-search",
-						),
+						sort,
 						calculated: runtimeCalculatedColumns(
 							args.caseListConfig,
 							args.order?.locale,
 							"completed-search",
-							args.resultSearchAnswers,
+							{
+								resultSearchAnswers: args.resultSearchAnswers,
+								projectedSearchColumns:
+									retainSearchResult?.projectedSearchColumns,
+							},
 							args.order,
 						),
 						related: runtimeRelatedReads(
@@ -886,26 +926,33 @@ async function readCaseListPopulation(
 				unindexedSearchResults: true as const,
 			}),
 		};
-		const capture =
-			retainSearchResult?.keepInstance || retainSearchResult?.projectRows
-				? retainSearchResult.keepDetail
-					? ("instance-and-offered-primary-ids" as const)
-					: true
-				: retainSearchResult?.keepDetail
-					? ("offered-primary-ids" as const)
-					: undefined;
-		const found =
-			capture === undefined
+		// An automatic selection reads the datum without opening the list.
+		// A displayed Android list loads its fields even when none supplies
+		// the order, over exactly the IDs the store found eligible.
+		const projection =
+			!args.datumOrder && retainSearchResult?.preparePage
+				? await retainSearchResult.preparePage(sortedResultColumns(sort))
+				: undefined;
+		// A projection gets the response directly from the query. Request
+		// receipt data only for a later screen that needs to reopen it.
+		const capture = retainSearchResult?.keepInstance
+			? retainSearchResult.keepDetail
+				? ("instance-and-offered-primary-ids" as const)
+				: true
+			: retainSearchResult?.keepDetail
+				? ("offered-primary-ids" as const)
+				: undefined;
+		const found = projection
+			? await store.querySearchResults(
+					query,
+					groupBy,
+					capture,
+					projection.projectSort,
+				)
+			: capture === undefined
 				? await store.querySearchResults(query, groupBy)
 				: await store.querySearchResults(query, groupBy, capture);
-		let rows = found.rows;
-		if (retainSearchResult?.projectRows && rows.length > 0) {
-			if (!found.instance)
-				throw new Error(
-					"The result columns did not receive the captured search.",
-				);
-			rows = await retainSearchResult.projectRows(rows, found.instance);
-		}
+		const rows = projection ? projection.projectRows(found.rows) : found.rows;
 		let resultReceipt: string | undefined;
 		let resultDetailReceipt: string | undefined;
 		if (retainSearchResult?.keepInstance) {
@@ -1659,7 +1706,7 @@ export interface CaseStoreOrder {
 function buildCaseStoreSortKeys(
 	order: CaseStoreOrder | undefined,
 	caseType: string,
-	scope: CaseListCalculationScope = "record",
+	search?: { resultSearchAnswers?: ReadonlyMap<Uuid, string | null> },
 ): CaseStoreSortKey[] {
 	const stablePageTieBreaker: CaseStoreSortKey = {
 		kind: "expression",
@@ -1670,7 +1717,7 @@ function buildCaseStoreSortKeys(
 	};
 	if (order === undefined) return [stablePageTieBreaker];
 	const unavailableIds = new Set<string>(
-		scope === "record"
+		!search
 			? order.plan.fields.flatMap(({ column }) =>
 					column.kind === "calculated" && column.inlineResultProperty
 						? [column.uuid]
@@ -1702,6 +1749,9 @@ function buildCaseStoreSortKeys(
 			comparator: carrier.comparator,
 		})),
 	].sort((a, b) => a.rule.order - b.rule.order);
+	// Android lets a worker pick any headed field. Without an authored
+	// sort Core's EntitySorter.getCmp compares the field's displayed value,
+	// so the key must use the same branch as the row before SQL pages it.
 	const columns = new Map<string, Column>(
 		available.map(({ column }) => [column.uuid, column]),
 	);
@@ -1721,6 +1771,7 @@ function buildCaseStoreSortKeys(
 			caseType,
 			columns,
 			order,
+			search,
 		);
 		return order.normalizeSort && !rule.templateFallback
 			? keys.map((key) => ({ ...key, normalizeSort: true as const }))
@@ -1756,6 +1807,7 @@ function sortKeysForRule(
 		CaseStoreOrder,
 		"caseTypes" | "caseProperties" | "locale" | "drawLoad" | "deferSortWaits"
 	>,
+	search?: { resultSearchAnswers?: ReadonlyMap<Uuid, string | null> },
 ): CaseStoreSortKey[] {
 	const source =
 		"property" in key
@@ -1771,7 +1823,7 @@ function sortKeysForRule(
 	const expressionKey = (
 		expression: Expression,
 		keyComparator: CaseListComparator = comparator,
-	): CaseStoreSortKey => ({
+	): Extract<CaseStoreSortKey, { kind: "expression" }> => ({
 		kind: "expression",
 		...displayOwner,
 		expression,
@@ -1921,6 +1973,22 @@ function sortKeysForRule(
 	}
 	if (key.kind === "calculated") {
 		if (column.kind !== "calculated") return [];
+		if (search && column.searchResultCalculation)
+			return [
+				{
+					...expressionKey(
+						caseCalculation(
+							{
+								...column,
+								expression: column.searchResultCalculation.expression,
+							},
+							order.locale,
+						),
+					),
+					resultColumnUuid: column.uuid,
+					resultSearchAnswers: search.resultSearchAnswers,
+				},
+			];
 		return [expressionKey(caseCalculation(column, order.locale), comparator)];
 	}
 	if (column.kind === "calculated") return [];
@@ -2102,6 +2170,7 @@ export async function readCaseData(
 		 *  (`readCases`' contract); its row says whether the worker holds it. */
 		searchPopulation?: SearchPopulation;
 		detailResultSnapshot?: QueryArgs["detailResultSnapshot"];
+		projectedSearchColumns?: ReadonlySet<string>;
 	},
 ): Promise<LoadCaseDataResult> {
 	const contextLine = caseContextLine(args.caseListConfig?.contextAboveForm);
@@ -2122,6 +2191,7 @@ export async function readCaseData(
 				args.caseListConfig,
 				args.locale,
 				"detail",
+				args,
 			) ?? []),
 			...(args.contextModuleUuid && contextLine
 				? [{ uuid: args.contextModuleUuid, expression: contextLine }]

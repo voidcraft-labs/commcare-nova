@@ -1,3 +1,4 @@
+import { partAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import { detailTabForColumn } from "./detailTabs";
 import { expressionChildren } from "./expression/children";
@@ -10,9 +11,10 @@ import {
 	moduleFormsReadSearch,
 	moduleSearchWorkflow,
 	projectSearchOf,
+	type SearchInputDef,
 	searchInputRequestKey,
 } from "./modules";
-import type { Platform } from "./platforms";
+import { declaredPlatforms, type Platform } from "./platforms";
 import type { SearchResultDetailText } from "./searchResultDetailShape";
 import type { Uuid } from "./uuid";
 
@@ -113,6 +115,39 @@ function literalText(column: CalculatedColumn): string | undefined {
 		: undefined;
 }
 
+/** All Results expressions over one menu share the submitted names. The
+ * name on the request can differ from the name used inside a form. */
+export const searchRequestKeys = partAnswer(
+	"submitted Search request keys",
+	(inputs: readonly SearchInputDef[]) => {
+		const names = new Map<Uuid, string>();
+		for (const input of inputs)
+			if (!names.has(input.uuid))
+				names.set(input.uuid, searchInputRequestKey(input));
+		return names;
+	},
+	{ heldWhileDeriving: true },
+);
+
+/** An unbound name can have no owner. A name with several owners cannot
+ * identify the submitted answer, even in a branch that names a UUID. */
+const requestOwners = partAnswer(
+	"Search request key owners",
+	(inputs: readonly SearchInputDef[]) => {
+		const owners = new Map<string, Uuid | null>();
+		for (const input of inputs) {
+			const name = searchInputRequestKey(input);
+			const prior = owners.get(name);
+			owners.set(
+				name,
+				prior === undefined || prior === input.uuid ? input.uuid : null,
+			);
+		}
+		return owners;
+	},
+	{ heldWhileDeriving: true },
+);
+
 /** Read a submitted value only on the Web Apps route that supplied it. */
 export function resolveSearchResultDetailText(
 	doc: Pick<BlueprintDoc, "appSettings">,
@@ -167,35 +202,17 @@ export function resolveSearchResultDetailRoute(
 	}
 	const explicitString = "explicitString" in branch && branch.explicitString;
 	if (explicitString && !onList) return;
-	const bound = "inputUuid" in branch;
-	const prompt = config.searchInputs.find((input) =>
-		bound
-			? input.uuid === branch.inputUuid
-			: searchInputRequestKey(input) === branch.unboundInputName,
-	);
-	if (
-		(bound && prompt === undefined) ||
-		!canPrint(branch.prefix) ||
-		!canPrint(branch.suffix)
-	)
-		return;
-	const inputName = bound
-		? prompt && searchInputRequestKey(prompt)
-		: branch.unboundInputName;
-	if (
-		inputName === undefined ||
-		!canPrint(inputName) ||
-		(prompt &&
-			config.searchInputs.some(
-				(other) =>
-					other.uuid !== prompt.uuid &&
-					searchInputRequestKey(other) === inputName,
-			))
-	)
-		return;
+	if (!canPrint(branch.prefix) || !canPrint(branch.suffix)) return;
+	const inputName =
+		"inputUuid" in branch
+			? searchRequestKeys(config.searchInputs).get(branch.inputUuid)
+			: branch.unboundInputName;
+	if (inputName === undefined || !canPrint(inputName)) return;
+	const inputUuid = requestOwners(config.searchInputs).get(inputName);
+	if (inputUuid === null) return;
 	return {
 		inputName,
-		...(prompt && { inputUuid: prompt.uuid }),
+		...(inputUuid !== undefined && { inputUuid }),
 		prefix: branch.prefix,
 		suffix: branch.suffix,
 		localText,
@@ -338,14 +355,14 @@ type ResolvedResultCalculation = {
 	readonly onDetail: boolean;
 };
 
-/** Columns and the submitted values each is allowed to read on Results. */
+/** Both platforms can read the returned records. Only Web Apps supplies
+ * submitted answers, even when the app also runs on Android. */
 export function searchResultDetailColumns(
 	doc: Pick<BlueprintDoc, "appSettings">,
 	module: Module,
 	platform: Platform = "web-apps",
 ) {
-	if (platform === "web-apps" && doc.appSettings.runsOnlyOn !== "web-apps")
-		return [];
+	if (!declaredPlatforms(doc).includes(platform)) return [];
 	return (module.caseListConfig?.columns ?? []).flatMap<
 		(ResolvedResultText | ResolvedResultCalculation) & {
 			columnUuid: Column["uuid"];

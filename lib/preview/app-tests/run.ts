@@ -617,6 +617,7 @@ async function observeScreen(
 				screen.moduleUuid,
 				"list",
 				searchedReading(read.searched),
+				read.completedSearch,
 			);
 			const mapFields =
 				read.result?.kind === "rows"

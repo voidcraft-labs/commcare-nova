@@ -264,6 +264,13 @@ export interface XPathFormText {
 /** Context for evaluating XPath expressions within a form. */
 export interface EvalContext {
 	observeVolatile?: ObserveVolatile;
+	/** Invariant calls belong to one Search response. The counters track
+	 * changes within one row's evaluation, including nested predicates. */
+	result?: {
+		readonly calls?: ReadonlyMap<string, { value?: XPathRuntimeValue }>;
+		observations: number;
+		caseVersion: number;
+	};
 	/** The form's own text, for `jr:itext` and `jr:choice-name`. Absent
 	 * outside a form, where Core installs neither handler. */
 	formText?: XPathFormText;

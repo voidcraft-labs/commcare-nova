@@ -34,6 +34,7 @@ import {
 	buildAndroidDeepLinkVisitBlueprint,
 	buildFormRefusedBlueprint,
 	buildHereColumnBlueprint,
+	buildMixedColumnBlueprint,
 	buildPreviewAndroidMediaBlueprint,
 	buildRegisterFromListBlueprint,
 	buildSearchChoiceBlueprint,
@@ -55,6 +56,7 @@ describe("Preview runtime smoke seeds", () => {
 	it.each([
 		["form-refused", buildFormRefusedBlueprint],
 		["here-column", buildHereColumnBlueprint],
+		["mixed-column", buildMixedColumnBlueprint],
 		["search-claim", buildSearchClaimBlueprint],
 		["search-results", buildSearchResultsBlueprint],
 		["search-start-refused", buildSearchStartRefusedBlueprint],

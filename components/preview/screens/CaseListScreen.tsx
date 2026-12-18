@@ -839,12 +839,15 @@ export function CaseListScreen({
 	);
 	const resultDetailMenu = listDoc.modules[moduleUuid];
 	const canonicalConfig = resultDetailMenu?.caseListConfig;
-	const hasSearchResultDetail =
-		resultDetailMenu !== undefined &&
-		(hasSearchRecordTabs(listDoc, resultDetailMenu) ||
-			searchResultDetailColumns(listDoc, resultDetailMenu).some(
-				showsSearchResultOnDetail,
-			));
+	const hasSearchResultDetail = useMemo(
+		() =>
+			resultDetailMenu !== undefined &&
+			(hasSearchRecordTabs(listDoc, resultDetailMenu) ||
+				searchResultDetailColumns(listDoc, resultDetailMenu, platform).some(
+					showsSearchResultOnDetail,
+				)),
+		[listDoc, resultDetailMenu, platform],
+	);
 	const searchConfig = mod ? effectiveCaseSearchConfig(mod) : undefined;
 	const projectProse = useProseProjection();
 	const { signIn } = useAuth();
@@ -1339,6 +1342,9 @@ export function CaseListScreen({
 	 * not the worker's restore; so do the reads of cases chosen from them. */
 	const readsSearchResults =
 		fixedResultCaseIds !== undefined || activeSearchInputValues !== undefined;
+	const completedSearch =
+		readsSearchResults && fixedResultCaseIds === undefined;
+	const resultDetailRequired = completedSearch && hasSearchResultDetail;
 	/* A search action's claim is its remote request's own post, posted as
 	 * soon as a result is chosen; a menu whose forms read the search posts
 	 * as the form opens. */
@@ -2166,9 +2172,11 @@ export function CaseListScreen({
 		mod?.caseType,
 		caseType?.properties ?? NO_CASE_PROPERTIES,
 		{
-			doc: menuSource.doc,
+			doc: readDoc,
 			moduleUuid,
 			reading: readsSearchResults ? "results" : "casedb",
+			completedSearch,
+			selectedSearch: detailOpening !== undefined,
 			searchOutput: claimsAtResult,
 		},
 	);
@@ -2401,20 +2409,11 @@ export function CaseListScreen({
 		search: readsSearchResults,
 		searchSubmission:
 			searchAttempt?.submission ??
-			(hasSearchResultDetail &&
-			readsSearchResults &&
-			fixedResultCaseIds === undefined
-				? standingSubmission || undefined
-				: undefined),
-		...(hasSearchResultDetail &&
-			readsSearchResults &&
-			fixedResultCaseIds === undefined && { previewRun: previewSessionId }),
+			(resultDetailRequired ? standingSubmission || undefined : undefined),
+		...(resultDetailRequired && { previewRun: previewSessionId }),
 		retainSearchResult:
 			searchAttempt?.kind === "running" ||
-			(hasSearchResultDetail &&
-				readsSearchResults &&
-				fixedResultCaseIds === undefined &&
-				standingSubmission !== ""),
+			(resultDetailRequired && standingSubmission !== ""),
 		/* The menu's default search sends no prompt's answer (Formplayer's
 		 * `doQuery` with `isDefaultSearch`), so a starting value narrows only
 		 * where a row or a hidden value reads it. */
@@ -2638,7 +2637,7 @@ export function CaseListScreen({
 	/* A record deep link must not depend on the row surviving the authored
 	 * Results filter or current 50-row page. Load it directly by identity while
 	 * sending the same display config/catalog solely for calculated projection;
-	 * when the list query also contains the row, prefer that existing projection. */
+	 * prefer an existing projection only when the same fields supply Details. */
 	const { state: routeCaseState, reload: reloadRouteCase } = useCaseData({
 		language: language.language,
 		appId,
@@ -2860,11 +2859,14 @@ export function CaseListScreen({
 	const serverUnitCount = groupedResult?.groups.length ?? loadedRows.length;
 	const routeCase = useMemo<CaseRowWithCalculated | null>(() => {
 		if (!routeCaseId || routeCaseReplaced) return null;
-		const projected = loadedRows.find((row) => row.case_id === routeCaseId);
-		/* Results already came from the exact selected-parent population. The
-		 * identity read below carries the same server-side case-index constraint,
-		 * so neither path guesses membership from denormalized parent_case_id. */
-		if (projected && detailOpening === undefined) return projected;
+		// Both reads carry the same selected-parent constraint. A Search row
+		// can omit Details-only calculations. Only a signed selection reads
+		// them. A direct address gets ordinary calculations even when the
+		// same case also happens to be on this page.
+		if (!resultDetailRequired && detailOpening === undefined) {
+			const projected = loadedRows.find((row) => row.case_id === routeCaseId);
+			if (projected) return projected;
+		}
 		if (routeCaseState.kind !== "row") return null;
 		return routeCaseState.row;
 	}, [
@@ -2873,6 +2875,7 @@ export function CaseListScreen({
 		loadedRows,
 		routeCaseState,
 		detailOpening,
+		resultDetailRequired,
 	]);
 
 	/* The running app's row click: a configured detail opens the confirm
@@ -3551,10 +3554,6 @@ export function CaseListScreen({
 		explicitRouteCloseRef.current = routeCaseId;
 		goOn(routeCase);
 	}, [routeCase, routeCaseAction, routeCaseId]);
-	const resultDetailRequired =
-		readsSearchResults &&
-		hasSearchResultDetail &&
-		fixedResultCaseIds === undefined;
 	const resultDetailReceipt =
 		resultDetailRequired && state.kind === "rows"
 			? (state.resultDetailReceipt ?? state.resultReceipt)
@@ -4818,7 +4817,7 @@ export function CaseListScreen({
 								parentCase: parentCaseConstraint,
 								deviceScoped: true,
 								scopeKey: restoreScopeKey,
-								search: readsSearchResults && fixedResultCaseIds === undefined,
+								search: completedSearch,
 								positionScreen: "detail",
 								searchAnswers: detailAnswers,
 								...(detailOpening && {

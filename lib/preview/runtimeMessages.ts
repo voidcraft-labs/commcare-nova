@@ -305,6 +305,9 @@ const english = {
 		"A case list calculation has a negative wait time. You can check the first value in sleep() in the list filter or Default order.",
 	dataRefusalNegativeSortWait:
 		"A calculation in Default order has a negative wait time. You can change or clear the filter to see the list again.",
+	dataRefusalAndroidFilterTitle: "Android couldn’t filter these results",
+	dataRefusalFilterAnswers:
+		"A column uses a Search answer Android didn’t load. You can change or clear the filter to see the list again.",
 	dataRefusalSubjectForm: "This form reads",
 	dataRefusalSubjectLinks: "This form's links read",
 	dataRefusalSubjectMenu: "This menu reads",
@@ -753,6 +756,9 @@ const spanish: Record<RuntimeMessage, string> = {
 		"Un cálculo de la lista de casos tiene un tiempo de espera negativo. Puede revisar el primer valor de sleep() en el filtro de la lista o en el orden predeterminado.",
 	dataRefusalNegativeSortWait:
 		"Un cálculo del orden predeterminado tiene un tiempo de espera negativo. Puede cambiar o borrar el filtro para volver a ver la lista.",
+	dataRefusalAndroidFilterTitle: "Android no pudo filtrar estos resultados",
+	dataRefusalFilterAnswers:
+		"Una columna usa una respuesta de búsqueda que Android no cargó. Puede cambiar o borrar el filtro para volver a ver la lista.",
 	dataRefusalSubjectForm: "Este formulario lee",
 	dataRefusalSubjectLinks: "Los enlaces de este formulario leen",
 	dataRefusalSubjectMenu: "Este menú lee",
@@ -1123,6 +1129,11 @@ export function dataRefusalCopy(
 		case "search-answers":
 			return { title, body: body("dataRefusalSearchAnswers") };
 		case "search-answers-not-loaded":
+			if (surface === "filter")
+				return {
+					title: body("dataRefusalAndroidFilterTitle"),
+					body: body("dataRefusalFilterAnswers"),
+				};
 			return { title, body: body("dataRefusalSearchAnswersNotLoaded") };
 		case "search-opening-check":
 			return {

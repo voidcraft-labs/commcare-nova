@@ -13,8 +13,8 @@
 //   - Each `case.when` literal must be comparable with `on`'s
 //     resolved type. Errors land at `[..., "switch", "cases", i,
 //     "when"]`.
-//   - All `case.then` values + the `fallback` must agree on type
-//     (per `accumulateBranchType`). Per-branch errors land at the
+//   - A column can display different scalar results. In typed positions
+//     every result must agree in type. Per-branch errors land at the
 //     respective `[..., "switch", "cases", i, "then"]` and
 //     `[..., "switch", "fallback"]`.
 //
@@ -179,12 +179,14 @@ function EditableSwitchCard({
 	const choiceSubject = staticSelectSubject(value.on, ctx.expressionContext);
 	const whenAccepts = useMemo(() => compatibleTypesFor(onType), [onType]);
 	const branchTypes = useMemo(
-		() => value.cases.map((item) => resolveExpressionType(item.then, ctx)),
-		[value.cases, ctx],
+		() =>
+			constraint.columnOutput
+				? []
+				: value.cases.map((item) => resolveExpressionType(item.then, ctx)),
+		[constraint.columnOutput, value.cases, ctx],
 	);
-	const fallbackType = useMemo(
-		() => resolveExpressionType(value.fallback, ctx),
-		[value.fallback, ctx],
+	const fallbackType = useResolvedType(
+		constraint.columnOutput ? undefined : value.fallback,
 	);
 	const fallbackConstraint = branchConstraint(constraint, ...branchTypes);
 

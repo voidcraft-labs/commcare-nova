@@ -10,10 +10,9 @@
 //     function and the wire emitter hoists `if` arms out of CSQL
 //     fragments at the wire-emission boundary.
 //
-//   - `then` / `else`: `Expression`s. Eager evaluation of both
-//     branches at runtime. The type checker's `accumulateBranchType`
-//     enforces branch-type agreement (then-type and else-type must
-//     be compatible, modulo null-as-universal); errors land at
+//   - `then` / `else`: Core evaluates only the chosen branch.
+//     A column can display different scalar types. In typed positions
+//     the branches must agree, with null compatible anywhere. Errors land at
 //     `[..., "if"]` (operator-level) and `[..., "if", "then" | "else"]`
 //     (per-branch).
 //
@@ -79,8 +78,12 @@ export function IfCard({
 	// branches) render those via their own `CardShell` footers, so
 	// no parallel `<InlineError>` is needed for those slots here.
 	const operatorErrors = useEditorErrorsAt(appendKind(path, "if"));
-	const thenType = useResolvedType(value.then);
-	const elseType = useResolvedType(value.else);
+	const thenType = useResolvedType(
+		constraint.columnOutput ? undefined : value.then,
+	);
+	const elseType = useResolvedType(
+		constraint.columnOutput ? undefined : value.else,
+	);
 	const thenConstraint = branchConstraint(constraint, elseType);
 	const elseConstraint = branchConstraint(constraint, thenType);
 

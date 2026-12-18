@@ -18,6 +18,30 @@ every atom. CSQL runtime segments and obligations also evaluate over the
 snapshot, and `sql/__tests__/csqlComposition.postgres.test.ts` holds the
 composed search to the same rows.
 
+When Android orders Search results by a calculated Results field,
+`querySearchResults` supplies the captured response and the eligible case IDs
+to a synchronous device calculation. The worker's world loads before the
+transaction. Postgres orders the returned field values, applies the page
+window and returns the same values in the calculated cells. Supporting
+records remain available to the calculation without becoming list entries.
+Long text shared by the sort cells, such as a joined list of results, travels
+once per field. Postgres reassembles the pieces before comparing each value,
+so blank placement, collation and ties use the ordinary sort rules. An
+optimized Android list keeps the failed cell IDs separately. Only those
+diagnostics bypass normalization, even when a successful value has the
+same spelling.
+
+Web Apps evaluates a Results field against the submitted Search prompts
+in Postgres. A mixed field is already the text the comparator reads, so
+the page uses the projected sort value as its displayed cell. Other
+calculated cells keep their native display types.
+
+One Search page uses the same eligible IDs for its count, device sort and
+display. A result condition that draws `random()` or `uuid()` runs once per
+candidate even if a grouped page moves back to the last available group.
+The page query keeps the original server order and the full response for
+calculations. A new Search read evaluates the condition afresh.
+
 ## Public surface — barrel
 
 `appTestNamespace.ts` is the narrow exception for disposable authoring journeys.

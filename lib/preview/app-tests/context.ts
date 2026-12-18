@@ -262,6 +262,7 @@ export type AppTestContext = Awaited<ReturnType<typeof contextFor>>;
 export function appTestSearchResultWorld(
 	context: AppTestContext,
 	state: Pick<AppTestSessionState, "deviceCases" | "personaUuid">,
+	taskCases?: AppTestSessionState["deviceCases"],
 ) {
 	const persona =
 		state.personaUuid && context.doc.personas?.[state.personaUuid];
@@ -269,7 +270,7 @@ export function appTestSearchResultWorld(
 		session: previewSessionValues(context.identity, context.device),
 		lookup: context.lookup,
 		caseDatabase: {
-			...state.deviceCases,
+			...(taskCases ?? state.deviceCases),
 			workerGroups: context.workerGroups,
 			locations: persona
 				? locationFixtureRows(context.doc, persona, context.locations)

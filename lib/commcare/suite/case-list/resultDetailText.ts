@@ -1,9 +1,7 @@
 import type { Module } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
-import {
-	moduleFormsReadSearch,
-	searchInputRequestKey,
-} from "@/lib/domain/modules";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import { searchRequestKeys } from "@/lib/domain/searchResultDetail";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { RewriteControl } from "../../emissionRewrites";
 import type { ModuleExpressionContexts } from "../../expressionContext";
@@ -63,18 +61,6 @@ export function resultRosterNode(name: string) {
 	return w.current([w.parent(), w.parent(), w.step(name)]);
 }
 
-/** The saved answer name may differ from the Builder’s question name. */
-export function resultCalculationInputNames(
-	menu: Module,
-): ReadonlyMap<Uuid, string> {
-	return new Map(
-		(menu.caseListConfig?.searchInputs ?? []).map((input) => [
-			input.uuid,
-			searchInputRequestKey(input),
-		]),
-	);
-}
-
 function calculationSearchShape(menu: Module) {
 	return {
 		inlineSearch: moduleFormsReadSearch(menu),
@@ -115,7 +101,10 @@ export function resultCalculationExpressionWire(
 						searchResultInstance: searchStorageInstance(
 							calculationSearchShape(options.menu),
 						),
-						searchInputNames: resultCalculationInputNames(options.menu),
+						// The request key can differ from the ordinary prompt name.
+						searchInputNames: searchRequestKeys(
+							options.menu.caseListConfig?.searchInputs ?? [],
+						),
 						searchInputInstanceId: searchInputInstanceId(
 							calculationSearchShape(options.menu),
 						),

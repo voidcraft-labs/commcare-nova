@@ -103,6 +103,14 @@ Web Apps draws again per request. Clear retires the previous page. The
 submitted answers and their device readings remain separate from the
 draws that ordered those results.
 
+Version 28 reads each calculated field with the type of the expression
+that supplied its value. Only a completed Search uses its Results formula.
+Opening Details and expanding them above a form share the same projection
+(`details.ts::appTestDetailView`). For a case chosen from Search, Web Apps
+keeps the selected row's calculated values and Android evaluates against the
+saved response. A borrowed menu's layout and a record opened directly use
+their ordinary calculations.
+
 Form evaluation receives a captured record snapshot before initialization,
 with the worker's `locations` fixture beside it when some form of the app
 reads places (`engine/expressionCaseReads.ts::appReadsPlaces`, as Preview's

@@ -75,6 +75,7 @@ import {
 	RuleFocusSummary,
 	useRuleFocusContext,
 } from "../RuleFocusContext";
+import type { ReorderKeyboardKey } from "../useReorderableList";
 import { KIND_BUILDERS as COMPARISON_BUILDERS } from "./ComparisonCard";
 import { wrapInConditionChoice } from "./ConditionChoiceCard";
 import { wrapSiblingDefault } from "./comparisonSeed";
@@ -108,6 +109,8 @@ interface ChildPredicateEditorProps {
 	 * list carry a drag affordance.
 	 */
 	readonly dragHandleRef?: (el: HTMLElement | null) => void;
+	readonly onMove?: (key: ReorderKeyboardKey) => void;
+	readonly reorderLabel?: string;
 	/**
 	 * Predicate cards compute their own child constraints. A condition
 	 * rendered by the value picker uses the slot's constraint unless its
@@ -145,6 +148,8 @@ export function PredicateFocusBoundary(props: ChildPredicateEditorProps) {
 		removeLabel,
 		footerAction,
 		dragHandleRef,
+		onMove,
+		reorderLabel,
 		variant = "normal",
 	} = props;
 	const focus = useRuleFocusContext();
@@ -166,6 +171,8 @@ export function PredicateFocusBoundary(props: ChildPredicateEditorProps) {
 				removeLabel={removeLabel}
 				footerAction={footerAction}
 				dragHandleRef={dragHandleRef}
+				onMove={onMove}
+				reorderLabel={reorderLabel}
 				errors={operatorErrors}
 			>
 				<RuleFocusSummary
@@ -232,6 +239,8 @@ function ChildPredicateEditorBody({
 	footerAction,
 	variant = "normal",
 	dragHandleRef,
+	onMove,
+	reorderLabel,
 	constraint = ANY_CONSTRAINT,
 }: ChildPredicateEditorProps & {
 	readonly value: ExpressionOfKind<PredicateCardKind>;
@@ -253,6 +262,8 @@ function ChildPredicateEditorBody({
 				removeLabel={removeLabel}
 				footerAction={footerAction}
 				dragHandleRef={dragHandleRef}
+				onMove={onMove}
+				reorderLabel={reorderLabel}
 				errors={operatorErrors}
 			>
 				<Component
@@ -274,6 +285,8 @@ function ChildPredicateEditorBody({
 			removeLabel={removeLabel}
 			footerAction={footerAction}
 			dragHandleRef={dragHandleRef}
+			onMove={onMove}
+			reorderLabel={reorderLabel}
 			errors={operatorErrors}
 			kindAccent={
 				<PredicateKindReplaceMenu currentValue={value} onChange={onChange} />

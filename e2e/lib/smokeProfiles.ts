@@ -44,6 +44,7 @@ export const SMOKE_PROFILES = [
 	"shared-form-entries",
 	"shared-basic-menu",
 	"here-column",
+	"mixed-column",
 	"sort-by",
 	"android-device-lookup",
 	"preview-android-media",

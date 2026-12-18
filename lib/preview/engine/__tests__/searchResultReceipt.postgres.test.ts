@@ -1692,6 +1692,8 @@ it("claims a sealed Search selection of more than a thousand records atomically"
 
 const detailVariants = [
 	"submitted answer",
+	"a count of returned records in an app on both platforms",
+	"a Results-only count on Android",
 	"a calculation using two submitted fields with a value",
 	"a calculation using two submitted fields with an explicit blank",
 	"submitted hidden Text value",
@@ -1712,6 +1714,10 @@ it.each(detailVariants)(
 
 async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const fixed = branch === "fixed text";
+	const androidList = branch === "a Results-only count on Android";
+	const returned =
+		androidList ||
+		branch === "a count of returned records in an app on both platforms";
 	const compound = branch.startsWith(
 		"a calculation using two submitted fields",
 	);
@@ -1814,7 +1820,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const columnUuid = testUuid("standalone-detail-column");
 	const districtUuid = testUuid("standalone-detail-district");
 	const district = term(searchInput(districtUuid));
-	const resultCalculation = concat(
+	const submittedCalculation = concat(
 		term(prop("patient", "case_name")),
 		term(literal(" / ")),
 		{ kind: "call", fn: "string", args: [term(searchInput(inputUuid))] },
@@ -1825,29 +1831,37 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 			term(literal("any district")),
 		),
 	);
-	const shown = (isAnswered: boolean) =>
-		compound
-			? isAnswered
-				? explicitBlank
-					? "Asha / Asha / "
-					: "Asha / Asha / north"
-				: "Asha /  / any district"
-			: fixed || !isAnswered
-				? "entered=[]"
-				: `entered=[${submitted}]`;
+	// Search returns two matches but only offers one on this page. This
+	// calculation reads neither the submitted name nor the local row.
+	const calculation = returned
+		? concat(
+				count({ kind: "cases", source: "search-results", where: [] }),
+				term(literal(" matches")),
+			)
+		: compound
+			? submittedCalculation
+			: undefined;
+	const shown = (isAnswered: boolean) => {
+		if (returned) return "2 matches";
+		if (compound) {
+			if (!isAnswered) return "Asha /  / any district";
+			return explicitBlank ? "Asha / Asha / " : "Asha / Asha / north";
+		}
+		return fixed || !isAnswered ? "entered=[]" : `entered=[${submitted}]`;
+	};
 	const column = {
 		...calculatedColumn(
 			columnUuid,
-			"Entered name",
-			term(literal(onList ? "" : "local row")),
+			returned ? "Matches" : "Entered name",
+			term(literal(onList && !androidList ? "" : "local row")),
 			onList
 				? { visibleInDetail: false }
-				: compound
+				: calculation
 					? {}
 					: { notOnList: true, visibleInList: false },
 		),
-		...(compound
-			? { searchResultCalculation: { expression: resultCalculation } }
+		...(calculation
+			? { searchResultCalculation: { expression: calculation } }
 			: {
 					searchResultDetail: fixed
 						? { text: "entered=[]" }
@@ -1859,6 +1873,9 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const ordinaryList = caseListConfig([{ field: "case_name", header: "Name" }]);
 	const fixture = buildDoc({
 		appId,
+		appSettings: returned
+			? NEW_APP_SETTINGS
+			: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
 		caseTypes: [
 			{
 				name: "patient",
@@ -1906,7 +1923,6 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		],
 	});
 	const doc = editDoc(fixture, (draft) => {
-		draft.appSettings.runsOnlyOn = "web-apps" as const;
 		draft.localization = {
 			sourceLanguage: "eng" as const,
 			defaultLanguage: "eng" as const,
@@ -1957,7 +1973,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const moduleUuid = doc.moduleOrder[0];
 	const config = doc.modules[moduleUuid].caseListConfig;
 	const device = {
-		...webAppsDevice(),
+		...(androidList ? androidDevice() : webAppsDevice()),
 		searchConfiguration: { target: LOCAL, revision },
 	};
 	const request = {
@@ -1970,23 +1986,40 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		search: true,
 		page: { offset: 0, limit: 1 },
 	};
+	const countReceipts = async () =>
+		(
+			await sql<{
+				count: number;
+			}>`SELECT COUNT(*)::int AS count FROM form_opening_data
+			WHERE session_id = ${sessionId}`.execute(h.db())
+		).rows[0].count;
 	if (onList) {
+		const before = await countReceipts();
 		for (const [inputValues, expected] of [
-			[answers, submitted],
-			[{}, ""],
+			[answers, androidList ? "2 matches" : submitted],
+			[{}, androidList ? "2 matches" : ""],
 		] as const) {
-			expect(
-				await loadCasesAction({
-					...request,
-					searchSubmission: crypto.randomUUID(),
-					inputValues,
-				}),
-			).toMatchObject({
+			const result = await loadCasesAction({
+				...request,
+				...(!androidList && { searchSubmission: crypto.randomUUID() }),
+				inputValues,
+			});
+			expect(result).toMatchObject({
 				kind: "rows",
 				searchMatchCount: 2,
 				rows: [{ calculated: { [columnUuid]: expected } }],
 			});
+			expect(result).not.toHaveProperty("resultReceipt");
+			expect(result).not.toHaveProperty("resultDetailReceipt");
 		}
+		if (androidList) {
+			const keyed = await loadCasesAction({ ...request, caseIds: ["one"] });
+			expect(keyed).toMatchObject({
+				kind: "rows",
+				rows: [{ case_id: "one", calculated: { [columnUuid]: "local row" } }],
+			});
+		}
+		expect(await countReceipts()).toBe(before);
 		return;
 	}
 
@@ -2004,7 +2037,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		if (results.kind !== "rows" || !results.resultReceipt || !results.rows[0])
 			throw new Error("The Results page did not offer a signed case.");
 		expect(results.rows[0].calculated[columnUuid]).toBe(
-			compound ? shown(Object.keys(inputValues).length > 0) : "local row",
+			calculation ? shown(Object.keys(inputValues).length > 0) : "local row",
 		);
 		return {
 			chosen: results.rows[0].case_id,
@@ -2086,13 +2119,6 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	).toMatchObject({
 		kind: "error",
 	});
-	const countReceipts = async () =>
-		(
-			await sql<{
-				count: number;
-			}>`SELECT COUNT(*)::int AS count FROM form_opening_data
-			WHERE session_id = ${sessionId}`.execute(h.db())
-		).rows[0].count;
 	const beforeEmpty = await countReceipts();
 	expect(
 		await loadCasesAction({

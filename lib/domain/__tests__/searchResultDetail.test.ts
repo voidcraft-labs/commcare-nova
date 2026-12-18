@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
-import { literal, term } from "../expression";
+import { eq, ifExpr, input, literal, prop, term } from "../expression";
 import { calculatedColumn, simpleSearchInputDef } from "../modules";
-import { resolveSearchResultDetailText } from "../searchResultDetail";
+import {
+	resolveSearchResultDetailText,
+	searchResultDetailColumns,
+} from "../searchResultDetail";
 
 const prompt = testUuid("result-detail-prompt");
 const columnUuid = testUuid("result-detail-column");
@@ -49,6 +52,52 @@ const web = {
 };
 
 describe("Search result Detail text", () => {
+	it("loads submitted answers on Web Apps alone when a calculation runs on both platforms", () => {
+		const calculation = {
+			...column,
+			searchResultCalculation: {
+				expression: ifExpr(
+					eq(prop("patient", "case_name"), literal("Ada")),
+					term(input(prompt)),
+					term(literal(2)),
+				),
+			},
+		};
+		const menu = {
+			...module,
+			caseListConfig: { ...config, columns: [calculation] },
+		};
+		expect(searchResultDetailColumns(doc, menu, "web-apps")).toMatchObject([
+			{ columnUuid, inputUuids: [prompt], onList: false, onDetail: true },
+		]);
+		expect(searchResultDetailColumns(doc, menu, "android")).toMatchObject([
+			{ columnUuid, inputUuids: [], onList: false, onDetail: true },
+		]);
+		expect(searchResultDetailColumns(web, menu, "android")).toEqual([]);
+	});
+
+	it("rechecks a changed prompt list and refuses a shared request key", () => {
+		const searchInputs = [
+			simpleSearchInputDef(prompt, "tag", "Tag", "text", "case_name"),
+		];
+		const menu = { ...module, caseListConfig: { ...config, searchInputs } };
+		const resolve = () =>
+			resolveSearchResultDetailText(web, menu, column, branch);
+		expect(resolve()).toMatchObject({ inputName: "tag", inputUuid: prompt });
+		searchInputs[0].name = "code";
+		expect(resolve()).toMatchObject({ inputName: "code", inputUuid: prompt });
+		searchInputs.push(
+			simpleSearchInputDef(
+				testUuid("other"),
+				"code",
+				"Code",
+				"text",
+				"external_id",
+			),
+		);
+		expect(resolve()).toBeUndefined();
+	});
+
 	it("binds the stable prompt ID against its current wire name", () => {
 		expect(resolveSearchResultDetailText(web, module, column, branch)).toEqual({
 			inputName: "marker",

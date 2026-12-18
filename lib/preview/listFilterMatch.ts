@@ -148,6 +148,10 @@ export function rowFilterScore(
 
 function normalizeField(field: CaseListFilterField, fuzzy: boolean) {
 	if ("refusal" in field) return field;
+	// AsyncEntity returns the failed sort's diagnostic as written. Only
+	// EntitySortUtil lowercases it, without folding accents.
+	if ("failedSort" in field)
+		return { text: field.failedSort.toLowerCase(), pieces: null };
 	// AsyncEntity's fallback to getFieldString skips StringUtils.normalize.
 	// EntitySortUtil lowercases it for contains, leaving fuzzy pieces as is.
 	return {
@@ -180,6 +184,10 @@ function termDistance(
 			throw new PreviewDataRefusal({ kind: field.refusal });
 		if (field.text !== "" && field.text.includes(term)) return 0;
 		if (!fuzzy) continue;
+		// Core iterates the missing pieces before testing even a short term.
+		// No matches, including those from prior rows, reach the list.
+		if (field.pieces === null)
+			throw new PreviewDataRefusal({ kind: "search-answers-not-loaded" });
 		for (const piece of field.pieces) {
 			const match = fuzzyMatch(term, piece);
 			if (match.matches) return match.distance;

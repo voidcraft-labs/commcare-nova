@@ -1,0 +1,299 @@
+/** The same expression supplies a column's displayed text and the native
+ * value of a filter. Collapsing a quoted number into a numeric literal on
+ * either path changes the rows the device shows after the next publish. */
+import { expect, it } from "vitest";
+import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
+import { expandDoc } from "@/lib/commcare/expander";
+import { sameXPathText } from "@/lib/commcare/reader/syntaxCompare";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { readForLane } from "@/proof/reader/laneReading";
+import type { AppJson } from "./listReading";
+
+function readColumns(fields: string[], filter?: string, numericOrder = false) {
+	const input = laneInputOf(retainedBase("hq-case-lists"));
+	const source = JSON.parse(input.source.body ?? "{}") as AppJson;
+	const short = source.modules[0].case_details.short;
+	const base = short.columns[4];
+	for (const [index, field] of fields.entries()) {
+		if (numericOrder)
+			short.sort_elements.push({
+				...short.sort_elements[0],
+				field: `_cc_calculated_${short.columns.length}`,
+				type: "int",
+			});
+		short.columns.push({
+			...base,
+			field,
+			header: { en: `Result ${index + 1}` },
+		});
+	}
+	if (filter) short.filter = filter;
+	return readForLane({
+		...input,
+		source: { ...input.source, body: JSON.stringify(source) },
+	});
+}
+
+it("keeps mixed scalar alternatives through bring-in and its publish check", async () => {
+	const choice = "if(case_name = 'Bea', '2', 2)";
+	const reading = await readColumns(
+		[
+			choice,
+			"cond(case_name = 'Ada', case_name != 'Bea', 'pending')",
+			"coalesce(outcome_note, 7)",
+		],
+		`${choice} = '02'`,
+	);
+	if (reading.kind !== "read")
+		throw new Error(
+			JSON.stringify("findings" in reading ? reading.findings : reading.kind),
+		);
+	const menu = reading.doc.modules[reading.doc.moduleOrder[0]];
+	const list = menu.caseListConfig;
+	const selected = {
+		kind: "if",
+		else: { term: { kind: "literal", value: 2 } },
+	};
+	expect(list?.filter).toMatchObject({
+		kind: "eq",
+		left: selected,
+		right: { term: { kind: "literal", value: "02" } },
+	});
+	const textBranch = expect.objectContaining({ kind: "literal", value: "2" });
+	expect(list?.filter).toHaveProperty("left.then.term", textBranch);
+	const code = list?.columns.find((column) => column.header === "Result 1");
+	expect(code).toMatchObject({ kind: "calculated", expression: selected });
+	expect(code).toHaveProperty("expression.then.term", textBranch);
+	const condition = list?.columns.find(
+		(column) => column.header === "Result 2",
+	);
+	expect(condition).toMatchObject({
+		kind: "calculated",
+		expression: { kind: "if" },
+	});
+	expect(condition).toHaveProperty("expression.then.kind", "neq");
+	// The fallback is a number. It says nothing about the case property's
+	// storage type, which still has to hold arbitrary labels.
+	const note = reading.doc.caseTypes
+		?.find((type) => type.name === menu.caseType)
+		?.properties.find((property) => property.name === "outcome_note");
+	expect(note).toBeDefined();
+	expect(note?.data_type ?? "text").toBe("text");
+}, 120_000);
+
+it("keeps an integer order on a calculated result without retyping a property the filter reads as text", async () => {
+	const reading = await readColumns(
+		[
+			"if(case_name = 'Ada', outcome_note, 'pending')",
+			"if(case_name = 'Bea', 7, outcome_note)",
+		],
+		"outcome_note = 'ready'",
+		true,
+	);
+	if (reading.kind !== "read")
+		throw new Error(
+			JSON.stringify("findings" in reading ? reading.findings : reading.kind),
+		);
+	const menu = reading.doc.modules[reading.doc.moduleOrder[0]];
+	const list = menu.caseListConfig;
+	const note = reading.doc.caseTypes
+		?.find((type) => type.name === menu.caseType)
+		?.properties.find((property) => property.name === "outcome_note");
+	expect(note).toBeDefined();
+	expect(note?.data_type ?? "text").toBe("text");
+	const property = { term: { kind: "prop", property: "outcome_note" } };
+	expect(list?.filter).toMatchObject({
+		kind: "eq",
+		left: property,
+		right: { term: { value: "ready" } },
+	});
+	for (const [header, person, chosen, other] of [
+		["Result 1", "Ada", property, { term: { value: "pending" } }],
+		["Result 2", "Bea", { term: { value: 7 } }, property],
+	] as const) {
+		const column = list?.columns.find(
+			(candidate) => candidate.header === header,
+		);
+		expect(column).toMatchObject({
+			kind: "calculated",
+			sort: { comparator: "integer" },
+			expression: {
+				kind: "if",
+				cond: {
+					kind: "eq",
+					left: { term: { property: "case_name" } },
+					right: { term: { value: person } },
+				},
+				else: other,
+			},
+		});
+		if (column?.kind !== "calculated" || column.expression.kind !== "if")
+			throw new Error("Expected a conditional calculation");
+		expect(column.expression.then).toMatchObject(chosen);
+	}
+}, 120_000);
+
+// The two HQ saves run on both workers in test_mixed_case_columns.py.
+// The Due field's cond prints as nested if. Only binding that spelling on
+// the first reading as well yields the same switch on the next reading.
+it.each([false, true])(
+	"publishes the native calculated columns and filters unchanged after a header edit (sorted %s)",
+	async (sorted) => {
+		const input = laneInputOf(retainedBase("hq-case-lists"));
+		const source = JSON.parse(input.source.body ?? "{}") as AppJson;
+		source.cloudcare_enabled = true;
+		const [patients, numbers, flags] = source.modules.map(
+			(menu) => menu.case_details.short,
+		);
+		const name = patients.columns[0];
+		const base = patients.columns[4];
+		const order = patients.sort_elements[0];
+		const number = sorted
+			? "if(case_name = 'Bea', '02', if(case_name = 'Dan', '10', 2))"
+			: "if(case_name = 'Bea', '02', 2)";
+		const flag = "if(case_name = 'Cora', 'true', case_name = 'Bea')";
+		const fields = [
+			["Code", number],
+			["Flag", flag],
+			[
+				"Due",
+				"cond(case_name = 'Ada', date('1970-01-01'), case_name = 'Bea', 'pending', '')",
+			],
+			["Contact", "coalesce(phone, 0)"],
+			...(sorted ? [["Next visit", "visits + 1"]] : []),
+		];
+		patients.columns = [
+			name,
+			...fields.map(([header, field]) => ({
+				...base,
+				header: { en: header },
+				field,
+			})),
+		];
+		// The editor fixture omits the filter on the unfiltered list.
+		delete patients.filter;
+		patients.sort_elements = sorted
+			? [
+					{
+						...order,
+						field: "_cc_calculated_1",
+						direction: "ascending",
+						blanks: "first",
+					},
+					{ ...order, field: "_cc_calculated_4", type: "plain" },
+					{
+						...order,
+						field: "_cc_calculated_5",
+						direction: "ascending",
+						blanks: "first",
+					},
+				]
+			: [];
+		Object.assign(numbers, {
+			columns: [name],
+			sort_elements: [],
+			filter: number,
+		});
+		Object.assign(flags, { columns: [name], sort_elements: [], filter: flag });
+		const reading = await readForLane({
+			...input,
+			source: { ...input.source, body: JSON.stringify(source) },
+			declaration: { runsOnlyOn: null, splitDatetime: false },
+		});
+		if (reading.kind !== "read")
+			throw new Error(
+				JSON.stringify("findings" in reading ? reading.findings : reading.kind),
+			);
+		const { doc } = reading;
+		expect(
+			reading.firstPublishPlaces.flatMap(({ places }) =>
+				places.filter(
+					(path) =>
+						path.includes("/case_details/short/") &&
+						(path.endsWith("/field") || path.endsWith("/filter")),
+				),
+			),
+		).toEqual([]);
+		const [menu, byCode, byFlag] = doc.moduleOrder.map((id) => doc.modules[id]);
+		const column = (header: string) => {
+			const found = menu.caseListConfig?.columns.find(
+				(entry) => entry.header === header,
+			);
+			if (found?.kind !== "calculated") throw new Error(`Missing ${header}.`);
+			return found;
+		};
+		const code = column("Code");
+		expect(code.expression).toEqual(byCode.caseListConfig?.filter);
+		expect(column("Flag").expression).toEqual(byFlag.caseListConfig?.filter);
+		if (sorted) expect(code.sort?.comparator).toBe("integer");
+		const due = column("Due").expression;
+		if (due.kind !== "switch") throw new Error(`Due read as ${due.kind}.`);
+		expect(due.cases.map(({ when }) => when)).toMatchObject([
+			{ kind: "literal", value: "Ada" },
+			{ kind: "literal", value: "Bea" },
+		]);
+		expect(due.cases[0].then).toMatchObject({
+			kind: "date-coerce",
+			value: { term: { value: "1970-01-01" } },
+		});
+		expect(due.cases[1].then).toMatchObject({ term: { value: "pending" } });
+		expect(due.fallback).toMatchObject({ term: { value: "" } });
+		expect(column("Contact").expression).toMatchObject({
+			kind: "coalesce",
+			values: [{ term: { property: "phone" } }, { term: { value: 0 } }],
+		});
+		const edited = mutationCommitVerdict(
+			doc,
+			[
+				{
+					kind: "updateColumn",
+					moduleUuid: menu.uuid,
+					uuid: code.uuid,
+					column: {
+						kind: "calculated",
+						header: "Visit code",
+						expression: code.expression,
+					},
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!edited.ok) throw new Error(JSON.stringify(edited.findings));
+		for (const [current, header] of [
+			[doc, "Code"],
+			[edited.nextDoc, "Visit code"],
+		] as const) {
+			const app = expandDoc(current) as unknown as AppJson;
+			const [list, codes, booleans] = app.modules.map(
+				(entry) => entry.case_details.short,
+			);
+			expect(list.columns[1].header).toMatchObject({ en: header });
+			expect(list.columns).toHaveLength(fields.length + 1);
+			for (const [index, [, field]] of fields.entries())
+				expect(
+					sameXPathText(field, String(list.columns[index + 1].field)),
+					field,
+				).toBe(true);
+			expect(sameXPathText(number, String(codes.filter))).toBe(true);
+			expect(sameXPathText(flag, String(booleans.filter))).toBe(true);
+			expect(
+				list.sort_elements.map(({ field, type }) => [field, type]),
+			).toEqual(patients.sort_elements.map(({ field, type }) => [field, type]));
+		}
+	},
+	120_000,
+);
+
+it("keeps a typed refusal when arithmetic consumes the selection", async () => {
+	const reading = await readColumns([
+		"if(case_name = 'Ada', 2, 'pending') + 1",
+	]);
+	if (reading.kind !== "account") throw new Error(reading.kind);
+	expect(reading.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+			detail: { reason: "branch-values:branch-comparison" },
+		},
+	]);
+}, 120_000);

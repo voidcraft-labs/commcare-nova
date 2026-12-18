@@ -1,10 +1,9 @@
 // components/builder/shared/cards/expression/CoalesceCard.tsx
 //
 // Renders the `coalesce` Expression: first-non-empty fallback
-// chain. Each `values[i]` is a recursive `Expression`; the
-// result type is the agreed type across all values (per
-// `accumulateBranchType` in the type checker). Drag-and-drop
-// reorders the values via the shared `useReorderableList`
+// chain. Each `values[i]` is a recursive `Expression`. A column can
+// display different scalar fallbacks. In typed positions their types
+// must agree. Drag-and-drop reorders the values via `useReorderableList`
 // + `<ReorderableRow>` primitives.
 //
 // Schema invariant: `values` is non-empty (`z.tuple([first], rest)`).
@@ -75,8 +74,11 @@ export function CoalesceCard({
 	const ctx = usePredicateEditContext();
 	const rowIdentity = useStableListIdentity(value.values);
 	const valueTypes = useMemo(
-		() => value.values.map((item) => resolveExpressionType(item, ctx)),
-		[value.values, ctx],
+		() =>
+			constraint.columnOutput
+				? []
+				: value.values.map((item) => resolveExpressionType(item, ctx)),
+		[constraint.columnOutput, value.values, ctx],
 	);
 
 	const apply = (
