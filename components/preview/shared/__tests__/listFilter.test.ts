@@ -7,21 +7,28 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	type ListFilterOptions,
+	readFilteredPage,
 	rowsMatchingFilterText,
 } from "@/components/preview/shared/listFilter";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import {
+	type CalculatedSort,
 	type CaseListConfig,
 	type Column,
+	type ColumnLoadBehavior,
+	calculatedColumn,
 	dateColumn,
+	NAMED_TILE_SLOTS,
 	plainColumn,
 	proseText,
+	simpleSearchInputDef,
 	tileCell,
 } from "@/lib/domain";
+import { literal, prop, term } from "@/lib/domain/expression/builders";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
-import { previewCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
+import { previewWorkerCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
 import { previewPlatformRules } from "@/lib/preview/platform";
 
 const NAME = testUuid("list-filter-name");
@@ -62,14 +69,21 @@ function client(
 	} as CaseRowWithCalculated;
 }
 
+type ListSettings = Partial<
+	Pick<
+		CaseListConfig,
+		"optimizations" | "calculatedSorts" | "tile" | "searchInputs"
+	>
+>;
+
 /** The list's shown columns and its order plan, as the running list reads them. */
-function listOf(columns: Column[], tile: boolean) {
+function listOf(columns: Column[], settings: ListSettings = {}) {
 	const config: CaseListConfig = {
 		columns,
 		listColumnOrder: columns.map((column) => column.uuid),
 		detailColumnOrder: columns.map((column) => column.uuid),
 		searchInputs: [],
-		...(tile && { tile: {} }),
+		...settings,
 	};
 	const doc = buildDoc({
 		appName: "Clients",
@@ -79,6 +93,7 @@ function listOf(columns: Column[], tile: boolean) {
 				properties: [
 					{ name: "case_name", label: proseText("Name") },
 					{ name: "village", label: proseText("Village"), data_type: "text" },
+					{ name: "client_code", label: proseText("Code"), data_type: "text" },
 					{
 						name: "visit_date",
 						label: proseText("Visit date"),
@@ -93,27 +108,34 @@ function listOf(columns: Column[], tile: boolean) {
 				caseType: "client",
 				caseListMenuItem: {},
 				caseListConfig: config,
+				...(config.searchInputs.length > 0 && { caseSearchConfig: {} }),
 			},
 		],
 	});
 	const mod = doc.modules[doc.moduleOrder[0]];
 	return {
 		shown: columns.filter((column) => column.visibleInList !== false),
-		plan: previewCaseListOrderPlan(mod, doc, config),
+		optimizations: config.optimizations,
+		display: config.searchInputs.length
+			? { ...DISPLAY, reading: "results" as const }
+			: DISPLAY,
+		plan: previewWorkerCaseListOrderPlan(
+			mod,
+			doc,
+			config,
+			config.searchInputs.length ? "search" : "case",
+		),
 	};
 }
 
 /** A list of names, ordered by name, and a shown village with no sort key. */
 const namesAndVillages = () =>
-	listOf(
-		[
-			plainColumn(NAME, "case_name", "Name", {
-				sort: { direction: "asc", priority: 0 },
-			}),
-			plainColumn(VILLAGE, "village", "Village"),
-		],
-		false,
-	);
+	listOf([
+		plainColumn(NAME, "case_name", "Name", {
+			sort: { direction: "asc", priority: 0 },
+		}),
+		plainColumn(VILLAGE, "village", "Village"),
+	]);
 
 function filtered(
 	list: ReturnType<typeof listOf>,
@@ -125,11 +147,257 @@ function filtered(
 		list.shown,
 		rows,
 		text,
-		DISPLAY,
+		list.display,
 		list.plan,
-		options,
+		{ ...options, optimizations: list.optimizations },
 	).map((row) => row.case_id);
 }
+
+describe("the quick filter on Search results ordered by a calculation", () => {
+	const ORDER = testUuid("filter-order");
+	const CODE = testUuid("filter-code");
+	const name = plainColumn(NAME, "case_name", "Name");
+	const code = (loadBehavior?: ColumnLoadBehavior): Column => ({
+		...calculatedColumn(CODE, "Code", term(prop("client", "client_code"))),
+		...(loadBehavior && { loadBehavior }),
+	});
+	const wait: CalculatedSort = {
+		uuid: ORDER,
+		direction: "asc",
+		priority: 0,
+		expression: {
+			kind: "call",
+			fn: "sleep",
+			args: [term(literal(0)), term(prop("client", "case_id"))],
+		},
+	};
+	const negativeWait: CalculatedSort = {
+		uuid: testUuid("negative-wait"),
+		direction: "asc",
+		priority: 1,
+		expression: {
+			kind: "call",
+			fn: "sleep",
+			args: [term(literal(-1)), term(prop("client", "case_id"))],
+		},
+	};
+	const settings: ListSettings = {
+		optimizations: true,
+		searchInputs: [
+			simpleSearchInputDef(
+				testUuid("village-search"),
+				"village",
+				"Village",
+				"text",
+				"village",
+			),
+		],
+		calculatedSorts: [wait],
+	};
+	const row = {
+		...client("result-04", "Clinic"),
+		properties: {
+			village: "north",
+			client_code: "code04",
+			visit_date: "2026-01-23",
+		},
+		calculated: { [ORDER]: "result-04", [CODE]: "code04", [VILLAGE]: "north" },
+	};
+	const options = (rules: ListFilterOptions["rules"], fuzzy = false) => ({
+		rules,
+		fuzzy,
+		imageReference: NO_IMAGES,
+		edited: true,
+	});
+
+	it.each([
+		["web-apps", undefined, ["code04", "Clinic"]],
+		["android", undefined, ["code04", "Clinic"]],
+		["web-apps", "cache", ["code04", "Clinic"]],
+		["android", "cache", ["result-04", "Clinic"]],
+		["web-apps", "defer", ["result-04"]],
+		["android", "defer", ["result-04"]],
+		["web-apps", "cache-and-defer", ["result-04", "Clinic"]],
+		["android", "cache-and-defer", ["result-04", "Clinic"]],
+	] as const)(
+		"%s with Code loading set to %s reads the order value or the templates",
+		(platform, behavior, expected) => {
+			const list = listOf([name, code(behavior)], settings);
+			const exact = options(previewPlatformRules(platform).listFilter);
+			const terms = ["result-04", "code04", "Clinic", "result-00"];
+			expect(
+				terms.filter((text) => filtered(list, [row], text, exact).length > 0),
+			).toEqual(expected);
+		},
+	);
+
+	it("keeps the ordinary order value available only to fuzzy search", () => {
+		const list = listOf([name, code()], settings);
+		expect(filtered(list, [row], "result", options(ANDROID))).toEqual([]);
+		expect(filtered(list, [row], "result-05", options(ANDROID, true))).toEqual([
+			row.case_id,
+		]);
+	});
+
+	it("stops a deferred Web Apps filter only when a term reaches a negative wait", () => {
+		const sortedName = plainColumn(NAME, "case_name", "Name", {
+			sort: { direction: "asc", priority: 0 },
+		});
+		const list = listOf([sortedName, code("defer")], {
+			...settings,
+			calculatedSorts: [negativeWait],
+		});
+		// The names already decide the order. Both cases can open even
+		// though the second rule would fail on either of them.
+		const page = ["Hilltop", "Riverside"].map((place) => ({
+			...client(place, `Clinic ${place}`),
+			calculated: { [negativeWait.uuid]: null },
+			invalidWaits: [negativeWait.uuid],
+		}));
+		const read = (text: string, fuzzy = false) =>
+			readFilteredPage(list.shown, page, text, list.display, list.plan, {
+				...options(WEB_APPS, fuzzy),
+				optimizations: list.optimizations,
+			});
+		const stopped = {
+			rows: [],
+			refusal: { reason: { kind: "negative-sort-wait" } },
+		};
+		// Hilltop matched, but Riverside reached the wait. Neither can be shown.
+		expect(read("clinic hilltop")).toMatchObject(stopped);
+		expect(read("hilltop clinic", true)).toMatchObject(stopped);
+		expect(read("clnic")).toMatchObject(stopped);
+		expect(read("clnic", true)).toEqual({ rows: page, refusal: undefined });
+		expect(read("clinic")).toEqual({ rows: page, refusal: undefined });
+		expect(read("")).toEqual({ rows: page, refusal: undefined });
+	});
+
+	it("checks deferred calculations in field order even when their sort priorities differ", () => {
+		const page = [
+			{
+				...row,
+				calculated: { ...row.calculated, [negativeWait.uuid]: null },
+				invalidWaits: [negativeWait.uuid],
+			},
+		];
+		const read = (calculatedSorts: CalculatedSort[]) => {
+			const list = listOf([name, code("defer")], {
+				...settings,
+				calculatedSorts,
+			});
+			return readFilteredPage(
+				list.shown,
+				page,
+				"result",
+				list.display,
+				list.plan,
+				{ ...options(WEB_APPS), optimizations: list.optimizations },
+			);
+		};
+		expect(read([wait, negativeWait])).toEqual({
+			rows: page,
+			refusal: undefined,
+		});
+		expect(read([negativeWait, wait])).toMatchObject({
+			rows: [],
+			refusal: { reason: { kind: "negative-sort-wait" } },
+		});
+	});
+
+	it("matches the value returned with the row when the order draws a UUID", () => {
+		const list = listOf([name, code("defer")], {
+			...settings,
+			calculatedSorts: [
+				{
+					uuid: ORDER,
+					direction: "asc",
+					priority: 0,
+					expression: { kind: "call", fn: "uuid", args: [] },
+				},
+			],
+		});
+		const returned = "f1e06fd2-24b0-4f70-a525-e0769a44cad9";
+		const rows = [{ ...row, calculated: { [ORDER]: returned } }];
+		expect(filtered(list, rows, "F1E06", options(ANDROID))).toEqual([
+			row.case_id,
+		]);
+		expect(filtered(list, rows, row.case_id, options(ANDROID))).toEqual([]);
+	});
+
+	it("uses the kept date key even without a date rule and skips a keyless neighbor", () => {
+		const date = dateColumn(
+			testUuid("visit"),
+			"visit_date",
+			"Visit",
+			"%d/%m/%Y",
+		);
+		const list = listOf([name, code("defer"), date], settings);
+		expect(filtered(list, [row], "result 2026-01", options(WEB_APPS))).toEqual([
+			row.case_id,
+		]);
+		expect(filtered(list, [row], "23/01", options(WEB_APPS))).toEqual([]);
+		expect(filtered(list, [row], "Clinic", options(WEB_APPS, true))).toEqual(
+			[],
+		);
+	});
+
+	it("uses a raw template only for uncached neighbors on a mixed list", () => {
+		const village: Column = {
+			...calculatedColumn(VILLAGE, "Village", term(prop("client", "village"))),
+			loadBehavior: "cache",
+		};
+		const list = listOf([name, code("defer"), village], settings);
+		const rows = [{ ...row, case_name: "José RIVERSIDE market" }];
+		for (const rules of [WEB_APPS, ANDROID]) {
+			const exact = options(rules);
+			expect(filtered(list, rows, "river code04 result-04", exact)).toEqual([
+				row.case_id,
+			]);
+			expect(filtered(list, rows, "north", exact)).toEqual([]);
+			expect(filtered(list, rows, "jose", exact)).toEqual([]);
+			expect(filtered(list, rows, "rivrside", options(rules, true))).toEqual(
+				[],
+			);
+			expect(filtered(list, rows, "markt", options(rules, true))).toEqual([
+				row.case_id,
+			]);
+		}
+	});
+
+	it("does not switch the Results filter for a hidden or Details-only choice", () => {
+		for (const notOnList of [false, true]) {
+			const hidden = {
+				...code("defer"),
+				visibleInList: false,
+				...(notOnList && { notOnList: true as const }),
+			};
+			const list = listOf([name, hidden], settings);
+			expect(filtered(list, [row], "Clinic", options(ANDROID))).toEqual([
+				row.case_id,
+			]);
+			expect(filtered(list, [row], "result-04", options(WEB_APPS))).toEqual([]);
+		}
+	});
+
+	it("keeps a named tile's detail flag when its rebuilt slots lose their field flags", () => {
+		const columns = NAMED_TILE_SLOTS.map((slot) =>
+			slot === "topLeftText"
+				? code("defer")
+				: plainColumn(testUuid(slot), "case_name", slot),
+		);
+		const namedSlots = Object.fromEntries(
+			NAMED_TILE_SLOTS.map((slot, index) => [slot, columns[index].uuid]),
+		) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>;
+		const list = listOf(columns, { ...settings, tile: { namedSlots } });
+		expect(filtered(list, [row], "result-04", options(WEB_APPS))).toEqual([
+			row.case_id,
+		]);
+		expect(filtered(list, [row], "result-04", options(ANDROID))).toEqual([]);
+		expect(filtered(list, [row], "code04", options(ANDROID))).toEqual([
+			row.case_id,
+		]);
+	});
+});
 
 describe("the fields fuzzy search reads", () => {
 	const amina = client("amina", "Amina", "Riverside");
@@ -167,7 +435,7 @@ describe("the fields fuzzy search reads", () => {
 					sort: { direction: "asc", priority: 0 },
 				}),
 			],
-			true,
+			{ tile: {} },
 		);
 		expect(tileList.plan.carriers.map((carrier) => carrier.property)).toEqual([
 			"village",
@@ -206,6 +474,47 @@ describe("the order of the matches", () => {
 	// The near miss comes first in the list's own order.
 	const rows = [client("smyth", "Ann Smyth"), client("smith", "Ann Smith")];
 
+	it.each([4, 32])(
+		"resolves the Web Apps pick once across %i groups of tied matches",
+		(size) => {
+			const list = listOf([
+				plainColumn(NAME, "case_name", "Name", {
+					sort: { direction: "asc", priority: 0 },
+				}),
+				plainColumn(VILLAGE, "village", "Village", {
+					sort: { direction: "asc", priority: 1 },
+				}),
+			]);
+			const groups = Array.from({ length: size }, (_, i) =>
+				String(i).padStart(2, "0"),
+			);
+			const page = groups.flatMap((village) => [
+				client(`${village}-a`, "Ann Smyth", village),
+				client(`${village}-b`, "Ann Smith", village),
+			]);
+			let reads = 0;
+			const pick = {
+				get column() {
+					reads++;
+					return VILLAGE;
+				},
+				reversed: false,
+			};
+			// Picking Village replaces the name order. Exact matches move
+			// ahead of near misses only within each village.
+			expect(
+				filtered(list, page, "smith", {
+					fuzzy: true,
+					rules: WEB_APPS,
+					edited: true,
+					imageReference: NO_IMAGES,
+					sortChoice: { picks: [pick], thenListOrder: false },
+				}),
+			).toEqual(groups.flatMap((village) => [`${village}-b`, `${village}-a`]));
+			expect(reads).toBeLessThanOrEqual(3);
+		},
+	);
+
 	it("keeps the given order with fuzzy search off", () => {
 		expect(
 			filtered(namesAndVillages(), rows, "ann", {
@@ -238,6 +547,21 @@ describe("the order of the matches", () => {
 			}),
 		).toEqual(["smyth", "smith"]);
 	});
+
+	it("falls back to the list's own ties after the picked field disappears", () => {
+		expect(
+			filtered(namesAndVillages(), rows, "smith", {
+				fuzzy: true,
+				rules: WEB_APPS,
+				edited: true,
+				imageReference: NO_IMAGES,
+				sortChoice: {
+					picks: [{ column: testUuid("removed"), reversed: false }],
+					thenListOrder: false,
+				},
+			}),
+		).toEqual(["smyth", "smith"]);
+	});
 });
 
 describe("closeness among the rows the list's order ties", () => {
@@ -245,15 +569,12 @@ describe("closeness among the rows the list's order ties", () => {
 	/* Ordered by village alone; the visit date is shown and keeps a sort key
 	 * with no rule, which fuzzy search reads. */
 	const byVillage = () =>
-		listOf(
-			[
-				plainColumn(VILLAGE, "village", "Village", {
-					sort: { direction: "asc", priority: 0 },
-				}),
-				dateColumn(VISIT, "visit_date", "Visit", "%Y-%m-%d"),
-			],
-			false,
-		);
+		listOf([
+			plainColumn(VILLAGE, "village", "Village", {
+				sort: { direction: "asc", priority: 0 },
+			}),
+			dateColumn(VISIT, "visit_date", "Visit", "%Y-%m-%d"),
+		]);
 	const visit = (id: string, village: string, date: string) =>
 		({
 			...client(id, id),

@@ -406,9 +406,12 @@ cannot compute (`mediaOn`, a calculated column's resolved type, an expression
 column's printed text) come from
 `lib/commcare/suite/case-list/orderPlanOptions.ts::caseListOrderOptions`. The
 HQ JSON, the local suite, Preview's case store read and the validator's order
-rules all read this one plan, so none decides an order on its own. A worker's pick in the running list's Sort by is
-the order by one field alone, `caseListSingleFieldOrder` (rule 11), which
-Preview's case store read puts before the plan's rules. A date column's `pattern` is any pattern Core formats; the schema keeps
+rules all read this one plan, so none decides an order on its own.
+`caseListPickedOrders` resolves a worker's Sort by choices against one index
+of that plan. Each choice orders by one physical field (rule 11). Web Apps
+keeps just the latest choice. Android keeps earlier choices and then the
+list's own rules to break ties.
+A date column's `pattern` is any pattern Core formats; the schema keeps
 its pattern check, and the validator alone refuses a straight apostrophe
 (`CASE_LIST_DATE_PATTERN_APOSTROPHE`), which HQ's build writes unescaped.
 `modules.ts::imageMapShowsImages` says whether an image map is written as

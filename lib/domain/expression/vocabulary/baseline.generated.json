@@ -52511,7 +52511,7 @@
 			"call:pow/literal",
 			"call:pow/typed"
 		],
-		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:random)": [
+		"ok:{\"data\":\"decimal\",\"held\":\"number\"}": [
 			"call:random/literal",
 			"call:random/typed"
 		],
@@ -52531,8 +52531,16 @@
 			"call:sin/literal",
 			"call:sin/typed"
 		],
-		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:sleep)": [
+		"ok:{\"data\":\"text\",\"held\":\"string\"}": [
 			"call:sleep/literal",
+			"call:uuid/literal",
+			"call:uuid/typed",
+			"call:uuid/arity-1",
+			"call:uuid/arity-1-typed",
+			"arm:if/value",
+			"arm:switch/value"
+		],
+		"ok:{\"data\":{\"nodes\":\"text\",\"cardinality\":\"one\"},\"held\":{\"nodes\":\"string\"}}": [
 			"call:sleep/typed"
 		],
 		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:sort)": [
@@ -52589,12 +52597,6 @@
 			"call:upper-case/literal",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:uuid)": [
-			"call:uuid/literal",
-			"call:uuid/typed",
-			"call:uuid/arity-1",
-			"call:uuid/arity-1-typed"
-		],
 		"arm-unavailable:call>menus-and-case-lists/sort-calculation-without-a-typed-value(call:weighted-checklist)": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
@@ -52612,10 +52614,6 @@
 		],
 		"record-position:value-expected>menus-and-case-lists/sort-calculation-without-a-typed-value ; record-position:value-expected>menus-and-case-lists/sort-calculation-without-a-typed-value": [
 			"arm:if/condition"
-		],
-		"ok:{\"data\":\"text\",\"held\":\"string\"}": [
-			"arm:if/value",
-			"arm:switch/value"
 		],
 		"arm-unavailable:cases>menus-and-case-lists/sort-calculation-without-a-typed-value(cases)": [
 			"collection:cases"

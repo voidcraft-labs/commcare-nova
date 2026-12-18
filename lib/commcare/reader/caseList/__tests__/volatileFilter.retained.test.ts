@@ -23,10 +23,18 @@
 import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { expandDoc } from "@/lib/commcare/expander";
+import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { slotContext } from "@/lib/domain/expression/context";
-import { readForLane } from "@/proof/reader/laneReading";
+import { type LaneReading, readForLane } from "@/proof/reader/laneReading";
 
 type Json = Record<string, unknown>;
+
+/** The Search base also holds lookup-backed prompts on other menus. */
+function publish(reading: Extract<LaneReading, { kind: "read" }>) {
+	return expandDoc(reading.doc, {
+		lookupNaming: lookupWireNaming(reading.lookup?.definitions ?? []),
+	});
+}
 
 /** The base's reading with menu `menu`'s list and detail changed by
  *  `change`. */
@@ -252,10 +260,8 @@ describe("a case list filter that reads uuid()", () => {
  * Android on each load (the walks
  * `proof/formplayer/test_case_list_aggregates.py::test_web_apps_orders_a_list_by_a_fresh_random_draw_on_each_request`
  * and `proof/android/test_case_lists.py::test_android_orders_a_list_by_a_fresh_random_draw_on_each_load`).
- * A menu without Search holds the sort as CommCare runs it. The plausible
- * failure: the sort refused as a calculation without a typed value
- * (`call:random`), against the 2026-12-08 ruling. A menu that searches keeps
- * it on that entry, with its cause.
+ * The device reads the order on both standalone and inline Search results.
+ * Treating the calculation as a server sort loses it on the way in.
  */
 describe("a calculated sort that draws random() or uuid()", () => {
 	const sortBy =
@@ -273,14 +279,17 @@ describe("a calculated sort that draws random() or uuid()", () => {
 			];
 		};
 
-	it.each(["random()", "uuid()", "uuid(4)"])(
-		"holds %s as the order of a list with no search",
-		async (calculation) => {
-			const reading = await readWithDetails(
-				"hq-case-lists",
-				0,
-				sortBy(calculation),
-			);
+	it.each([
+		["hq-case-lists", 0, "random()"],
+		["hq-case-lists", 0, "uuid()"],
+		["hq-case-lists", 0, "uuid(4)"],
+		["hq-search", 0, "random()"],
+		["hq-search", 2, "uuid()"],
+		["hq-search", 0, "uuid(4)"],
+	] as const)(
+		"holds the order of %s menu %i, %s, and prints it back",
+		async (base, index, calculation) => {
+			const reading = await readWithDetails(base, index, sortBy(calculation));
 			if (reading.kind !== "read")
 				throw new Error(
 					`Expected the sort held, the reading was ${reading.kind}: ${JSON.stringify(
@@ -289,7 +298,7 @@ describe("a calculated sort that draws random() or uuid()", () => {
 							: reading,
 					)}`,
 				);
-			const uuid = reading.doc.moduleOrder[0];
+			const uuid = reading.doc.moduleOrder[index];
 			const menu = uuid === undefined ? undefined : reading.doc.modules[uuid];
 			expect(menu?.caseListConfig?.calculatedSorts).toEqual([
 				expect.objectContaining({
@@ -299,26 +308,16 @@ describe("a calculated sort that draws random() or uuid()", () => {
 					}),
 				}),
 			]);
+			expect(publish(reading).modules[index]).toMatchObject({
+				case_details: {
+					short: {
+						sort_elements: [{ field: "", sort_calculation: calculation }],
+					},
+				},
+			});
 		},
 		180_000,
 	);
-
-	it("places random() in the order of a menu that searches under the sort's entry", async () => {
-		const reading = await readWithDetails("hq-search", 0, sortBy("random()"));
-		if (reading.kind !== "account")
-			throw new Error(`Expected findings, the reading was ${reading.kind}.`);
-		expect(
-			reading.findings.map((one) => [
-				one.code,
-				(one.detail as { reason?: string } | undefined)?.reason,
-			]),
-		).toEqual([
-			[
-				"menus-and-case-lists/sort-calculation-without-a-typed-value",
-				"call:random",
-			],
-		]);
-	}, 180_000);
 });
 
 /**
@@ -328,11 +327,10 @@ describe("a calculated sort that draws random() or uuid()", () => {
  * filter tests and once for each case's sort value; a negative wait throws
  * where it runs (`Thread.sleep`). The owner's ruling holds it as CommCare runs
  * it: the reading keeps the call, the publish prints it back as HQ holds it,
- * and Preview gives the value without waiting. HQ's case search registers no
- * `sleep`, so the order of a menu with Search, which that search would read,
- * stays under the sort's entry. The plausible failure: the filter refused as
- * a value outside Nova's predicate (`call:sleep`) and the order as a
- * calculation without a typed value, which the reading did before.
+ * and Preview gives the value without waiting. The device orders Search
+ * results as it orders a restored list. The previous reading refused the
+ * filter as a value outside Nova's predicate (`call:sleep`) and the order as
+ * a calculation without a typed value.
  */
 describe("sleep() in a case list's filter and calculated sort", () => {
 	const sortBy =
@@ -374,7 +372,7 @@ describe("sleep() in a case list's filter and calculated sort", () => {
 			expect(JSON.stringify(menu?.caseListConfig?.filter)).toContain(
 				'"fn":"sleep"',
 			);
-			const published = expandDoc(reading.doc).modules[index] as unknown as {
+			const published = publish(reading).modules[index] as unknown as {
 				case_details: { short: { filter: unknown } };
 			};
 			expect(published.case_details.short.filter).toBe(filter);
@@ -404,14 +402,16 @@ describe("sleep() in a case list's filter and calculated sort", () => {
 
 	// A wait that is no number is read as Core's `FunctionUtils.toInt` reads
 	// it, a wait of 0, in the order as in the filter.
-	it.each(["sleep(1, 5)", "sleep(0, 'a')", "sleep('soon', case_name)"])(
-		"holds %s as the order of a list with no search, and prints it back",
-		async (calculation) => {
-			const reading = await readWithDetails(
-				"hq-case-lists",
-				0,
-				sortBy(calculation),
-			);
+	it.each([
+		["hq-case-lists", 0, "sleep(1, 5)"],
+		["hq-case-lists", 0, "sleep(0, 'a')"],
+		["hq-case-lists", 0, "sleep('soon', case_name)"],
+		["hq-search", 0, "sleep(1, 5)"],
+		["hq-search", 2, "sleep(0, case_name)"],
+	] as const)(
+		"holds the order of %s menu %i, %s, and prints it back",
+		async (base, index, calculation) => {
+			const reading = await readWithDetails(base, index, sortBy(calculation));
 			if (reading.kind !== "read")
 				throw new Error(
 					`Expected the sort held, the reading was ${reading.kind}: ${JSON.stringify(
@@ -420,14 +420,14 @@ describe("sleep() in a case list's filter and calculated sort", () => {
 							: reading,
 					)}`,
 				);
-			const uuid = reading.doc.moduleOrder[0];
+			const uuid = reading.doc.moduleOrder[index];
 			const menu = uuid === undefined ? undefined : reading.doc.modules[uuid];
 			expect(menu?.caseListConfig?.calculatedSorts).toEqual([
 				expect.objectContaining({
 					expression: expect.objectContaining({ kind: "call", fn: "sleep" }),
 				}),
 			]);
-			const published = expandDoc(reading.doc).modules[0] as unknown as {
+			const published = publish(reading).modules[index] as unknown as {
 				case_details: {
 					short: { sort_elements: { sort_calculation?: string }[] };
 				};
@@ -440,25 +440,4 @@ describe("sleep() in a case list's filter and calculated sort", () => {
 		},
 		180_000,
 	);
-
-	it("places sleep() in the order of a menu that searches under the sort's entry", async () => {
-		const reading = await readWithDetails(
-			"hq-search",
-			0,
-			sortBy("sleep(1, 5)"),
-		);
-		if (reading.kind !== "account")
-			throw new Error(`Expected findings, the reading was ${reading.kind}.`);
-		expect(
-			reading.findings.map((one) => [
-				one.code,
-				(one.detail as { reason?: string } | undefined)?.reason,
-			]),
-		).toEqual([
-			[
-				"menus-and-case-lists/sort-calculation-without-a-typed-value",
-				"call:sleep",
-			],
-		]);
-	}, 180_000);
 });

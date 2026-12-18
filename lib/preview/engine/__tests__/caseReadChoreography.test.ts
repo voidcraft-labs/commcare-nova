@@ -3,7 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import type { CaseRow, CaseStore, JsonObject } from "@/lib/case-store";
-import { calculatedColumn } from "@/lib/domain";
+import {
+	calculatedColumn,
+	caseSortDistanceValue,
+	NAMED_TILE_SLOTS,
+	namedTileSlotsSchema,
+	plainColumn,
+	workerDistanceColumn,
+} from "@/lib/domain";
 import { prop, term } from "@/lib/domain/expression";
 import {
 	CASEDB_READING,
@@ -36,6 +43,112 @@ function buildSyntheticRow(properties: JsonObject): CaseRow {
 }
 
 describe("readCases boundary interleaving", () => {
+	it.each([8, 48])(
+		"projects the metres and retained Android picks for %i distances in linear work",
+		async (size) => {
+			const placed = NAMED_TILE_SLOTS.map((slot) =>
+				plainColumn(testUuid(slot), "case_name", slot),
+			);
+			const distances = Array.from({ length: size }, (_, i) =>
+				workerDistanceColumn(
+					testUuid(`place-${i}`),
+					`place_${i}`,
+					`Place ${i}`,
+				),
+			);
+			const config = resolveCaseListConfig({
+				columns: [...placed, ...distances],
+				searchInputs: [],
+				tile: {
+					namedSlots: namedTileSlotsSchema.parse(
+						Object.fromEntries(
+							NAMED_TILE_SLOTS.map((slot, i) => [slot, placed[i].uuid]),
+						),
+					),
+				},
+			});
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: distances.map(({ field, header }) => ({
+							name: field,
+							label: proseText(header),
+							data_type: "geopoint" as const,
+						})),
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListMenuItem: {},
+						caseSearchConfig: {},
+						caseListConfig: config,
+					},
+				],
+			});
+			const picks = distances
+				.map(({ uuid }) => ({
+					column: uuid,
+					reversed: false,
+				}))
+				.reverse();
+			const order = previewCaseStoreOrder(
+				{ ...doc.modules[doc.moduleOrder[0]], caseType: "patient" },
+				doc,
+				config,
+				"en",
+				{ picks, thenListOrder: true },
+				"search",
+				"android",
+			);
+			let visits = 0;
+			const workerSortFields = order.plan.workerSortFields?.map((slot) => ({
+				...slot,
+				get id() {
+					visits++;
+					return slot.id;
+				},
+				get ruleColumn() {
+					visits++;
+					return slot.ruleColumn;
+				},
+			}));
+			if (!workerSortFields) throw new Error("Expected named tile fields");
+			const querySearchResults = vi.fn<CaseStore["querySearchResults"]>(
+				async () => ({ primaryCount: 0, totalRows: 0, rows: [], offset: 0 }),
+			);
+			await readCases(
+				{
+					count: vi.fn(),
+					query: vi.fn(),
+					queryGrouped: vi.fn(),
+					querySearchResults,
+				},
+				{
+					appId: APP_ID,
+					caseType: "patient",
+					caseListConfig: config,
+					order: { ...order, plan: { ...order.plan, workerSortFields } },
+					reading: SEARCH_READING,
+					tileGrouping: "flat",
+					searchPopulation: {
+						heldBy: { ownerIds: [OWNER_A] },
+						request: { maximum: 500 },
+					},
+				},
+			);
+			const [query] = querySearchResults.mock.calls[0];
+			const metres = distances.map(({ uuid }) => caseSortDistanceValue(uuid));
+			expect(query.related?.map((read) => read.distanceSortId)).toEqual(metres);
+			expect(query.sort?.slice(0, size)).toMatchObject(
+				metres.reverse().map((valueId) => ({ kind: "distance", valueId })),
+			);
+			expect(visits).toBeLessThanOrEqual(5 * workerSortFields.length);
+		},
+	);
+
 	it("keeps inline result calculations out of ordinary record projections and order", async () => {
 		const uuid = testUuid("result-only-village");
 		const expression = term(prop("patient", "village"));

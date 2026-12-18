@@ -50,6 +50,7 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	advancedSearchInputDef,
 	type BlueprintDoc,
+	type CalculatedSort,
 	calculatedColumn,
 	collectTranslationUnits,
 	columnSort,
@@ -61,6 +62,7 @@ import {
 	PLATFORMS,
 	plainColumn,
 	simpleSearchInputDef,
+	tileCell,
 } from "@/lib/domain";
 import {
 	count,
@@ -3128,6 +3130,197 @@ it("searches every open record of the type when only the device list has a condi
 	]);
 });
 
+function shuffledOrder(): CalculatedSort {
+	return {
+		uuid: testUuid("app-test-visit-order"),
+		expression: { kind: "call", fn: "random", args: [] },
+		direction: "asc",
+		priority: 0,
+		comparator: "decimal",
+	};
+}
+
+async function startShuffledList(
+	doc: BlueprintDoc,
+	platform: "web-apps" | "android",
+	count: number,
+) {
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(doc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	const records = Array.from({ length: count }, (_, index) => ({
+		id: `person-${index}`,
+		caseType: "person",
+		name: `Person ${index}`,
+	}));
+	let current = await startAppTest(scope, {
+		requestId: "start",
+		expectedBlueprintSeq: 0,
+		input: {
+			purpose: "Choose a record from a shuffled list",
+			platform,
+			scenario: { records },
+		},
+	});
+	const act = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			expectedStep: current.step,
+			requestId: `step-${current.step}`,
+			action,
+		});
+		return current.observation;
+	};
+	if (current.observation.screen === "device-home")
+		await act({ kind: "continue" });
+	return { act, testId: current.testId };
+}
+
+it.each([
+	{ platform: "web-apps", viewOnly: false },
+	{ platform: "android", viewOnly: false },
+	{ platform: "android", viewOnly: true },
+] as const)(
+	"selects only the case offered on the last page of a shuffled Search ($platform, view only $viewOnly)",
+	async ({ platform, viewOnly }) => {
+		const doc = buildDoc({
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					...(viewOnly && { caseListMenuItem: {} }),
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						calculatedSorts: [shuffledOrder()],
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("app-test-visit-name"),
+								"person_name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: viewOnly
+						? []
+						: [
+								{
+									name: "Visit",
+									type: "followup",
+									fields: [f({ id: "note", kind: "text" })],
+								},
+							],
+				},
+			],
+		});
+		const { act, testId } = await startShuffledList(doc, platform, 51);
+		const ids = (observation: unknown) =>
+			z
+				.object({
+					results: z.object({
+						rows: z.array(z.object({ case_id: z.string() })),
+					}),
+				})
+				.parse(observation)
+				.results.rows.map(({ case_id }) => case_id);
+		await act({ kind: "menu", moduleUuid: doc.moduleOrder[0] });
+		const first = ids(await act({ kind: "search", answers: [] }));
+		expect(first).toHaveLength(50);
+		const last = ids(await act({ kind: "page", offset: 50 }));
+		expect(last).toHaveLength(1);
+		const again = ids(await act({ kind: "page", offset: 0 }));
+		if (platform === "android") {
+			expect(again).toEqual(first);
+			expect(first).not.toContain(last[0]);
+		} else expect(again).not.toEqual(first);
+		const fresh = ids(await act({ kind: "search", answers: [] }));
+		expect(fresh).not.toEqual(again);
+		const offered = ids(await act({ kind: "page", offset: 50 }));
+		expect(offered).toHaveLength(1);
+		const other = fresh.find((id) => !offered.includes(id));
+		if (!other) throw new Error("Expected an eligible record off this page.");
+		expect(await act({ kind: "select", caseIds: [other] })).toMatchObject({
+			completed: false,
+			error: "A selected record is not on this page of results.",
+		});
+		const details = await act({ kind: "select", caseIds: offered });
+		expect(details).toMatchObject({
+			screen: "details",
+			record: { case_id: offered[0] },
+		});
+		if (platform === "android") {
+			if (viewOnly) expect(details).toMatchObject({ continueLabel: "Done" });
+			const resumed = await act({ kind: viewOnly ? "continue" : "back" });
+			expect(ids(resumed)).toEqual(offered);
+			expect(ids(await act({ kind: "page", offset: 0 }))).toEqual(fresh);
+		} else {
+			await act({ kind: "back" });
+			const [removed] = ids(await act({ kind: "page", offset: 0 }));
+			// A served choice is no authority to open a case that has since
+			// left the Search population.
+			const cases = sql.id(appTestNamespace(testId), "cases");
+			await sql`UPDATE ${cases} SET status = 'closed', closed_on = now()
+				WHERE case_id = ${removed}`.execute(h.db());
+			expect(await act({ kind: "select", caseIds: [removed] })).toMatchObject({
+				completed: false,
+				error: "A selected record is not on this page of results.",
+			});
+		}
+		await act({ kind: "finish" });
+	},
+);
+
+it("offers only the first record in a shuffled Web Apps tile group", async () => {
+	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+	list.columns[0].tile = tileCell(0, 0, 6, 1);
+	list.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+	list.calculatedSorts = [shuffledOrder()];
+	const doc = buildDoc({
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: list,
+				caseListMenuItem: {},
+				forms: [],
+			},
+		],
+	});
+	// Both records have the same empty parent key.
+	const { act } = await startShuffledList(doc, "web-apps", 2);
+	const page = await act({ kind: "menu", moduleUuid: doc.moduleOrder[0] });
+	const [group] = z
+		.object({
+			groups: z
+				.array(
+					z.object({
+						selectedRecordId: z.string(),
+						recordIds: z.array(z.string()).length(2),
+					}),
+				)
+				.length(1),
+		})
+		.parse(page.renderedResults).groups;
+	const [first, second] = group.recordIds;
+	expect(group.selectedRecordId).toBe(first);
+	expect(await act({ kind: "select", caseIds: [second] })).toMatchObject({
+		completed: false,
+		error: "A selected record is not on this page of results.",
+	});
+	expect(await act({ kind: "select", caseIds: [first] })).toMatchObject({
+		screen: "details",
+		record: { case_id: first },
+	});
+	await act({ kind: "finish" });
+});
+
 it.each(["text", "compound"] as const)(
 	"shows the submitted optional Search answer in App Test (%s)",
 	async (mode) => {
@@ -3185,6 +3378,7 @@ it.each(["text", "compound"] as const)(
 						],
 						listColumnOrder: [...list.listColumnOrder, columnUuid],
 						detailColumnOrder: [...list.detailColumnOrder, columnUuid],
+						...(mode === "compound" && { calculatedSorts: [shuffledOrder()] }),
 						searchInputs: [
 							simpleSearchInputDef(
 								inputUuid,
@@ -8877,6 +9071,9 @@ async function patientClaimJourney(
 		prompt === "manual with clock" || prompt === "beside Results with clock";
 	const fixture = editDoc(noMatchesDoc(), (doc) => {
 		if (prompt === "beside Results with clock") {
+			const list = doc.modules[HOST_MODULE].caseListConfig;
+			if (!list) throw new Error("Missing patient list");
+			list.calculatedSorts = [shuffledOrder()];
 			doc.modules[HOST_MODULE].caseSearchConfig = {
 				formsReadSearch: true,
 				workflow: "skipToResults",
@@ -9948,6 +10145,7 @@ it.each([
 		timeout: 60_000,
 	},
 	async ({ type, automatic, maximum, count, writesNote }) => {
+		const shuffled = type === "close" && !automatic;
 		const name = plainColumn(
 			testUuid("bounded-close-case-name"),
 			"case_name",
@@ -9972,6 +10170,7 @@ it.each([
 						listColumnOrder: [name.uuid],
 						detailColumnOrder: [name.uuid],
 						searchInputs: [],
+						...(shuffled && { calculatedSorts: [shuffledOrder()] }),
 						selection: {
 							kind: "multiple",
 							maximum,
@@ -10073,6 +10272,28 @@ it.each([
 					selectedCount: count,
 				});
 			} else if (!automatic) {
+				// Checking a box still needs a visible row. A direct bounded
+				// selection can span all 101 eligible cases in the chosen order.
+				const page = z
+					.object({ rows: z.array(z.object({ case_id: z.string() })) })
+					.parse(current.observation.results);
+				expect(page.rows).toHaveLength(50);
+				const visible = new Set(page.rows.map((row) => row.case_id));
+				const other = ordered.find((id) => !visible.has(id));
+				if (!other) throw new Error("Expected a case on another page.");
+				expect(
+					await step({ kind: "checkRecords", checked: true, caseIds: [other] }),
+				).toMatchObject({
+					completed: false,
+					error: "A record is no longer on this page of results.",
+				});
+				expect(
+					await step({
+						kind: "checkRecords",
+						checked: true,
+						caseIds: [page.rows[0].case_id],
+					}),
+				).toMatchObject({ checkedCount: 1 });
 				expect(await step({ kind: "select", caseIds: ordered })).toMatchObject({
 					screen: "menu",
 					selected: ordered.map((id) => expect.objectContaining({ id })),
@@ -10092,6 +10313,15 @@ it.each([
 			expect(saved.rows.map(({ case_id }) => case_id)).toEqual(
 				type === "close" ? caseIds : [],
 			);
+			if (shuffled) {
+				expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
+					screen: "browse",
+				});
+				expect(await step({ kind: "select", caseIds: ordered })).toMatchObject({
+					completed: false,
+					error: "The selected records are no longer available.",
+				});
+			}
 			if (writesNote) {
 				const noted = await sql<{ case_id: string }>`
 					SELECT case_id FROM ${sql.id(appTestNamespace(current.testId), "cases")}
@@ -10124,6 +10354,7 @@ it.each(["browse", "search"] as const)(
 			const household = draft.modules[draft.moduleOrder[0]];
 			if (!household.caseListConfig)
 				throw new Error("The source has no case list.");
+			household.caseListConfig.calculatedSorts = [shuffledOrder()];
 			household.caseListConfig.searchInputs = [
 				simpleSearchInputDef(
 					testUuid("member-details-household-search"),

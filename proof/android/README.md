@@ -205,7 +205,10 @@ The requests (`Reader.java`):
     search finds (`EntityListAdapter.filterByString`) for every word any row
     shows, in the words' own order, each also misspelled, with fuzzy search
     as installed, on and off (a sort's or a search's rows each by the first
-    text it shows), once a list in each language. A filter that has not
+    text it shows), once a list in each language. The Sort menu runs on its
+    own copy of the list. With `captureSortRows`, each choice records the rows
+    in `before` as well as the resulting `rows` so a test can compare the
+    order on a single load. A filter that has not
     finished within two minutes fails the request. The walk's case is opened
     as a tap on its row opens it (a walk whose case the list does not show
     ends there, `unlisted`; a list a form leads to opens the walk's own case

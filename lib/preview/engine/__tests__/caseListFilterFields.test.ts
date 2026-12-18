@@ -4,13 +4,29 @@
 // its ties through.
 
 import { describe, expect, it } from "vitest";
-import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
-import { proseText } from "@/lib/domain";
+import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildDoc,
+	editDoc,
+	f,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
+import {
+	type CalculatedSort,
+	type CaseListOrderOptions,
+	calculatedColumn,
+	caseListOrderPlan,
+	columnSort,
+	linkColumn,
+	proseText,
+} from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { caseListRawText } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
 import {
 	calculatedDeviceText,
+	caseListFilterFields,
+	caseListFilterLoading,
 	installedImageReferences,
 	mediaImageReference,
 	orderTermsTie,
@@ -43,26 +59,156 @@ describe("a calculated value as a device's entity holds it", () => {
 	});
 });
 
+const row: CaseRowWithCalculated = {
+	case_id: "a",
+	case_type: "client",
+	case_name: "Amina",
+	app_id: "app",
+	owner_id: "worker",
+	status: "open",
+	opened_on: null,
+	modified_on: null,
+	closed_on: null,
+	external_id: null,
+	parent_case_id: null,
+	properties: { tags: ["vip", "follow_up"] },
+	calculated: {},
+};
+
 describe("a property as a device holds it", () => {
 	it("joins a multi select's tokens with one space, never as JSON", () => {
-		const row = {
-			case_id: "a",
-			case_type: "client",
-			case_name: "Amina",
-			app_id: "app",
-			owner_id: "worker",
-			status: "open",
-			opened_on: null,
-			modified_on: null,
-			closed_on: null,
-			external_id: null,
-			parent_case_id: null,
-			properties: { tags: ["vip", "follow_up"] },
-			calculated: {},
-		} as CaseRowWithCalculated;
 		expect(caseListRawText(row, "tags")).toBe("vip follow_up");
 		expect(caseListRawText(row, "missing")).toBe("");
 	});
+});
+
+describe("faster loading on wide lists", () => {
+	const options: CaseListOrderOptions = {
+		mediaOn: true,
+		calculatedType: () => undefined,
+		expressionText: (column) => column.uuid,
+	};
+
+	it.each([8, 48])(
+		"distinguishes %i links from their sort carriers in one pass over the slots",
+		(size) => {
+			const links = Array.from({ length: size }, (_, i) => ({
+				...linkColumn(testUuid(`link-${i}`), `url_${i}`, "Site", "Open", {
+					sort: columnSort("asc", i),
+				}),
+				loadBehavior: "cache" as const,
+			}));
+			const config = resolveCaseListConfig({
+				columns: links,
+				searchInputs: [],
+				optimizations: true,
+			});
+			const plan = caseListOrderPlan(config, [], options);
+			expect(plan.carriers).toHaveLength(size);
+			// Every carrier survived. Only half the unranked fields survived.
+			// Both share an ID, and either can come last.
+			let visits = 0;
+			const workerSortFields = plan.carriers.flatMap(({ column, rule }, i) => {
+				const ranks = i % 2 ? [rule.order] : [rule.order, undefined];
+				if (i % 4 === 0) ranks.reverse();
+				return ranks.map((rank) => ({
+					get id() {
+						visits++;
+						return column;
+					},
+					column,
+					rank,
+					hasHeading: true,
+					hasSort: rank !== undefined,
+				}));
+			});
+			const loading = caseListFilterLoading(
+				{ ...plan, workerSortFields },
+				config,
+				"optimized-field",
+			);
+			expect(loading?.cached).toEqual(
+				new Set(
+					plan.carriers.filter((_, i) => i % 2 === 0).map((c) => c.column),
+				),
+			);
+			expect(visits).toBeLessThanOrEqual(2 * workerSortFields.length);
+		},
+	);
+
+	it.each([8, 48])(
+		"identifies failed waits among %i keys without rescanning failures per field",
+		(size) => {
+			const calculatedSorts = Array.from(
+				{ length: size },
+				(_, priority): CalculatedSort => ({
+					uuid: testUuid(`wait-${priority}`),
+					priority,
+					direction: "asc",
+					expression: {
+						kind: "call",
+						fn: "sleep",
+						args: [
+							term(literal(priority % 2 ? -1 : 0)),
+							term(literal(priority)),
+						],
+					},
+				}),
+			);
+			const config = resolveCaseListConfig({
+				columns: [
+					{
+						...calculatedColumn(testUuid("code"), "Code", term(literal("A"))),
+						loadBehavior: "defer",
+					},
+				],
+				searchInputs: [],
+				optimizations: true,
+				calculatedSorts,
+			});
+			const plan = caseListOrderPlan(config, [], options);
+			const failures = calculatedSorts
+				.filter((_, i) => i % 2)
+				.map((c) => c.uuid);
+			let visits = 0;
+			const invalidWaits = new Proxy(failures, {
+				get(target, key, receiver) {
+					if (typeof key === "string" && /^\d+$/.test(key)) visits++;
+					return Reflect.get(target, key, receiver);
+				},
+			});
+			const fields = caseListFilterFields(
+				config.columns,
+				{
+					...row,
+					invalidWaits,
+					calculated: Object.fromEntries(
+						calculatedSorts.map(({ uuid }, i) => [
+							uuid,
+							i % 2 ? null : String(i),
+						]),
+					),
+				},
+				{
+					caseProperties: [],
+					calculatedTemporalTypes: new Map(),
+					today: new Date("2026-05-06T12:00:00Z"),
+					projectProse: () => "",
+				},
+				plan,
+				() => undefined,
+				caseListFilterLoading(plan, config, "deferred"),
+			);
+			expect(fields.slice(1)).toEqual(
+				calculatedSorts.map((_, i) =>
+					i % 2
+						? { invalidWait: true }
+						: { text: String(i), sortText: String(i) },
+				),
+			);
+			expect(visits).toBeLessThanOrEqual(2 * failures.length);
+		},
+	);
 });
 
 describe("an uploaded image's path", () => {

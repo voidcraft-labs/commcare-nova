@@ -47,7 +47,10 @@ import {
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
-import { expressionChildren } from "@/lib/domain/expression/children";
+import {
+	type ExpressionNode,
+	expressionChildren,
+} from "@/lib/domain/expression/children";
 import {
 	copiesRestoredCalendarDay,
 	readChosenCaseProperty,
@@ -119,7 +122,11 @@ import {
 	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
-import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import {
+	CASE_ROW_DRAW_FUNCTIONS,
+	CASE_ROW_PAUSE_FUNCTIONS,
+	drawsPerCaseRowCheck,
+} from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import {
 	CASE_BOOLEAN_CALLS,
@@ -159,6 +166,7 @@ import {
 	formAnswersFor,
 	type GeneratedScalar,
 	holdsMultipleChoices,
+	nestedCaseAnchor,
 	operandRow,
 	propertyRow,
 	recordQueryContextFor,
@@ -205,6 +213,17 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
+	/** Android's per-list independent sort. Each evaluation site receives
+	 * a new salt before Postgres evaluates it for the listed case. */
+	nextSortDraw?: () => string;
+	/** Shared only while compiling one coalesce and its nested branches. */
+	readonly coalesceEffects?: Map<ExpressionNode, RowEffects>;
+	/** A sort field whose failure depends on the quick filter. Both
+	 * expressions refer to the outer page row, even in a nested predicate. */
+	readonly deferredWait?: {
+		readonly mark: Expression<string>;
+		readonly failed: Expression<SqlBool>;
+	};
 	/** A calculated column or a trim guard prints Core's NaN as text.
 	 * Its predicates still treat NaN as unordered (`expressionContextFor`). */
 	deviceCaseCalculation?: true;
@@ -339,10 +358,8 @@ export function compileExpression(
 			if (usesCaseDateText(value, ctx)) return compileCaseCopyDate(value, ctx);
 			if (isNumericOperand(value, ctx)) {
 				checkSearchEpochDays(value, "date", ctx);
-				return compileCoreDayNumber(
-					compileExpression(value, ctx),
-					ctx.reading,
-					ctx.bindings.viewerTimeZone,
+				return convertAfterWait(ctx, compileExpression(value, ctx), (days) =>
+					compileCoreDayNumber(days, ctx.reading, ctx.bindings.viewerTimeZone),
 				);
 			}
 			if (
@@ -367,7 +384,11 @@ export function compileExpression(
 			const value = decodedSearchOperand(expr.value, ctx, "datetime");
 			if (isNumericOperand(value, ctx)) {
 				checkSearchEpochDays(value, "datetime", ctx);
-				return compileEpochDayInstant(compileExpression(value, ctx));
+				return convertAfterWait(
+					ctx,
+					compileExpression(value, ctx),
+					compileEpochDayInstant,
+				);
 			}
 			return compileDatetimeCoerce(value, ctx);
 		}
@@ -1432,8 +1453,9 @@ function compileCaseCopyDate(
 	const dateValue = includeClock
 		? copiedClock
 		: sql`(${javaLocalTimestamp(zone, javaWallInstant(zone, copiedClock))})::date`;
-	return sql`(select case when jsonb_typeof(${value}) = 'array' then ${dayValue}
-		else ${dateValue} end
+	const converted = sql`case when jsonb_typeof(${value}) = 'array' then ${dayValue}
+		else ${dateValue} end`;
+	return sql`(select ${afterWait(ctx, converted)}
 		from (select ${compileCaseScalar(expr, ctx)} as value offset 0) as case_date)`;
 }
 
@@ -1535,11 +1557,21 @@ function compileCaseCompressedId(
 		${compileCaseUtf16Value(body, ctx)}, ${caseNodeTestJavaInt32(width, ctx)})`;
 }
 
+/** Core rescopes each predicate to each candidate (EvaluationContext).
+ * Correlate fresh draws at that depth, and key Android's held draws by
+ * the same rows. A text array keeps nulls and arbitrary IDs distinct. */
+function drawRow(ctx: ExpressionCompileContext) {
+	const row = sql.ref<string>(`${ctx.anchorAlias}.case_id`);
+	if (!ctx.drawRowKeys?.length) return row;
+	const keys = ctx.drawRowKeys.map((key) => sql`${sql.ref(key)}::text`);
+	return sql<string>`array[${row}, ${sql.join(keys)}]::text`;
+}
+
 /**
  * `random()` where a case list reads it, in the two slots the admission table
  * holds it in a record rule (`cells.ts`): a device list's filter, which tests
- * each case with it (`caseRowDraw`), and the calculated sort of a menu without
- * Search, which orders by each case's value of it (`caseRowValueDraw`, a key
+ * each case with it (`caseRowDraw`), and the calculated sort on any menu,
+ * which orders by each case's value of it (`caseRowValueDraw`, a key
  * `postgres/sortKeys.ts::sortedBy` computes once per row). Core draws a fresh
  * value in [0, 1) each time it evaluates the call (`XPathRandomFunc.evalBody`),
  * as Postgres's `random()` does. A subquery that reads nothing of the row is
@@ -1548,7 +1580,21 @@ function compileCaseCompressedId(
  * row, bound (`readOnce`) or not.
  */
 function compileCaseRowDraw(ctx: ExpressionCompileContext) {
-	return sql<number>`(random() + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)}))`;
+	if (ctx.nextSortDraw) return heldSortNumber(ctx, ctx.nextSortDraw());
+	return sql<number>`(random() + 0 * length(${drawRow(ctx)}))`;
+}
+
+/** Android filters and sorts the loaded entities again. Preview reads a
+ * bounded SQL page each time, so reproduce each call's draw from its list
+ * load, independent rule, call site and case. A base-36 ID also needs one
+ * draw per character. Use 53 bits for a number strictly below one. */
+function heldSortNumber(
+	ctx: ExpressionCompileContext,
+	salt: string,
+	position = sql`0`,
+) {
+	return sql<number>`((hashtextextended(${salt}::text || ${drawRow(ctx)}, ${position}::bigint)
+		& 9007199254740991) / 9007199254740992::float8)`;
 }
 
 /**
@@ -1588,9 +1634,42 @@ function compileSleep(
 			}),
 		);
 	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
-	const accepted = sql<boolean>`((case when ${caseNodeTestJavaInt32(wait, ctx)} < 0
-		then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
+	const negative = sql<boolean>`${caseNodeTestJavaInt32(wait, ctx)} < 0`;
+	// Only the negative arm may mark the row. Its non-null result rejects
+	// the wait, leaving the value unevaluated. The bit survives a caller
+	// turning that NULL into ordinary text (for example, concat).
+	const accepted = ctx.deferredWait
+		? sql<boolean>`(case when ${negative} then ${ctx.deferredWait.mark} is null
+				else not (${ctx.deferredWait.failed}) end)`
+		: sql<boolean>`((case when ${negative}
+				then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
 	return sql`(case when ${accepted} then (${compileValue(value, ctx)}) end)`;
+}
+
+/** Read the bit only after the operands or selector have been projected
+ * behind OFFSET 0. A failed selector can look false, but Core stops there
+ * before either branch (including a branch that would itself fail). */
+function afterWait<T>(
+	ctx: ExpressionCompileContext,
+	value: AliasableExpression<T>,
+): AliasableExpression<T> {
+	return ctx.deferredWait
+		? sql<T>`(case when not (${ctx.deferredWait.failed}) then (${value}) end)`
+		: value;
+}
+
+/** A conversion may itself reject a blank or malformed argument. Let
+ * the operand mark its row before deciding whether to convert it. */
+function convertAfterWait(
+	ctx: ExpressionCompileContext,
+	operand: AliasableExpression<unknown>,
+	convert: (
+		value: AliasableExpression<unknown>,
+	) => AliasableExpression<unknown>,
+): AliasableExpression<unknown> {
+	return ctx.deferredWait
+		? bindOnce("wait_input", operand, (value) => afterWait(ctx, convert(value)))
+		: convert(operand);
 }
 
 /**
@@ -1601,7 +1680,19 @@ function compileSleep(
  * reads it once, and that binding would otherwise draw once for the read.
  */
 function compileCaseRowUuid(ctx: ExpressionCompileContext) {
-	return sql<string>`(gen_random_uuid()::text || substr(${sql.ref(`${ctx.anchorAlias}.case_id`)}, 1, 0))`;
+	const row = drawRow(ctx);
+	if (ctx.nextSortDraw) {
+		// The 128-bit draw keeps the version and variant bits of a UUIDv4.
+		return bindOnce(
+			"sort_uuid",
+			sql`md5(${ctx.nextSortDraw()}::text || ${row})`,
+			(hex) => sql<string>`overlay(
+				overlay(${hex} placing '4' from 13)
+				placing substr('89ab', 1 + (get_byte(decode(${hex}, 'hex'), 8) & 3), 1)
+				from 17)::uuid::text`,
+		);
+	}
+	return sql<string>`(gen_random_uuid()::text || substr(${row}, 1, 0))`;
 }
 
 /**
@@ -1618,12 +1709,19 @@ function randomBase36(
 	length: Expression<unknown>,
 	ctx: ExpressionCompileContext,
 ) {
-	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	const row = drawRow(ctx);
+	const draw = ctx.nextSortDraw
+		? heldSortNumber(ctx, ctx.nextSortDraw(), sql`digits.ordinal`)
+		: sql`random()`;
+	const size = afterWait(
+		ctx,
+		sql`case when uuid_length.n > ${sql.lit(PREVIEW_UUID_LENGTH_LIMIT)}
+			then (${UUID_TOO_LONG}::text || left(${row}, 0))::bigint else uuid_length.n end`,
+	);
 	return sql<string>`(select coalesce(string_agg(
-		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
+		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(${draw} * 36)::int, 1), ''), '')
 		from (select ${length} + 0 * length(${row}) as n offset 0) as uuid_length
-		cross join lateral generate_series(1::bigint, case when uuid_length.n > ${sql.lit(PREVIEW_UUID_LENGTH_LIMIT)}
-			then (${UUID_TOO_LONG}::text || left(${row}, 0))::bigint else uuid_length.n end))`;
+		cross join lateral generate_series(1::bigint, ${size}) as digits(ordinal))`;
 }
 
 function carriesCaseUtf16(expr: DomainExpression): boolean {
@@ -2125,7 +2223,7 @@ function deviceDayNumberText(
 		ctx.bindings.viewerTimeZone,
 	);
 	return sql<string>`(select case when n::numeric = 'NaN'::numeric then 'NaN'
-		else to_char(${day}, 'YYYY-MM-DD') end
+		else to_char(${afterWait(ctx, day)}, 'YYYY-MM-DD') end
 		from (select (${operand}) as n offset 0) as day_number)`;
 }
 
@@ -2855,7 +2953,9 @@ function compileDatetimeCoerce(
 ): AliasableExpression<unknown> {
 	return (
 		searchTemporalInput(value, "datetime", ctx) ??
-		compilePinnedInstant(compileExpression(value, ctx), "UTC")
+		convertAfterWait(ctx, compileExpression(value, ctx), (text) =>
+			compilePinnedInstant(text, "UTC"),
+		)
 	);
 }
 
@@ -3117,7 +3217,9 @@ function compileDateAdd(
 		});
 	const quantityExpr =
 		numeric === undefined ? compileExpression(quantity, ctx) : eb.val(numeric);
-	const intervalExpr = makeIntervalForUnit(effectiveInterval, quantityExpr);
+	const intervalExpr = convertAfterWait(ctx, quantityExpr, (amount) =>
+		makeIntervalForUnit(effectiveInterval, amount),
+	);
 	if (baseType === "date") {
 		const shiftedDate = eb(eb.cast(dateExpr, "date"), "+", intervalExpr);
 		return eb.cast(shiftedDate, "date");
@@ -3488,14 +3590,45 @@ function compileBranchValue(
 	return compileTemporalBranch(value, ctx, promoteDate);
 }
 
+interface RowEffects {
+	readonly waits: boolean;
+	readonly draws: boolean;
+}
+
+/** A nested fallback asks about its own arguments again. Summarize each
+ * subtree once, including calls inside a term's filters, without retaining
+ * any SQL values or sharing draws between evaluation sites. */
+function rowEffects(
+	node: ExpressionNode,
+	cache: Map<ExpressionNode, RowEffects>,
+): RowEffects {
+	const known = cache.get(node);
+	if (known) return known;
+	let waits = node.kind === "call" && CASE_ROW_PAUSE_FUNCTIONS.has(node.fn);
+	let draws = node.kind === "call" && CASE_ROW_DRAW_FUNCTIONS.has(node.fn);
+	for (const child of expressionChildren(node)) {
+		if (child.kind === "relation") continue;
+		const nested = rowEffects(child.value, cache);
+		waits ||= nested.waits;
+		draws ||= nested.draws;
+	}
+	const effects = { waits, draws };
+	cache.set(node, effects);
+	return effects;
+}
+
 /** Skip blank values while preserving the result's SQL type. Casting only
  * the blank check avoids comparing numbers, dates or booleans with `''`. */
 function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
-	ctx: ExpressionCompileContext,
+	parent: ExpressionCompileContext,
 	branch: BranchCompiler = compileResultBranchValue,
 	heldValue = false,
 ): AliasableExpression<unknown> {
+	const cache = parent.coalesceEffects ?? new Map<ExpressionNode, RowEffects>();
+	const ctx = parent.coalesceEffects
+		? parent
+		: { ...parent, coalesceEffects: cache };
 	const promotions =
 		branch === compileResultBranchValue
 			? temporalBranchPromotions(values, ctx)
@@ -3509,27 +3642,57 @@ function compileCoalesce(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = branch(v, valueContext, promotions[index]);
+		// XpathCoalesceFunc requests an eager pass over every argument before
+		// looking for the first nonblank one. Even the fallback can fail a
+		// wait. A stable value serves both passes. A draw can take a different
+		// branch on the second pass, which runs only if this value is needed.
+		const { waits, draws } = rowEffects(v, cache);
+		const scope = waits ? ctx : valueContext;
+		let compiled: AliasableExpression<unknown>;
+		if (waits && draws) {
+			// Compile the child once. Two copies at each level would double
+			// the SQL for every nested coalesce. The pass identifies each
+			// draw for both the fresh and the held Android calculation.
+			const series = branchAlias(ctx, `passes_${index}`);
+			const key = `${series}.pass`;
+			const child = branch(
+				v,
+				{
+					...ctx,
+					numericBranchDepth: (ctx.numericBranchDepth ?? 0) + 1,
+					drawRowKeys: [...(ctx.drawRowKeys ?? []), key],
+				},
+				promotions[index],
+			);
+			const selected = valueContext.numericBranchCondition ?? sql`true`;
+			compiled = sql`(select (array_agg(result.value order by ${sql.ref(key)} desc))[1]
+				from generate_series(1, case when ${selected} then 2 else 1 end) as ${sql.id(series)}(pass)
+				cross join lateral (select (${child}) as value offset 0) as result)`;
+		} else compiled = branch(v, scope, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
-		if (index === values.length - 1) {
+		if (index === values.length - 1 && !waits && !ctx.deferredWait) {
 			valueExprs.push(compiled);
 			break;
 		}
-		if (valueContext.numericBranchCondition !== undefined) {
+		if (scope.numericBranchCondition !== undefined) {
 			compiled = eb
 				.case()
-				.when(valueContext.numericBranchCondition)
+				.when(scope.numericBranchCondition)
 				.then(compiled)
 				.else(eb.val(null))
 				.end();
 		}
 		const alias = branchAlias(ctx, `coalesce_${index}`);
-		const projection = projectBranchValue(compiled, alias, ctx);
+		const projection = projectBranchValue(afterWait(ctx, compiled), alias, ctx);
 		query = query
 			? query.crossJoinLateral(projection)
 			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
+		if (index === values.length - 1) {
+			valueExprs.push(value);
+			break;
+		}
 		const blank = heldValue
 			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
@@ -3595,15 +3758,17 @@ function compileIf(
 	// `.else` keeps the parameter channel consistent — Kysely
 	// otherwise inlines numbers / booleans / null directly into the
 	// SQL instead of retaining the common bound-value path.
-	return eb.selectFrom(projection).select(
-		eb
-			.case()
-			.when(condExpr as Expression<boolean>)
-			.then(thenExpr)
-			.else(elseExpr)
-			.end()
-			.as("value"),
-	) as unknown as AliasableExpression<unknown>;
+	const result = eb
+		.case()
+		.when(condExpr as Expression<boolean>)
+		.then(thenExpr)
+		.else(elseExpr)
+		.end();
+	return eb
+		.selectFrom(projection)
+		.select(
+			afterWait(ctx, result).as("value"),
+		) as unknown as AliasableExpression<unknown>;
 }
 
 /** A device switch is a chain of independent equalities. Even if every
@@ -3776,7 +3941,9 @@ function compileSwitch(
 		.end();
 	return eb
 		.selectFrom(projection)
-		.select(result.as("value")) as unknown as AliasableExpression<unknown>;
+		.select(
+			afterWait(ctx, result).as("value"),
+		) as unknown as AliasableExpression<unknown>;
 }
 
 /**
@@ -3862,7 +4029,7 @@ function compileCount(
 	// `compileExistsOrMissing`.
 	const whereExpr = compilePredicate(where, {
 		...ctx,
-		anchorAlias: compiledPath.leafAlias,
+		...nestedCaseAnchor(ctx, compiledPath.leafAlias),
 		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
 		currentCaseType: relation.destinationCaseType,
 	});
@@ -3946,7 +4113,7 @@ export function compileRestoredCaseCollection(
 	const rowContext: ExpressionCompileContext = {
 		...ctx,
 		caseDatumPosition: undefined,
-		anchorAlias: rowAlias,
+		...nestedCaseAnchor(ctx, rowAlias),
 		listedCaseAlias: ctx.listedCaseAlias ?? ctx.anchorAlias,
 		listedCaseType:
 			ctx.listedCaseAlias === undefined

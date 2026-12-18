@@ -42,7 +42,7 @@ import { isInvalidDistanceCenterError } from "../../sql/compileCaseDistance";
 import type { Database } from "../../sql/database";
 import { SLEEP_NEGATIVE } from "../../sql/sleepWait";
 import { isUuidLengthOverLimitError } from "../../sql/uuidLength";
-import { buildCaseTypeMap } from "../../store";
+import { buildCaseTypeMap, type SortKey } from "../../store";
 import { PostgresCaseStore } from "../store";
 
 const database = setupPerTestDatabase({
@@ -515,6 +515,91 @@ describe("a case list that calls sleep()", () => {
 			await timed(() => ordered(store, sleep(LONG, code), "desc")),
 		).toEqual(byCode);
 	}, 60_000);
+
+	it("refines deferred peer groups across folded, numeric and ordinary keys before paging", async () => {
+		const store = await emptyStore();
+		for (const [name, value, color] of [
+			["Émil", "01", "blue"],
+			["émil", "2", "blue"],
+			["EMIL", "1", "red"],
+			["Emma", "1", "blue"],
+			["Emil", "1", "blue"],
+		])
+			await store.insert({
+				appId: APP,
+				row: {
+					case_type: HOUSEHOLD.name,
+					case_name: name,
+					properties: { code: value, colors: [color] },
+				},
+			});
+		const text = {
+			kind: "expression",
+			direction: "asc",
+			blanks: "first",
+			normalizeSort: true,
+			comparator: "text",
+		} as const;
+		const deferred = (uuid: string) => ({ uuid, deferredWait: true as const });
+		const sort: SortKey[] = [
+			{ ...text, expression: term(prop(HOUSEHOLD.name, "case_name")) },
+			{
+				...text,
+				comparator: "integer",
+				expression: sleep(number(0), code),
+				orderCalculation: deferred("numeric"),
+			},
+			{ ...text, expression: term(prop(HOUSEHOLD.name, "colors")) },
+			{
+				...text,
+				direction: "desc",
+				expression: sleep(number(0), code),
+				orderCalculation: deferred("spelling"),
+			},
+			{
+				...text,
+				expression: sleep(number(-1), code),
+				orderCalculation: deferred("failure"),
+			},
+		];
+		const read = (limit: number) =>
+			store.query({ ...base, sort, limit, filterBeforeSort: true });
+		// No row ties on all four keys. The failed comparison stays asleep
+		// on a partial page and its internal partition ID must stay private.
+		const partial = await read(4);
+		expect(partial.map((row) => row.case_name)).toEqual([
+			"Emil",
+			"Émil",
+			"EMIL",
+			"émil",
+		]);
+		expect(partial.map((row) => row.calculated.spelling)).toEqual([
+			"1",
+			"01",
+			null,
+			null,
+		]);
+		for (const row of partial) {
+			expect(row.sortPeers).toBeUndefined();
+			expect(row.invalidWaits).toBeUndefined();
+		}
+		// Quick Filter can inspect every value when the list fits one page.
+		// The first two records tie until the text comparison of their codes.
+		const full = await read(5);
+		const ids = full.map((row) => row.case_id);
+		expect(full.map((row) => row.case_name)).toEqual([
+			...partial.map((row) => row.case_name),
+			"Emma",
+		]);
+		const first = ids.slice(0, 2).sort()[0];
+		expect(full.map((row) => row.sortPeers?.spelling)).toEqual([
+			first,
+			first,
+			...ids.slice(2),
+		]);
+		expect(full.map((row) => row.sortPeers?.failure)).toEqual(ids);
+		for (const row of full) expect(row.invalidWaits).toEqual(["failure"]);
+	});
 
 	it.each([
 		["a blank wait", term(literal(""))],

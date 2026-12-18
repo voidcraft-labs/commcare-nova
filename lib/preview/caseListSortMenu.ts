@@ -76,6 +76,12 @@ function detailFields(
 	plan: CaseListOrderPlan,
 	columns: readonly Column[],
 ): readonly SortField[] {
+	const sources = new Map<string, Column>();
+	if (plan.carriers.length)
+		for (const column of columns) {
+			const id = column.uuid;
+			if (!sources.has(id)) sources.set(id, column);
+		}
 	const fields: SortField[] = [
 		...plan.fields.map((field) => ({
 			column: field.column,
@@ -83,9 +89,7 @@ function detailFields(
 			rule: field.rule,
 		})),
 		...plan.carriers.flatMap((carrier) => {
-			const column = columns.find(
-				(candidate) => candidate.uuid === carrier.column,
-			);
+			const column = sources.get(carrier.column);
 			return column === undefined
 				? []
 				: [{ column, hidden: true, rule: carrier.rule }];
@@ -107,16 +111,18 @@ function detailFields(
 		})),
 	];
 	if (!plan.workerSortFields) return fields;
-	const byRank = new Map(
-		fields.flatMap((field) =>
-			field.rule === undefined ? [] : [[field.rule.order, field] as const],
-		),
-	);
+	const byRank = new Map<number, SortField>();
+	const byColumn = new Map<string, SortField>();
+	for (const field of fields) {
+		if (field.rule) byRank.set(field.rule.order, field);
+		// A link and its carrier share a column. The slot shows the first
+		// field's label, even when a later field supplies its ordering rule.
+		const id = field.column.uuid;
+		if (!byColumn.has(id)) byColumn.set(id, field);
+	}
 	return plan.workerSortFields.flatMap(({ id, column, rank, hasHeading }) => {
 		const byOrder = rank === undefined ? undefined : byRank.get(rank);
-		const own =
-			(id === column ? byOrder : undefined) ??
-			fields.find((field) => field.column.uuid === column);
+		const own = (id === column ? byOrder : undefined) ?? byColumn.get(column);
 		return own === undefined
 			? []
 			: [
@@ -189,6 +195,9 @@ export function caseListSortOptions(args: {
 				: field.column.kind === "overdue-marker"
 					? ""
 					: field.column.header;
+	const pick = choice.picks[0];
+	const ordered =
+		pick && rules.lists === "named-fields" ? [] : listOrderFields(fields);
 	const listed =
 		rules.lists === "named-fields"
 			? fields.filter(
@@ -197,9 +206,11 @@ export function caseListSortOptions(args: {
 						((!field.hidden && field.column.kind !== "overdue-marker") ||
 							nameOf(field) !== ""),
 				)
-			: listOrderFields(fields).filter((field) => tiled || !field.hidden);
-	const pick = choice.picks[0];
-	const ordered = listOrderFields(fields);
+			: ordered.filter((field) => tiled || !field.hidden);
+	const priorities =
+		pick || rules.marks === "pick-only"
+			? undefined
+			: new Map(ordered.map((field, index) => [field, index + 1]));
 	return listed.map((field): CaseListSortOption => {
 		const option = {
 			...(field.id !== undefined && { id: field.id }),
@@ -219,13 +230,12 @@ export function caseListSortOptions(args: {
 						: arrowOf(direction, pick.reversed),
 			};
 		}
-		if (rules.marks === "pick-only") return option;
-		const place = ordered.indexOf(field);
-		if (place < 0) return option;
+		const priority = priorities?.get(field);
+		if (priority === undefined) return option;
 		return {
 			...option,
 			arrow: arrowOf(direction, false),
-			...(ordered.length > 1 && { priority: place + 1 }),
+			...(ordered.length > 1 && { priority }),
 		};
 	});
 }
@@ -245,13 +255,13 @@ export function pickCaseListSort(
 	rules: PreviewPlatformRules["sortMenu"],
 ): CaseListSortChoice {
 	const latest = choice.picks[0];
-	const ordered = listOrderFields(detailFields(plan, columns));
-	const reversed =
-		latest === undefined
-			? rules.firstPickOfOnlyRule === "reverses" &&
-				ordered.length === 1 &&
-				(ordered[0]?.id ?? ordered[0]?.column.uuid) === column
-			: latest.column === column && !latest.reversed;
+	let reversed = latest?.column === column && !latest.reversed;
+	if (!latest && rules.firstPickOfOnlyRule === "reverses") {
+		const ordered = detailFields(plan, columns).filter((field) => field.rule);
+		reversed =
+			ordered.length === 1 &&
+			(ordered[0].id ?? ordered[0].column.uuid) === column;
+	}
 	const pick = { column, reversed };
 	return rules.ties === "earlier-order"
 		? {

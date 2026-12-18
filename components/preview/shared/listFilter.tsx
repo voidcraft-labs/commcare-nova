@@ -3,12 +3,10 @@
 // The case list's own filter box, and the rule it runs: Core's entity
 // filter (`lib/preview/listFilterMatch.ts`), the one CommCare runs when a
 // worker types into a list's search box. Every typed term has to match
-// somewhere in the row, with accents folded and case ignored; with the project
-// space's fuzzy search on, a near miss also matches a word of a field's sort
-// text. A device matches every field of the list, so the box also matches each
-// field hidden from Results and each carrier of the list's order plan, each
-// read as the device holds it. How the
-// typed text splits into terms, what closeness does to the order and what an
+// somewhere in the row. With the project space's fuzzy search on, a near
+// miss also matches a word of a field's sort text. Core reads every field,
+// including hidden ones, the carriers and independent order calculations.
+// How typed text splits into terms, what closeness does to the order and what an
 // emptied box does are the platform's (`PreviewPlatformRules.listFilter`). It
 // runs entirely client-side over the rows already on screen: the authored
 // search fields query the case store, this narrows what came back.
@@ -26,10 +24,15 @@ import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
 import {
 	caseListFilterFields,
-	caseListOrderTerms,
+	caseListFilterLoading,
+	caseListOrderTermsForChoice,
 	type ImageReference,
 	orderTermsTie,
 } from "@/lib/preview/engine/caseListFilterFields";
+import {
+	PreviewDataRefusal,
+	readPreviewScreen,
+} from "@/lib/preview/engine/dataRefusal";
 import { filterTerms, rowFilterScore } from "@/lib/preview/listFilterMatch";
 import type { PreviewPlatformRules } from "@/lib/preview/platform";
 import { useDeferredFocus } from "@/lib/ui/hooks/useDeferredFocus";
@@ -41,6 +44,8 @@ import { useWorkerMessage } from "./WorkerText";
 export interface ListFilterOptions {
 	readonly fuzzy: boolean;
 	readonly rules: PreviewPlatformRules["listFilter"];
+	/** Faster loading on the list enables the individual column choices. */
+	readonly optimizations?: true;
 	readonly edited: boolean;
 	readonly imageReference: ImageReference;
 	/** The worker's picks in the list's Sort by, which ordered the rows;
@@ -53,19 +58,19 @@ export interface ListFilterOptions {
  *
  * A row's fields are what a device's filter reads
  * (`lib/preview/engine/caseListFilterFields.ts::caseListFilterFields`): the
- * text each field's template evaluates to, which is not always what its cell
- * draws.
+ * template on ordinary lists or the sort value on optimized lists.
  *
  * The matches keep the given order with `fuzzy` off. With `fuzzy` on they
  * are stably re-sorted by ascending score: over the whole list under
  * `closest-first`, and under `closest-among-ties` within each run of matches
- * the rows' order ties on every term (`caseListOrderTerms`, `orderTermsTie`),
+ * the rows' order ties on every term (`caseListOrderTermsForChoice`, `orderTermsTie`),
  * as Formplayer sorts the filter's closest-first matches again with a stable
  * sort by the order it shows: the worker's pick alone where there is one,
  * else the list's own (`EntityScreenHelper.initEntities`: `filterEntities`,
  * then `sortEntities` by `sortIndex` or the detail's sort fields). An empty text returns every row under `skipped`
- * and before the worker has edited the box; once edited, `runs-once-edited`
- * runs it as the one empty term it splits into. Text of separators alone
+ * and before the worker has edited the box or picked a sort. Android's
+ * EntitySelectActivity calls filterByString after every pick, including
+ * the one empty term an untouched box splits into. Text of separators alone
  * gives no terms, which every row passes.
  */
 export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
@@ -78,15 +83,28 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 ): readonly Row[] {
 	if (
 		filterText === "" &&
-		(options.rules.emptyText === "skipped" || !options.edited)
+		(options.rules.emptyText === "skipped" ||
+			(!options.edited && !options.sortChoice?.picks.length))
 	)
 		return rows;
 	const terms = filterTerms(filterText, options.rules.terms);
 	if (terms.length === 0) return rows;
+	const loading = caseListFilterLoading(
+		plan,
+		options,
+		options.rules.sortTextWhen,
+	);
 	const matches = rows.flatMap((row) => {
 		const verdict = rowFilterScore(
 			terms,
-			caseListFilterFields(columns, row, context, plan, options.imageReference),
+			caseListFilterFields(
+				columns,
+				row,
+				context,
+				plan,
+				options.imageReference,
+				loading,
+			),
 			options.fuzzy,
 		);
 		return verdict.matches ? [{ row, score: verdict.score }] : [];
@@ -98,14 +116,14 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 		return matches.sort(byScore).map((match) => match.row);
 	const ordered: Row[] = [];
 	let run: { row: Row; score: number }[] = [];
-	let runTerms: ReturnType<typeof caseListOrderTerms> = [];
+	const orderTerms = caseListOrderTermsForChoice(
+		plan,
+		options.sortChoice,
+		loading,
+	);
+	let runTerms: ReturnType<typeof orderTerms> = [];
 	for (const match of matches) {
-		const matchTerms = caseListOrderTerms(
-			match.row,
-			context,
-			plan,
-			options.sortChoice,
-		);
+		const matchTerms = orderTerms(match.row, context);
 		if (run.length > 0 && !orderTermsTie(runTerms, matchTerms)) {
 			for (const tied of run.sort(byScore)) ordered.push(tied.row);
 			run = [];
@@ -115,6 +133,47 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 	}
 	for (const tied of run.sort(byScore)) ordered.push(tied.row);
 	return ordered;
+}
+
+/** EntityScreenHelper sorts after filtering. A negative wait in a sort
+ * key matters only when two matches tie on every preceding key. Use the
+ * store's exact prefix groups, including for a picked key with no prefix. */
+function checkComparisons(rows: readonly CaseRowWithCalculated[]) {
+	const failed = new Map<string, Set<string>>();
+	for (const row of rows) {
+		for (const uuid of row.invalidWaits ?? []) {
+			const peer = row.sortPeers?.[uuid];
+			if (peer === undefined) continue;
+			const peers = failed.get(uuid) ?? new Set<string>();
+			peers.add(peer);
+			failed.set(uuid, peers);
+		}
+	}
+	for (const [uuid, peers] of failed) {
+		const seen = new Set<string>();
+		for (const row of rows) {
+			const peer = row.sortPeers?.[uuid];
+			if (peer === undefined || !peers.has(peer)) continue;
+			if (seen.has(peer))
+				throw new PreviewDataRefusal({ kind: "negative-sort-wait" });
+			seen.add(peer);
+		}
+	}
+}
+
+/** Keep the original page for edits and Clear. A stopped filter has no
+ * rows to count, group, map or choose, even on a partial match. */
+export function readFilteredPage(
+	...args: Parameters<typeof rowsMatchingFilterText>
+) {
+	const read = readPreviewScreen(() => {
+		const rows = rowsMatchingFilterText(...args);
+		checkComparisons(rows);
+		return rows;
+	});
+	return read.kind === "read"
+		? { rows: read.value, refusal: undefined }
+		: { rows: [], refusal: read.refusal };
 }
 
 /**

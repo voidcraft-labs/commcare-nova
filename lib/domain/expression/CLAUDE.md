@@ -179,9 +179,11 @@ the projected index. Its properties keep their reference identities. Only
 an unchanged equality supplies that prior binding when editing. New ID
 operands follow the declared destination.
 In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
-evaluated (`XPathSleepFunc.evalBody`); the list filter and the calculated sort
-of a menu without Search hold it (`vocabulary/caseRowDraws.ts`), and the case
-store compiles it to that value with no wait. Its wait there is not held to
+evaluated (`XPathSleepFunc.evalBody`). A calculated sort runs on the device,
+including on Search results. A list filter can also use `sleep()` unless
+Search sends that filter to HQ as its search condition
+(`vocabulary/caseRowDraws.ts`). The case store returns the value without
+waiting. Its wait there is not held to
 the number-literal check: Core reads text that is no number as a wait of 0
 (`FunctionUtils.toInt`). Form logic keeps its untyped
 reading, which Preview's form worker evaluates and waits in.

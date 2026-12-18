@@ -2026,6 +2026,16 @@ store compares text lowercased by code point, a number only where its trimmed
 text is a plain decimal, and places blanks by the rule's `blanks` whatever its
 direction (`lib/case-store/postgres/store.ts`).
 
+The list's order and quick filter share the platform's choice of entity
+loader (`caseListFilterLoading`). On a deferred list in Web Apps or a
+list with an optimized field on Android, Core's
+`AsyncEntity.evaluateSortData` applies `StringUtils.normalize` to each
+sort expression, including an uncached independent rule. Preview strips
+U+0300 through U+036F after NFD before deciding blanks and comparing keys.
+The quick filter uses the same comparison for ties. A Sort by pick with
+no sort expression still reads the field's original template. Ordinary
+loading keeps accents, as does caching alone in Web Apps.
+
 A column read through a relation (`Column.via`) reads the related case's value
 as the device holds it, which the case store projects beside the row under the
 column's uuid in `row.calculated` (`QueryArgs.related`,
@@ -2038,11 +2048,66 @@ Independent order calculations read case rows in the same SQL query as the
 visible fields' sort rules. An Android distance rule reads the current
 worker fix once per query, uses Core's rounded metres, and assigns a missing
 case location the sentinel 2147483647. Changing the worker fix can reverse
-the row order. Named calculations join the Android Sort by choices under
-their translated name without adding a visible cell.
+the row order. A visible worker-distance field keeps this sort value even
+without a rank. `runtimeRelatedReads` supplies its `distanceSortId` beside
+the kilometres label for Results. The case store projects the metres once
+whether or not the worker picks Distance. When two named slots display
+the same distance, the first can inherit the metres key from the second.
+Picking the second orders by its kilometres label and leaves the first
+slot's filter value in metres. Named calculations join the
+Android Sort by choices under their translated name without adding a
+visible cell.
 
-The quick filter (`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
-matches what a device's search matches, all from the plan: each shown column's
+Independent calculations using `random()` or `uuid()` follow
+`PreviewPlatformRules.orderDraws`. Web Apps gets fresh draws on every page
+request. Formplayer filters the whole list before paging
+(`EntityScreenHelper.initEntities`, `EntityListResponse.paginateEntities`).
+When all results fit, editing **Filter results** requests fresh draws.
+Resetting a Sort by pick already makes that request. When only a page is loaded,
+Preview's **Filter this page** narrows that page in place. It keeps the
+draws and the pick, since either change could replace the cases being filtered.
+Before a Search runs, the empty answer map belongs to the draft. Only a
+relevant action with `searchRun.hasSubmitted` supplies a Search population,
+including a blank submission or automatic Search. A fixed registration
+result still has its own case IDs. Android opens a list with a Search
+action on the worker's device cases. Inline Search opens on its fields
+instead. Back can restore a submitted Search on a newly mounted list.
+While its answers or action condition are pending, `caseListReadsResults`
+keeps the device browse list and its Register action out of view.
+When a table refresh leaves the Search action undecided, `caseListSearch`
+pauses the read. If the action still applies, the worker keeps the page,
+sort and filter. `useCaseListPage` rechecks which cases the worker can
+choose on every restore change, including a new lookup manifest, and
+retires choices made before that change. Android keeps each case's order
+draws through that read and a visit to Details. A fresh list, Search,
+Preview session or replacement of the case population gets fresh draws.
+This identity affects ordering alone. Search
+still uses its own request criteria, order and cutoff before any device sort.
+When the quick filter reads a sort value, it uses the exact value that
+ordered the case. Details reads
+its own calculated columns by case ID and skips independent list sorts,
+including any the short detail dropped from a named tile.
+
+Web Apps can open a deferred list without reading a negative `sleep()`
+when earlier keys break every tie. In that case the store projects the
+skipped values only for the returned page. A valid blank is an empty
+string. `invalidWaits` identifies a failure by column. If a quick filter
+term reaches such a column before finding a match, `readFilteredPage`
+returns the refusal instead of partial results. The worker can still
+edit or clear the filter. A wait needed to order an unfiltered list or
+choose a page fails on read.
+
+Web Apps keeps the filter on a sort pick (`CloudcareUrl.setSort`).
+The next read takes `filterBeforeSort` without the text. When the entire
+list fits, the store returns the cases tied on every earlier comparison
+as `sortPeers` for each deferred key. `readFilteredPage` checks the
+remaining ties after matching. A failed wait stops a comparison only if
+at least two matches still need that key. The same rule covers a whole
+page of tile groups before the cards are rebuilt.
+
+On an ordinary list the quick filter
+(`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
+matches each shown column's
 text, each hidden field's text (the raw property, or a hidden calculated
 column's value), and each carrier's raw value, in a tile list too. A field's
 text is what the device's entity holds, the string its template evaluates to
@@ -2055,12 +2120,29 @@ of the first entry its value holds, read from the image's media row
 registry; a row not yet read holds no text); a calculated column holds XPath's
 string of its value (`true`, `false`, a date's ISO day) though the cell reads
 Yes, No or a formatted date; a multi select's raw value is its tokens joined by
-one space. The rule is
-Core's entity filter, ported in `lib/preview/listFilterMatch.ts`
-(`StringUtils.normalize` and `fuzzyMatch`, `EntitySortUtil.sortEntities`):
-accents folded, every term required, and with fuzzy search on a near miss
-matched against a word of each field's sort text, the value its plan key
-orders by (a field with no key has none; a carrier's raw value is its own).
+one space. An independent order calculation has a blank template, so on
+an ordinary list only fuzzy search can match its sort value.
+
+`caseListFilterLoading` follows the short detail's actual loading choices.
+Web Apps uses Core's `AsyncEntity` for a deferred detail
+(`EntityScreenHelper.initEntities`). Android requires a deferred or cached
+detail with at least one deferred or cached field (`EntityLoaderHelper`,
+`Detail.shouldOptimize`). A hidden field carries neither choice and contributes
+neither flag to the detail. This includes a raw named tile slot and an
+Android-only custom tile cell, both stored in the invisible format. A named
+tile rebuilds its slots without those field flags and can retain the detail
+flags. The filter reads the surviving sorts in physical slot order.
+
+`AsyncEntity.getNormalizedField` calls `getSortField` for **every** field.
+That makes an independent calculation's returned value available to a
+substring match and gives a date its raw sort value. A field without a
+sort contributes nothing unless the detail enables caching and the field
+itself is uncached. In that case `evaluateSortData` uses the template
+verbatim. Core lowercases it for a substring match without folding accents
+and uses the original words for fuzzy matching. Otherwise Core normalizes
+each value, folding accents. Every term must match, with fuzzy search also
+trying the words of each field's sort text (`lib/preview/listFilterMatch.ts`,
+`StringUtils.normalize`, `StringUtils.fuzzyMatch`, `EntitySortUtil.sortEntities`).
 The platform rule `listFilter` holds what each runtime does around it: Web
 Apps splits the typed text on single spaces, skips an empty text and, with
 fuzzy search on, orders the matches closest first only among the rows the
@@ -2069,11 +2151,12 @@ the filter's matches by score, then Formplayer sorts them again with a stable
 sort by the order it shows, the worker's Sort by pick alone where there is one
 and the list's order otherwise, `EntityScreenHelper.initEntities`), judging a
 tie by each key's text as the case store compares it
-(`caseListFilterFields.ts::caseListOrderTerms` over the list's
-`CaseListSortChoice`, `orderTermsTie`); Android splits on runs of
-whitespace, puts the closest matches first across the whole list and, once
-the worker has typed, runs an emptied box as one empty
-term. The required question's asterisk follows the platform rule
+(`caseListFilterFields.ts::caseListOrderTermsForChoice` resolves the list's
+`CaseListSortChoice` once before `orderTermsTie` compares the matching rows).
+Android splits on runs of whitespace and puts the closest matches first across the whole list.
+Android runs an emptied box as one empty term. A pick also runs the
+untouched box that way (`EntitySelectActivity.getSortOptionsList`,
+`EntityListAdapter.filterByString`). The required question's asterisk follows the platform rule
 `requiredMark` (`platform.ts::requiredMarkShown`): every one in Web Apps, and
 on Android only where the project space's
 `cc-label-required-questions-with-asterisk` is `yes`, Nova's own value being
@@ -2109,16 +2192,18 @@ numbered in the list's own order before a pick; and Web Apps' sort fields
 (`Detail.getOrderedFieldIndicesForSorting`): every one in a tile list's Sort
 By, only the shown ones in a list of columns, where Web Apps sorts by a
 clicked header and Preview offers the same fields in its menu. A pick orders
-by that field alone (`caseListOrder.ts::caseListSingleFieldOrder`, rule 11);
-picking it again turns it around, and on Android a first pick of the list's
+by that field alone (`caseListOrder.ts::caseListPickedOrders`, rule 11).
+Picking it again turns it around, and on Android a first pick of the list's
 only sort field turns it around at once (`SortableEntityAdapter.sort`).
 Android keeps the earlier picks, newest first, then the list's own rules, to
 break ties, since it sorts the list it holds again with a stable sort; Web
 Apps sorts afresh by the one pick (`EntityScreenHelper.sortEntities`), and
-new filter text lets the pick go (`CloudcareUrl.setSearch`). The choice is
+new full-list filter text lets the pick go (`CloudcareUrl.setSearch`).
+Preview's page-only filter keeps it as described above. The choice is
 `CaseListSortChoice`, plain JSON on `loadCasesAction`'s `sortChoice`,
-checked by `caseListSortChoiceSchema`; `buildCaseStoreSortKeys` puts the
-picks' keys first, so the case store orders every page by them, and a pick
+checked by `caseListSortChoiceSchema`. `buildCaseStoreSortKeys` resolves all
+retained picks against one index of the plan and puts their keys first,
+so the case store orders every page by them, and a pick
 the plan no longer holds orders nothing. The choice belongs to the list's
 authored identity and the platform, and a pick keeps the page.
 
@@ -3237,11 +3322,10 @@ condition on `commcare_project` pass here and fail for half the workers.
 server-side, and `DeploymentTargetProvider` carries it — durable server state,
 so deliberately not the ephemeral session store.
 
-The same rule carries two kept settings. Fuzzy search in case lists: the list
-filter is Core's entity filter (`lib/preview/listFilterMatch.ts`), with accents
-folded, every term required, and with the project space's
-`cc-fuzzy-search-enabled` on, a near miss matched against each sorted field's
-words. The platform rule `listFilter` holds what each runtime does around it:
+The same rule carries two kept settings. With the project space's
+`cc-fuzzy-search-enabled` on, Core's list filter also tries a near miss
+against the words of each field's sort value (see Results order and the
+quick filter). The platform rule `listFilter` holds what each runtime does around it:
 Web Apps splits the typed text on single spaces, keeps the list's own order and
 skips an empty text; Android splits on runs of whitespace, puts the closest
 matches first and, once the worker has typed, runs an emptied box as one empty

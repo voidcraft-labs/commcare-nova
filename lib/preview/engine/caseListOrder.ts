@@ -24,6 +24,7 @@ import {
 	caseListOrderPlan,
 	casePropertyOptionOccurrence,
 	casePropertyOptionTranslationUnitId,
+	caseTypeIn,
 	effectiveCaseTypes,
 	type LanguageTag,
 	type LocalizedValue,
@@ -35,8 +36,11 @@ import {
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { declaredPlatforms, type Platform } from "@/lib/domain/platforms";
 import type { CaseListSortChoice } from "../caseListSortMenu";
+import { effectivePreviewPlatform, previewPlatformRules } from "../platform";
 import type { CaseStoreOrder } from "./caseDataBindingHelpers";
+import { caseListFilterLoading } from "./caseListFilterFields";
 
 /**
  * The plan of `mod`'s list over the module's effective case type catalog,
@@ -48,9 +52,9 @@ export function previewCaseListOrderPlan(
 	doc: BlueprintDoc,
 	caseListConfig: CaseListConfig,
 ): CaseListOrderPlan {
-	const caseProperties =
-		effectiveCaseTypes(doc).find((type) => type.name === mod.caseType)
-			?.properties ?? [];
+	const caseProperties = mod.caseType
+		? (caseTypeIn(effectiveCaseTypes(doc), mod.caseType)?.properties ?? [])
+		: [];
 	return caseListOrderPlan(
 		caseListConfig,
 		caseProperties,
@@ -181,7 +185,8 @@ export function previewCaseListOrderLocale(
  * `caseListConfig`, the case type's catalog, and the text its sort keys read
  * in `language`. The Results list's server read and the app test runtime
  * both read their cases in this order, the Results list with the worker's
- * picks in its Sort by (`choice`) first.
+ * picks in its Sort by (`choice`) first. The worker's platform chooses
+ * the entity loader for both ordering and the quick filter.
  */
 export function previewCaseStoreOrder(
 	mod: Module & { readonly caseType: string },
@@ -190,12 +195,24 @@ export function previewCaseStoreOrder(
 	language: LanguageTag,
 	choice?: CaseListSortChoice,
 	target?: "case" | "search",
+	platform: Platform = effectivePreviewPlatform(
+		declaredPlatforms(doc),
+		undefined,
+	),
 ): CaseStoreOrder {
 	const caseTypes = effectiveCaseTypes(doc);
+	const plan = previewWorkerCaseListOrderPlan(mod, doc, caseListConfig, target);
+	const loading = caseListFilterLoading(
+		plan,
+		caseListConfig,
+		previewPlatformRules(platform).listFilter.sortTextWhen,
+	);
 	return {
-		plan: previewWorkerCaseListOrderPlan(mod, doc, caseListConfig, target),
-		caseProperties:
-			caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [],
+		plan,
+		...(loading && { normalizeSort: true as const }),
+		...(loading &&
+			platform === "web-apps" && { deferSortWaits: true as const }),
+		caseProperties: caseTypeIn(caseTypes, mod.caseType)?.properties ?? [],
 		caseTypes,
 		locale: previewCaseListOrderLocale(doc, mod.caseType, language),
 		...(choice !== undefined && { choice }),

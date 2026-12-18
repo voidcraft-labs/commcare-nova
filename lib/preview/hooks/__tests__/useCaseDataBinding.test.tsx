@@ -7,18 +7,60 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildDoc,
+	caseListConfig,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ReconcilerContext,
 	type ReconcilerContextValue,
 } from "@/lib/collab/context";
+import { createLookupManifestBroker } from "@/lib/collab/lookupManifestFrame";
+import {
+	promptLookupContext,
+	promptLookupRows,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
 import { BlueprintDocProvider } from "@/lib/doc/provider";
-import type { BlueprintDoc, CaseListConfig, CaseType } from "@/lib/domain";
-import { literal, matchAll, term } from "@/lib/domain/expression";
+import {
+	type BlueprintDoc,
+	type CaseListConfig,
+	type CaseType,
+	simpleSearchInputDef,
+} from "@/lib/domain";
+import {
+	count,
+	eq,
+	gt,
+	ifExpr,
+	literal,
+	matchAll,
+	term,
+} from "@/lib/domain/expression";
+import { uuidSchema } from "@/lib/domain/uuid";
+import { androidDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import type {
 	CaseRowWithCalculated,
 	LoadCasesResult,
 } from "@/lib/preview/engine/caseDataBindingTypes";
+import {
+	previewAsMe,
+	previewSessionValues,
+} from "@/lib/preview/engine/identity";
+import {
+	predicateLookupsCovered,
+	previewLookupData,
+} from "@/lib/preview/engine/lookupEvaluation";
+import {
+	usePreviewPlatformRules,
+	usePreviewSearchState,
+	usePreviewSessionId,
+} from "@/lib/session/hooks";
+import {
+	actionSearch,
+	submittedSearchOf,
+} from "@/lib/session/previewSearchState";
 import { BuilderSessionContext } from "@/lib/session/provider";
 import { createBuilderSessionStore } from "@/lib/session/store";
 
@@ -33,6 +75,9 @@ vi.mock("@/lib/preview/engine/caseDataBinding", () => ({
 	loadCaseDataAction: vi.fn(),
 	populateSampleCasesAction: vi.fn(),
 	resetSampleCasesAction: vi.fn(),
+}));
+vi.mock("@/lib/preview/engine/openSearchRangesAction", () => ({
+	openSearchRangesAction: vi.fn(),
 }));
 
 import {
@@ -52,6 +97,8 @@ import {
 	useCases,
 	useResetSampleCases,
 } from "../useCaseDataBinding";
+import { useCaseListPage, useCaseListSearch } from "../useCaseListPage";
+import { useSearchInputRunState } from "../useSearchInputRunState";
 
 const APP_ID = "app-hook-test";
 
@@ -359,6 +406,226 @@ describe("useCases query constraints", () => {
 				pageOffset: 50,
 			}),
 		);
+	});
+
+	it("pauses Android Search page two during a lookup refresh and redraws only for a new submission or session", async () => {
+		if (promptLookupContext.kind !== "available")
+			throw new Error("This Search reads the regions table.");
+		const definitions = promptLookupContext.definitions;
+		const [regions] = definitions;
+		const initial = previewLookupData({
+			projectRevision: "1",
+			definitions,
+			rowsByTable: promptLookupRows,
+		});
+		const refreshed = previewLookupData({
+			projectRevision: "2",
+			definitions,
+			rowsByTable: new Map(
+				[...promptLookupRows].map(([id, rows]) => [id, rows.slice(1)]),
+			),
+		});
+		const worker = previewSessionValues(
+			previewAsMe({ id: "worker", name: "Worker" }),
+			androidDevice(),
+		);
+		const session = createBuilderSessionStore({ appId: APP_ID });
+		session.getState().setPreviewPlatform("android");
+		session.getState().setPreviewing(true);
+		const broker = createLookupManifestBroker();
+		const context = scopeContext("list");
+		context.subscribeAppOrganization = () => () => {};
+		context.subscribeLookupManifest = broker.subscribe;
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<BuilderSessionContext value={session}>
+				<ReconcilerContext value={context}>
+					<Doc>{children}</Doc>
+				</ReconcilerContext>
+			</BuilderSessionContext>
+		);
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		const regionCount = count({
+			kind: "table-rows",
+			tableId: regions.id,
+			where: [],
+		});
+		const condition = gt(regionCount, literal(0));
+		config.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("patient-name"),
+				"patient_name",
+				"Name",
+				"text",
+				"case_name",
+				{
+					default: ifExpr(
+						eq(regionCount, literal(3)),
+						term(literal("Ada")),
+						term(literal("Bea")),
+					),
+				},
+			),
+		];
+		config.calculatedSorts = [
+			{
+				uuid: testUuid("visit-order"),
+				expression: { kind: "call", fn: "random", args: [] },
+				direction: "asc",
+				priority: 0,
+			},
+		];
+		const blueprint = buildDoc({
+			appId: APP_ID,
+			caseTypes: [PATIENT],
+			modules: [
+				{
+					name: "Visits",
+					caseType: PATIENT.name,
+					caseListMenuItem: {},
+					caseListConfig: config,
+					caseSearchConfig: { searchButtonDisplayCondition: condition },
+				},
+			],
+		});
+		const moduleUuid = blueprint.moduleOrder[0];
+		const answers = { patient_name: "Sam" };
+		session.getState().setPreviewSearchState(moduleUuid, actionSearch(answers));
+		const reply: LoadCasesResult = {
+			kind: "rows",
+			rows: [CASE_ROW],
+			constraintSource: "worker-search",
+		};
+		vi.mocked(loadCasesAction).mockResolvedValue(reply);
+		const { result, rerender } = renderHook(
+			({ lookup }) => {
+				const rules = usePreviewPlatformRules();
+				const previewSessionId = usePreviewSessionId();
+				const standing = submittedSearchOf(usePreviewSearchState(moduleUuid));
+				const run = useSearchInputRunState({
+					scopeKey: previewSessionId,
+					searchInputs: config.searchInputs,
+					session: worker,
+					rules,
+					environment: { doc: blueprint, moduleUuid, lookup },
+					lookupLoading: !lookup,
+				});
+				// The action stays relevant on both revisions. While its table
+				// loads, a standing Search must never fall back to Browse.
+				const search = useCaseListSearch(true, "browse", {
+					hasSubmitted: run.hasSubmitted,
+					submitted: run.submitted,
+					standingSearch: !!standing,
+					readsRegisteredCase: false,
+					searchRelevant: predicateLookupsCovered(condition, lookup)
+						? true
+						: "undecided",
+				});
+				const list = useCaseListPage({
+					appId: APP_ID,
+					scopeEpoch: 0,
+					moduleUuid,
+					previewSessionId,
+					previewPersonaUuid: undefined,
+					standingSubmission: standing?.submission ?? "",
+					listShown: true,
+					platform: "android",
+					orderDraws: rules.orderDraws,
+					caseTypeName: PATIENT.name,
+					config,
+					orderConfig: config,
+					placeExclusions: undefined,
+					search: search.forPlace,
+					replacementRevision: 0,
+				});
+				const { state } = useCases({
+					appId: APP_ID,
+					blueprint,
+					moduleUuid,
+					caseType: search.readsList ? PATIENT.name : undefined,
+					caseListConfig: config,
+					search: search.active !== undefined,
+					inputValues: search.active,
+					page: list.page,
+					requestScopeKey: list.selectionScopeKey,
+					orderDrawLoad: list.orderDrawLoad,
+				});
+				return { state, run, list };
+			},
+			{
+				wrapper,
+				initialProps: { lookup: initial as typeof initial | undefined },
+			},
+		);
+		const read = async (offset: number, searched = true) => {
+			await waitFor(() => expect(result.current.state.kind).toBe("rows"));
+			const request = vi.mocked(loadCasesAction).mock.lastCall?.[0];
+			expect(request).toMatchObject({
+				device: { platform: "android" },
+				page: { offset, limit: 50 },
+				inputValues: searched ? answers : undefined,
+			});
+			expect(request?.search === true).toBe(searched);
+			return uuidSchema.parse(request?.orderDrawLoad);
+		};
+		expect(result.current.run.defaults.get("patient_name")).toBe("Ada");
+		expect(loadCasesAction).not.toHaveBeenCalled();
+		const draft = new Map(Object.entries(answers));
+		act(() => result.current.run.restore(draft));
+		const load = await read(0);
+		act(() => result.current.list.selectPage(1));
+		expect(await read(50)).toBe(load);
+		const selectedUnder = result.current.list.selectionScopeKey;
+		rerender({ lookup: undefined });
+		expect(result.current.run.refreshing).toBe(true);
+		expect(result.current.state.kind).toBe("idle");
+		let release: ((value: LoadCasesResult) => void) | undefined;
+		vi.mocked(loadCasesAction).mockImplementationOnce(() =>
+			ownedActionPromise((resolve) => {
+				release = resolve;
+			}),
+		);
+		act(() => {
+			expect(
+				broker.install({
+					projectId: "project",
+					projectRevision: "2",
+					tables: [
+						{
+							id: regions.id,
+							name: regions.name,
+							tag: regions.tag,
+							columnCount: regions.columns.length,
+							rowCount: 2,
+							dataBytes: 100,
+							definitionRevision: "1",
+							rowsRevision: "2",
+							tableRevision: "2",
+						},
+					],
+				}),
+			).toBe(true);
+		});
+		expect(result.current.list.selectionScopeKey).not.toBe(selectedUnder);
+		expect(result.current.list.orderDrawLoad).toBe(load);
+		expect(result.current.list.page.offset).toBe(50);
+		expect(loadCasesAction).toHaveBeenCalledTimes(2);
+		rerender({ lookup: refreshed });
+		expect(result.current.run.defaults.get("patient_name")).toBe("Bea");
+		expect(result.current.state.kind).toBe("loading");
+		await act(async () => release?.(reply));
+		expect(await read(50)).toBe(load);
+		expect(loadCasesAction).toHaveBeenCalledTimes(3);
+		act(() => {
+			result.current.run.submit(draft);
+			session
+				.getState()
+				.setPreviewSearchState(moduleUuid, actionSearch(answers));
+		});
+		const next = await read(0);
+		expect(next).not.toBe(load);
+		expect(loadCasesAction).toHaveBeenCalledTimes(4);
+		act(() => session.getState().setPreviewSearchRevision("new-calendar"));
+		expect(await read(0, false)).not.toBe(next);
 	});
 
 	it("keeps reload dependencies fixed-length when pagination appears", async () => {

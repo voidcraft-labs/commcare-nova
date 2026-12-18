@@ -587,8 +587,13 @@ export interface PreviewPlatformRules {
 	 * (`adapters/EntityStringFilterer.java::buildMatchList`), and runs every
 	 * change once the worker has typed, an emptied box included, which is one
 	 * empty term (`adapters/EntityStringFilterer.java`, `isFilterEmpty`).
+	 * Core's AsyncEntity matches sort text on every field. Web Apps chooses
+	 * it for a deferred detail (EntityScreenHelper.initEntities), Android
+	 * for a deferred or cached detail with an optimized field
+	 * (EntityLoaderHelper, Detail.shouldOptimize).
 	 */
 	readonly listFilter: {
+		readonly sortTextWhen: "deferred" | "optimized-field";
 		readonly terms: "single-spaces" | "whitespace-runs";
 		readonly fuzzyOrder: "closest-among-ties" | "closest-first";
 		readonly emptyText: "skipped" | "runs-once-edited";
@@ -665,6 +670,10 @@ export interface PreviewPlatformRules {
 		readonly back: "address" | "new-list";
 		readonly search: "keeps-sort" | "new-list";
 	};
+	/** A device evaluates each entity's independent sort as it loads.
+	 * Formplayer rebuilds the entities for a page request. Android filters
+	 * and sorts the loaded entities until the worker opens another list. */
+	readonly orderDraws: "per-request" | "per-load";
 	/** A menu or form badge's evaluated text. Web Apps shows the text
 	 *  Formplayer returns as the command's `badgeText` whole, in list and grid
 	 *  styles (`menus/views.js`); Android's `MenuAdapter.updateBadgeView`
@@ -844,6 +853,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		logo: true,
 		caseListActionMedia: "text-only",
 		listFilter: Object.freeze({
+			sortTextWhen: "deferred",
 			terms: "single-spaces",
 			fuzzyOrder: "closest-among-ties",
 			emptyText: "skipped",
@@ -857,6 +867,7 @@ export const PREVIEW_PLATFORM_RULES = {
 			marks: "pick-only",
 		}),
 		caseListReturn: Object.freeze({ back: "address", search: "keeps-sort" }),
+		orderDraws: "per-request",
 		menuBadge: "whole",
 		gridMenuAudio: "none",
 		caseMap: "switched-first-address",
@@ -982,6 +993,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		logo: false,
 		caseListActionMedia: "shown",
 		listFilter: Object.freeze({
+			sortTextWhen: "optimized-field",
 			terms: "whitespace-runs",
 			fuzzyOrder: "closest-first",
 			emptyText: "runs-once-edited",
@@ -995,6 +1007,7 @@ export const PREVIEW_PLATFORM_RULES = {
 			marks: "list-order-and-pick",
 		}),
 		caseListReturn: Object.freeze({ back: "new-list", search: "new-list" }),
+		orderDraws: "per-load",
 		menuBadge: "shortened",
 		gridMenuAudio: "hold",
 		caseMap: "address-and-layers",

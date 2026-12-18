@@ -272,6 +272,11 @@ export function useCases(args: {
 	 *  (`lib/preview/caseListSortMenu.ts`). A new choice reads the list again
 	 *  with the settled rows kept on screen, as any other query edit does. */
 	sortChoice?: CaseListSortChoice;
+	/** The filter is local. Sample its presence only on an actual read.
+	 * Editing it requests a new read only for a full-list redraw. */
+	filterBeforeSort?: boolean;
+	filterRedraw?: number;
+	orderDrawLoad?: string;
 }): {
 	state: LoadingState<LoadCasesResult>;
 	/** Server-derived cause of the effective query's narrowing. Blank prompt
@@ -317,6 +322,9 @@ export function useCases(args: {
 		csqlRuntime,
 		chosenCaseIds,
 		sortChoice,
+		filterBeforeSort,
+		filterRedraw,
+		orderDrawLoad,
 	} = args;
 	const journal = useDeviceJournal();
 	const caseIdsKey = caseIds === undefined ? "all" : caseIds.join("\u0001");
@@ -379,6 +387,8 @@ export function useCases(args: {
 			chosenCaseIds,
 			androidPriorLookupReceipts,
 			sortChoice,
+			filterRedraw,
+			orderDrawLoad,
 		],
 		[
 			requestIdentity,
@@ -397,6 +407,8 @@ export function useCases(args: {
 			chosenCaseIds,
 			androidPriorLookupReceipts,
 			sortChoice,
+			filterRedraw,
+			orderDrawLoad,
 		],
 	);
 	interface KeyedCasesState {
@@ -470,6 +482,8 @@ export function useCases(args: {
 								...(chosenCaseIds !== undefined && { chosenCaseIds }),
 								...(sortChoice !== undefined &&
 									sortChoice.picks.length > 0 && { sortChoice }),
+								...(filterBeforeSort && { filterBeforeSort: true as const }),
+								...(orderDrawLoad && { orderDrawLoad }),
 								viewerLocation: readsHere
 									? viewerPositionStore.getState().takeForListRead()
 									: null,

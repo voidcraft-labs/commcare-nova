@@ -482,6 +482,7 @@ function caseStoreOrder(
 		readonly language?: string;
 		readonly sortChoice?: CaseListSortChoice;
 	},
+	platform: PreviewDevice["platform"],
 	searched = false,
 ): CaseStoreOrder | undefined {
 	if (
@@ -500,6 +501,7 @@ function caseStoreOrder(
 		args.language ?? effectiveAppLocalization(doc.localization).sourceLanguage,
 		sortChoiceOf(args.sortChoice),
 		searched && !moduleFormsReadSearch(mod) ? "search" : "case",
+		platform,
 	);
 }
 
@@ -663,6 +665,10 @@ type RunningCaseReadArgs = {
 	/** The worker's picks in the list's Sort by
 	 *  (`lib/preview/caseListSortMenu.ts`), plain JSON. */
 	sortChoice?: CaseListSortChoice;
+	/** Formplayer compares matches only. The filter text stays in Preview. */
+	filterBeforeSort?: true;
+	/** Identifies an Android list load for ordering alone. */
+	orderDrawLoad?: string;
 };
 
 /** A running read made ready: the store bound to the worker and the read's
@@ -1066,8 +1072,13 @@ async function prepareRunningCaseRead(
 	const order = caseStoreOrder(
 		environment?.doc ?? context.blueprint,
 		args,
+		device.platform,
 		searched,
 	);
+	const drawLoad =
+		rules.orderDraws === "per-load"
+			? uuidSchema.safeParse(args.orderDrawLoad).data
+			: undefined;
 	/* A device read no value arrived for: the store can't read it, and
 	 * answering without it would not be the device's search. */
 	if (searchCsql?.unfoldedDeviceRead === true)
@@ -1098,7 +1109,11 @@ async function prepareRunningCaseRead(
 			caseIds: args.caseIds,
 			caseTypeSchemas,
 			caseListConfig: args.caseListConfig,
-			...(order !== undefined && { order }),
+			...(order !== undefined && {
+				order: drawLoad ? { ...order, drawLoad } : order,
+			}),
+			...(args.filterBeforeSort === true &&
+				order?.deferSortWaits && { filterBeforeSort: true as const }),
 			parentCase: args.parentCase,
 			inputValues,
 			...(searchCsql !== undefined && { searchCsql }),
@@ -3996,11 +4011,15 @@ export async function loadFilterPreviewAction(args: {
 				args.excludedOwnerIdsExpression !== undefined &&
 				excludedOwnerClauseWritten(args.excludedOwnerIdsExpression),
 			caseTypeSchemas: buildCaseTypeMap(candidateDoc),
-			order: caseStoreOrder(candidateDoc, {
-				caseType: args.caseType,
-				caseListConfig: parsedConfig.data,
-				moduleUuid: args.moduleUuid,
-			}),
+			order: caseStoreOrder(
+				candidateDoc,
+				{
+					caseType: args.caseType,
+					caseListConfig: parsedConfig.data,
+					moduleUuid: args.moduleUuid,
+				},
+				sampleDevice.platform,
+			),
 		});
 	} catch (err) {
 		// A Project-membership denial (`resolveAppScope` → `AppAccessError`)

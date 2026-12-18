@@ -102,6 +102,7 @@ import {
 	type CaseTileGrouping,
 	type Column,
 	caseListWordingUnitId,
+	caseTypeIn,
 	effectiveCaseTypes,
 	imageMapShowsImages,
 	type Module,
@@ -428,8 +429,7 @@ export function buildShortDetail(args: {
 		args.columnFieldWord?.(column, screen) ??
 		(screen === "short" ? alternateColumns.get(column) : undefined);
 	const caseTypes = effectiveCaseTypes(doc);
-	const caseProperties =
-		caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [];
+	const caseProperties = caseTypeIn(caseTypes, mod.caseType)?.properties ?? [];
 	const mediaInOrder =
 		args.assets !== undefined || args.namedTileOrderOnly === true;
 	const plan = moduleCaseListOrderPlan(
@@ -666,9 +666,7 @@ export function buildShortDetail(args: {
 					)?.sourcePath,
 			),
 			config,
-			config.columns.filter(
-				(column) => column.visibleInList !== false && column.notOnList !== true,
-			),
+			plan.fields.flatMap(({ hidden, column }) => (hidden ? [] : [column])),
 		),
 		strings,
 		translationUnits,

@@ -918,16 +918,15 @@ export function CaseOrderingComposer({
 /** What a list ordered by a value drawn anew for each case does on each
  *  platform (`caseRowDraws.ts`): CommCare works out each case's value once as
  *  the list loads, Web Apps loads it on each request and Android on each
- *  visit, and Preview reads each page as a new load. */
+ *  visit. Preview follows the selected platform. */
 function DrawingOrderNote() {
 	return (
 		<p className="mt-2 text-[13px] leading-relaxed text-nova-text-muted">
-			This order uses random() or uuid(), which draw a new value for each case
-			every time the list loads, so the cases can come in a different order each
-			time. Web Apps loads the list again for every page, so a case can move to
-			another page, while Android keeps one order until the list opens again.
-			Preview loads the list again for every page. To keep the order steady, you
-			can order by a property instead.
+			This order uses random() or uuid() to draw a new value for each case. Web
+			Apps draws again for each page, so a case can move to another page.
+			Android keeps the same values until the list opens again. Preview follows
+			the platform you choose. For a steady order, you can sort by a case
+			property.
 		</p>
 	);
 }
@@ -938,9 +937,8 @@ function DrawingOrderNote() {
 function PreviewDoesNotPauseNote() {
 	return (
 		<p className="mt-2 text-[13px] leading-relaxed text-nova-text-muted">
-			This order uses sleep(), so a phone waits before it works out each case's
-			value, and the list takes longer to open. Preview doesn't pause here: it
-			orders the cases by the same values without waiting.
+			This order uses sleep(), so CommCare waits for each case and the list can
+			take longer to open. Preview sorts by the same values without waiting.
 		</p>
 	);
 }

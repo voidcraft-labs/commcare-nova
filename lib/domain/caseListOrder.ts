@@ -654,6 +654,36 @@ interface Pending {
 	readonly savedFieldSort?: NonNullable<ColumnSort["savedFieldSort"]>;
 }
 
+/** HQ uses the last occurrence of each rule for priority. Keep every
+ * surviving occurrence and insert each run of new rules immediately before
+ * the next surviving rule's last row. New trailing rules stay at the end. */
+function savedSortRows(
+	stored: readonly Uuid[],
+	order: readonly (Uuid | undefined)[],
+): Uuid[] {
+	const wanted = new Set(order);
+	const kept = stored.filter((id) => wanted.has(id));
+	const last = new Map(kept.map((id, index) => [id, index]));
+	const before = new Map<number, Uuid[]>();
+	let additions: Uuid[] = [];
+	for (const id of order) {
+		if (id === undefined) continue;
+		const position = last.get(id);
+		if (position === undefined) additions.push(id);
+		else if (additions.length) {
+			before.set(position, additions);
+			additions = [];
+		}
+	}
+	if (before.size === 0) return kept.concat(additions);
+	const merged: Uuid[] = [];
+	for (const [index, id] of kept.entries()) {
+		for (const added of before.get(index) ?? []) merged.push(added);
+		merged.push(id);
+	}
+	return merged.concat(additions);
+}
+
 /** Whether the short detail carries a column's format, only the hidden
  * field used by ordering, or no field at all. */
 export function shortColumnDisplay(
@@ -991,15 +1021,20 @@ export function caseListOrderPlan(
 	// Named tiles keep the physical rank of each distinct element even if
 	// a later positional element takes its place on the displayed field.
 	const named = config.tile?.namedSlots !== undefined;
-	const sameStoredElement = (a: Pending, b: Pending) =>
-		a.element.kind === "property"
-			? b.element.kind === "property" && a.joinText === b.joinText
-			: b.element.kind === "positional" &&
-				a.element.position === b.element.position;
+	// Property elements are identified by their text, positional elements
+	// by a number. A shared identity cannot keep its own shadowed row.
+	const elementKey = (rule: Pending) =>
+		rule.element.kind === "property" ? rule.joinText : rule.element.position;
+	const distinct = new Map<string | number, Pending | null>();
+	if (named || pending.some((rule) => rule.savedFieldSort))
+		for (const rule of pending) {
+			const key = elementKey(rule);
+			distinct.set(key, distinct.has(key) ? null : rule);
+		}
 	const holdsDistinctElement = (rule: Pending) =>
 		rule.authoredOn !== undefined &&
 		(rule.savedFieldSort !== undefined || named) &&
-		!pending.some((other) => other !== rule && sameStoredElement(rule, other));
+		distinct.get(elementKey(rule)) === rule;
 	const orderOf = new Map<Pending | CalculatedSort, number>();
 	const sequence = [
 		...pending
@@ -1031,22 +1066,10 @@ export function caseListOrderPlan(
 	const ruleId = (rule: Pending | CalculatedSort) =>
 		"uuid" in rule ? rule.uuid : pendingId(rule);
 	const ruleIds = sequence.map(({ rule }) => ruleId(rule));
-	const orderedRuleIds = new Set(ruleIds);
-	const saved = config.tile?.namedSlots
-		? config.savedNamedTileSortRows?.filter((id) => orderedRuleIds.has(id))
-		: undefined;
-	// Insert new rules at their intended default priority while keeping the
-	// surviving HQ occurrences. Trailing rules leave every old rank intact.
-	if (saved) {
-		let insertion = saved.length;
-		const old = new Set(saved);
-		for (let index = ruleIds.length - 1; index >= 0; index--) {
-			const id = ruleIds[index];
-			if (id === undefined) continue;
-			if (old.has(id)) insertion = saved.lastIndexOf(id);
-			else saved.splice(insertion, 0, id);
-		}
-	}
+	const saved =
+		named && config.savedNamedTileSortRows
+			? savedSortRows(config.savedNamedTileSortRows, ruleIds)
+			: undefined;
 	const lastSaved = new Map(
 		saved?.map((uuid, position) => [uuid, position + 1]),
 	);
@@ -1276,79 +1299,108 @@ export function caseListOrderPlan(
 	};
 }
 
-/** Translate a presented tile slot to the stored column that supplies its
- * ordering terms. An unranked physical slot keeps its own resting order. */
-export function caseListSortPick(
-	plan: CaseListOrderPlan,
-	id: string,
-): {
-	readonly column: string;
-	readonly templateOnly: boolean;
-	readonly displayedText: boolean;
-} {
-	const field = plan.workerSortFields?.find((one) => one.id === id);
-	return {
-		column: field?.ruleColumn ?? field?.column ?? id,
-		templateOnly: field !== undefined && field.rank === undefined,
-		displayedText: field !== undefined && !field.hasSort,
-	};
-}
-
 /** How a list orders by one of its fields alone (rule 11). */
 export interface CaseListSingleFieldOrder {
 	readonly key: CaseListSortKey;
+	/** Without a sort value, Core skips accent folding on the field's
+	 * template even when an asynchronous list normalizes its other keys. */
+	readonly templateFallback?: true;
 	readonly comparator: CaseListComparator;
 	readonly direction: SortDirection;
 	readonly blanks: SortBlanks;
 }
 
-/**
- * The order of the list by the field or carrier of `column` alone, the
- * worker's pick in its Sort by menu (rule 11), reversed where `reversed`;
- * `undefined` where the plan holds no such field.
- */
-export function caseListSingleFieldOrder(
-	plan: CaseListOrderPlan,
-	column: string,
-	reversed: boolean,
-): CaseListSingleFieldOrder | undefined {
-	const turn = (direction: SortDirection): SortDirection =>
-		reversed ? (direction === "asc" ? "desc" : "asc") : direction;
-	const {
-		column: picked,
-		templateOnly,
-		displayedText,
-	} = caseListSortPick(plan, column);
-	const calc = templateOnly
-		? undefined
-		: plan.calculations.find((rule) => rule.sort.uuid === picked);
-	if (calc)
-		return {
-			key: { kind: "independent-calculation", sort: calc.sort },
-			comparator: calc.comparator,
-			direction: turn(calc.sort.direction),
-			blanks: calc.blanks,
-		};
-	const carrier = templateOnly
-		? undefined
-		: plan.carriers.find((candidate) => candidate.column === picked);
-	if (carrier !== undefined) {
-		return {
-			key: carrier.key,
-			comparator: carrier.comparator,
-			direction: turn(carrier.rule.direction),
-			blanks: carrier.rule.blanks,
-		};
+/** The column a physical field sorts by and the source of its comparison
+ * text. An independent calculation carries its own source in the key. */
+export interface CaseListPickedOrder {
+	readonly column: string;
+	readonly order: CaseListSingleFieldOrder;
+	readonly field?: CaseListShortField;
+	readonly carrier?: CaseListOrderCarrier;
+}
+
+function firstBy<T>(items: readonly T[], keyOf: (item: T) => string) {
+	const first = new Map<string, T>();
+	for (const item of items) {
+		const key = keyOf(item);
+		if (!first.has(key)) first.set(key, item);
 	}
-	const field = plan.fields.find(
-		(candidate) => candidate.column.uuid === picked,
-	);
-	if (field === undefined) return undefined;
+	return first;
+}
+
+/** Android retains earlier picks as tie breakers. Resolve the whole choice
+ * against one index of the current plan, dropping picks that no longer
+ * exist. A named tile's unranked physical slot keeps its own resting key. */
+export function caseListPickedOrders(
+	plan: CaseListOrderPlan,
+	picks: readonly { readonly column: string; readonly reversed: boolean }[],
+): readonly CaseListPickedOrder[] {
+	if (!picks.length) return [];
+	const physical = firstBy(plan.workerSortFields ?? [], (slot) => slot.id);
+	const calculations = firstBy(plan.calculations, (calc) => calc.sort.uuid);
+	const carriers = firstBy(plan.carriers, (carrier) => carrier.column);
+	const fields = firstBy(plan.fields, (field) => field.column.uuid);
+	const resolved: CaseListPickedOrder[] = [];
+	for (const { column: id, reversed } of picks) {
+		const slot = physical.get(id);
+		const column = slot?.ruleColumn ?? slot?.column ?? id;
+		const templateOnly = slot !== undefined && slot.rank === undefined;
+		const calc = templateOnly ? undefined : calculations.get(column);
+		const carrier = templateOnly ? undefined : carriers.get(column);
+		if (calc) {
+			resolved.push({
+				column,
+				order: {
+					key: { kind: "independent-calculation", sort: calc.sort },
+					comparator: calc.comparator,
+					direction: turn(calc.sort.direction, reversed),
+					blanks: calc.blanks,
+				},
+			});
+		} else if (carrier) {
+			resolved.push({
+				column,
+				carrier,
+				order: {
+					key: carrier.key,
+					comparator: carrier.comparator,
+					direction: turn(carrier.rule.direction, reversed),
+					blanks: carrier.rule.blanks,
+				},
+			});
+		} else {
+			const field = fields.get(column);
+			if (field)
+				resolved.push({
+					column,
+					field,
+					order: caseListSingleFieldOrder(
+						field,
+						reversed,
+						templateOnly,
+						slot !== undefined && !slot.hasSort,
+					),
+				});
+		}
+	}
+	return resolved;
+}
+
+function turn(direction: SortDirection, reversed: boolean): SortDirection {
+	return reversed ? (direction === "asc" ? "desc" : "asc") : direction;
+}
+
+function caseListSingleFieldOrder(
+	field: CaseListShortField,
+	reversed: boolean,
+	templateOnly: boolean,
+	displayedText: boolean,
+): CaseListSingleFieldOrder {
 	if (!templateOnly && field.rule !== undefined && field.key !== undefined) {
 		return {
 			key: field.key,
 			comparator: field.comparator,
-			direction: turn(field.rule.direction),
+			direction: turn(field.rule.direction, reversed),
 			blanks: field.rule.blanks,
 		};
 	}
@@ -1358,7 +1410,7 @@ export function caseListSingleFieldOrder(
 		return {
 			key: resting.key,
 			comparator: resting.comparator,
-			direction: turn("asc"),
+			direction: turn("asc", reversed),
 			blanks: "last",
 		};
 	}
@@ -1385,8 +1437,9 @@ export function caseListSingleFieldOrder(
 	else key = propertyKey("property", shown);
 	return {
 		key,
+		templateFallback: true,
 		comparator: "text",
-		direction: turn("asc"),
+		direction: turn("asc", reversed),
 		blanks: "first",
 	};
 }
