@@ -2473,7 +2473,7 @@ index 000000000..e7962f1e4
 +	});
 +}
 diff --git a/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts b/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
-index 713d17e0f..15bce4837 100644
+index 713d17e0f..5e7a1e770 100644
 --- a/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
 +++ b/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
 @@ -7,10 +7,9 @@
@@ -2729,7 +2729,7 @@ index 713d17e0f..15bce4837 100644
  		]);
  		const body = exportedBody(doc, {
  			modules: (modules) => {
-@@ -205,46 +160,420 @@ describe("the hidden column that loads the session a lookup sends", () => {
+@@ -205,46 +160,444 @@ describe("the hidden column that loads the session a lookup sends", () => {
  				return modules;
  			},
  		});
@@ -2742,12 +2742,8 @@ index 713d17e0f..15bce4837 100644
 +		const read = await readList(body, { suiteDetails: SESSION_LOADED });
 +		expect(read.list.columns).toHaveLength(3);
 +		expect(read.changes).toEqual([]);
- 	});
- 
--	it("refuses a list HQ's build leaves without the session", async () => {
--		const doc = app(tiled(), { tile: true });
--		const outcome = readHqApp({
--			...(await inputFor(exportedBody(doc))),
++	});
++
 +	it.each(["first bring-in", "HQ deleted the column"])(
 +		"keeps the lookup and discloses exactly one hidden column on publish (%s)",
 +		async (scenario) => {
@@ -2798,8 +2794,12 @@ index 713d17e0f..15bce4837 100644
 +		const emitted = shortOf(exportedBody(read.doc));
 +		expect(emitted.lookup_extras).toEqual(shortOf(body).lookup_extras);
 +		expect(emitted.columns.at(-1)).toMatchObject({ field: GENERATED_FIELD });
-+	});
-+
+ 	});
+ 
+-	it("refuses a list HQ's build leaves without the session", async () => {
+-		const doc = app(tiled(), { tile: true });
+-		const outcome = readHqApp({
+-			...(await inputFor(exportedBody(doc))),
 +	it("keeps the two calculated arguments distinct beside a worker detail across publishes", async () => {
 +		const doc = app(undefined, {}, [
 +			{ name: "worker", expression: workerName },
@@ -2850,7 +2850,9 @@ index 713d17e0f..15bce4837 100644
 +		const next = await readList(published, {
 +			suiteDetails: SESSION_LOADED,
 +			...existing(first.doc),
-+		});
+ 		});
+-		expect(outcome.kind).toBe("account");
+-		if (outcome.kind !== "account") return;
 +		expect(next.list.deviceLookup).toEqual(listOf(doc).deviceLookup);
 +		expect(next.changes).toEqual([]);
 +		expect(shortOf(exportedBody(next.doc)).lookup_extras).toEqual(
@@ -2883,9 +2885,7 @@ index 713d17e0f..15bce4837 100644
 +		const value = `if(${test}, ${CONTEXT}/username, 'guest')`;
 +		const body = exportedBody(app(), {
 +			expand: { lookupSessionLists: new Set() },
- 		});
--		expect(outcome.kind).toBe("account");
--		if (outcome.kind !== "account") return;
++		});
 +		shortOf(body).lookup_extras[0].value = value;
 +		const outcome = readHqApp(
 +			await inputFor(body, { suiteDetails: SESSION_LEFT_OUT }),
@@ -2991,15 +2991,39 @@ index 713d17e0f..15bce4837 100644
 +		},
 +	);
 +
-+	it.each(otherSessionFields)("keeps %s when a list column already loads its session", async (field) => {
++	it.each(otherSessionFields)("checks %s in its own expression when the list already loads its session", async (field) => {
 +		const body = exportedBody(
 +			app([calculatedColumn(testUuid("worker"), "Worker", workerName)]),
 +		);
 +		const value = `${CONTEXT}/${field}`;
 +		shortOf(body).lookup_extras[0].value = value;
++		if (field === "window_width") {
++			const read = readHqApp(await inputFor(body, { suiteDetails: SESSION_LOADED }), {claims: "full"});
++			if (read.kind !== "account") throw new Error("A device lookup cannot rely on a window width.");
++			expect(read.defects).toEqual([]);
++			expect(read.findings.map((one) => one.code)).toEqual([
++				"expressions-and-data/session-context-window-width-in-form-logic",
++			]);
++			expect([...read.claims.records()].filter((row) => row.key === "schema:Detail.lookup_extras" && row.where === "/modules/0/case_details/short/lookup_extras")).toMatchObject([{
++				entry: `${M}lookup-extras-global-calculations`,
++				standing: "held",
++			}]);
++			return;
++		}
 +		const read = await readList(body, { suiteDetails: SESSION_LOADED });
 +		expect(read.changes).toEqual([]);
-+		expect(shortOf(exportedBody(read.doc)).lookup_extras[0].value).toBe(value);
++		const sent = exportedBody(read.doc);
++		expect(shortOf(sent).lookup_extras[0].value).toBe(field === "applanguage"
++			? `if(count(${value}) > 0, ${value}, '')`
++			: value);
++		const again = await readList(sent, { suiteDetails: SESSION_LOADED, ...existing(read.doc) });
++		const [first] = read.list.deviceLookup?.extras ?? [];
++		if (!first || !("formula" in first)) throw new Error("Missing session calculation.");
++		expect(again.list.deviceLookup?.extras).toMatchObject([
++			{ name: first.name, uuid: first.uuid, formula: first.formula },
++		]);
++		expect(shortOf(exportedBody(again.doc)).lookup_extras).toEqual(shortOf(sent).lookup_extras);
++		expect(again.changes).toEqual([]);
 +	});
 +
 +	it.each(["first bring-in", "already on Web Apps"])(
@@ -7436,7 +7460,7 @@ index 72907c757..2fb475a4d 100644
  
  
 diff --git a/proof/checks/manifest_value_classes.py b/proof/checks/manifest_value_classes.py
-index 2301f1be8..c3c462cae 100644
+index 2301f1be8..29caead6a 100644
 --- a/proof/checks/manifest_value_classes.py
 +++ b/proof/checks/manifest_value_classes.py
 @@ -101,6 +101,8 @@ class JsonAt:
@@ -7460,7 +7484,7 @@ index 2301f1be8..c3c462cae 100644
          self.configurations = None if configurations is None else tuple(configurations)
          # The app HQ made, on a document made in CommCare HQ: its multimedia map names the files HQ holds for it
          # (``Readings.authored_media``), never those of Nova's local archive.
-@@ -9143,35 +9146,63 @@ def _literal_lookup_text(tree):
+@@ -9143,35 +9146,67 @@ def _literal_lookup_text(tree):
      return tree[:2] == ["call", "concat"] and all(_literal_lookup_text(argument) for argument in tree[2])
  
  
@@ -7516,6 +7540,10 @@ index 2301f1be8..c3c462cae 100644
 +def _checked_lookup_condition(tree):
 +    """Conditions over the same global values. A predicate cannot introduce a case or another session path."""
 +    if tree[0] == "binary":
++        if tree[1] == ">" and tree[2][:2] == ["call", "count"] and tree[3][0] == "number":
++            # The published spelling protects an absent app language.
++            args = tree[2][2]
++            return len(args) == 1 and _lookup_context_field(args[0]) == "applanguage" and float(tree[3][1]) == 0
 +        if tree[1] in {"and", "or"}:
 +            return all(_checked_lookup_condition(side) for side in tree[2:])
 +        return tree[1] in _LOOKUP_COMPARISONS and all(_checked_global_lookup_argument(side) for side in tree[2:])
@@ -7537,7 +7565,7 @@ index 2301f1be8..c3c462cae 100644
      if tree[0] == "binary":
          return tree[1] in {"+", "-", "*", "div", "mod"} and all(
              _checked_global_lookup_argument(value) for value in tree[2:]
-@@ -9179,10 +9210,18 @@ def _checked_global_lookup_argument(tree):
+@@ -9179,10 +9214,18 @@ def _checked_global_lookup_argument(tree):
      if tree[0] != "call":
          return False
      _, name, args = tree
@@ -7557,7 +7585,7 @@ index 2301f1be8..c3c462cae 100644
                  _checked_global_lookup_argument(arg) for arg in args
              )
  
-@@ -9191,28 +9230,43 @@ def _recognized_lookup_argument(value):
+@@ -9191,28 +9234,43 @@ def _recognized_lookup_argument(value):
      parsed = expression_tree(value)
      # Core's Callout.evaluate omits an extra when XPath parsing rejects its saved text.
      # Require both grammars to reject it before treating it as a retained protocol value.
@@ -7612,7 +7640,7 @@ index 2301f1be8..c3c462cae 100644
          tree = expression_tree(value)
          if tree and tree[:2] == ["path", "relative"] and not tree[3]:
              steps = tree[4]
-@@ -9228,75 +9282,165 @@ def _bare_relative_lookup_extra(detail):
+@@ -9228,75 +9286,165 @@ def _bare_relative_lookup_extra(detail):
  
  def lookup_extra_relative_without_case_context(use, manifest):
      detail = _short_lookup(use)
@@ -7825,7 +7853,7 @@ index 2301f1be8..c3c462cae 100644
  
  
  def _case_id_result_template(template):
-@@ -9365,7 +9509,7 @@ def lookup_missing_case_id_result_header(use, manifest):
+@@ -9365,7 +9513,7 @@ def lookup_missing_case_id_result_header(use, manifest):
      detail = _short_lookup(use)
      return (
          detail is not None and _empty_lookup_result_header(detail)
@@ -7834,7 +7862,7 @@ index 2301f1be8..c3c462cae 100644
      )
  
  
-@@ -9373,7 +9517,7 @@ def _lookup_result_with_header(use):
+@@ -9373,7 +9521,7 @@ def _lookup_result_with_header(use):
      detail = _short_lookup(use)
      if (detail is None or detail.get("lookup_display_results") is not True
              or _missing_lookup_arguments(detail)
@@ -7843,7 +7871,7 @@ index 2301f1be8..c3c462cae 100644
          return None
      headings = detail.get("lookup_field_header")
      if not isinstance(headings, dict) or not any(isinstance(text, str) for text in headings.values()):
-@@ -9526,7 +9670,7 @@ def lookup_with_ordered_protocol_rows(use, manifest):
+@@ -9526,7 +9674,7 @@ def lookup_with_ordered_protocol_rows(use, manifest):
          return False
      extras = detail["lookup_extras"]
      return _lookup_has_ordered_protocol_rows(extras) and all(
@@ -7852,7 +7880,7 @@ index 2301f1be8..c3c462cae 100644
      )
  
  
-@@ -9535,7 +9679,7 @@ def lookup_with_generic_calculations(use, manifest):
+@@ -9535,7 +9683,7 @@ def lookup_with_generic_calculations(use, manifest):
      if detail is None or _missing_lookup_arguments(detail) or _lookup_has_other_unsupported_setting(use, manifest, detail):
          return False
      extras = detail["lookup_extras"]
@@ -7861,7 +7889,7 @@ index 2301f1be8..c3c462cae 100644
      return (not _lookup_has_ordered_protocol_rows(extras)
              and all(_recognized_lookup_argument(value) for value in values)
              and any(not (_supported_lookup_value(value) or _native_lookup_integer_sum(value)) for value in values))
-@@ -9592,7 +9736,7 @@ def lookup_outside_fixed_text(use, manifest):
+@@ -9592,7 +9740,7 @@ def lookup_outside_fixed_text(use, manifest):
      detail = _short_lookup(use)
      if detail is None or _missing_lookup_arguments(detail):
          return False
@@ -7870,7 +7898,7 @@ index 2301f1be8..c3c462cae 100644
              or lookup_with_native_integer_sum(use, manifest) or lookup_with_forced_extras(use, manifest)):
          return False
      return _lookup_has_other_unsupported_setting(use, manifest, detail) or lookup_with_nonliteral_arguments(use, manifest)
-@@ -19382,7 +19526,6 @@ VALUE_CLASSES = {
+@@ -19382,7 +19530,6 @@ VALUE_CLASSES = {
      "menus-and-case-lists/lookup-on-the-long-detail-tabbed-or-not": lookup_on_long_detail,
      "menus-and-case-lists/lookup-enabled-lookup-action": lookup_outside_fixed_text,
      "menus-and-case-lists/lookup-extra-relative-without-case-context": lookup_extra_relative_without_case_context,
@@ -7878,7 +7906,7 @@ index 2301f1be8..c3c462cae 100644
      "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps": standalone_result_list_without_web_apps,
      "menus-and-case-lists/lookup-extras-key-value": lookup_with_nonliteral_arguments,
      "menus-and-case-lists/lookup-case-id-result-without-a-header-map": lookup_missing_case_id_result_header,
-@@ -19488,6 +19631,7 @@ POSITIVE_VALUE_CLASSES = {
+@@ -19488,6 +19635,7 @@ POSITIVE_VALUE_CLASSES = {
      ),
      "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": open_relationship_from_unrestricted_text,
      "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": lookup_with_native_integer_sum,
@@ -8499,7 +8527,7 @@ index 000000000..96dca41af
 +    witness.state["releaseDiffers"] = {"differing": ["suite.xml"]}
 +    assert witness.sites() == {}
 diff --git a/proof/checks/test_manifest_value_classes.py b/proof/checks/test_manifest_value_classes.py
-index 86a105535..c4b1cc281 100644
+index 86a105535..68f5c94ce 100644
 --- a/proof/checks/test_manifest_value_classes.py
 +++ b/proof/checks/test_manifest_value_classes.py
 @@ -1808,6 +1808,7 @@ class Shape:
@@ -8546,7 +8574,7 @@ index 86a105535..c4b1cc281 100644
  def _case_list_lookup_shapes():
      valid = {
          "lookup_enabled": True,
-@@ -10793,22 +10823,82 @@ def _case_list_lookup_shapes():
+@@ -10793,22 +10823,83 @@ def _case_list_lookup_shapes():
          "lookup_responses": [{"key": "primary"}, {"key": "fallback"}],
      }
  
@@ -8613,6 +8641,7 @@ index 86a105535..c4b1cc281 100644
 +        for field in ("deviceid", "appversion")
 +    ] + [
 +        [{"key": "more", "value": normalized(f"{context}/deviceid")}],
++        [{"key": "language", "value": f"if(count({context}/applanguage) > 0, {context}/applanguage, '')"}],
 +        [*worker, {"key": "greeting", "value": f"if(false(), {context}/deviceid, 'guest')"}],
 +        [*worker, {"key": "greeting", "value": f"if({context}/deviceid != '', {context}/username, 'guest')"}],
 +    ]
@@ -8636,7 +8665,7 @@ index 86a105535..c4b1cc281 100644
      return {
          "menus-and-case-lists/null-entry-in-case-columns": (
              use(refused, "columns", columns=[_column(), None]),
-@@ -10878,11 +10968,25 @@ def _case_list_lookup_shapes():
+@@ -10878,11 +10969,25 @@ def _case_list_lookup_shapes():
          "menus-and-case-lists/lookup-extra-relative-without-case-context": (
              use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "scan"}]),
              use(refused, "lookup_extras", lookup_extras=dynamic),
@@ -8662,7 +8691,7 @@ index 86a105535..c4b1cc281 100644
              use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
              use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
              use(accepted, "lookup_extras", lookup_extras=dynamic),
-@@ -10896,8 +11000,61 @@ def _case_list_lookup_shapes():
+@@ -10896,8 +11001,61 @@ def _case_list_lookup_shapes():
          ),
          "menus-and-case-lists/lookup-extra-reads-unloaded-session": (
              use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=worker),
@@ -8726,7 +8755,7 @@ index 86a105535..c4b1cc281 100644
          ),
          "menus-and-case-lists/lookup-extras-ordered-protocol-rows": (
              use(refused, "lookup_extras", lookup_extras=[
-@@ -10914,6 +11071,12 @@ def _case_list_lookup_shapes():
+@@ -10914,6 +11072,12 @@ def _case_list_lookup_shapes():
              use(refused, "lookup_extras", lookup_extras=[{"key": "", "value": "'unnamed'"}]),
          ),
          "menus-and-case-lists/lookup-extras-global-calculations": (
@@ -8739,7 +8768,7 @@ index 86a105535..c4b1cc281 100644
              use(refused, "lookup_extras", lookup_extras=[
                  {"key": "mode", "value": "concat('visit-', substr('north', 0, 2))"},
                  {"key": "quantity", "value": "3  *  4"},
-@@ -11807,6 +11970,7 @@ def _shape_uses(shape, manifest, readings=None):
+@@ -11807,6 +11971,7 @@ def _shape_uses(shape, manifest, readings=None):
              configurations=shape.configurations,
              authored=shape.authored,
              read=shape.read,

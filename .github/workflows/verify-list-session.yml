@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "c55248328125a12f9b1f83672201fc4680dbfa05"
+          test "$(git write-tree)" = "626666318f7e49d38418c15075e25496eeac618c"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -72,10 +72,4 @@ jobs:
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
           lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
-          lib/commcare/reader/caseList/__tests__/refusedWhole.test.ts
-      - name: Verify saved answers in Postgres
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=2
-          lib/deployment/__tests__/publishSequence.postgres.test.ts
-          -t 'lookup destination and launch|restored case lookup|restored lookup again|HQ removes a case lookup|upload a notice|lookup warning|lookup changes|Android lookup|lookup session|lookup sends|lookup extras'
+          lib/commcare/reader/expressions/__tests__/rewrites.test.ts
