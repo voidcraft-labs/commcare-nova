@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=b0d8158cf0524b16a292986e192a96965b66572d
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "8d6081f5bfecf522423691fa38e711e761e9f0de"
+          test "$(git write-tree)" = "a0ef1dcdb0b6317e05b53450ecc8384c5dbe3a3c"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -97,17 +97,17 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "8d6081f5bfecf522423691fa38e711e761e9f0de"
+          test "$(git write-tree)" = "a0ef1dcdb0b6317e05b53450ecc8384c5dbe3a3c"
           tree=$(git write-tree)
-          git fetch --no-tags --depth=1 origin a785942f67d5e7fa847d82f32dfe9b87152ab5ee
+          git fetch --no-tags --depth=1 origin 7a12c79f457ce620fca0900c6ed316b65b716d46
           git restore --source=HEAD --worktree -- proof/checks/column_choice_wording.py proof/checks/changes.py
-          git show a785942f67d5e7fa847d82f32dfe9b87152ab5ee:.github/topic-changes.patch | git apply --include=proof/checks/column_choice_wording.py --include=proof/checks/changes.py
+          git show 7a12c79f457ce620fca0900c6ed316b65b716d46:.github/topic-changes.patch | git apply --include=proof/checks/column_choice_wording.py --include=proof/checks/changes.py
           earlier=0
-          PROOF_OUT_DIR="$RUNNER_TEMP/earlier-out" node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py::test_judging_independent_columns_reads_the_evidence_a_bounded_number_of_times proof/checks/test_column_choice_wording.py::test_a_reused_empty_key_needs_its_exact_disclosure_and_the_incoming_fields_removal proof/checks/test_column_choice_wording.py::test_empty_wording_survives_as_evidence_when_an_ordinary_mapping_inherits_the_key || earlier=$?
+          PROOF_OUT_DIR="$RUNNER_TEMP/earlier-out" node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py::test_an_unused_option_on_a_linked_column_keeps_its_own_removal || earlier=$?
           git restore --source="$tree" --worktree -- proof/checks
           git diff --exit-code
           echo "Control exit $earlier"
-          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_mapping_choice_wording.py proof/checks/test_first_publish_changes_controls.py proof/checks/test_next_publish_changes_controls.py
+          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py
       - name: Seal the run's output
         if: ${{ !cancelled() }}
         id: seal

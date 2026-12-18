@@ -2369,7 +2369,7 @@ index 3d40ade9d..6dd455d36 100644
          row = Row(
              evidence.check, evidence.artifact, evidence.path, None if evidence.check == "source" else evidence.kind
 diff --git a/proof/checks/column_choice_wording.py b/proof/checks/column_choice_wording.py
-index 90ce8049d..779df3ace 100644
+index 90ce8049d..6352601b0 100644
 --- a/proof/checks/column_choice_wording.py
 +++ b/proof/checks/column_choice_wording.py
 @@ -2,6 +2,7 @@
@@ -2999,7 +2999,7 @@ index 90ce8049d..779df3ace 100644
                  continue
              value, shadow, _ = languages[code]
              # An empty old key is unused. A destination removed in a
-@@ -466,39 +703,43 @@ def unused_holds(difference, places, sites, unused):
+@@ -466,39 +703,40 @@ def unused_holds(difference, places, sites, unused):
              empty = value == ""
              dormant = shadow is not None and not any(saved for saved, _, _ in languages.values())
              if difference.check == "source":
@@ -3010,14 +3010,15 @@ index 90ce8049d..779df3ace 100644
 +                    (old_key and empty and difference.before == "")
 +                    or (new_key and dormant and difference.before == shadow)
                  )
-             # The new key may already say exactly what the old one did.
-             # Its paired old-key removal always remains visible. Require
-             # both saved apps and the complete matched builds before the
-             # unused entry can share that removal with the spelling move.
+-            # The new key may already say exactly what the old one did.
+-            # Its paired old-key removal always remains visible. Require
+-            # both saved apps and the complete matched builds before the
+-            # unused entry can share that removal with the spelling move.
 -            return (stem == prior and (empty or dormant) and f"/menu{owner}" in places
 -                    and _built_move(difference, records, owner, prior, current, set(places), set(unused)))
-+            return (old_key and (empty or dormant) and f"/menu{owner}" in index.disclosed
-+                    and _built_move(difference, index, owner, prior, current))
++            # An ordinary column can move with a linked override. The group checks every active
++            # owner's disclosure, while this removal must still be the unused option's own.
++            return old_key and (empty or dormant) and _built_move(difference, index, owner, prior, current)
          return False
      return None
  
@@ -3057,7 +3058,7 @@ index 90ce8049d..779df3ace 100644
          for variable, (replacement, languages) in moves.items():
              old, new = prior + variable, current + replacement
              for language, (value, shadow, written) in languages.items():
-@@ -509,9 +750,13 @@ def holds(difference, places, sites, unused=()):
+@@ -509,9 +747,13 @@ def holds(difference, places, sites, unused=()):
                  )
                  if f"/app{removed}" not in disclosed or f"/app{destination}" not in disclosed:
                      continue
@@ -3241,7 +3242,7 @@ index 000000000..4db960448
 +    written = suite_xpath_lexemes.written(suite_cond_as_if.as_if(expression))
 +    return projections, written, dict(sort.attrib) if sort is not None else None
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index fbfbe9871..bf200b7eb 100644
+index fbfbe9871..ec5e3b5dd 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
 @@ -53,10 +53,10 @@ def test_field_and_two_keys_are_required_even_when_the_destination_already_holds
@@ -3322,7 +3323,7 @@ index fbfbe9871..bf200b7eb 100644
  
  
  def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
-@@ -247,6 +304,333 @@ def _next_publish(a, b, before, after, places):
+@@ -247,6 +304,370 @@ def _next_publish(a, b, before, after, places):
      return rows, changes.declared(document, "proof2", rows, sites=replay)[0]
  
  
@@ -3452,18 +3453,17 @@ index fbfbe9871..bf200b7eb 100644
 +    assert not declare(a, b, places)
 +
 +
-+def _notes_key(i):
-+    return f"m0.case_long.case_notes_{i}.enum.ka"
++def _notes_key(i, option="a"):
++    return f"m0.case_long.case_notes_{i}.enum.k{option}"
 +
 +
-+def _shifted_notes(overrides):
++def _shifted_notes(overrides, *, second_option=False):
 +    def example(start):
 +        columns = [{"field": "name"}]
 +        if start == 3:
 +            columns.append({"model": "case", "format": "filter", "field": "dob"})
 +        translations, general, french = {}, [], []
 +        fields = ["<field/>"]
-+        expression = r"replace(join(' ', if(selected(notes, 'a'), $ka, '')), '\s+', ' ')"
 +        for i, override in enumerate(overrides):
 +            locale = _notes_key(i + start)
 +            if override:
@@ -3473,12 +3473,20 @@ index fbfbe9871..bf200b7eb 100644
 +                "model": "case", "field": "notes", "format": "enum", "header": {"en": f"Notes {i}"},
 +                "enum": [{"key": "a", "value": {"en": label}}],
 +            })
-+            fields.append(
-+                f'<field><template><text><xpath function="{expression}"><variable name="ka">'
-+                f'<locale id="{locale}"/></variable></xpath></text></template></field>'
-+            )
 +            general.append(f"{locale}={label}\n")
 +            french.append(f"{locale}={override or label}\n")
++            choices = "if(selected(notes, 'a'), $ka, '')"
++            variables = f'<variable name="ka"><locale id="{locale}"/></variable>'
++            if i == 1 and second_option:
++                other = _notes_key(i + start, "b")
++                columns[-1]["enum"].append({"key": "b", "value": {"en": "Other"}})
++                general.append(f"{other}=Other\n")
++                french.append(f"{other}=Other\n")
++                choices += ", if(selected(notes, 'b'), $kb, '')"
++                variables += f'<variable name="kb"><locale id="{other}"/></variable>'
++            expression = rf"replace(join(' ', {choices}), '\s+', ' ')"
++            fields.append(f'<field><template><text><xpath function="{expression}">{variables}</xpath>'
++                          '</text></template></field>')
 +        body = {
 +            "langs": ["en", "fr"], "translations": {"fr": translations},
 +            "modules": [{"case_details": {"long": {"columns": columns}}}],
@@ -3610,6 +3618,36 @@ index fbfbe9871..bf200b7eb 100644
 +    assert not changes.declared(document, "proof2", [removed], sites=sites)[0]
 +
 +
++@pytest.mark.parametrize("assignment", ["empty", "dormant"])
++def test_an_unused_option_on_a_linked_column_keeps_its_own_removal(assignment):
++    a, b, before, after, places = _shifted_notes(("First", None), second_option=True)
++    old, new = _notes_key(4, "b"), _notes_key(3, "b")
++    key = old if assignment == "empty" else new
++    a["translations"]["fr"][key] = "" if assignment == "empty" else "Retired"
++    if assignment == "dormant":
++        before["fr/app_strings.txt"] += f"{key}=Retired\n"
++    unused = changes.UNUSED_TRANSLATIONS
++    pointer = f"/app/translations/fr/{key}"
++    document = SimpleNamespace(
++        id="choices", kind="corpus", next_publish=(CHANGE, unused), column_choice_wording_places=places,
++        unused_translation_key_places=(pointer, "/menu/0"),
++    )
++    saved = column_choice_wording.move_sites(a, b)
++    sites = changes.merged_sites(saved, column_choice_wording.build_sites(before, after, saved))
++    parsed = [parse_build_files(files, rules=RULES) for files in (before, after)]
++    rows = compare_parsed_builds(*parsed, check="proof2", document="choices")
++    removed = {row.at: row for row in rows if row.kind == "removed" and row.artifact == "app_strings:fr"}
++    shared, separate = removed[f"/{_notes_key(4)}"], removed[f"/{old}"]
++    assert changes.declared(document, "proof2", [shared], sites=sites) == ([shared], {CHANGE})
++    assert changes.declared(document, "proof2", [separate], sites=sites) == ([separate], {CHANGE, unused})
++    assert not changes.differences(document, {"proof1": [], "proof2": rows, "proof3": []}, readers=(), sites=sites)
++    document.column_choice_wording_places = tuple(p for p in places if not p.startswith("/menu/"))
++    assert not changes.declared(document, "proof2", [separate], sites=sites)[0]
++    document.column_choice_wording_places = places
++    document.unused_translation_key_places = (pointer.replace(".kb", ".ka"), "/menu/0")
++    assert not changes.declared(document, "proof2", [separate], sites=sites)[0]
++
++
 +@pytest.mark.parametrize("records", [False, True])
 +def test_the_second_details_tab_owns_its_first_field_and_only_a_records_tab_can_sort_it(records):
 +    nodeset = (" nodeset=\"instance('casedb')/casedb/case[@case_type='village']"
@@ -3656,7 +3694,7 @@ index fbfbe9871..bf200b7eb 100644
  @pytest.mark.parametrize("target", ["case_short", "search_short"])
  def test_case_and_search_share_only_the_same_disclosed_physical_field(target):
      old, new = (key.replace("case_short", target) for key in (OLD, NEW))
-@@ -474,10 +858,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
+@@ -474,10 +895,7 @@ def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profil
          assert any(row.at == f"/translations/fr/{destination}" and row.before == "Dormant  "
                     for row in declare(a, b, places))
          assert any(row.at == f"/{destination}" and row.before == "Dormant" for row in rows)
