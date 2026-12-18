@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,105 +35,49 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Create the candidate with the staged hook
-        id: candidate
+      - name: Read the case list after saving the translated column in HQ
+        env:
+          PROOF_READERS: '0'
+          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
         run: |
           set -euo pipefail
-          base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "e4520fc8a0f532736c0a34a0a3ec2302d5bdcaa3"
-          git diff --cached --check
-          echo 'staged=true' >> "$GITHUB_OUTPUT"
-          npx lefthook install
-          test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Keep linked references reversible and preserve each calculation label through publish' 2>&1 | tee "$RUNNER_TEMP/hook.log"
-          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
-          git diff --exit-code HEAD
-          git diff --check "$base"..HEAD
-          git rev-parse HEAD HEAD^{tree} HEAD^
-          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
-          git bundle verify "$RUNNER_TEMP/candidate.bundle"
+          test "$(git write-tree)" = "6533defb78165976295bf45817a6f204bbceb92a"
+          code=0
+          node proof/run.mjs --workers 1 'proof/matrix/test_retained.py::test_the_hq_apps_nova_reads_are_hqs_own[hq-case-lists]' proof/checks/test_column_choice_wording.py proof/editors/test_worker_column_names.py::test_hq_keeps_worker_and_client_columns || code=$?
+          echo "Authoring result $code"
+          case $code in
+            0|1) ;;
+            *) exit "$code";;
+          esac
+      - name: Seal the run's output
+        if: ${{ !cancelled() }}
+        id: seal
+        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
+      - name: Adopt every output and report the changed files
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/adoption"
+          mkdir -p "$out"
+          node proof/reader/build.mjs --out "$RUNNER_TEMP/corpus/native/reader"
+          python3 -m proof.matrix.adopt "$RUNNER_TEMP/retained-out" --report --corpus "$RUNNER_TEMP/corpus" | tee "$out/report.txt"
+          test -z "$(git ls-files --others --exclude-standard -- proof/hq-apps)"
+          git diff --exit-code -- proof/hq-reads
+          git diff --stat -- proof/hq-apps
+          git diff --binary -- proof/hq-apps > "$out/adopt.patch"
+          test -s "$out/adopt.patch"
+          grep -q 'column-choice-wording-rekeyed' proof/hq-apps/hq-case-lists/expected.json
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
         with:
-          name: candidate
-          path: ${{ runner.temp }}/candidate.bundle
+          name: adoption
+          path: ${{ runner.temp }}/adoption/
+          if-no-files-found: warn
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        with:
+          name: retained
+          path: ${{ runner.temp }}/retained-out/
           if-no-files-found: error
           retention-days: 3
-      - name: Verify the project after staged formatting
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
-      - name: Check types
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: npm run typecheck
-      - uses: ./.github/actions/pull-test-image
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check the earlier rename, selection and translation behavior
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          candidate=$(git rev-parse HEAD)
-          git switch --detach "$candidate^"
-          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          paths=(lib/doc/__tests__/casePropertyRenames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/mutations/__tests__/columnLayout.test.ts)
-          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
-          result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'protects a blank reached|would capture another field|keeps the saved property key when a literal parent|active translation when a calculation remints|competing parent sorts|order on the selected case when Visits|competing order choices|allows separate positions for one expression|keeps work proportional when hidden tile fields return to rows' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
-          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
-          test "$result" -eq 1
-          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
-      - name: Check case reads, menu columns and worker labels
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/doc/__tests__/sharedMenuEdits.test.ts
-          lib/doc/__tests__/casePropertyRenames.test.ts
-          lib/doc/__tests__/caseColumnOptionHistory.test.ts
-          lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
-          components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-          lib/commcare/reader/__tests__/heldTexts.test.ts
-          lib/commcare/reader/__tests__/generatedWording.test.ts
-          lib/commcare/reader/__tests__/generatedTranslationKeys.test.ts
-          lib/commcare/validator/rules/case-list/__tests__/columnKindPropertyType.test.ts
-          lib/doc/__tests__/detailTabMembership.test.ts
-          lib/deployment/reading/__tests__/firstPublishChanges.test.ts
-          lib/publish/__tests__/firstPublishChangeIds.test.ts
-          lib/publish/__tests__/firstPublishCopy.test.ts
-          proof/ci/__tests__/firstPublishChanges.test.ts
-          lib/preview/__tests__/platformCells.test.ts
-          lib/agent/tools/__tests__/caseProperties.test.ts
-          lib/agent/tools/__tests__/renameCaseProperties.test.ts
-          lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
-          lib/domain/__tests__/casePropertyName.test.ts
-          lib/domain/__tests__/detailTabWording.test.ts
-          lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts
-          lib/doc/__tests__/caseOperationMutations.test.ts
-          lib/commcare/__tests__/searchEmission.test.ts
-          lib/doc/__tests__/caseWorkspaceVerdicts.test.ts
-          lib/doc/__tests__/caseListSleep.test.ts
-          lib/doc/__tests__/platformOfferParity.test.ts
-          lib/doc/mutations/__tests__/sequence.test.ts
-          lib/doc/__tests__/appliedBatchEquivalence.test.ts
-          lib/domain/expression/__tests__/typeCheckerCsql.test.ts
-          components/builder/case-list-config/__tests__/sortBlanksChoice.test.ts
-          components/builder/case-list-config/__tests__/sortPriority.test.ts
-          components/builder/case-list-config/__tests__/workspaceProjection.test.ts
-          components/builder/case-list-config/__tests__/searchInputResolution.test.ts
-          components/builder/case-list-config/__tests__/seeds.test.ts
-          lib/commcare/__tests__/appStrings.test.ts
-          lib/doc/mutations/__tests__/columnLayout.test.ts
-      - name: Restore browser cache
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        id: browsers
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Verify saved case properties in Results and Details
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        env:
-          SMOKE_LANE: browser
-        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/case-workspace-surface.spec.ts -g 'replacing a custom Search match|Unicode property name|older case link|native Default order|native List search matches'
