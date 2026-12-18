@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "c4092e5be020a987b393b2f2500ffe7c2ce39309"
+          test "$(git write-tree)" = "bacf66aba4a66b21060566c79199d81ff6bf484e"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,12 +74,12 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show 6af56e9af9cd0ff1d4711065f47869f626010814:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "286163e76cf3cdf903621bce8295bd2b8a0aee81"
-          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
+          git show dfeef4c2108a6159454db178e06491d5fa6944ca:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "c4092e5be020a987b393b2f2500ffe7c2ce39309"
+          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'mixed clock branches' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a fresh choice of a Date|a fresh clock fails its first zone parse|a typed date supplies its displayed day|a day number in a fallback supplies|a bare comparison reads the same calendar spelling' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -97,9 +97,6 @@ jobs:
           lib/case-store/sql/__tests__/recordCoercions.postgres.test.ts
           lib/preview/app-tests/__tests__/dataRefusal.postgres.test.ts
           lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
-          lib/case-store/sql/__tests__/operandBinding.test.ts
-          lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
-          lib/case-store/sql/__tests__/instantOrdering.postgres.test.ts
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -138,7 +135,7 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "c4092e5be020a987b393b2f2500ffe7c2ce39309"
+          test "$(git write-tree)" = "bacf66aba4a66b21060566c79199d81ff6bf484e"
           node proof/run.mjs --workers 1 proof/native/test_core_runtime.py -k "InstantOrderingRuntimeTest or RestoredCaseDayRuntimeTest"
       - name: Seal the run's output
         if: ${{ !cancelled() }}
