@@ -225,6 +225,8 @@ export interface CaseListEmitContext {
 	 */
 	readonly assets?: AssetManifest;
 	readonly imageMappingLocales?: Map<string, CaseImageLocale>;
+	/** One local-to-HQ enum locale stem per choice column and screen. */
+	readonly optionLocaleStems?: Map<string, string>;
 	/**
 	 * Lookup wire naming from the validated definitions snapshot. Present
 	 * only on the local-CCZ path; lookup carriers in calculated columns

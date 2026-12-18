@@ -22,6 +22,7 @@ import {
 	advancedSearchInputDef,
 	blueprintDocSchema,
 	type CaseType,
+	linkColumn,
 	NEW_APP_SETTINGS,
 	plainColumn,
 	simpleSearchInputDef,
@@ -157,6 +158,19 @@ if (scenario === "lookup-sum") {
 		],
 		responses: ["first"],
 	};
+}
+if (scenario === "photo-link") {
+	caseTypes[0].properties.push({
+		name: "aΩprobe",
+		label: proseText("Updated photo"),
+		data_type: "text",
+	});
+	config.columns[1] = linkColumn(
+		dobId,
+		"photo_url",
+		"Client photo",
+		"View photo",
+	);
 }
 if (scenario === "choice-labels-and-values") {
 	caseTypes[0]?.properties.push({

@@ -71,8 +71,8 @@ import {
 } from "@/lib/domain";
 import { type Expression, matchAll } from "@/lib/domain/expression";
 import type { PlatformFeatureId } from "@/lib/domain/platforms";
-import { isDeviceOnlyCaseProperty } from "@/lib/domain/standardCaseProperties";
 import { DISCLOSURE_ROW_CLS } from "@/lib/styles";
+import { searchRequestProperties } from "../searchRequestProperties";
 import { ProjectSearchSettings } from "./ProjectSearchSettings";
 import { SearchWorkflowSetting } from "./SearchWorkflowSetting";
 import {
@@ -185,14 +185,9 @@ export function SearchPanelInspectorBody({
 	const policy = value?.relatedRecords ?? "auto";
 	const property = value?.relatedRecordIdProperty;
 	const properties = [
-		...new Set([
-			...caseTypes
-				.filter((type) => requestedTypes.includes(type.name))
-				.flatMap((type) => type.properties.map((p) => p.name))
-				.filter((name) => !isDeviceOnlyCaseProperty(name)),
-			...(property ? [property] : []),
-		]),
+		...searchRequestProperties(caseTypes, requestedTypes).keys(),
 	];
+	if (property && !properties.includes(property)) properties.push(property);
 	return (
 		<>
 			{formsAboveSearchNote !== undefined && (

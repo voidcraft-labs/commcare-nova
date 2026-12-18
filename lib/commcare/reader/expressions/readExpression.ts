@@ -1517,19 +1517,17 @@ function printSlotWith(
 				);
 			case "case_detail_tab_rows":
 			case "case_detail_tab_filter":
-				return hq(
-					hqXPath(
-						detailRowExpressionWire(
-							expression,
-							ref.member.tabUuid,
-							ref.slot,
-							"hq-json",
-							"casedb",
-							expressions,
-							naming,
-							detailBindings(doc, mod),
-							rewrites,
-						),
+				return text(
+					detailRowExpressionWire(
+						expression,
+						ref.member.tabUuid,
+						ref.slot,
+						"hq-json",
+						"casedb",
+						expressions,
+						naming,
+						detailBindings(doc, mod),
+						rewrites,
 					),
 				);
 			case "case_detail_tab_condition":

@@ -42,7 +42,10 @@ import {
 	nextFreeTilePlacement,
 } from "@/lib/domain/tilePlacement";
 import { columnLabel } from "../canvas/ColumnInventory";
-import { LIST_SEARCH_OFF_LINE } from "../workspaceProjection";
+import {
+	LIST_SEARCH_OFF_LINE,
+	needsVisibleProperty,
+} from "../workspaceProjection";
 
 /** One column the tile lays out, with the place it currently holds. */
 export interface TilePlacement {
@@ -109,8 +112,9 @@ export function hiddenFromResultsLine(
 	if (!tiled) {
 		/* A column that is not on the list says what its List search matches
 		 * this switch says when it is off. */
-		return columnOnList(column)
-			? HIDDEN_FROM_RESULTS_LINE
+		if (columnOnList(column)) return HIDDEN_FROM_RESULTS_LINE;
+		return column.visibleInDetail === false
+			? "Hidden from Results and Details. List search doesn't match it."
 			: LIST_SEARCH_OFF_LINE;
 	}
 	return column.sort === undefined ? NOT_ON_TILE_LINE : undefined;
@@ -497,6 +501,21 @@ export {
 	nextFreeTilePlacement,
 } from "@/lib/domain/tilePlacement";
 
+/** A field can change its source while its saved grid cell is inactive.
+ * Search Only needs the stored property, even for a link or choice label. */
+export function savedSearchOnlyConflict(column: Column): boolean {
+	return column.tile?.androidOnly === true && needsVisibleProperty(column);
+}
+
+/** Image and text pairs use their own format settings, not the saved grid. */
+export function tileRevealDisabledReason(
+	column: Column,
+	tile: CaseListConfig["tile"],
+): string | undefined {
+	if (tile && !tile.namedSlots && savedSearchOnlyConflict(column))
+		return "Search Only format can’t use this property name. You can switch to Rows and add this field back there.";
+}
+
 /**
  * The place a column takes when it joins the tile: showing a field the
  * tile had hidden, or adding a new one.
@@ -509,13 +528,14 @@ export {
  * refusal opens. So a saved cell that no longer fits falls back to free
  * space: at the size the author chose, if that size fits anywhere.
  *
- * Returns `null` only when the tile is genuinely full, which callers
- * state as the reason rather than dispatching a doomed batch.
+ * A full tile or an incompatible saved format leaves no placement. Keep
+ * the saved cell intact and explain the refusal where the field is added.
  */
 export function placementForJoiningTile(
 	config: CaseListConfig,
 	column: Column,
 ): TileCell | null {
+	if (tileRevealDisabledReason(column, config.tile)) return null;
 	const others = tileMembership(config).placed.filter(
 		(entry) => entry.uuid !== column.uuid,
 	);
@@ -537,8 +557,9 @@ export function placementForJoiningTile(
 		saved === undefined
 			? null
 			: firstFreeTilePlacement(occupied, saved.width, saved.height, rows);
-	if (atSavedSize !== null) return withGeometry(saved, atSavedSize);
-	return nextFreeTilePlacement(occupied, rows);
+	// A smaller gap changes the geometry, never the saved Search Only format.
+	const free = atSavedSize ?? nextFreeTilePlacement(occupied, rows);
+	return saved && free ? withGeometry(saved, free) : free;
 }
 
 // ── Findings ──────────────────────────────────────────────────────

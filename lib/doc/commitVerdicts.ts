@@ -60,6 +60,7 @@ import {
 
 export { formLogicFinding } from "@/lib/commcare/validator/formLogicFindings";
 export { lookupTypeIndex } from "@/lib/commcare/validator/lookupTypeContext";
+export { searchFilterKeepsTarget } from "@/lib/commcare/validator/rules/case-list/nativeSearchFilters";
 
 import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
@@ -68,12 +69,16 @@ import {
 	CASE_LIST_ORDER_RULES,
 	MODULE_RULES,
 } from "@/lib/commcare/validator/rules/module";
-import { implicitTabMembershipChange } from "@/lib/doc/caseDetailTabMutations";
+import {
+	type DetailTabMoveIssue,
+	implicitTabMembershipChange,
+} from "@/lib/doc/caseDetailTabMutations";
 import {
 	type CasePropertyRenamePlan,
 	type CasePropertyRenamePlanIssue,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	type OpeningDayIssue,
 	type PendingCaseWrites,
@@ -116,7 +121,9 @@ import type {
 import { missingRegisterForm } from "@/lib/doc/unusedRegisterFiles";
 import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
+	authoredCasePropertyNameSchema,
 	type BlueprintDoc,
+	blueprintDocSchema,
 	type Column,
 	MODULE_REFERENCE_SLOTS,
 	orderedColumns,
@@ -539,8 +546,8 @@ export interface PreparedMutationCandidate {
 	/** The suffix added when the gate corrected an opening-day mark. */
 	readonly caseWritePatches?: AdmittedMutationBatch;
 	readonly openingDayIssue?: OpeningDayIssue;
-	readonly detailTabMoveIssue?: Uuid;
 	readonly sharedLookupIssue?: ValidationError;
+	readonly detailTabMoveIssue?: DetailTabMoveIssue;
 	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
 	readonly sequenceAdmissionIssue?: MutationSequenceAdmissionIssue;
 	readonly targetAdmissionIssue?: true;
@@ -753,6 +760,29 @@ function* prepareSteps(
 			targetAdmissionIssue: true,
 		};
 	const { doc: nextDoc, results } = applied;
+	// An inverse can restore a name that only expressions can read. A peer
+	// may have added a write, native column or preload since the rename.
+	// Recheck the rewritten carriers before validators or emitters use them.
+	if (renameMutation) {
+		const renameIndex = renameMutation.renames.findIndex(
+			({ to }) => !authoredCasePropertyNameSchema.safeParse(to).success,
+		);
+		if (
+			renameIndex !== -1 &&
+			!blueprintDocSchema.safeParse(toPersistableDoc(nextDoc)).success
+		)
+			return {
+				mutations,
+				nextDoc: prevDoc,
+				results: [],
+				renamePlanIssue: {
+					...renameMutation.renames[renameIndex],
+					mutationIndex: 0,
+					renameIndex,
+					reason: "incompatible-property-name",
+				},
+			};
+	}
 	const refusedAt = results.findIndex((result) => result !== undefined);
 	const refusal = results[refusedAt];
 	if (refusal !== undefined)
@@ -859,7 +889,8 @@ function admissionIssueVerdict(
 			nextDoc: prepared.nextDoc,
 			findings: [prepared.sharedLookupIssue],
 		};
-	if (prepared.detailTabMoveIssue)
+	if (prepared.detailTabMoveIssue) {
+		const { moduleUuid, hiddenLink, choice } = prepared.detailTabMoveIssue;
 		return {
 			ok: false,
 			nextDoc: prepared.nextDoc,
@@ -867,11 +898,26 @@ function admissionIssueVerdict(
 				validationError(
 					"CASE_DETAIL_TAB_MOVE_NEEDS_GROUP",
 					"module",
-					"This move would change which tab shows a field. Open Edit tabs to choose where it belongs.",
-					{ moduleUuid: prepared.detailTabMoveIssue },
+					choice === "field"
+						? "This change would make a saved field read a different case. You can keep a field above it on its tab or show it in Details first."
+						: choice === "saved"
+							? "Moving this field to the selected case would remove saved choice labels from Details. You can restore it to Details first."
+							: choice === "choice"
+								? "This change would switch which case supplies the choice labels in Details. You can keep a field above the choice on its tab or show the choice there first."
+								: hiddenLink === undefined
+									? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
+									: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
+					{ moduleUuid },
+					hiddenLink === undefined && !choice
+						? undefined
+						: {
+								...(hiddenLink !== undefined && { hiddenLink }),
+								...(choice && { choice }),
+							},
 				),
 			],
 		};
+	}
 	if (prepared.identityAdmissionIssue !== undefined) {
 		const issue = prepared.identityAdmissionIssue;
 		return {

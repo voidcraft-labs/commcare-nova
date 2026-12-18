@@ -363,6 +363,8 @@ export const PLATFORM_CAUSE_WORDS: Readonly<Record<string, string>> = {
 		"answers whose IDs Web Apps reads as instructions",
 	"advanced-case-property-name-requires-android":
 		"forms that save case property names with non-ASCII characters",
+	"web-case-property-read": "case property names only Web Apps can read",
+	"web-case-preload": "starting values only Web Apps can read",
 	"web-tile-connection-name":
 		"tile groups named by a connection name Android can't read",
 	"search-choice-translation-label":

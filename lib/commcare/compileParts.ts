@@ -452,6 +452,7 @@ function installedMediaOf(
 export interface CczParts {
 	readonly retainedMediaAddressLocales: ReadonlySet<string>;
 	readonly imageLocales: ReadonlyMap<string, CaseImageLocale>;
+	readonly optionLocaleStems: ReadonlyMap<string, string>;
 	readonly installedMedia: AssetManifest;
 	/** Every text entry of the archive but each language's `app_strings.txt`, by its path. */
 	readonly files: Readonly<Record<string, string>>;
@@ -645,6 +646,7 @@ function compileArchive(
 	};
 	const columnWordings: Record<string, TranslationUnitId> = {};
 	const imageMappingLocales = new Map<string, CaseImageLocale>();
+	const optionLocaleStems = new Map<string, string>();
 	const menuMediaLocales = new Map<
 		string,
 		{ carrier: NavigationMedia; role: "icon" | "audioLabel" }
@@ -973,6 +975,7 @@ function compileArchive(
 							module: listMod,
 							moduleIndex: mIdx,
 							imageMappingLocales,
+							optionLocaleStems,
 							doc: listDoc,
 							target: "search",
 							emptyCaseListText,
@@ -988,6 +991,7 @@ function compileArchive(
 							module: mod,
 							moduleIndex: mIdx,
 							imageMappingLocales,
+							optionLocaleStems,
 							doc,
 							target: "search",
 							...(assets && { assets }),
@@ -1051,6 +1055,7 @@ function compileArchive(
 				module: listMod,
 				moduleIndex: mIdx,
 				imageMappingLocales,
+				optionLocaleStems,
 				doc: listDoc,
 				...(caseSource !== undefined && { caseSource }),
 				...(assets && { assets }),
@@ -1076,6 +1081,7 @@ function compileArchive(
 				module: mod,
 				moduleIndex: mIdx,
 				imageMappingLocales,
+				optionLocaleStems,
 				doc,
 				...(caseSource !== undefined && { caseSource }),
 				...(assets && { assets }),
@@ -2090,6 +2096,7 @@ function compileArchive(
 		mediaEntries: mediaBundle.cczEntries,
 		retainedMediaAddressLocales,
 		imageLocales: imageMappingLocales,
+		optionLocaleStems,
 		installedMedia,
 		tables,
 		appStringUnits,

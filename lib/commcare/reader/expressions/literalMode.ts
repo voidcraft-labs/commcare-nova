@@ -29,6 +29,7 @@ export function literalMode(context: ExpressionContext): WireMode {
 	switch (slot.slot) {
 		case "module_display_condition":
 		case "search_input_required_when":
+		case "case_detail_tab_filter":
 			return { target: "hq-json", interpolation: "no-case" };
 		case "case_list_filter":
 			return { target: "hq-json", interpolation: "case" };

@@ -1,10 +1,14 @@
 import { PLATFORMS, type Platform } from "@/lib/domain/platforms";
 import {
-	hasInterpolatedNamePeriod,
+	isFormBuilderXPathName,
 	isPortableName,
+	pathStepIssue,
 } from "@/lib/domain/portableName";
 
-export { hasInterpolatedNamePeriod } from "@/lib/domain/portableName";
+export {
+	hasInterpolatedNamePeriod,
+	isFormBuilderXPathName,
+} from "@/lib/domain/portableName";
 
 import { MODULE_REFERENCE_SLOTS } from "@/lib/domain/referenceSlots";
 
@@ -21,40 +25,11 @@ const SUITE_SLOTS: ReadonlySet<string> = new Set([
 	"form_link_datum_xpath",
 ]);
 
-/** HQ rewrites dots in these conditions using its case context. A period
- * next to a decimal digit survives dot_interpolate on either side. */
-const DOT_INTERPOLATED_SLOTS: ReadonlySet<string> = new Set([
-	"module_display_condition",
-	"form_display_condition",
-	"case_list_filter",
-	"excluded_owner_ids",
-	"search_input_required_when",
-]);
-
-/** CommCare HQ checks these conditions with its own XPath reader before it
- * builds an app (`helpers/validators.py`: `module_filter`, `form_filter`) or
- * saves the search options (`views/modules.py`:
- * `blacklisted_owner_ids_expression`, `search_button_display_condition`).
- * That reader is js-xpath, whose names hold only unaccented letters, digits,
- * `_`, `.` and `-` (`xpath.jisonlex`: `NCName`). */
-const HQ_CHECKED_SLOTS: ReadonlySet<string> = new Set([
-	"module_display_condition",
-	"form_display_condition",
-	"search_button_display_condition",
-	"excluded_owner_ids",
-]);
-
 /** A form's own slots: every slot outside the suite. A form reads a table
  * there through a path that names the table's tag, which HQ's form builder
  * reads with js-xpath. */
 function isFormSlot(registrySlot: string): boolean {
 	return !SUITE_SLOTS.has(registrySlot);
-}
-
-/** Whether CommCare HQ's own XPath reader, which its form builder and its
- * condition checks share (js-xpath `NCName`), reads `name` as a name. */
-export function isFormBuilderXPathName(name: string): boolean {
-	return /^[A-Za-z_][A-Za-z0-9._-]*$/.test(name);
 }
 
 export type LookupPathNameIssue =
@@ -122,8 +97,8 @@ export function lookupPathNameIssue(
 	platforms: readonly Platform[] = PLATFORMS,
 ): LookupPathNameIssue | null {
 	if (!isPortableName(name, platforms)) return "unreadable-name";
-	if (HQ_CHECKED_SLOTS.has(registrySlot) && !isFormBuilderXPathName(name))
-		return "hq-unreadable-name";
+	const stepIssue = pathStepIssue(name, registrySlot);
+	if (stepIssue === "hq-unreadable-name") return "hq-unreadable-name";
 	// HQ's form builder drops the declaration of an instance whose reads it
 	// cannot lex, and HQ's validation then refuses the form ("Instance: ζωνες
 	// Does not exists"). A column of such a name it keeps: a select compares
@@ -147,12 +122,7 @@ export function lookupPathNameIssue(
 		!/^[\p{L}\p{N}_-]+$/u.test(name)
 	)
 		return "undeclared-instance";
-	if (
-		DOT_INTERPOLATED_SLOTS.has(registrySlot) &&
-		hasInterpolatedNamePeriod(name)
-	)
-		return "interpolated-period";
-	return null;
+	return stepIssue ?? null;
 }
 
 /** Project data can be used by apps on either platform. The case list

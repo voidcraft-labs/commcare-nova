@@ -334,6 +334,10 @@ function columnRelationSentence(e: ValidationError): string {
 			return `An item in ${module} reads ${item} through a link called user, which CommCare reads as the worker's own information. You can choose another link.`;
 		case "index-name":
 			return `An item in ${module} reads ${item} through a link CommCare HQ can't keep in a case list, where a link name starts with a letter and holds only letters, numbers, underscores and hyphens. You can read it through a link named that way.`;
+		case "property-name":
+			return `CommCare HQ can't save ${item} as a property column in ${module}. You can show it as a calculated value or choose another property.`;
+		case "sort-name":
+			return `CommCare HQ can't sort ${module} directly by ${item}. You can sort by a calculation that reads this value or choose another property.`;
 		case "search":
 			return `An item in ${module} shows ${item} from a related case as a link, a time since or an option label, and this case list offers Search, where CommCare HQ would show it blank for the cases Search finds. You can show the related value's saved text instead.`;
 		case "unresolved":
@@ -828,6 +832,16 @@ const PLATFORM_BUILDER_COPY = {
 		lead: (subject) =>
 			`${subject} shows a submitted Search answer, which Android doesn't keep with the results.`,
 		alternative: "remove the Search answer from Details",
+	},
+	"web-case-property-read": {
+		lead: (subject) =>
+			`${subject} reads a property name that some supported Android devices cannot read.`,
+		alternative: "choose a property Android can read",
+	},
+	"web-case-preload": {
+		lead: (subject) =>
+			`${subject} gets a starting value from a property name that some supported Android devices cannot read.`,
+		alternative: "choose a property Android can read",
 	},
 	"web-tile-connection-name": {
 		lead: (subject) =>
@@ -1406,8 +1420,24 @@ const USER_MESSAGE_BY_CODE: Record<
 	CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR: (e) =>
 		recordFindingCopy(e, `A calculated value in ${q(modName(e))}`) ??
 		`A calculated value in ${q(modName(e))} has a calculation that doesn't quite add up. Open it and fix the calculation.`,
-	CASE_DETAIL_TAB_MOVE_NEEDS_GROUP: () =>
-		"This move would change which tab shows a field. Open Edit tabs to choose where it belongs.",
+	CASE_DETAIL_TAB_MOVE_NEEDS_GROUP: (e) => {
+		const label = e.details?.hiddenLink
+			? q(e.details.hiddenLink)
+			: "this field";
+		if (e.details?.choice === "field")
+			return e.details.hiddenLink === undefined
+				? "Hiding this field would change which case it reads. You can place another field above it on the same tab in Edit tabs."
+				: `This would change which case supplies ${label}. You can add it back in Details first.`;
+		if (e.details?.choice === "saved")
+			return `Moving ${label} would remove saved choice labels from Details. You can add it back in Details first.`;
+		if (e.details?.choice === "choice")
+			return e.details.hiddenLink === undefined
+				? "Hiding this choice would change which case supplies its labels. You can place another field above it on the same tab in Edit tabs."
+				: `This would change the choice labels for ${label}. You can add it back in Details first.`;
+		return e.details?.hiddenLink === undefined
+			? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
+			: `This change would make a hidden link${e.details.hiddenLink ? ` ${q(e.details.hiddenLink)}` : ""} start from a different case. You can add it back in Details first.`;
+	},
 	CASE_DETAIL_TAB_ROWS_INVALID: (e) =>
 		(det(e, "reason", "") === "child-type-not-added"
 			? `The ${q(String(e.details?.tabTitle ?? "this tab"))} tab reads ${q(String(e.details?.caseType ?? ""))} child cases, which no form adds to this menu's cases, so CommCare HQ would drop that type when the app is saved there. You can add a form that adds one, or choose another child type in Edit tabs.`

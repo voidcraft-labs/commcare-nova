@@ -25,6 +25,7 @@
  */
 
 import type { z } from "zod";
+import { detailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
 import { mappingRowTranslationCarry } from "@/lib/doc/caseListColumnMutations";
 import { asUuid, type Uuid } from "@/lib/domain";
 import { updateColumnMutation } from "../../blueprintHelpers";
@@ -114,7 +115,12 @@ export const updateCaseListColumnTool = {
 					(candidate) => candidate.uuid === columnUuid,
 				),
 			);
-			const result = updateColumnMutation(mod, columnUuid, replacement);
+			const result = updateColumnMutation(
+				mod,
+				columnUuid,
+				replacement,
+				detailChoiceGuards(doc, moduleUuid),
+			);
 			if ("error" in result) {
 				return {
 					kind: "mutate" as const,

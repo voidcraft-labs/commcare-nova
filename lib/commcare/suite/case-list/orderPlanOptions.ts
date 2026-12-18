@@ -16,6 +16,7 @@ import {
 	type CalculatedSort,
 	type CaseListOrderOptions,
 	type CaseListOrderPlan,
+	type CaseListSortKey,
 	type CaseType,
 	type Column,
 	caseDeclarationNamed,
@@ -27,6 +28,7 @@ import {
 	effectiveCaseSearchConfig,
 	effectiveCaseTypes,
 	type Module,
+	type PropertyColumn,
 } from "@/lib/domain";
 import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
 import {
@@ -51,9 +53,9 @@ import { classifyRelatedCaseSearchExpression } from "../case-search/relatedCaseP
 import { columnPropertyPath, hqColumnFieldText } from "../wire";
 import { bindCaseTextVariables, caseTextKeyVariants } from "./calculationText";
 import {
+	hqOptionLabelField,
 	intervalColumnDisplayXpath,
 	linkColumnDisplayXpath,
-	plainSelectDisplayXpath,
 } from "./columns";
 import { detailBindings } from "./detailBindings";
 import {
@@ -251,9 +253,7 @@ export function hqExpressionField(
 			) {
 				return path;
 			}
-			return plainSelectDisplayXpath(path, property, doc, (_option, index) =>
-				w.hqEnumVar(index),
-			);
+			return hqOptionLabelField(path, property, doc);
 		}
 		case "interval":
 			return intervalColumnDisplayXpath(column, w.hqEnumVar(0));
@@ -272,7 +272,7 @@ export function hqExpressionField(
  * destination holds no such property.
  */
 export function columnProperty(
-	column: Exclude<Column, { kind: "calculated" }>,
+	column: Pick<PropertyColumn, "field" | "via" | "readFrom">,
 	mod: Pick<Module, "caseType">,
 	caseTypes: readonly CaseType[],
 ): CaseType["properties"][number] | undefined {
@@ -280,6 +280,22 @@ export function columnProperty(
 		propertiesReachedByColumn(column, mod.caseType, caseTypes, column.field),
 		column.field,
 	);
+}
+
+/** A direct sort takes its date spelling from the record it actually reads. */
+export function isDatePropertySort(
+	key: CaseListSortKey | undefined,
+	mod: Pick<Module, "caseType">,
+	caseTypes: readonly CaseType[],
+): boolean {
+	if (key?.kind !== "property") return false;
+	const { property, via, readFrom } = key;
+	const type = columnProperty(
+		{ field: property, via, readFrom },
+		mod,
+		caseTypes,
+	)?.data_type;
+	return type === "date" || type === "datetime" || type === "time";
 }
 
 /** The canonical HQ print used to join an expression column to its sort rule. */
@@ -382,8 +398,8 @@ export function caseListOrderOptions(
 			propertyJoinText: (column, property) =>
 				shortListPropertyText(mod, column, property, columnFieldWord),
 		}),
-		relatedProperties: (via) =>
-			propertiesReachedByColumn({ via }, mod.caseType, caseTypes),
+		relatedProperties: (column) =>
+			propertiesReachedByColumn(column, mod.caseType, caseTypes),
 		sortType: (sort) =>
 			orderValueType(
 				sort.expression,

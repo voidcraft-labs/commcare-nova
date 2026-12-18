@@ -9,7 +9,12 @@
 
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
-import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
+import {
+	casePropertyPathIssue,
+	isCaseWritePropertyName,
+	isReadableCasePropertyName,
+	isWorkerCasePropertyName,
+} from "@/lib/domain/casePropertyName";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
 	formFieldPath,
@@ -43,7 +48,6 @@ import { isCaptureFieldKind } from "@/lib/domain/fields";
 import { menuScreenOf, screenChoosesCaseFirst } from "@/lib/domain/menuScreens";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { expressionLeafFeature } from "@/lib/domain/platforms";
-import { isPortableName } from "@/lib/domain/portableName";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
@@ -76,6 +80,10 @@ export type SlotName = SlotContextRef["slot"];
  * for INERT, `refuse` for HELD-NEW and REFUSED.
  */
 export const EXPRESSION_CLAIMS = defineClaims("expressions", {
+	webCasePropertyRead: take(
+		"expressions-and-data/web-apps-case-property-read",
+		null,
+	),
 	"case-list-action-condition": take(
 		"menus-and-case-lists/case-list-form-relevancy-expression-with-followup-forms-as-case",
 		"schema:CaseListForm.relevancy_expression",
@@ -3519,15 +3527,11 @@ const NAME_REASONS = {
 	index: "name:index-identifier",
 } as const;
 
-/** Where a case property name outside Nova's readable grammar belongs: a
- *  name a pinned worker's XPath lexer reads (`Ωprobe`, `first.name`) is a
- *  read CommCare runs, which waits for Nova's property names in every slot;
- *  a name past ASCII neither lexer reads claims the entry no worker can run
- *  (Android's API 23 name table is a subset of Formplayer's, so a name
- *  outside Formplayer's is outside both); any other name, the slot's
- *  default. */
+/** A name the worker reads may be lost in a Preview snapshot or fail
+ * HQ's check for that condition. Other non-ASCII failures are outside
+ * both worker lexers. */
 function propertyNameEntry(name: string): string | "slot-default" {
-	if (isPortableName(name, ["web-apps"]) || isPortableName(name, ["android"]))
+	if (isWorkerCasePropertyName(name))
 		return C["case-property-read-by-a-name-outside-nova-s-property-names"]
 			.entry;
 	for (let index = 0; index < name.length; index++)
@@ -3547,6 +3551,19 @@ export function nameGrammarEntry(
 	slot?: SlotName,
 ): NameRefusal | undefined {
 	let found: NameRefusal | undefined;
+	const property = (name: string, indexKey = false) => {
+		if (
+			found === undefined &&
+			(indexKey
+				? !isCaseWritePropertyName(name)
+				: !isReadableCasePropertyName(name) ||
+					(slot !== undefined && casePropertyPathIssue(name, slot)))
+		)
+			found = {
+				entryId: propertyNameEntry(name),
+				reason: NAME_REASONS.property,
+			};
+	};
 	const index = (identifier: string) => {
 		if (found === undefined && !XML_ELEMENT_NAME_PATTERN.test(identifier))
 			found = { entryId: "slot-default", reason: NAME_REASONS.index };
@@ -3554,6 +3571,14 @@ export function nameGrammarEntry(
 	walkExpression(tree, {
 		visitTerm(term) {
 			if (found !== undefined) return;
+			if (term.kind === "restored-property") {
+				if (!term.attribute) property(term.name);
+				return;
+			}
+			// A Search row's server keys keep their own grammar. Only the
+			// untyped child reads above escape the row's existing checks.
+			if (slot === "search_input_predicate" || slot === "case_search_filter")
+				return;
 			if (term.kind === "case-index") {
 				if (
 					slot === undefined ||
@@ -3565,11 +3590,12 @@ export function nameGrammarEntry(
 			if (term.kind !== "prop" && term.kind !== "form-case") return;
 			if (term.kind === "prop" && term.via?.kind === "ancestor")
 				for (const step of term.via.via) index(step.identifier);
-			if (found === undefined && !isReadableCasePropertyName(term.property))
-				found = {
-					entryId: propertyNameEntry(term.property),
-					reason: NAME_REASONS.property,
-				};
+			// A raw Search index key never becomes a restored property step.
+			// Its admission stays on the existing property grammar.
+			property(
+				term.property,
+				term.kind === "prop" && term.searchIndexKey !== undefined,
+			);
 		},
 	});
 	return found;

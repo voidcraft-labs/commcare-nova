@@ -63,11 +63,9 @@ import type {
 	CaseListOrderRule,
 	CaseListShortField,
 	CaseListSortKey,
-	CaseProperty,
 	CaseTileLayout,
 	CaseType,
 	Column,
-	ColumnVia,
 	CaseSearchConfig as DomainCaseSearchConfig,
 	Module,
 	SearchInputDef,
@@ -151,11 +149,11 @@ import {
 import {
 	type ColumnRewrites,
 	caseListOrderOptions,
-	columnProperty,
 	columnStoredAsExpression,
 	hqCalculatedSortExpression,
 	hqEnumPlaceholder,
 	hqExpressionField,
+	isDatePropertySort,
 	shortListPropertyText,
 } from "../suite/case-list/orderPlanOptions";
 import { SORT_DIRECTION_WIRE_MAP } from "../suite/case-list/sortKeys";
@@ -699,10 +697,7 @@ function projectColumnForShortDetail(
 function projectSortElements(
 	plan: CaseListOrderPlan,
 	localization: CommCareLocalization,
-	dataTypeOf: (
-		property: string,
-		via: ColumnVia | undefined,
-	) => CaseProperty["data_type"],
+	isDateSort: (key: CaseListSortKey | undefined) => boolean,
 	columnFieldWord: ColumnFieldWordOf | undefined,
 	calculation: (sort: CalculatedSort) => HqXPath,
 ): SortElement<HqXPath>[] {
@@ -747,7 +742,7 @@ function projectSortElements(
 					? (rule.propertyJoinText ??
 						hqColumnFieldText(rule.element.property, word))
 					: `_cc_calculated_${rule.element.position}`,
-			type: sortElementType(rule, key, comparator, dataTypeOf),
+			type: sortElementType(rule, key, comparator, isDateSort(key)),
 			direction: SORT_DIRECTION_WIRE_MAP[rule.direction],
 			blanks: rule.blanks,
 			display: sortDisplay(rule, localization),
@@ -822,23 +817,14 @@ function sortElementType(
 	rule: CaseListOrderRule,
 	key: CaseListSortKey | undefined,
 	comparator: CaseListComparator,
-	dataTypeOf: (
-		property: string,
-		via: ColumnVia | undefined,
-	) => CaseProperty["data_type"],
+	dated: boolean,
 ): "plain" | "date" | "int" | "double" | "distance" {
 	if (rule.implicit) return "plain";
 	if (key?.kind === "distance-property" || key?.kind === "distance-calculated")
 		return "distance";
 	if (comparator === "integer") return "int";
 	if (comparator === "decimal") return "double";
-	if (key?.kind === "property") {
-		const dataType = dataTypeOf(key.property, key.via);
-		if (dataType === "date" || dataType === "datetime" || dataType === "time") {
-			return "date";
-		}
-	}
-	return "plain";
+	return dated ? "date" : "plain";
 }
 
 // ============================================================
@@ -1688,6 +1674,11 @@ export function projectCaseListForHq(
 							detailBindings(doc, mod),
 							listRewrites?.tabFilter?.(tab.uuid),
 						),
+						// Protect literal shortcuts without changing how a saved
+						// lookup or relationship path prints. The property gate
+						// checks new case steps. On import, HQ's full no-case
+						// interpolation applies to every step of the filter.
+						"no-dots",
 					),
 				}),
 			}),
@@ -1724,15 +1715,7 @@ export function projectCaseListForHq(
 	pair.short.sort_elements = projectSortElements(
 		plan,
 		localization,
-		(property, via) =>
-			columnProperty(
-				{ kind: "plain", field: property, via } as Exclude<
-					Column,
-					{ kind: "calculated" }
-				>,
-				mod,
-				caseTypes,
-			)?.data_type,
+		(key) => isDatePropertySort(key, mod, caseTypes),
 		columnFieldWord,
 		(sort) =>
 			hqXPath(

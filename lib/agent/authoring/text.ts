@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCaseHashtagProperty } from "@/lib/domain/hashtagSegments";
 import {
 	canonicalProseTemplate,
 	type ProseAtomPart,
@@ -165,6 +166,8 @@ export function printAuthoringText(
 		if (part.kind === "value")
 			return `= ${printProseTemplate({ parts: [part] }, doc, printValue === undefined ? undefined : { value: printValue })}`;
 		const reference = printProseTemplate({ parts: [part] }, doc);
+		if (part.kind === "case-ref" && !isCaseHashtagProperty(part.property))
+			return `= ${reference}`;
 		return part.kind === "field-ref" && reference.startsWith("#form/")
 			? reference.slice(6)
 			: reference;

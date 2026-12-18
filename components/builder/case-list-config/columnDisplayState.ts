@@ -19,9 +19,11 @@ import {
 import { literal, term } from "@/lib/domain/expression";
 import {
 	type ColumnEditContext,
+	canReuseColumnProperty,
 	columnCardSchemas,
 	resolveColumnProperty,
 } from "./columnEditorSchemas";
+import { savedFieldSortBlocksDisplay } from "./seeds";
 
 /** Retained drafts belong to an open inspector; active presentation slots win. */
 export function nextColumnDisplay(
@@ -30,8 +32,10 @@ export function nextColumnDisplay(
 	ctx: ColumnEditContext,
 	drafts: ReadonlyMap<ColumnKind, Column>,
 ): Column | undefined {
+	// The active column owns the sort, even when a draft predates it.
 	const draft = drafts.get(target);
 	if (draft !== undefined) {
+		if (savedFieldSortBlocksDisplay(current.sort, current.kind, target)) return;
 		const restored = restoreColumnDraft(draft, current);
 		if (columnAdmittedForContext(restored, ctx)) return restored;
 	}
@@ -62,6 +66,14 @@ export function preservedColumnSwap(
 	targetKind: ColumnKind,
 	ctx: ColumnEditContext,
 ): Column | undefined {
+	if (
+		savedFieldSortBlocksDisplay(
+			currentValue.sort,
+			currentValue.kind,
+			targetKind,
+		)
+	)
+		return;
 	const { uuid, header } = currentValue;
 	const slots = {
 		sort: currentValue.sort,
@@ -110,8 +122,7 @@ export function preservedColumnSwap(
 			currentValue.readFrom,
 		);
 		if (
-			sourceProperty === undefined ||
-			!targetSchema.applicableForProperty(sourceProperty)
+			!canReuseColumnProperty(ctx, currentValue, sourceProperty, targetKind)
 		) {
 			return undefined;
 		}
@@ -285,10 +296,7 @@ export function columnAdmittedForContext(
 		column.via,
 		column.readFrom,
 	);
-	return (
-		property !== undefined &&
-		columnCardSchemas[column.kind].applicableForProperty(property)
-	);
+	return canReuseColumnProperty(ctx, column, property, column.kind);
 }
 
 /** Explain only changes that discard meaningful authored work. Ordinary

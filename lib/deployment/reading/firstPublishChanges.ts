@@ -1665,6 +1665,17 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 			"/modules/*/search_config/properties/*/group_key",
 		],
 	},
+	/** HQ uses the saved expression in the key for each choice or interval label. */
+	"column-choice-wording-rekeyed": {
+		touchesWorkers: false,
+		scope: "reading",
+		applies: sameStateRecorded("column-choice-wording-rekeyed"),
+		at: {
+			kinds: ["app", "menu"],
+			places: (facts) => recordedPlaces(facts, "column-choice-wording-rekeyed"),
+		},
+		paths: ["/translations/*/*", "/modules/*/case_details/*/columns/*/field"],
+	},
 	/** A nonblank generated sort name follows the surviving calculation to its new position. */
 	"calculated-sort-wording-rekeyed": {
 		touchesWorkers: false,

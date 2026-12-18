@@ -58,6 +58,7 @@ import {
 } from "@/lib/domain";
 import { projectTileGrid } from "@/lib/preview/caseTileLayout";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
+import { needsVisibleProperty } from "../workspaceProjection";
 import {
 	describeTilePlace,
 	planColumnTilePlacement,
@@ -250,6 +251,11 @@ export function TileCellInspector({
 							<ToggleRow
 								label="Search Only format"
 								checked={cell.androidOnly === true}
+								disabledReason={
+									needsVisibleProperty(column)
+										? "This property name needs its display format. You can choose another field for Search Only format."
+										: undefined
+								}
 								description={
 									webApps &&
 									tileCellIsGroupBody(cell, config.tile?.grouping?.headerRows)

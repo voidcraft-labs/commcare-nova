@@ -38,7 +38,7 @@ import { caseTileLayout } from "./case-list/caseTileLayout";
 import { columnKindPropertyType } from "./case-list/columnKindPropertyType";
 import { columnNotOnList } from "./case-list/columnNotOnList";
 import { columnReferences } from "./case-list/columnReferences";
-import { columnRelation } from "./case-list/columnRelation";
+import { columnRelation, nativeDetailNames } from "./case-list/columnRelation";
 import { csqlPredicateRepresentability } from "./case-list/csqlPredicateRepresentability";
 import { dateAddOnDeviceCompatibility } from "./case-list/dateAddOnDeviceCompatibility";
 import { dateColumnPattern } from "./case-list/dateColumnPattern";
@@ -343,6 +343,7 @@ function parentCaseSelection(
  * so a choice the menu offers is one the gate admits.
  */
 export const CASE_LIST_ORDER_RULES: readonly ModuleRule[] = [
+	nativeDetailNames,
 	sortPriorityUniqueness,
 	sortPropertyOwnership,
 	caseTileHiddenCalculatedSort,

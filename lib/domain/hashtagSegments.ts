@@ -37,10 +37,12 @@
  * `lib/references` legitimately import the domain layer.
  */
 
+import { quoteXPathLiteral } from "./expression/stringLiteral";
+
 /** Regex source for ONE hashtag segment (namespace or path segment). */
 export const HASHTAG_SEGMENT_SOURCE = "[A-Za-z0-9_-]+";
 
-const SEARCH_HASHTAG_ADDRESS = new RegExp(`^${HASHTAG_SEGMENT_SOURCE}$`);
+const HASHTAG_SEGMENT = new RegExp(`^${HASHTAG_SEGMENT_SOURCE}$`);
 const QUALIFIED_SEARCH_HASHTAG_ADDRESS = new RegExp(
 	`^${HASHTAG_SEGMENT_SOURCE}/${HASHTAG_SEGMENT_SOURCE}$`,
 );
@@ -50,9 +52,9 @@ export function isSearchHashtagAddress(
 	address: string,
 	qualified: boolean,
 ): boolean {
-	return (
-		qualified ? QUALIFIED_SEARCH_HASHTAG_ADDRESS : SEARCH_HASHTAG_ADDRESS
-	).test(address);
+	return (qualified ? QUALIFIED_SEARCH_HASHTAG_ADDRESS : HASHTAG_SEGMENT).test(
+		address,
+	);
 }
 
 /** The namespaces reference text fixes, which no case type's short form can take. */
@@ -85,9 +87,16 @@ export function caseReferenceNamespaceType(
 	return isFixedNamespace(namespace) ? undefined : namespace;
 }
 
-/** `#record/<type>/<property>` where the type is a fixed namespace, else `#<type>/<property>`. */
+/** A Core name can contain periods or letters outside the hashtag
+ * alphabet. Keep the exact name and the form's record scope in that case. */
 export function caseReferenceText(caseType: string, property: string): string {
+	if (!isCaseHashtagProperty(property))
+		return `record-property(${quoteXPathLiteral(property)}, ${quoteXPathLiteral(caseType)}, 'form')`;
 	return caseReferencePrefix(caseType) + property;
+}
+
+export function isCaseHashtagProperty(property: string): boolean {
+	return HASHTAG_SEGMENT.test(property);
 }
 
 /** The record type and property a hashtag names, or `undefined` when it names neither:

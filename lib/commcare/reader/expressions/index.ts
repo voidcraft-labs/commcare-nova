@@ -59,6 +59,7 @@ import {
 	moduleFormsReadSearch,
 	projectSearchOf,
 } from "@/lib/domain/modules";
+import { readsWebOnlyCaseProperty } from "@/lib/domain/platformUses";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { ProseTemplate } from "@/lib/domain/prose";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
@@ -1829,6 +1830,14 @@ export function* readExpressionsSteps(
 		if (outcome.kind === "held") {
 			bound[index] = outcome.tree;
 			held.set(index, outcome.tree);
+			if (context && readsWebOnlyCaseProperty(outcome.tree, context))
+				claims.push({
+					source: index,
+					entryId: EXPRESSION_CLAIMS.webCasePropertyRead.entry,
+					place: registration.place,
+					key: registration.key,
+					detail: { name },
+				});
 			const workerProperty =
 				[
 					"form_display_condition",

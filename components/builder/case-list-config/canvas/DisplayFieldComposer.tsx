@@ -28,6 +28,7 @@ import { Button } from "@/components/shadcn/button";
 import { SimpleTooltip } from "@/components/shadcn/tooltip";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import {
+	type CaseListConfig,
 	type CaseProperty,
 	type Column,
 	isStandardCaseListProperty,
@@ -39,7 +40,11 @@ import {
 } from "@/lib/domain/propertyDisplay";
 import { useCanEdit } from "@/lib/session/hooks";
 import { LIST_ROW_CLS } from "@/lib/styles";
-import { hiddenFromResultsLine } from "../tile/tileModel";
+import {
+	hiddenFromResultsLine,
+	tileRevealDisabledReason,
+} from "../tile/tileModel";
+import { resultsLinkDisabledReasons } from "../workspaceProjection";
 import { columnLabel } from "./ColumnInventory";
 import { AddGhostButton, AuthoredDragPreviewLabel } from "./canvasChrome";
 
@@ -301,7 +306,7 @@ export function AddInformationControl({
 	onCreate,
 	onCreateCalculated,
 	createDisabledReason,
-	tiled = false,
+	results,
 }: {
 	readonly surface: DisplaySurface;
 	readonly columns: readonly Column[];
@@ -315,9 +320,8 @@ export function AddInformationControl({
 	readonly onCreate: (property: CaseProperty) => void;
 	readonly onCreateCalculated: () => void;
 	readonly createDisabledReason: string | undefined;
-	/** Whether the list is laid out as a tile, which decides what a column
-	 *  hidden from Results means for the list's search. */
-	readonly tiled?: boolean;
+	/** The Results layout and a hidden link's saved tab govern its return. */
+	readonly results?: CaseListConfig;
 }) {
 	const canEdit = useCanEdit();
 	const projectProse = useProseProjection();
@@ -385,6 +389,7 @@ export function AddInformationControl({
 					: "More case information",
 			),
 		);
+		const blocked = results && resultsLinkDisabledReasons(results);
 		for (const column of columns) {
 			const broken = brokenColumns.has(column.uuid);
 			const property =
@@ -401,7 +406,7 @@ export function AddInformationControl({
 			 * says what that means for the list's search where that is news. */
 			const placement =
 				surface === "list"
-					? (hiddenFromResultsLine(column, tiled) ??
+					? (hiddenFromResultsLine(column, results?.tile !== undefined) ??
 						(column.visibleInDetail !== false
 							? "Also shown in Details"
 							: "Saved label and format"))
@@ -411,6 +416,9 @@ export function AddInformationControl({
 			next.push({
 				id: `column:${column.uuid}`,
 				label: columnLabel(column),
+				disabledReason:
+					blocked?.get(column.uuid) ??
+					tileRevealDisabledReason(column, results?.tile),
 				detail: broken
 					? "Needs attention"
 					: valueKind === undefined
@@ -463,7 +471,7 @@ export function AddInformationControl({
 		propertyByName,
 		repeatableProperties,
 		surface,
-		tiled,
+		results,
 	]);
 	const hasChoices =
 		columns.length > 0 ||

@@ -7,6 +7,7 @@ import {
 	ownFormSelectionIndex,
 	shareableForms,
 } from "@/lib/domain/advancedEntryDatums";
+import { hasAuthoredCasePropertyName } from "@/lib/domain/casePropertyName";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import {
@@ -101,7 +102,7 @@ export function useFormEntryChoices(formUuid: Uuid) {
 				["owner_id", "Record owner"],
 				["external_id", "External ID"],
 			]);
-			for (const property of catalog)
+			for (const property of catalog.filter(hasAuthoredCasePropertyName))
 				options.set(
 					property.name,
 					proseTemplateText(property.label) || property.name,

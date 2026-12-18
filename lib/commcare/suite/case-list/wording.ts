@@ -5,6 +5,14 @@ import {
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import type { DetailTarget } from "./types";
+
+/** An enum's suffix is the mapping key as a variable. The field itself
+ * may contain ".enum.", so only the last separator ends the stem. */
+export function enumLocaleStem(key: string): string | undefined {
+	const end = key.lastIndexOf(".enum.");
+	return end < 0 ? undefined : key.slice(0, end);
+}
+
 export function columnOutputWordings(
 	column: Uuid,
 	target: DetailTarget,

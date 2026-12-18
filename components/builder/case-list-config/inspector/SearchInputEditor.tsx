@@ -202,7 +202,6 @@ import {
 	propertyFallbackDisplayLabel,
 	propertyTypeLabel,
 } from "@/lib/domain/propertyDisplay";
-import { isDeviceOnlyCaseProperty } from "@/lib/domain/standardCaseProperties";
 import { useCanEdit } from "@/lib/session/hooks";
 import { DISCLOSURE_ROW_CLS } from "@/lib/styles";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
@@ -238,6 +237,7 @@ import {
 	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
+import { isSearchableCaseProperty } from "../searchRequestProperties";
 import {
 	labelFromProperty,
 	pickSeedProperty,
@@ -1437,17 +1437,13 @@ function VisibleSearchInputEditor({
 		// anchor property when it has the round-trip shape; otherwise
 		// seed the way a fresh field would.
 		const ct = caseTypes.find((c) => c.name === currentCaseType);
-		const properties = ct?.properties ?? [];
 		const used = new Set(
 			siblings.flatMap((s) =>
 				s.kind === "simple" && s.uuid !== value.uuid ? [s.property] : [],
 			),
 		);
 		const recovered = recoverAnchoredProperty(value.predicate);
-		const propertyDef =
-			(recovered !== undefined
-				? properties.find((p) => p.name === recovered)
-				: undefined) ?? pickSeedProperty(ct, used);
+		const propertyDef = pickSeedProperty(ct, used, recovered);
 		if (propertyDef === undefined) return null;
 		const dataType = effectiveDataType(propertyDef);
 		const currentOptions = isSelectSearchInput(value)
@@ -2547,17 +2543,11 @@ function BindingPicker({
 	// A case's location is no property HQ's case search holds, so a search
 	// field can't offer it (`CASE_LIST_SEARCH_INPUT_DEVICE_ONLY_PROPERTY`).
 	const thisCaseProperties = useMemo(
-		() =>
-			(ct?.properties ?? []).filter(
-				(property) => !isDeviceOnlyCaseProperty(property.name),
-			),
+		() => (ct?.properties ?? []).filter(isSearchableCaseProperty),
 		[ct],
 	);
 	const parentCaseProperties = useMemo(
-		() =>
-			(parentCt?.properties ?? []).filter(
-				(property) => !isDeviceOnlyCaseProperty(property.name),
-			),
+		() => (parentCt?.properties ?? []).filter(isSearchableCaseProperty),
 		[parentCt],
 	);
 	const hasAnyProperties =

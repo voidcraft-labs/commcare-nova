@@ -38,7 +38,19 @@ properties for every language, not only the runtime default.
 Optional XForm itext entries and their body/bind references are gated on
 effective content across every configured language, not source content alone.
 Suite multi-select option filtering carries original catalog indexes through to
-localized variables. Direct-CCZ app-string values are spelled byte for byte as
+localized variables. In HQ an option label or interval message uses the
+complete stored expression as its locale field, with every `#` and `=` removed
+(`id_strings.py::detail_column_enum_variable`). Its suffix names the stored
+mapping key (`MappingItem.key_as_variable`). An option or interval uses the
+fixed-width placeholder, an ordinary value mapping the saved value. Each
+detail uses its own field position and row type. In a local archive choice
+labels use `calculated_property` like the header, so adding options grows
+the suite and its language files linearly. `optionLocaleStems` pairs each
+column's local stem with the exact one HQ generates. The reader matches
+incoming overrides only under that HQ spelling. Publishing writes the full HQ
+key only for a saved override.
+
+Direct-CCZ app-string values are spelled byte for byte as
 HQ's build spells them (`localeFile.ts::hqLocaleFileValue`, which is
 `commcare_translations.py::dumps`: a Python-blank text as a non-breaking space,
 a line break as `\n`, a `#` no backslash precedes as `\#`), so a worker reads
@@ -1960,6 +1972,12 @@ reads either, so publish asks the person to confirm both (`lib/deployment`). A C
 
 ### Case-list emission
 
+Keep the source of a column through both the field and its sort key.
+A worker property and a property on the selected case can share a name.
+The worker value stays a code even when the selected case has labels
+for its own codes. A worker date column does not declare a date property
+on the selected case.
+
 Both detail surfaces (`<detail id="m{n}_case_short">` / `m{n}_case_long`) share one per-kind column emitter via a `DetailKind` discriminator — five precise branch sites cover the long-detail-only `template_form="phone"`, the short-detail-only sort wrap, the long-detail no-sort short-circuit, and the locale-id substring choice. Don't fork the emitters per surface.
 
 **A list's fields and order are one derived plan.** `lib/domain/caseListOrder.ts::caseListOrderPlan` states what HQ's build writes for the app Nova sends: the short detail's fields in stored order, each field's wire class (property or expression) and join text (its HQ `field`), the sort key each field keeps with no rule, each rule's element, and the carriers HQ appends for a rule no field's text equals. Its three readers are `hqJson/caseList.ts` (the stored columns and `sort_elements`), `suite/case-list/` (`shortDetail.ts` walks the plan's fields; `sortKeys.ts::planSortNodes` writes each field's `<sort>`, and a carrier as an appended width 0 field), and Preview through the case store. Every reader builds it through `suite/case-list/orderPlanOptions.ts::caseListOrderOptions`, so none can pass different options; the validator and Preview pass `mediaOn: true` and no lookup naming (join texts print under `lookup/naming.ts::identityLookupWireNaming`). A difference proof 3 reports between HQ's build and the local suite is a wrong rule in the plan or a wrong spelling in an emitter, never a register entry. A column that is not on the list (`Column.notOnList`) is no field of the short detail in either layout, takes no order rule and has no carrier; the case detail alone holds it, so no device matches it when a worker filters the list (`validator/rules/case-list/columnNotOnList.ts`, `CASE_LIST_COLUMN_NOT_ON_LIST_INVALID`, refuses it shown on Results or with an order rule). `reader/caseList` inverts the order plan and joins the two details into one set of columns, reading a column the detail alone shows as not on the list.
@@ -2782,6 +2800,12 @@ and projecting an app back to the Case List editor. The target needs
 `SORT_CALCULATION_IN_CASE_LIST` to keep these rules on save. A sort over a
 named property that no displayed column shows still uses a hidden column.
 
+`nativeDetailNames` checks the property fields that Results and Details
+actually store, including hidden fields and each direct sort key. A formula
+can read a name outside HQ's native field alphabet and keep a positional
+sort. Even then, an additional direct sort key needs a native name. When
+the positional key wins, the saved direct key must still have a distinct
+sort element. A display change cannot collapse the two.
 
 The comparator of each element is derived in the plan, not authored: integer or decimal only for a `property` or `calculated` key over an integer or decimal value (`caseListOrder.ts::comparatorForDataType`, and the plan's `calculatedType` option for a calculated column), and text for every key a field keeps on its own (a date's stored value, a mapping's position, a select's label, an interval's text).
 
@@ -3260,7 +3284,12 @@ that cannot rewrite literal data or resolved property and lookup names.
 ### Long detail and persistent context
 
 The HQ writer and suite compiler use the same tab partition, selected-case
-condition and typed row source. Direct fixture fields keep HQ's property-header
+condition and typed row source. HQ interpolates a Children tab's
+`nodeset_filter` with no case path (`suite_xml/sections/details.py`).
+The reader applies `no-case` to every step. The writer protects literal
+shortcuts with `no-dots` and leaves existing lookup and relationship paths
+alone. The case property check rejects a period HQ would replace. A custom `nodeset` and the
+tab's calculations keep ordinary path steps. Direct fixture fields keep HQ's property-header
 identity. Calculations use a calculated header identity. The long detail emits
 localized nested detail titles in the physical column order. A custom long
 tile uses its own geometry on each span. Named short tiles use the fixed

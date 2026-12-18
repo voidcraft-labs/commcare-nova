@@ -100,7 +100,18 @@ export function proseSurfaceReads(
 	field: Field,
 	doc: ReferenceNamesDoc & Pick<BlueprintDoc, "localization">,
 ): ProseRead[] {
-	const reads: ProseRead[] = [];
+	return proseSurfaceTemplates(field, doc).map((read) => ({
+		...read,
+		text: projectProseTemplate(read.template, doc).text,
+	}));
+}
+
+/** The same live source and translated wording without projecting display text. */
+export function proseSurfaceTemplates(
+	field: Field,
+	doc: Pick<BlueprintDoc, "localization">,
+): Omit<ProseRead, "text">[] {
+	const reads: Omit<ProseRead, "text">[] = [];
 	const repeatMode = field.kind === "repeat" ? field.repeat_mode : undefined;
 	for (const entry of PROSE_SLOTS) {
 		if (!fieldSlotApplies(entry, field.kind, repeatMode)) continue;
@@ -110,7 +121,6 @@ export function proseSurfaceReads(
 				slot: entry.slot,
 				indices,
 				template: value,
-				text: projectProseTemplate(value, doc).text,
 			});
 		}
 	}
@@ -123,7 +133,6 @@ export function proseSurfaceReads(
 			language,
 			indices,
 			template,
-			text: projectProseTemplate(template, doc).text,
 		});
 	return reads;
 }

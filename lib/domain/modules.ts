@@ -45,9 +45,11 @@ import { uniqueCaseMappingRows } from "./caseMappingRows";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import {
 	authoredCasePropertyNameSchema,
-	readCasePropertyNameSchema,
+	caseWritePropertyNameSchema,
+	hasColumnPropertyName,
 } from "./casePropertyName";
 import type { CasePropertyDataType } from "./casePropertyTypes";
+import { CASE_LIST_LINK_NAME_PATTERN } from "./caseRelations";
 import { CASE_SELECTION_MAXIMUM } from "./caseSelectionLimits";
 import {
 	caseTileConnectionPredicateSchema,
@@ -55,7 +57,7 @@ import {
 	tileGroupingCaseLeaves,
 } from "./caseTileConnectionTest";
 import { COMMCARE_DATE_PATTERN_REGEX } from "./commCareDatePattern";
-import { detailTabSpans, detailTabsSchema } from "./detailTabSchema";
+import { detailTabIssues, detailTabsSchema } from "./detailTabSchema";
 import { entryPointSchema } from "./entryPoints";
 import { concat, literal, sessionContext, term } from "./expression/builders";
 import type {
@@ -1211,8 +1213,8 @@ export function columnRelationPath(
 }
 
 /** A translated value ordered by distance needs a physical location field.
- * The property arm reads one saved value directly. A calculation with its
- * own conditions or a type-restricted walk cannot use this representation. */
+ * Only a path HQ can store unchanged as a native column can supply it.
+ * A leading user link would read the worker's record instead. */
 export function translatedDistanceProperty(
 	column: Column,
 ): Pick<PropertyColumn, "field" | "via" | "uuid"> | undefined {
@@ -1225,12 +1227,22 @@ export function translatedDistanceProperty(
 	)
 		return undefined;
 	const source = column.expression.term;
-	if (source.kind !== "prop" || source.property === "case_id") return undefined;
+	if (
+		source.kind !== "prop" ||
+		source.property === "case_id" ||
+		!hasColumnPropertyName({ name: source.property })
+	)
+		return undefined;
 	if (
 		source.via &&
 		source.via.kind !== "self" &&
 		(source.via.kind !== "ancestor" ||
-			source.via.via.some((step) => step.throughCaseType !== undefined))
+			source.via.via[0].identifier === "user" ||
+			source.via.via.some(
+				(step) =>
+					step.throughCaseType !== undefined ||
+					!CASE_LIST_LINK_NAME_PATTERN.test(step.identifier),
+			))
 	)
 		return undefined;
 	return {
@@ -2336,16 +2348,8 @@ const simpleSearchInputSlots = {
 	kind: z.literal("simple"),
 	/** The key of this field chooses the project space's native matcher. */
 	matching: z.literal("project-space").optional(),
-	// `property` is constrained to CommCare's case-property identifier
-	// vocabulary — same character class the predicate AST's
-	// `propertyRefSchema.property` enforces. The wire emitter
-	// interpolates this verbatim into XPath fragments (the per-mode
-	// derivations in `buildSimpleArmClause`); a value containing
-	// quotes / parentheses / angle brackets would emit malformed
-	// XPath. Keeping the constraint symmetric with the AST's
-	// reference shape closes the SearchInputDef-vs-Expression asymmetry the
-	// predicate validator can't catch (the simple arm derives the
-	// predicate at wire-emit, not at validate-time).
+	// A simple field targets an authored property. A custom condition can
+	// also read names outside this vocabulary and stays on the advanced arm.
 	property: authoredCasePropertyNameSchema,
 	via: relationPathSchema.optional(),
 };
@@ -4509,7 +4513,7 @@ const deviceLookupExtraSchema = z.union([
 ]);
 export type DeviceLookupExtra = z.infer<typeof deviceLookupExtraSchema>;
 export const caseListLookupResultPropertySchema =
-	readCasePropertyNameSchema.refine(
+	caseWritePropertyNameSchema.refine(
 		(name) =>
 			name === "case_name" ||
 			(!Object.hasOwn(STANDARD_CASE_LIST_PROPERTY_DATA_TYPES, name) &&
@@ -5091,47 +5095,19 @@ export const caseListConfigSchema = z
 				});
 		}
 		if (config.detailTabs) {
-			const shown = new Set(
-				config.columns
-					.filter((col) => col.visibleInDetail !== false)
-					.map((col) => col.uuid),
-			);
-			const fields = config.detailColumnOrder
-				.filter((uuid) => shown.has(uuid))
-				.map((uuid) => ({ uuid }));
-			const spans = detailTabSpans(config.detailTabs, fields);
-			if (!spans)
+			for (const issue of detailTabIssues(
+				config.detailTabs,
+				config.detailColumnOrder,
+				config.columns,
+			))
 				ctx.addIssue({
 					code: "custom",
 					path: ["detailTabs"],
 					message:
-						"Each tab needs a different first field in Details order, starting with the first field shown.",
+						issue.kind === "partition"
+							? "Each tab needs a different first field in Details order, starting with the first field shown."
+							: "A tab of records can order its rows by text or calculated fields in that tab, in Details order.",
 				});
-			for (const { tab, start, end } of spans ?? []) {
-				if (!tab.orderFields) continue;
-				const own = fields
-					.slice(start, end)
-					.filter(({ uuid }) => tab.orderFields?.includes(uuid));
-				if (
-					!tab.rowSource ||
-					own.length !== tab.orderFields.length ||
-					own.some((field, i) => field.uuid !== tab.orderFields?.[i]) ||
-					own.some(
-						({ uuid }) =>
-							!config.columns.some(
-								(c) =>
-									c.uuid === uuid &&
-									(c.kind === "plain" || c.kind === "calculated"),
-							),
-					)
-				)
-					ctx.addIssue({
-						code: "custom",
-						path: ["detailTabs"],
-						message:
-							"A tab of records can order its rows by text or calculated fields in that tab, in Details order.",
-					});
-			}
 		}
 	});
 export type CaseListConfig = z.infer<typeof caseListConfigSchema>;

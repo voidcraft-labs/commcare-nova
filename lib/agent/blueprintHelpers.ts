@@ -23,7 +23,10 @@ import { searchContentWithoutInputs } from "@/lib/domain/searchConditions";
  */
 
 import { addModuleMutation } from "@/lib/doc/addModuleMutation";
-import { reorderDetailTabFields } from "@/lib/doc/caseDetailTabMutations";
+import {
+	type DetailChoiceGuards,
+	reorderDetailTabFields,
+} from "@/lib/doc/caseDetailTabMutations";
 import { retireCaseFormContextTile } from "@/lib/doc/caseFormContextMutations";
 import {
 	columnAddMutation,
@@ -364,6 +367,7 @@ export function updateColumnMutation(
 	mod: Module,
 	columnUuid: Uuid,
 	replacement: Column,
+	choices?: DetailChoiceGuards,
 ): CaseListMutationResult {
 	const op = replaceByUuid(
 		mod.caseListConfig?.columns ?? [],
@@ -394,7 +398,12 @@ export function updateColumnMutation(
 	mutations.push(...columnSortMutations(current, nextColumn, mod.uuid));
 	return {
 		ok: true,
-		mutations: withDetailFieldLayout(mod.uuid, mod.caseListConfig, mutations),
+		mutations: withDetailFieldLayout(
+			mod.uuid,
+			mod.caseListConfig,
+			mutations,
+			choices,
+		),
 	};
 }
 

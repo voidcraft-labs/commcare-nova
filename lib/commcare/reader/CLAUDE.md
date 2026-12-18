@@ -567,6 +567,11 @@ guard. Compare both reads from their respective type leaves, keeping
 predicate-local paths and any steps out of a repeat distinct. An independent
 guard calculation stays a separate expression.
 
+A date sort can supply a missing type only on the record its field reads.
+For a worker field, the reader keeps the worker's text comparison and
+records the change from `date` to `plain` on first publish. A same-named
+menu property keeps its own type. The same rule covers hidden sort fields.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in
@@ -755,6 +760,9 @@ join prints as the range (`joinPrintsAsRange`).
 In the same slot the canonical row `csql-anchor-left` touches only a comparison inside a Search
 field's presence test, the one part of the filter a device leaves out
 (`walk.ts::substituteUnansweredSearchInputs`), which the reader reads from the search's row.
+The reader and canonicalizer turn a guarded condition into a simple Search
+field only if its property fits `authoredCasePropertyNameSchema`. Other
+readable names stay in the field's advanced condition.
 A clause that reads Search fields stands in the list filter or in an advanced field's condition by
 one test, `search/rows.ts::waitsForFields`, whether a device prints nothing for it in the list's
 own filter, whether a presence test or the device covers each read (a hidden field's read the
@@ -969,6 +977,12 @@ or Register button's label, a Search field's label) holding a `${` that screen s
 `application-and-settings/name-or-label-holding-a-placeholder-a-screen-fills`; and one holding a
 character XML 1.0 cannot carry, which the gate admits in no app text (`APP_TEXT_UNREPRESENTABLE`),
 under `application-and-settings/app-text-holding-a-character-xml-cannot-carry`.
+For a choice label or interval message the reader first matches the exact field spelling and
+position stored on that screen (`caseList/fieldWords.ts::sourceChoiceWordings`). HQ removes
+`#` and `=` from a locale key but preserves surrounding spaces. A different spelling in
+Nova's output moves the active wording under `column-choice-wording-rekeyed`. A key read
+only after that move cannot displace the saved wording or supply a missing one.
+
 No generated key folds into the text its output is based on: a fold would change every other
 place that text feeds. A key one of the document's generated wording units writes
 (`table.wordingUnits`) is always that unit's own wording, whatever its value, even one equal to
@@ -1134,12 +1148,33 @@ A change that holds one removes its line.
   absolute path to each shared repeat row, and Nova emits a reference to that
   same row. Positioned case changes keep the order of the source controls,
   including a create in an enclosing row before a nested repeat reads its ID.
-- **A read of a case property by a name a worker's XPath reads and Nova's property names leave
-  out** (`Ωprobe`, `_x`, `first.name`), in any slot or a case preload: one not-yet finding under
-  `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`, reason
-  `name:case-property` (`expressions/findings.ts::nameGrammarEntry`,
-  `caseManagement/preloads.ts::preloadNameRefusal`), never the slot's own refused row. A name past
-  ASCII that neither pinned lexer table holds is
+- **A read of a restored case property** keeps the exact name of a single
+  worker path step, including `Ωprobe`, `_x` and `first.name` in a calculation.
+  A link, interval or choice-label formula stays calculated if its property
+  falls outside the native column's property names.
+  Test the property and each connection before projecting a calculation
+  into a distance sort. A leading user connection would select a worker.
+  A question that offers cases as choices also reads its label, sort and
+  property-match names on the device, even without a written formula.
+  In a Search row HQ reads the server query's property names. Only the
+  paths the device evaluates before the search can require Web Apps. The
+  declaration planner and the reader use the same walk for these paths.
+  A child read across restored case types (`restored-property`) counts even
+  if a position selects a single case. Both Search rows and registered
+  expressions check the child's name. Attributes retain their own rules.
+  Case Management preloads still need an ASCII letter first
+  (`helpers/validators.py::validate_property`). HQ's own XPath checks on
+  form and menu display conditions and some Search options reject Unicode
+  path steps. Its path interpolation replaces a period away from a digit
+  in some slots, including a Children tab's filter and a column's mapping
+  condition (`xpath.py::dot_interpolate`). The reader prints the filter
+  under `slotReadMode`'s `no-case` interpolation so literal `#user` and
+  `#case` stay split when compared with the source. A custom tab's rows
+  keep `none`. The exact key `__proto__`
+  disappears when React decodes Preview's case snapshots. This key and those slot-specific limits
+  keep the `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`
+  finding, reason `name:case-property` (`expressions/findings.ts::nameGrammarEntry`).
+  A non-ASCII name outside both pinned worker lexers is still
   `forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character`.
 - **A carriage return in an app string whose rest defines another app string**: refused under
   `application-and-settings/app-text-holding-a-carriage-return-whose-rest-defines-an-app-string`

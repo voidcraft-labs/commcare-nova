@@ -7,6 +7,7 @@ import {
 import { eq, literal, tableColumn } from "@/lib/domain/expression/builders";
 import {
 	beginOptionsSource,
+	caseChoicePropertyRefusal,
 	completeLookupSource,
 	freshInlineSource,
 	withoutFilter,
@@ -34,6 +35,17 @@ const bound = {
 	labelColumnId: label,
 };
 describe("actual options-source staging model", () => {
+	it("withholds only names a supported device cannot read in a case choice", () => {
+		expect(caseChoicePropertyRefusal("aაprobe", ["android"])).toContain(
+			"Android",
+		);
+		expect(
+			caseChoicePropertyRefusal("aაprobe", ["web-apps", "android"]),
+		).toContain("Android");
+		expect(caseChoicePropertyRefusal("aაprobe", ["web-apps"])).toBeUndefined();
+		expect(caseChoicePropertyRefusal("aΩprobe", ["android"])).toBeUndefined();
+	});
+
 	it("starts one unbound table arm and never infers the two column roles", () => {
 		const source = freshInlineSource();
 		const original = structuredClone(source);
