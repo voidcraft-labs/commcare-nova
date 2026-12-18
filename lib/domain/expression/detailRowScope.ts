@@ -1,14 +1,30 @@
+import { isKeptAnswer } from "../answers";
 import type { BlueprintDoc } from "../blueprint";
 import { shortColumnDisplay } from "../caseListOrder";
-import { detailTabForColumn } from "../detailTabs";
+import { type DetailTab, detailTabForColumn } from "../detailTabs";
 import {
 	type Column,
 	columnOnList,
 	type Module,
 	menuRecordTypes,
 } from "../modules";
-import { type LookupTypeIndex, type RowScope, slotContext } from "./context";
-import { expressionRowScope } from "./typeChecker";
+import type { Uuid } from "../uuid";
+import {
+	detailRecordsScope,
+	type ExpressionContext,
+	type LookupTypeIndex,
+	type RowScope,
+	slotContext,
+} from "./context";
+
+function rowsSlot(uuid: Uuid, tabUuid: Uuid) {
+	return {
+		entity: "module",
+		uuid,
+		slot: "case_detail_tab_rows",
+		member: { tabUuid },
+	} as const;
+}
 
 /** The data tab's fields read each item in the collection. Only its show/hide
  * rule reads the selected outer case. */
@@ -23,17 +39,47 @@ export function detailColumnRowScope(
 	if (!source || !tab) return;
 	if (source.kind === "children")
 		return { kind: "case", caseType: source.caseType, root: "casedb" };
-	const context = slotContext(
-		doc,
-		{
-			entity: "module",
-			uuid: mod.uuid,
-			slot: "case_detail_tab_rows",
-			member: { tabUuid: tab.uuid },
-		},
-		tables,
-	);
-	return context && expressionRowScope(source.rows, context);
+	const context = slotContext(doc, rowsSlot(mod.uuid, tab.uuid), tables);
+	return context && detailRecordsScope(source.rows, context);
+}
+
+function rowCaseType(
+	row: RowScope | undefined,
+	listCaseType: string | undefined,
+) {
+	if (!row) return listCaseType;
+	return row.kind === "case" ? row.caseType : undefined;
+}
+
+/** For one walk of a menu's own tabs, including during an unfinished
+ * edit. Every records query starts with the same selected case and
+ * earlier choices. On an open document, keep those facts for this walk
+ * only, changing the address for each tab. */
+export function detailTabCaseTypes(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	listCaseType: string | undefined,
+) {
+	const types = new Map<DetailTab, string | undefined>();
+	let openContext: ExpressionContext | undefined;
+	return (tab: DetailTab | undefined) => {
+		const source = tab?.rowSource;
+		if (!tab || !source) return listCaseType;
+		if (source.kind === "children") return source.caseType;
+		if (types.has(tab)) return types.get(tab);
+		const slot = rowsSlot(moduleUuid, tab.uuid);
+		const context = openContext
+			? { ...openContext, slot }
+			: slotContext(doc, slot);
+		if (!openContext && context && !isKeptAnswer(context))
+			openContext = context;
+		const type = rowCaseType(
+			context && detailRecordsScope(source.rows, context),
+			listCaseType,
+		);
+		types.set(tab, type);
+		return type;
+	};
 }
 
 /** On Details even a field shared with Results reads its tab's row. */
@@ -43,9 +89,7 @@ export function detailColumnCaseType(
 	column: Pick<Column, "uuid">,
 	listCaseType: string | undefined,
 ): string | undefined {
-	const row = detailColumnRowScope(doc, stored, column);
-	if (!row) return listCaseType;
-	return row.kind === "case" ? row.caseType : undefined;
+	return rowCaseType(detailColumnRowScope(doc, stored, column), listCaseType);
 }
 
 /** A hidden Results field carries no display format. If only Details shows

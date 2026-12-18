@@ -399,18 +399,45 @@ class NotAConditionError extends AuthoringInputError {
 	}
 }
 
+/** Trying an if or switch as a condition can read an entire guard before
+ * a branch makes the choice a value instead. Reuse both the guard and any
+ * failed reading of a branch, including the node that owns its diagnostic.
+ * Each reader belongs to one compiler, so a nested row or property filter
+ * gets its own bindings and is entered only once by its owning read. */
+function readOnce(read: (node: Node) => ObjectValue) {
+	const seen = new Map<Node, ObjectValue | AuthoringInputError>();
+	return (node: Node): ObjectValue => {
+		const previous = seen.get(node);
+		if (previous instanceof AuthoringInputError) throw previous;
+		if (previous !== undefined) return previous;
+		try {
+			const result = read(node);
+			seen.set(node, result);
+			return result;
+		} catch (error) {
+			if (error instanceof AuthoringInputError) seen.set(node, error);
+			throw error;
+		}
+	};
+}
+
 function compiler(
 	bindings: QueryBindings,
 	caseNodeTest = false,
 	propertyFilter?: RestoredPropertyFilter,
 ) {
+	const nodeTest = readOnce(readNodeTest);
+	const predicate = readOnce(readPredicate);
+	const value = readOnce(readValue);
+	const term = readOnce(readTerm);
+
 	/** A node test reads its text as a condition, and as a value where the
 	 *  text is no condition. When neither reading holds, the refusal that
 	 *  reaches the author is the one about the place that went wrong: the
 	 *  value reader's when the test itself is no condition, the condition
 	 *  reader's when a part a condition needs (the `where` of `exists()`, the
 	 *  clause of `when-provided()`) is no condition. */
-	function nodeTest(node: Node): ObjectValue {
+	function readNodeTest(node: Node): ObjectValue {
 		try {
 			return predicate(node);
 		} catch (error) {
@@ -488,7 +515,7 @@ function compiler(
 	function restoredBrackets(nodes: readonly Node[], scoped: QueryBindings) {
 		return nodes.map(compiler(scoped, true).nodeTest);
 	}
-	function term(node: Node): ObjectValue {
+	function readTerm(node: Node): ObjectValue {
 		if (node.kind === "reference")
 			return bindings.reference(node.namespace, node.path);
 		if (node.kind === "call") {
@@ -876,7 +903,7 @@ function compiler(
 		return oppositeValue(candidate, opposite);
 	}
 
-	function value(node: Node): ObjectValue {
+	function readValue(node: Node): ObjectValue {
 		if (node.kind === "binary") {
 			if (!arithmetic.has(node.operator))
 				throw new AuthoringInputError(
@@ -1471,7 +1498,7 @@ function compiler(
 		return value(node);
 	}
 
-	function predicate(node: Node): ObjectValue {
+	function readPredicate(node: Node): ObjectValue {
 		if (node.kind === "literal" && typeof node.value === "boolean")
 			return { kind: node.value ? "match-all" : "match-none" };
 		if (node.kind === "binary") {

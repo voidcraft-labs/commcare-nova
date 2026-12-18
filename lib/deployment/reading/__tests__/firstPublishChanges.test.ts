@@ -131,6 +131,7 @@ import {
 	imageMapEntry,
 	intervalColumn,
 	plainColumn,
+	simpleSearchInputDef,
 } from "@/lib/domain/modules";
 import { asMediaAssetId } from "@/lib/domain/multimedia";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
@@ -1821,6 +1822,66 @@ describe("where each change stands", () => {
 		);
 		expect(fields).toEqual(["/menu/0/search_config/properties/0/validations"]);
 	});
+
+	it.each(["own", "listed"])(
+		"reports the Search check on its field and skips a heading with the same name (%s forms)",
+		async (route) => {
+			const doc = editDoc(csqlVectorDoc(), (draft) => {
+				const owner = draft.moduleOrder[0];
+				const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+				list.searchInputs = [
+					simpleSearchInputDef(uuid(1), "region", "Region", "text", "village"),
+				];
+				if (route === "own") {
+					draft.modules[owner].caseListConfig = list;
+					return;
+				}
+				const listing = testUuid("clinic");
+				draft.modules[listing] = {
+					uuid: listing,
+					id: "clinic",
+					name: "Clinic",
+					formsFromMenu: { menuUuid: owner },
+					caseListConfig: list,
+					caseSearchConfig: {},
+				};
+				draft.moduleOrder.unshift(listing);
+				draft.formOrder[listing] = [];
+				delete draft.modules[owner].caseSearchConfig;
+				draft.modules[owner].caseListConfig = caseListConfig([
+					{ field: "case_name", header: "Patient" },
+				]);
+			});
+			const reading = await readAs(
+				doc,
+				onMenu((menu) => {
+					queryRow(menu).defaultValue =
+						`if(count(${REGION_ANSWER}), concat('village = "', ${REGION_ANSWER}, '"'), 'match-all()')`;
+					const prompts = menu.search_config.properties as Json[];
+					prompts[0].group_key = "region";
+					prompts[0].validations = [];
+					prompts.unshift({
+						name: "region",
+						group_key: "region",
+						label: { en: "Region" },
+						is_group: true,
+					});
+				}),
+			);
+			const facts = factsOf(reading);
+			const [placed] = firstPublishChangePlaces(facts, ["search-value-guards"]);
+			expect(
+				placed.places.filter((place) =>
+					place.includes("/search_config/properties/"),
+				),
+			).toEqual(["/menu/0/search_config/properties/1/validations"]);
+			const [menu] = exportedBody(facts.doc).modules as StoredMenu[];
+			const [heading, prompt] = menu.search_config.properties as Json[];
+			expect(heading.is_group).toBe(true);
+			expect(heading.validations ?? []).toEqual([]);
+			expect(prompt.validations).toHaveLength(1);
+		},
+	);
 
 	it("places a guard only at its field when another Search clause adds days to a lookup date", async () => {
 		const base = csqlVectorDoc();

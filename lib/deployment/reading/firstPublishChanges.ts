@@ -718,6 +718,9 @@ function guardedSearchFieldPlaces(facts: FirstPublishFacts): string[] {
 				"properties",
 			),
 		).forEach((field, index) => {
+			// A heading can share the prompt's name and wording. Only the
+			// prompt receives the validation, at its original row number.
+			if (at(field, "is_group") === true) return;
 			const name = at(field, "name");
 			if (typeof name === "string" && guarded.has(name))
 				places.push(

@@ -229,6 +229,11 @@ and `record-attribute('relationship')` read the link's metadata. Nested
 case queries have their own row scope. Keep an untyped standard property
 as `record-property('case_name')` when no case type owns the reference.
 
+When a filter can be a condition or a position, read each syntax node
+once per interpretation and binding scope. Trying a choice as a value
+after a condition failed must reuse the guard and preserve the error
+on the part that failed. A nested row starts its own scope.
+
 In a record condition, `matches-pattern` prints a written pattern containing
 both kinds of quote as `literal(concat(...))`. A bare `concat(...)` remains
 a calculated pattern even when all its pieces are fixed.

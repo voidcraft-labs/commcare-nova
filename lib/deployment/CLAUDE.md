@@ -924,7 +924,10 @@ from, and its place is that value's: an expression rewrite's slot
 effect that the publish removes (`ReadFacts.unusedTranslationKeys`); an entry
 whose change writes elsewhere places that too (a sort rule's hidden column
 at its index in Nova's projection, a date and time at the property it
-saves). The register's Vitest holds each entry's places to what its pair's
+saves). A Search guard belongs to the submitted field's validation at
+its original index. A heading that shares its name and wording has no
+validation, including on a menu that lists another menu's forms.
+The register's Vitest holds each entry's places to what its pair's
 first publish changes in the stored app. Only the proof lane reads the places (`proof/reader/laneReading.ts`,
 over `AcceptedDeclaration.firstPublishFacts`): its judge holds each
 difference to the change whose place stands there. `reading/readBack.ts::readBackDifferences` is the one comparison of a

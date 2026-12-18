@@ -14,6 +14,7 @@ import {
 	documentAnswerBy,
 	isKeptAnswer,
 	partAnswer,
+	partAnswerBy,
 	partsAnswer,
 } from "../answers";
 import {
@@ -122,6 +123,7 @@ import {
 	FORM_REFERENCE_SLOTS,
 	type FormReferenceSlot,
 } from "../referenceSlots";
+import { isDeeplySettled } from "../settled";
 import {
 	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
@@ -222,6 +224,48 @@ export function searchInputOf(
 	if (!inputs) return undefined;
 	const index = searchInputPositions(inputs).get(uuid);
 	return index === undefined ? undefined : inputs[index];
+}
+
+const listMemberPositions = partAnswer(
+	"Case list member positions",
+	(entries: readonly { uuid: Uuid }[]) => {
+		const positions = new Map<Uuid, number>();
+		for (const [index, entry] of entries.entries())
+			if (!positions.has(entry.uuid)) positions.set(entry.uuid, index);
+		return positions;
+	},
+);
+
+/** Keep the first declaration on unfinished edits, too. Never retain a
+ * position across changes to a mutable list. */
+function listMember<T extends { uuid: Uuid }>(
+	entries: readonly T[] | undefined,
+	uuid: Uuid,
+): T | undefined {
+	if (!entries) return;
+	if (!isDeeplySettled(entries))
+		return entries.find((entry) => entry.uuid === uuid);
+	const index = listMemberPositions(entries).get(uuid);
+	return index === undefined ? undefined : entries[index];
+}
+
+const savedDetailRows = partAnswerBy(
+	"Records tab row scope",
+	(context: ExpressionContext) => context,
+	(rows: Expression, context: ExpressionContext) =>
+		expressionRowScope(rows, context),
+);
+
+/** All the columns of a data tab ask about the same query. Its answer
+ * depends on the tab's supplies as well as the actual expression, which
+ * a proposed column layout can provide separately from the saved menu. */
+export function detailRecordsScope(
+	rows: Expression,
+	context: ExpressionContext,
+) {
+	return isKeptAnswer(context)
+		? savedDetailRows(rows, context)
+		: expressionRowScope(rows, context);
 }
 
 /** Whether the question can evaluate any of its three projection paths.
@@ -2245,8 +2289,9 @@ function resolveSlotContext(
 		)
 			return undefined;
 		if (slot.slot === "case_list_mapping_condition") {
-			const column = module.caseListConfig?.columns.find(
-				(entry) => entry.uuid === slot.member.columnUuid,
+			const column = listMember(
+				module.caseListConfig?.columns,
+				slot.member.columnUuid,
 			);
 			if (
 				(column?.kind !== "id-mapping" && column?.kind !== "image-map") ||
@@ -2270,8 +2315,9 @@ function resolveSlotContext(
 		)
 			return undefined;
 		if (slot.slot === "case_list_column_expression") {
-			const column = module.caseListConfig?.columns.find(
-				(entry) => entry.uuid === slot.member.columnUuid,
+			const column = listMember(
+				module.caseListConfig?.columns,
+				slot.member.columnUuid,
 			);
 			if (column?.kind !== "calculated") return undefined;
 			caseTexts = column.texts;
@@ -2295,8 +2341,7 @@ function resolveSlotContext(
 				? slot.member.tabUuid
 				: undefined;
 		const tab =
-			tabUuid &&
-			module.caseListConfig?.detailTabs?.find((tab) => tab.uuid === tabUuid);
+			tabUuid && listMember(module.caseListConfig?.detailTabs, tabUuid);
 		if ("member" in slot && "tabUuid" in slot.member && !tab) return undefined;
 		const caseSlot = [
 			"case_list_mapping_condition",
@@ -2426,18 +2471,20 @@ function resolveSlotContext(
 				{ kind: "case", root: "casedb", caseType: tab.rowSource.caseType },
 			];
 		}
-		if (
-			slot.slot === "case_list_column_expression" &&
-			!searchResultCalculation
-		) {
-			const tab = detailTabForColumn(
-				module.caseListConfig,
-				slot.member.columnUuid,
-			);
-			const source = tab?.rowSource;
+		// A menu that lists another menu's forms still owns its tabs. The
+		// inherited view is rebuilt for each slot, so index the stored layout.
+		const columnTab =
+			slot.slot === "case_list_column_expression" && !searchResultCalculation
+				? detailTabForColumn(
+						doc.modules[moduleUuid].caseListConfig,
+						slot.member.columnUuid,
+					)
+				: undefined;
+		if (columnTab) {
+			const source = columnTab.rowSource;
 			if (source?.kind === "children")
 				rows = [{ kind: "case", root: "casedb", caseType: source.caseType }];
-			if (tab && source?.kind === "records") {
+			if (source?.kind === "records") {
 				const context = slotContext(
 					doc,
 					{
@@ -2445,13 +2492,13 @@ function resolveSlotContext(
 						uuid: moduleUuid,
 						slot: "case_detail_tab_rows",
 						member: {
-							tabUuid: tab.uuid,
+							tabUuid: columnTab.uuid,
 						},
 					},
 					lookupTables,
 					options,
 				);
-				const row = context && expressionRowScope(source.rows, context);
+				const row = context && detailRecordsScope(source.rows, context);
 				if (row) {
 					rows = [row];
 					profile = {
@@ -2492,8 +2539,7 @@ function resolveSlotContext(
 			slot.slot === "case_detail_tab_filter" ||
 			slot.slot === "case_detail_tab_condition" ||
 			slot.slot === "case_form_context_line" ||
-			(slot.slot === "case_list_column_expression" &&
-				detailTabForColumn(module.caseListConfig, slot.member.columnUuid))
+			columnTab
 		) {
 			// The earlier selections are available on every path into this
 			// selector. An inline search also supplies the rows from which its

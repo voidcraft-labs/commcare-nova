@@ -17,9 +17,9 @@ import { shortColumnDisplay } from "./caseListOrder";
 import { caseMappingTextUnit } from "./caseMappingRows";
 import { casePropertyIn } from "./caseTypes";
 import { columnPropertyCaseType } from "./columnRelation";
-import { detailTabMembership, detailTabOrdersBy } from "./detailTabs";
+import { detailTabMembership } from "./detailTabs";
 import { effectiveCaseTypes } from "./effectiveCaseTypes";
-import { detailColumnCaseType } from "./expression/detailRowScope";
+import { detailTabCaseTypes } from "./expression/detailRowScope";
 import type { ItextUnit, ProseSlotRef } from "./expression/types";
 import { FIELD_ITEXT_SLOTS } from "./expression/types";
 import { formOfField } from "./fieldForm";
@@ -735,11 +735,13 @@ function addCasePropertyOptionUnits(
  * preceding field's tab, or the first tab at the top (withDetailFieldLayout).
  * A hidden field just before a different tab may have started that tab
  * before it was hidden. Keep that possibility for saved wording only. */
-function hiddenDetailAnchors(list: CaseListConfig) {
+function hiddenDetailAnchors(
+	list: CaseListConfig,
+	membership: ReturnType<typeof detailTabMembership>,
+) {
 	const anchors = new Map<Uuid, { restore: Uuid; following?: Uuid }>();
 	let anchor = list.detailTabs?.[0]?.startColumnUuid;
 	if (!anchor) return anchors;
-	const membership = detailTabMembership(list);
 	const pending: { restore: Uuid; following?: Uuid }[] = [];
 	for (const uuid of list.detailColumnOrder) {
 		const tab = membership.get(uuid);
@@ -755,6 +757,31 @@ function hiddenDetailAnchors(list: CaseListConfig) {
 		}
 	}
 	return anchors;
+}
+
+/** A single pass can read many labels from one tab, including while a
+ * pending edit prevents the document's usual indexes from being retained. */
+function detailOptionSources(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	list: CaseListConfig,
+	listCaseType: string | undefined,
+) {
+	const membership = detailTabMembership(list);
+	const typeOf = detailTabCaseTypes(doc, moduleUuid, listCaseType);
+	const ordered = new Set<Uuid>();
+	for (const tab of list.detailTabs ?? [])
+		for (const uuid of tab.orderFields ?? [])
+			if (membership.get(uuid) === tab) ordered.add(uuid);
+	let anchors: ReturnType<typeof hiddenDetailAnchors> | undefined;
+	return {
+		ordered,
+		caseType: (uuid: Uuid) => typeOf(membership.get(uuid)),
+		hidden(uuid: Uuid) {
+			anchors ??= hiddenDetailAnchors(list, membership);
+			return anchors.get(uuid);
+		},
+	};
 }
 
 /** Deterministic source-order inventory of every localizable static string. */
@@ -1015,7 +1042,7 @@ export function collectTranslationUnits(
 		}
 		const listing =
 			menuWithInheritedCaseSettings(doc, moduleUuid, module) ?? module;
-		let anchors: ReturnType<typeof hiddenDetailAnchors> | undefined;
+		let tabs: ReturnType<typeof detailOptionSources> | undefined;
 		for (const column of list?.columns ?? []) {
 			// A sort rule's name in the list's Sort by menu, on a column hidden
 			// from Results, whether or not Details shows the column.
@@ -1158,16 +1185,14 @@ export function collectTranslationUnits(
 					relationTypes ??= caseTypesWithRelations(doc);
 				const types = relationTypes ?? doc.caseTypes ?? [];
 				const results = columnPropertyCaseType(column, listing.caseType, types);
-				if (column.visibleInDetail === false && list.detailTabs)
-					anchors ??= hiddenDetailAnchors(list);
-				const hidden = anchors?.get(column.uuid);
+				if (list.detailTabs)
+					tabs ??= detailOptionSources(doc, moduleUuid, list, listing.caseType);
+				const hidden =
+					column.visibleInDetail === false
+						? tabs?.hidden(column.uuid)
+						: undefined;
 				const detailOwner = (uuid: Uuid) => {
-					const origin = detailColumnCaseType(
-						doc,
-						module,
-						{ uuid },
-						listing.caseType,
-					);
+					const origin = tabs ? tabs.caseType(uuid) : listing.caseType;
 					return origin === listing.caseType
 						? results
 						: columnPropertyCaseType(column, origin, types);
@@ -1188,7 +1213,7 @@ export function collectTranslationUnits(
 					details:
 						labels &&
 						column.visibleInDetail !== false &&
-						!detailTabOrdersBy(list, column.uuid)
+						!tabs?.ordered.has(column.uuid)
 							? details
 							: undefined,
 					owners: labels ? owners : new Set(),

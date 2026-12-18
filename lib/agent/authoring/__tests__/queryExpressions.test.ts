@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { v7 as uuidv7 } from "uuid";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import {
@@ -634,6 +634,58 @@ const restoredAge: Expression = {
 	of: { kind: "cases", source: "casedb", first: true, where: [clientRow] },
 	value: { kind: "prop", caseType: "Client", property: "age" },
 };
+
+it.each([2, 6])(
+	"binds each Search answer once through %i nested numeric position tests",
+	(depth) => {
+		const { doc, ref, bindings } = restoredCondition(restoredAge);
+		let position = "1";
+		let switched = "count(#search/age)";
+		let nested = "count(#search/age)";
+		for (let index = 0; index < depth; index++) {
+			position = `if(numeric(${position}) > count(#search/age), 1, 2)`;
+			switched = `switch(numeric(${switched}), 1, 2, 3)`;
+			nested = `if(count(device-records(${nested})) > 0, 1, 2)`;
+		}
+		// Count actual resolution in the editor and the reader's reparse.
+		// Each numeric branch makes the condition reading try again as a
+		// value. Reopening nested compilers would double the innermost reads.
+		const references = vi.spyOn(AuthoringScope.prototype, "reference");
+		const rows = vi.spyOn(AuthoringScope.prototype, "forDeviceRecords");
+		try {
+			for (const [selection, answers] of [
+				[`device-records(${position})`, depth],
+				[`cases('Client', ${position})`, depth],
+				[`device-record-at(1, ${position})`, depth],
+				[
+					`row-value(device-record-at(1), stored-property('phone'), ${position})`,
+					depth,
+				],
+				[`device-records(${switched})`, 1],
+				[`device-records(${nested})`, 1],
+			] as const) {
+				references.mockClear();
+				rows.mockClear();
+				const rule = parseQueryPredicate(`count(${selection}) > 0`, bindings);
+				expect(references, selection).toHaveBeenCalledTimes(answers);
+				if (selection === `device-records(${nested})`)
+					expect(rows).toHaveBeenCalledTimes(depth + 1);
+				references.mockClear();
+				expect(
+					recordDialectRoundTrip(doc, ref, rule, new Map()),
+					selection,
+				).toBeUndefined();
+				const reads = references.mock.calls.filter(
+					([namespace]) => typeof namespace === "string",
+				);
+				expect(reads, selection).toHaveLength(answers);
+			}
+		} finally {
+			rows.mockRestore();
+			references.mockRestore();
+		}
+	},
+);
 
 function checkRestoredProjection(
 	nodes: Expression,
