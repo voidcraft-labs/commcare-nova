@@ -150,7 +150,15 @@ export function staticBoolean(
 	node: FormSyntax,
 	fixedText?: (value: FormSyntax) => string | undefined,
 ): boolean | undefined {
-	if (node.kind === "group") return staticBoolean(node.value, fixedText);
+	return booleanValue(node, staticBoolean, fixedText);
+}
+
+function booleanValue(
+	node: FormSyntax,
+	read: typeof staticBoolean,
+	fixedText?: (value: FormSyntax) => string | undefined,
+): boolean | undefined {
+	if (node.kind === "group") return read(node.value, fixedText);
 	if (node.kind === "string") return node.value.length > 0;
 	const number = literalNumber(node);
 	if (number !== undefined) return Math.abs(number) > 1e-12;
@@ -158,15 +166,15 @@ export function staticBoolean(
 		if (node.args.length === 0 && node.name === "true") return true;
 		if (node.args.length === 0 && node.name === "false") return false;
 		if (node.args.length === 1 && node.name === "not") {
-			const value = staticBoolean(node.args[0], fixedText);
+			const value = read(node.args[0], fixedText);
 			return value === undefined ? undefined : !value;
 		}
 	}
 	if (node.kind !== "binary") return undefined;
 	if (node.op === "and" || node.op === "or") {
-		const left = staticBoolean(node.left, fixedText);
+		const left = read(node.left, fixedText);
 		if (left === undefined || left === (node.op === "or")) return left;
-		return staticBoolean(node.right, fixedText);
+		return read(node.right, fixedText);
 	}
 	if (fixedText && (node.op === "=" || node.op === "!=")) {
 		const a = fixedText(node.left);
@@ -195,12 +203,24 @@ export function staticBoolean(
 	}
 }
 
+/** An and/or chain asks about each left prefix in turn. Keep even an
+ * unknown answer for this walk so the next prefix reads it in one step. */
+function conditionReader() {
+	const known = new Map<FormSyntax, boolean | undefined>();
+	function read(node: FormSyntax): boolean | undefined {
+		if (!known.has(node)) known.set(node, booleanValue(node, read));
+		return known.get(node);
+	}
+	return read;
+}
+
 /** Every instance a companion expression has to read, before worker values
  * can choose a branch or a collection can supply a row for a predicate. */
 export function alwaysReadLookupInstances(
 	node: FormSyntax,
 ): ReadonlySet<string> {
 	const found = new Set<string>();
+	const conditionValue = conditionReader();
 	const visitBranches = (
 		args: readonly FormSyntax[],
 		index: number,
@@ -212,7 +232,7 @@ export function alwaysReadLookupInstances(
 			return;
 		}
 		visit(condition, into);
-		const known = staticBoolean(condition);
+		const known = conditionValue(condition);
 		if (known === true) visit(args[index + 1], into);
 		else if (known === false) visitBranches(args, index + 2, into);
 		else {
@@ -243,12 +263,11 @@ export function alwaysReadLookupInstances(
 				break;
 			case "binary": {
 				visit(part.left, into);
-				const known = staticBoolean(part.left);
 				if (
 					part.op === "and"
-						? known === true
+						? conditionValue(part.left) === true
 						: part.op === "or"
-							? known === false
+							? conditionValue(part.left) === false
 							: true
 				)
 					visit(part.right, into);
@@ -280,11 +299,12 @@ export function alwaysReadLookupInstances(
  * that never chooses it is never made. */
 export function evaluableInstances(node: FormSyntax): ReadonlySet<string> {
 	const found = new Set<string>();
+	const conditionValue = conditionReader();
 	const visitBranches = (args: readonly FormSyntax[], index: number): void => {
 		const condition = args[index];
 		visit(condition);
 		if (index === args.length - 1) return;
-		const known = staticBoolean(condition);
+		const known = conditionValue(condition);
 		if (known !== false) visit(args[index + 1]);
 		if (known !== true) visitBranches(args, index + 2);
 	};
@@ -310,11 +330,10 @@ export function evaluableInstances(node: FormSyntax): ReadonlySet<string> {
 				break;
 			case "binary": {
 				visit(part.left);
-				const known = staticBoolean(part.left);
 				if (
 					!(
-						(part.op === "and" && known === false) ||
-						(part.op === "or" && known === true)
+						(part.op === "and" && conditionValue(part.left) === false) ||
+						(part.op === "or" && conditionValue(part.left) === true)
 					)
 				)
 					visit(part.right);

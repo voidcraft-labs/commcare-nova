@@ -48,7 +48,9 @@ import {
 import {
 	type BlueprintDoc,
 	type Column,
+	columnOnList,
 	declaresWebApps,
+	orderedColumns,
 	type Uuid,
 } from "@/lib/domain";
 import { isCaseScalarTextProperty } from "@/lib/domain/caseScalarTextGuard";
@@ -68,6 +70,7 @@ import {
 	FIRST_PUBLISH_PLATFORM,
 	FIRST_PUBLISH_TOUCHES_WORKERS,
 	type FirstPublishChangeId,
+	type FirstPublishToStore,
 	type FirstPublishView,
 } from "@/lib/publish/firstPublishChangeIds";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -1035,6 +1038,38 @@ function sortColumnPlaces(facts: FirstPublishFacts): string[] {
 	return places;
 }
 
+/** Resolve the source position once against the reviewed document. The
+ * proof uses that position and a later publish follows the menu UUID. */
+function lookupSessionColumnSites(facts: FirstPublishFacts) {
+	const menus = physicalMenuOrder(facts.doc);
+	return facts.facts.sameStateRewrites.flatMap((record) => {
+		if (record.register !== "lookup-session-column-added") return [];
+		const extras = placeOfStoredPointer(facts.positions, record.path);
+		if (!extras)
+			throw new Error("A lookup session column needs a source list.");
+		const [, menu] = placeSteps(extras);
+		const uuid = menus[Number(menu)];
+		const config = facts.doc.modules[uuid]?.caseListConfig;
+		if (!config?.deviceLookup || config.tile !== undefined)
+			throw new Error(
+				"A lookup session column needs a case list without a tile layout.",
+			);
+		return [{ uuid, extras, menu, config }];
+	});
+}
+
+/** Each column on Results contributes one short field, including any
+ * hidden sort columns the reading created. Detail-only columns contribute none. */
+function lookupSessionColumnPlaces(facts: FirstPublishFacts): string[] {
+	return lookupSessionColumnSites(facts).flatMap(({ extras, menu, config }) => {
+		const index = orderedColumns(config, "list").filter(columnOnList).length;
+		return [
+			extras,
+			placeOf("menu", menu, "case_details", "short", "columns", index),
+		];
+	});
+}
+
 /**
  * The places of each media path a first publish moves, from the path CommCare
  * HQ holds (`from`) to the one the file goes out at (`to`): both paths' media
@@ -1524,6 +1559,20 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 			"/modules/*/case_details/short/sort_elements/*/field",
 			"/modules/*/case_details/short/sort_elements/*/display",
 		],
+	},
+	/** The previously unloaded worker details reach the companion on Android.
+	 * The review binds the recipient and launch setting to this lookup. */
+	"lookup-session-column-added": {
+		touchesWorkers: true,
+		scope: "reading",
+		applies: sameStateRecorded("lookup-session-column-added"),
+		at: { kinds: ["menu"], places: lookupSessionColumnPlaces },
+		sourceRecordPaths: [
+			"/modules/*/case_details/short/lookup_extras",
+			"/modules/*/case_details/short/lookup_action",
+			"/modules/*/case_details/short/lookup_autolaunch",
+		],
+		paths: ["/modules/*/case_details/short/columns"],
 	},
 	/** HQ accepts stored legacy related-property text, and its editor keeps
 	 * Translatable Text only on calculated columns. The worker's text and
@@ -2255,16 +2304,21 @@ export function storedInAList(id: CurrentFirstPublishChangeId): boolean {
  */
 export function firstPublishListToStore(
 	chosen: FirstPublishView,
-	facts: ReadFacts,
-): FirstPublishView {
+	reading: FirstPublishFacts,
+): FirstPublishToStore {
 	const given = new Set(chosen.ids);
 	const ids = CURRENT_FIRST_PUBLISH_CHANGE_IDS.filter((id) => {
 		const recorded = FIRST_PUBLISH_CHANGES[id].recorded;
-		if (recorded !== undefined) return recorded(facts);
+		if (recorded !== undefined) return recorded(reading.facts);
 		return given.has(id) && storedInAList(id);
 	});
 	return {
 		ids,
+		...(ids.includes("lookup-session-column-added") && {
+			lookupSessionMenus: lookupSessionColumnSites(reading).map(
+				({ uuid }) => uuid,
+			),
+		}),
 		touchesWorkers: ids.some((id) => FIRST_PUBLISH_TOUCHES_WORKERS[id]),
 		of: chosen.of,
 	};
@@ -2842,9 +2896,12 @@ export function publishChangeSubjects(
 	caseWriterSubjects(facts, result, reviewPlace);
 	// These changes have owning reader facts, not proof locations. In
 	// particular /case/... has no corresponding node in the JSON source.
+	// The new lookup column has no source owner. The reading binds the
+	// sending list, arguments, destination and automatic launch below.
 	const ordinary = ids.filter(
 		(id) =>
 			id !== "case-names-checked" &&
+			id !== "lookup-session-column-added" &&
 			id !== "date-and-time-saved-as-hq-stores-it" &&
 			id !== "case-settings-respelled",
 	);
@@ -2926,7 +2983,7 @@ export function birthPublishSubjects(
 	facts: FirstPublishFacts,
 	view: FirstPublishView,
 ) {
-	const ids = firstPublishListToStore(view, facts.facts).ids.filter(
+	const ids = firstPublishListToStore(view, facts).ids.filter(
 		(id) =>
 			id !== "forms-and-settings-rewritten" &&
 			id !== "unused-media-entries-removed",

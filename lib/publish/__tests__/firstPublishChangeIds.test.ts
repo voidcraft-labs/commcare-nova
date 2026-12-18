@@ -24,6 +24,10 @@ function stored(
 	return { ids, webAppsOnInHq, of };
 }
 
+function lookupSessionColumns(): never {
+	throw new Error("A list without a lookup notice asked for a suite build.");
+}
+
 describe("firstPublishViewFromStored", () => {
 	it("shows the recorded location change only while Connect is enabled", () => {
 		const id = "connect-app-captures-location";
@@ -37,7 +41,11 @@ describe("firstPublishViewFromStored", () => {
 				["deliver"],
 				["learn", "deliver"],
 			] as const) {
-				const app = { appSettings, connectRoles: [...connectRoles] };
+				const app = {
+					appSettings,
+					connectRoles: [...connectRoles],
+					lookupSessionColumns,
+				};
 				const shown = firstPublishViewFromStored(recorded, app);
 				expect(shown.ids).toEqual(connectRoles.length === 0 ? [] : [id]);
 				expect(shown.touchesWorkers).toBe(connectRoles.length > 0);
@@ -51,6 +59,7 @@ describe("firstPublishViewFromStored", () => {
 		expect(
 			firstPublishViewFromStored(list, {
 				connectRoles: [],
+				lookupSessionColumns,
 				appSettings: {
 					runsOnlyOn: "android",
 					showIncompleteForms: false,
@@ -65,6 +74,7 @@ describe("firstPublishViewFromStored", () => {
 			expect(
 				firstPublishViewFromStored(list, {
 					connectRoles: [],
+					lookupSessionColumns,
 					appSettings: {
 						runsOnlyOn,
 						showIncompleteForms: false,
@@ -81,6 +91,7 @@ describe("firstPublishViewFromStored", () => {
 			expect(
 				firstPublishViewFromStored(off, {
 					connectRoles: [],
+					lookupSessionColumns,
 					appSettings: {
 						runsOnlyOn,
 						showIncompleteForms: false,
@@ -91,6 +102,7 @@ describe("firstPublishViewFromStored", () => {
 		expect(
 			firstPublishViewFromStored(off, {
 				connectRoles: [],
+				lookupSessionColumns,
 				appSettings: {
 					runsOnlyOn: "android",
 					showIncompleteForms: false,
@@ -113,6 +125,7 @@ describe("firstPublishViewFromStored", () => {
 		);
 		const view = firstPublishViewFromStored(list, {
 			connectRoles: [],
+			lookupSessionColumns,
 			appSettings: {
 				runsOnlyOn: "web-apps",
 				showIncompleteForms: false,

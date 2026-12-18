@@ -980,6 +980,38 @@ forms off. When the reading found that a Connect app would turn on Auto
 Capture Location, every surface shows that warning while Connect remains
 enabled. Turning Connect off before publishing leaves the target's setting
 in place. Re-enabling Connect restores the notice from the same reading.
+The bring-in review explains when adding a hidden column lets an Android
+case lookup send worker details to a companion app, including automatically
+when the list opens. The baseline keeps the reviewed menu UUIDs for that
+notice. For the Publish dialog and MCP compatibility check,
+`firstPublishApp.ts` asks the publisher which menus in the current document
+will receive that column. They show the notice while those sets overlap.
+Removing the lookup or loading the session in an ordinary column can clear
+the notice. Restoring the lookup can bring it back. A list that already had the hidden column
+in CommCare HQ cannot keep another list's notice alive. This check runs
+only for a live, reviewed app with the notice. A stored notice missing
+its reviewed menu identities requires another review.
+
+The browser echoes `lookupSessionNotice` from the selected project space's
+publish view. A collaborator can restore a lookup, change its destination
+or make it automatic before the dialog receives the edit. On each preflight,
+including after a head reload, `publishAppToHq` compares the notice with
+the one for the current document and target. A mismatch stops the upload
+with `app_changed_while_publishing` before any write. The upload route
+returns the list for the last head it read so the person can review it
+and publish again.
+
+MCP's `check_project_space_compatibility` returns `lookup_session_notice`
+only alongside a `first_publish` that includes this disclosure. After
+relaying it, the client passes the value to `upload_app_to_hq` on each
+attempt. `firstPublishForUpload` binds the disclosure text, Project, app,
+server, domain and live HQ app to the affected lists and the settings that
+control when, where and what they send. The digest survives unrelated edits
+and is never stored. On each preflight, including a retry over a newer
+head, a missing or stale notice stops the upload before any write to HQ.
+`app_changed_while_publishing` asks the client to run the compatibility
+check again and relay the current disclosure.
+
 An earlier adoption may still carry the reviewed `instant-comparison`
 change. New readings keep the incoming operator. When taking later changes,
 check the original and current HQ comparisons against the adopted and

@@ -2858,6 +2858,8 @@ export interface BringInRecord {
 	readonly legacySearchGroupWordingPlaces?: readonly string[];
 	/** Exact stored default order rows normalized by the current reading. */
 	readonly searchOrderSuffixPlaces?: readonly string[];
+	/** Arguments and generated columns for lookups that need the worker's session. */
+	readonly lookupSessionColumnPlaces?: readonly string[];
 	/** `brought-in`: the change was committed; `recorded`: nothing in the app changed. */
 	readonly taken: "brought-in" | "recorded";
 	/** Whether the bring-in removed changes made in Nova (the plan applied to the published document). */
@@ -3882,6 +3884,14 @@ async function bringInOverPeer(input: {
 				searchOrderSuffixPlaces: firstPublishChangePlaces(
 					checked.declaration.firstPublishFacts,
 					["search-order-unused-suffix-removed"],
+				)[0].places,
+			}),
+			...(checked?.plan.publishChanges.includes(
+				"lookup-session-column-added",
+			) && {
+				lookupSessionColumnPlaces: firstPublishChangePlaces(
+					checked.declaration.firstPublishFacts,
+					["lookup-session-column-added"],
 				)[0].places,
 			}),
 			taken: committed ? "brought-in" : "recorded",

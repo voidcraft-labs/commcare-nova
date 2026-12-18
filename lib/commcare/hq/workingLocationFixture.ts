@@ -20,6 +20,8 @@ import {
 import { MemoryMeterFullError } from "./memoryMeter";
 import { isHqObject } from "./readCollection";
 import {
+	isSuiteLookupScope,
+	lookupSessionSource,
 	readSuiteDetailSources,
 	type SuiteDetailReads,
 	type SuiteDetailSources,
@@ -214,8 +216,16 @@ async function readWorkingSuiteProfiles(
 		for (const [id, scope] of scopes) {
 			const before = merged.get(id);
 			if (before && scope) {
-				for (const [name, src] of before)
-					if (scope.get(name) !== src) before.set(name, null);
+				for (const [name, src] of before) {
+					const next = scope.get(name);
+					if (next === src) continue;
+					before.set(
+						name,
+						isSuiteLookupScope(id) && name === "commcaresession"
+							? lookupSessionSource(src, next)
+							: null,
+					);
+				}
 			} else if (scope) merged.set(id, new Map(scope));
 			else if (!before) merged.set(id, null);
 		}

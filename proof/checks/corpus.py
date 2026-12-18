@@ -480,6 +480,7 @@ BROUGHT_IN_KEYS = frozenset(
 BROUGHT_IN_READING = "reading"
 BROUGHT_IN_EXACT_PLACES = (
     "unshownMediaPlaces", "legacyRelatedCaseTextPlaces", "legacySearchGroupWordingPlaces", "searchOrderSuffixPlaces",
+    "lookupSessionColumnPlaces",
 )
 
 
@@ -506,6 +507,7 @@ class BroughtIn:
     legacy_related_case_text_places: tuple[str, ...] = ()
     legacy_search_group_wording_places: tuple[str, ...] = ()
     search_order_suffix_places: tuple[str, ...] = ()
+    lookup_session_column_places: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, value, where):
@@ -555,6 +557,7 @@ class BroughtIn:
             legacy_related_case_text_places=exact.get("legacyRelatedCaseTextPlaces", ()),
             legacy_search_group_wording_places=exact.get("legacySearchGroupWordingPlaces", ()),
             search_order_suffix_places=exact.get("searchOrderSuffixPlaces", ()),
+            lookup_session_column_places=exact.get("lookupSessionColumnPlaces", ()),
         )
 
     @property
@@ -1212,6 +1215,11 @@ class Document:
     def search_order_suffix_places(self):
         """The current review's exact rows for changes to a literal Search sort."""
         return self._next_publish_exact_places("search_order_suffix_places")
+
+    @property
+    def lookup_session_column_places(self):
+        """The lists whose companion needs the session, with the new column's exact position."""
+        return self._next_publish_exact_places("lookup_session_column_places")
 
     def _next_publish_exact_places(self, key):
         records = (export.brought_in for export in self.exports.values())

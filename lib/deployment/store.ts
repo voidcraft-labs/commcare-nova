@@ -58,7 +58,7 @@ import {
 	ANSWERED_FIRST_PUBLISH_CHANGES,
 	FIRST_PUBLISH_CHANGE_IDS,
 	type FirstPublishChangeId,
-	type FirstPublishView,
+	type FirstPublishToStore,
 	hasRegisteredPublishInputs,
 	needsStoredPublishReview,
 	type StoredFirstPublish,
@@ -5341,7 +5341,7 @@ export interface HqChangesFirstPublish {
 	};
 	/** The list acceptance gave this request's reading for the app's declaration, as a list stores it
 	 *  (`reading/firstPublishChanges.ts::firstPublishListToStore`). */
-	readonly accepted: FirstPublishView;
+	readonly accepted: FirstPublishToStore;
 	/** The ids of what the next publish changes in CommCare HQ, from the plan. */
 	readonly publishChanges: readonly FirstPublishChangeId[];
 	/** The Web App setting the source CommCare HQ served holds (`HqAppSource.cloudcareEnabled`). */
@@ -5412,9 +5412,11 @@ function hqChangesFirstPublishList(
 		removed.length || judged
 			? { removedFiles: removed, reviewed: 1 as const }
 			: {};
+	const { lookupSessionMenus } = input.accepted;
 	if (stored?.of === "first-publish") {
 		return {
 			...approval,
+			...(lookupSessionMenus && { lookupSessionMenus }),
 			...(input.removedFiles &&
 				(hasRegisteredPublishInputs(input.accepted.ids) ||
 					given.has("instant-comparison")) && { reviewedInputs: 1 as const }),
@@ -5436,6 +5438,8 @@ function hqChangesFirstPublishList(
 	if (ids.length === 0) return null;
 	return {
 		...approval,
+		...(ids.includes("lookup-session-column-added") &&
+			lookupSessionMenus && { lookupSessionMenus }),
 		...(input.removedFiles &&
 			hasRegisteredPublishInputs(ids) && { reviewedInputs: 1 as const }),
 		ids,
@@ -6489,6 +6493,7 @@ function storedFirstPublish(
 					"reviewed",
 					"reviewedInputs",
 					"removedFiles",
+					"lookupSessionMenus",
 					"webAppsOnInHq",
 				].includes(key),
 		)

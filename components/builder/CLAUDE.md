@@ -283,10 +283,14 @@ consequences remain visible, supporting explanations expand through Details,
 and published destinations expand separately. The body scrolls between fixed
 header and footer. Step navigation focuses the persistent heading in the same layout commit, before
 the dialog recovers focus from the removed step button.
-Compatibility checks, uploads and downloads wait for the reconciler's human
-save barrier before reading the server document. Closing, scope changes and
-connection changes retire outstanding results; destination changes also expire
-consent. A connection refresh that removes a space follows that same path.
+Deployment records, compatibility checks, uploads and downloads wait for the
+reconciler's human save barrier before reading the server document. The dialog
+reads records again when the saved app changes. Direct upload waits for that
+read so the review reflects the lookup details the app can send. If Upload
+finds a local edit whose stream echo has yet to arrive, it refreshes the
+review first. Closing, scope changes and connection changes retire outstanding
+results. Destination changes also expire consent. A connection refresh that
+removes a space follows that same path.
 
 A publish returns a durable deployment record, and `DeploymentStatus` renders
 it: the progress states as a ladder with only the reached
@@ -381,8 +385,15 @@ moved is asked again. While the
 review loads, and in its own choices, the panel is the item's controls, so the
 item's parts, its Publish over this and the stop block are drawn only under an
 account or a stop (`drawsItem`); a review with nothing to bring in but a read to
-record sends that bring-in at once, once, and then the dialog publishes by
-itself or returns to its review step where the next publish changes something.
+record sends that bring-in once. Recording an unchanged app clears only
+the app's item and consent. The dialog keeps every table and place visible
+with its own choice and waits for **Publish over these changes**. A plain
+**Upload** sends no consent to overwrite changes. The dialog can retry
+automatically when the app was the only item, the saved app still matches
+and there are no new changes to review. A peer edit calls for a fresh
+review. When a Stop response is lost, the next current read refreshes the
+Publishing card even if a peer edit superseded the first read. It settles
+the dialog only while the same operation is still current.
 A published take held by a case-property rename shows the recorded moves in
 place of the bring-in action, including when the list of changes removed in
 Nova is empty. A reused name can have different recorded origins: the panel

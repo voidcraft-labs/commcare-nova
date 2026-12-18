@@ -53,5 +53,73 @@
 			}
 		],
 		"exports": ["local"]
+	},
+	{
+		"id": "lookup-session-column-added:before",
+		"entry": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"command": "m0-f0"
+			},
+			"caseList": {}
+		},
+		"expect": [
+			{
+				"pointer": "/caseList/rows/0/caseId",
+				"value": "patient-example"
+			},
+			{
+				"pointer": "/caseList/rows/0/fields",
+				"value": ["Example patient", ""]
+			},
+			{
+				"pointer": "/caseList/headers",
+				"value": ["Name", "Parent village"]
+			}
+		],
+		"exports": ["A"]
+	},
+	{
+		"id": "lookup-session-column-added:after",
+		"entry": "menus-and-case-lists/lookup-extra-reads-unloaded-session",
+		"form": {
+			"menu": 0,
+			"form": 0
+		},
+		"restore": "restore.xml",
+		"request": {
+			"session": {
+				"command": "m0-f0"
+			},
+			"caseList": {}
+		},
+		"expect": [
+			{
+				"pointer": "/caseList/rows/0/caseId",
+				"value": "patient-example"
+			},
+			{
+				"pointer": "/caseList/rows/0/fields",
+				"value": ["Example patient", "", ""]
+			},
+			{
+				"pointer": "/caseList/headers",
+				"value": ["Name", "Parent village", ""]
+			},
+			{
+				"pointer": "/caseList/headerWidths/2",
+				"value": "0"
+			},
+			{
+				"pointer": "/caseList/templateWidths/2",
+				"value": "0"
+			}
+		],
+		"exports": ["B", "local"]
 	}
 ]

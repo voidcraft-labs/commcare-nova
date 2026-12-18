@@ -10,7 +10,7 @@ import pytest
 from proof.editors import pages
 from proof.editors.conftest import write_evidence
 from proof.editors.hq import HQAnswers, editor_build
-from proof.editors.test_gated_pages import _offered
+from proof.editors.test_gated_pages import CUSTOM_TILE, TILE, _offered
 from proof.editors.test_hq_own_registration_alert import _hq
 from proof.editors.test_hq_own_settings_page import _case_list_app
 from proof.hq import operations
@@ -18,6 +18,18 @@ from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
 
 ACTION = "org.nova.proof.CASE_LOOKUP"
+WORKER = "instance('commcaresession')/session/context/username"
+WORKER_EXTRAS = [
+    {"key": "worker", "value": WORKER},
+    {"key": "greeting", "value": f"concat('Hi ', {WORKER})"},
+    {"key": "shout", "value": "upper-case('hello')"},
+    {"key": "badge", "value": f"translate({WORKER}, 'aeiou', 'AEIOU')"},
+    {"key": "length", "value": f"string-length({WORKER})"},
+    {"key": "nearest", "value": "round(1.5)"},
+]
+WORKER_LOOKUP = Configuration(privileges={"CLOUDCARE"}, flags={"CASE_LIST_LOOKUP", TILE, CUSTOM_TILE})
+NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
+SESSION_CHANGE = "lookup-session-column-added"
 LOOKUP = {
     "lookup_enabled": True,
     "lookup_autolaunch": False,
@@ -73,6 +85,258 @@ def _lookup_case_list(
     assert held.lookup_field_header == ({} if result_heading is None else {"en": result_heading})
     assert held.lookup_field_template == result_template
     return app_id, module.unique_id
+
+
+def worker_lookup_list(state, driver, *, tile, column_reads_worker):
+    """The same lookup on both clients. The only session supplier is an optional calculated cell."""
+    app_id, menu_id = _lookup_case_list(state, driver, extras=WORKER_EXTRAS)
+    app = operations.held_app(state, app_id)
+    app.cloudcare_enabled = True
+    short = app.get_module_by_unique_id(menu_id).case_details.short
+    [column] = short.columns
+    if column_reads_worker:
+        column.field = WORKER
+        column.useXpathExpression = True
+    if tile:
+        short.case_tile_template = "custom"
+        column.grid_x, column.grid_y, column.width, column.height = 0, 0, 12, 1
+    app.save()
+    saved = pages.fresh_section_save(driver, state, pages.CASE_LIST, app_id, menu_id)
+    assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+    kept = operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
+    assert kept.lookup_enabled and kept.lookup_extras == WORKER_EXTRAS, kept.to_json()
+    [cell] = kept.columns
+    assert cell.field == (WORKER if column_reads_worker else "name")
+    if tile:
+        assert kept.case_tile_template == "custom"
+        assert (cell.grid_x, cell.grid_y, cell.width, cell.height) == (0, 0, 12, 1)
+    else:
+        assert not kept.case_tile_template
+    return app_id, menu_id
+
+
+def worker_lookup_entry(suite, *, generated):
+    """Both ways into the detail. No separate menu expression supplies the session."""
+    [detail] = suite.xpath("./detail[lookup/extra[@key='worker']]")
+    assert [dict(row.attrib) for row in detail.findall("./lookup/extra")] == WORKER_EXTRAS
+    hidden = detail.xpath("./field[template/text/xpath/variable/xpath/@function=$expression]",
+                          expression=NOVA_SESSION_COLUMN)
+    if generated:
+        [column] = hidden
+        assert column is detail.findall("field")[-1] and not column.xpath("./sort")
+        assert column.xpath("./header/@width | ./template/@width") == ["0", "0"]
+    else:
+        assert not hidden
+    [entry] = suite.xpath("./entry[session/datum/@detail-select=$detail]", detail=detail.get("id"))
+    [command] = entry.xpath("./command/@id")
+    [menu] = suite.xpath("./menu[command/@id=$command]/@id", command=command)
+    assert not suite.xpath("./menu[@id=$menu]/instance[@id='commcaresession']", menu=menu)
+    return detail, [menu, command], entry.xpath("./instance[@id='commcaresession']/@src")
+
+
+def _remove_session_column(state, app_id, menu_id, saved):
+    """Send the Case List page's own save again with just the last, invisible field removed."""
+    fields = dict(parse_qsl(saved.save.body.decode("utf-8"), keep_blank_values=True))
+    [name, hidden] = json.loads(fields["short"])
+    assert (hidden["field"], hidden["format"]) == (NOVA_SESSION_COLUMN, "invisible")
+    fields["short"] = json.dumps([name])
+    _hq(state, "edit_module_detail_screens", app_id, menu_id, data=list(fields.items()))
+    short = operations.held_app(state, app_id).get_module_by_unique_id(menu_id).case_details.short
+    assert [column.field for column in short.columns] == ["name"]
+    assert short.lookup_enabled and short.lookup_extras == WORKER_EXTRAS
+
+
+def _check_session_claim(read, *, missing):
+    claims = (json.loads(line) for line in read["claims"].splitlines())
+    unloaded = [row for row in claims if row["key"] == "schema:Detail.lookup_extras"
+                and row["entry"] == "menus-and-case-lists/lookup-extra-reads-unloaded-session"]
+    assert [(row["where"], row["standing"]) for row in unloaded] == (
+        [("/modules/0/case_details/short/lookup_extras", "held")] if missing else []
+    ), unloaded
+
+
+def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, label, observe,
+                          replace_supplier=False, remove_in_hq=False):
+    """Republish an HQ lookup, save in both editors and edit in Nova. Only a newly added column is disclosed.
+
+    For the supplied controls the edit is the first publish. For a missing session we first publish the
+    untouched reading. The next publish covers both HQ keeping the generated field and a person removing it.
+    """
+    from corehq import privileges
+
+    from proof.editors import vellum
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import registry, retain
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.search_worker_pattern import matched_search_read
+
+    original = operations.held_app(state, app_id).get_module_by_unique_id(menu_id).forms[0]
+    author = Authoring(state, {}, label, operation=state.operation, driver=driver)
+    with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+        with author.step("lookup-reader"):
+            credential = operations.seed_api_user(state, "lookup-opener-reader@example.invalid")
+
+    def capture():
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            answers = retain.app_reads(author, app_id, credential)
+            tables, media = retain.project_data_reads(author, app_id, credential)
+        return retain.reading_input(answers, tables, media, registry.base("hq-case-lists"), claims="full")
+
+    web_only = tile and not supplied
+    declaration = {"runsOnlyOn": "web-apps" if web_only else None, "splitDatetime": False}
+
+    target = {"appId": app_id, "domain": state.domain, "keepDocument": True}
+
+    def read(source, stage, *, repair=False, worker_column=supplied):
+        def literal(value):
+            return {"kind": "term", "term": {"kind": "literal", "value": value}}
+
+        request = {
+            "id": f"{label}-{stage}", "mode": "first-read", "input": source, "emitApplication": target,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }
+        # Explicitly requesting Android must fail, even after an unchanged HQ save of a Web Apps tile.
+        controls = [{
+            **request, "id": f"{label}-{stage}-android",
+            "input": {**source, "declaration": {"runsOnlyOn": "android", "splitDatetime": False}},
+        }] if web_only else []
+        result, *refused = retain.run_bundle([request, *controls])
+        write_evidence(request["id"], {"reading": result, "controls": refused})
+        assert result["kind"] == "read", result.get("findings") or result
+        assert result["declaration"] == declaration, result["declaration"]
+        _check_session_claim(result, missing=repair or web_only)
+        if web_only:
+            [android] = refused
+            assert android["kind"] == "declaration-not-offered" and android["offered"] == [declaration], android
+        assert result["firstPublish"].count(SESSION_CHANGE) == int(repair), result["firstPublish"]
+        places = [change["places"] for change in result["firstPublishPlaces"] if change["id"] == SESSION_CHANGE]
+        assert places == ([[
+            "/menu/0/case_details/short/columns/1", "/menu/0/case_details/short/lookup_extras",
+        ]] if repair else []), places
+        doc = result["document"]["doc"]
+        assert doc == {key: value for key, value in result["held"][0]["found"].items() if key != "fieldParent"}
+        assert doc["appSettings"].get("runsOnlyOn") == declaration["runsOnlyOn"]
+        config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
+        assert ("tile" in config) == tile
+        lookup = config["deviceLookup"]
+        assert lookup["action"] == ACTION and not lookup.get("automatic"), lookup
+        assert (lookup["label"], lookup["resultHeading"]) == ("Find a visit", "Match"), lookup
+        assert lookup["responses"] == ["first", "second"], lookup
+        worker, greeting, shout, badge, length, nearest = lookup["extras"]
+        username = {"kind": "term", "term": {"kind": "session-context", "field": "username"}}
+        assert worker["name"] == "worker" and worker["expression"] == username, worker
+        assert greeting["name"] == "greeting" and greeting["formula"] == {
+            "kind": "concat", "parts": [literal("Hi "), username],
+        }, greeting
+        assert shout["name"] == "shout" and shout["formula"] == {
+            "kind": "call", "fn": "upper-case", "args": [literal("hello")],
+        }, shout
+        assert badge["name"] == "badge" and badge["formula"] == {
+            "kind": "call", "fn": "translate",
+            "args": [username, literal("aeiou"), literal("AEIOU")],
+        }, badge
+        assert length["name"] == "length" and length["formula"] == {
+            "kind": "call", "fn": "string-length", "args": [username],
+        }, length
+        assert nearest["name"] == "nearest" and nearest["formula"] == {
+            "kind": "call", "fn": "round", "args": [literal(1.5)],
+        }, nearest
+        ids = [extra["uuid"] for extra in lookup["extras"][1:]]
+        assert all(ids) and len(set(ids)) == len(ids), lookup
+        if not worker_column:
+            assert not [column for column in config["columns"] if column["kind"] == "calculated"], config
+            listed = [column for column in config["columns"] if not column.get("notOnList")]
+            assert [(column["kind"], column["field"]) for column in listed] == [("plain", "case_name")], config
+        return result
+
+    def matched(source, stage, document, *, repair=False, mutations=None):
+        name = f"{label}-{stage}"
+        answer = matched_search_read(
+            name, source, document, publish={**target, "mutations": mutations} if mutations else None,
+        )
+        write_evidence(name, answer)
+        _check_session_claim(answer, missing=repair or web_only)
+        return answer
+
+    def check_stored(columns, title):
+        app = operations.held_app(state, app_id)
+        assert app.cloudcare_enabled
+        menu = app.get_module_by_unique_id(menu_id)
+        [current] = menu.forms
+        assert (current.unique_id, current.xmlns, current.name["en"]) == (original.unique_id, original.xmlns, title)
+        kept = menu.case_details.short
+        assert kept.lookup_enabled and kept.lookup_extras == WORKER_EXTRAS
+        assert kept.lookup_action == ACTION and not kept.lookup_autolaunch
+        assert kept.lookup_name == "Find a visit" and kept.lookup_field_header == {"en": "Match"}
+        assert kept.lookup_responses == LOOKUP["lookup_responses"]
+        assert [(column.field, column.format) for column in kept.columns] == columns
+        if tile:
+            [cell] = kept.columns
+            assert kept.case_tile_template == "custom"
+            assert (cell.grid_x, cell.grid_y, cell.width, cell.height) == (0, 0, 12, 1)
+        else:
+            assert not kept.case_tile_template
+
+    def publish(application, stage, title, *, generated):
+        stored = application["modules"][0]["case_details"]
+        assert stored["short"]["lookup_extras"] == WORKER_EXTRAS, stored["short"]
+        columns = [(column["field"], column["format"]) for column in stored["short"]["columns"]]
+        if generated:
+            assert columns == [("name", "plain"), (NOVA_SESSION_COLUMN, "invisible")], columns
+        else:
+            assert columns == [(WORKER if supplied else "name", "plain")], columns
+        assert not any(column["field"] == NOVA_SESSION_COLUMN for column in stored["long"]["columns"])
+        with author.step(stage):
+            sent = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert sent.status == 200 and sent.response["success"] and sent.response["app_id"] == app_id, sent
+        check_stored(columns, title)
+        saved = pages.fresh_section_save(driver, state, pages.CASE_LIST, app_id, menu_id)
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+        reopened = vellum.fresh_open_and_save(driver, state, app_id, original.unique_id)
+        assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
+        check_stored(columns, title)
+        observe(stage, generated)
+        return saved
+
+    source = capture()
+    generated = not supplied and not tile
+    first = read(source, "source-review", repair=generated)
+    adopted = first["document"]
+    doc = adopted["doc"]
+    if not supplied:
+        saved = publish(first["application"], "first-publish", original.name["en"], generated=generated)
+        source = capture()
+        source["appId"] = f"{doc['appId']}-published"
+        read(source, "published-review")
+        if remove_in_hq:
+            matched(source, "before-removal", adopted)
+            _remove_session_column(state, app_id, menu_id, saved)
+            source = capture()
+            source["appId"] = f"{doc['appId']}-removed"
+            read(source, "removed-review", repair=True)
+
+    [menu] = doc["moduleOrder"]
+    [form] = doc["formOrder"][menu]
+    title = "Confirm the result"
+    mutations = [{"kind": "renameForm", "uuid": form, "newId": title}]
+    if replace_supplier:
+        config = doc["modules"][menu]["caseListConfig"]
+        [worker] = [column["uuid"] for column in config["columns"] if column["kind"] == "calculated"]
+        mutations += [
+            {"kind": "addColumn", "moduleUuid": menu, "afterInList": None, "afterInDetail": None,
+             "column": {"uuid": "fe1d733c-197e-41ed-aa61-962c51fa3efe", "kind": "plain",
+                        "field": "case_name", "header": "Name"}},
+            {"kind": "removeColumn", "moduleUuid": menu, "uuid": worker},
+        ]
+    edited = matched(source, "nova-edit", adopted, repair=remove_in_hq, mutations=mutations)
+    assert edited["document"]["doc"]["formOrder"][menu] == [form]
+    publish(edited["application"], "edited-publish", title, generated=replace_supplier or generated)
+    final = capture()
+    final["appId"] = f"{doc['appId']}-edited"
+    read(final, "edited-review", worker_column=supplied and not replace_supplier)
+    matched(final, "edited-matched", edited["document"])
 
 
 @pytest.mark.parametrize("flag", [None, "CASE_LIST_LOOKUP", "BIOMETRIC_INTEGRATION"])

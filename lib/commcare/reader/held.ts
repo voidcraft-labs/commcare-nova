@@ -47,6 +47,5 @@ export function heldAppOf(doc: BlueprintDoc): ReaderHeldApp {
 		parentPathSearchNames: knownParentPathSearchNamesOf(doc),
 		projectSearchNames: doc.appSettings.projectSearches,
 		languageCodes: knownLanguageCodesOf(doc),
-		runsOnlyOn: doc.appSettings.runsOnlyOn,
 	};
 }

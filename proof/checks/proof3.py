@@ -1657,6 +1657,16 @@ def document_behavior(document, records, *, native_sites=None):
         )
         if native_sites is not None:
             native_sites.append(media_sites)
+            if native and (changes.LOOKUP_SESSION_COLUMN in declared
+                           or changes.LOOKUP_SESSION_COLUMN in (getattr(document, "next_publish", ()) or ())):
+                from proof.checks import lookup_session_android, lookup_session_formplayer
+
+                owners = {}
+                for reader in (lookup_session_android, lookup_session_formplayer):
+                    owners.update(reader.lookup_sites(
+                        document, records, name, native, observed=observed, local_files=local_files,
+                    ))
+                native_sites.append(changes.lookup_observation_sites(native, owners))
         if native and served_places.review_read(document):
             # A place and the text at that place belong to the configuration that actually reported the
             # difference. The same walk index in another configuration can lead to a different form.

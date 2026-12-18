@@ -101,6 +101,8 @@ class JsonAt:
     scope: tuple
     key: str | None = None
     own_xform: Form | None = None
+    # Android's lookup mode at this use, even when judged apart from the built app.
+    legacy_lookup: bool = False
 
     @property
     def owner(self):
@@ -1082,9 +1084,10 @@ class App:
 
     kind = "app"
 
-    def __init__(self, doc, artifact, configurations=None, authored=False, read=False):
+    def __init__(self, doc, artifact, configurations=None, authored=False, read=False, *, legacy_lookup=False):
         self.doc = doc
         self.artifact = artifact
+        self.legacy_lookup = legacy_lookup
         self.configurations = None if configurations is None else tuple(configurations)
         # The app HQ made, on a document made in CommCare HQ: its multimedia map names the files HQ holds for it
         # (``Readings.authored_media``), never those of Nova's local archive.
@@ -9143,76 +9146,130 @@ def _literal_lookup_text(tree):
     return tree[:2] == ["call", "concat"] and all(_literal_lookup_text(argument) for argument in tree[2])
 
 
-def _worker_lookup_value(tree):
-    return bool(
-        tree and tree[:2] == ["path", "instance:commcaresession"]
-        and tree[3] == [["text", "commcaresession"]]
-        and tree[4][:2] == [["child", "session", 0], ["child", "context", 0]]
-        and tree[4][2:] in ([["child", "username", 0]], [["child", "userid", 0]])
-    )
+_LOOKUP_WORKER_FIELDS = {"username", "userid"}
+# SessionInstanceBuilder.addMetadata. A calculation can already use these fields, but
+# a new session binding may only supply the worker name and ID.
+_LOOKUP_CONTEXT_FIELDS = _LOOKUP_WORKER_FIELDS | {"deviceid", "appversion", "drift", "window_width", "applanguage"}
+
+
+def _lookup_context_field(tree):
+    if (tree and tree[:2] == ["path", "instance:commcaresession"]
+            and tree[3] == [["text", "commcaresession"]]
+            and len(tree[4]) == 3 and tree[4][:2] == [["child", "session", 0], ["child", "context", 0]]):
+        axis, name, predicates = tree[4][-1]
+        if axis == "child" and not predicates and name in _LOOKUP_CONTEXT_FIELDS:
+            return name
+    return None
 
 
 def _supported_lookup_value(text):
     tree = expression_tree(text)
-    return _literal_lookup_text(tree) or _worker_lookup_value(tree)
+    return _literal_lookup_text(tree) or _lookup_context_field(tree) in _LOOKUP_WORKER_FIELDS
 
 
-def _effective_lookup_arguments(extras):
-    """Core's callout parser replaces earlier values of each exact key."""
-    return {
+def _evaluated_lookup_arguments(use, extras):
+    """CalloutParser replaces earlier rows by exact key. In EntitySelectActivity's
+    legacy mode Callout.evaluate only evaluates with a final unquoted yes."""
+    values = {
         row["key"]: row["value"]
         for row in extras
         if isinstance(row, dict) and isinstance(row.get("key"), str)
-        and isinstance(row.get("value"), str) and row["key"] != "force_xpath_parsing"
+        and isinstance(row.get("value"), str)
     }
+    control = values.pop("force_xpath_parsing", None)
+    return () if use.at.legacy_lookup and control != "yes" else values.values()
 
 
-def _checked_global_lookup_argument(tree):
+_LOOKUP_COMPARISONS = {"=", "!=", "<", "<=", ">", ">="}
+
+
+# The surface records the argument counts Core actually parses, through
+# twelve. Only these variadic functions can go past the end of that probe
+# (ASTNodeFunctionCall and the individual functions' validateArgCount).
+_LOOKUP_VARIADIC = {
+    "checklist", "coalesce", "concat", "depend", "join", "join-chunked", "max", "min",
+}
+
+
+def _lookup_call_arity(manifest, name, count):
+    item = manifest.items.get(f"jr-fn:{name}")
+    if not item:
+        return False
+    if count <= 12:
+        return count in item["acceptedArgCounts"]
+    return (name in _LOOKUP_VARIADIC or (name == "cond" and count % 2 == 1)
+            or (name == "weighted-checklist" and count % 2 == 0))
+
+
+def _checked_global_lookup_argument(tree, manifest):
+    """Check the callout's preselection scope separately from expression typing.
+
+    A valid Core call never grants an argument access to a case or to a new
+    instance. Check every operand, even those a lazy function may skip.
+    """
     if not tree:
         return False
-    if tree[0] in ("text", "number") or _worker_lookup_value(tree):
+    kind = tree[0]
+    if kind in ("text", "number") or _lookup_context_field(tree) is not None:
         return True
-    if tree[0] == "binary":
-        return tree[1] in {"+", "-", "*", "div", "mod"} and all(
-            _checked_global_lookup_argument(value) for value in tree[2:]
+    if kind == "negative":
+        return _checked_global_lookup_argument(tree[1], manifest)
+    if kind == "binary":
+        return (tree[1] in _LOOKUP_COMPARISONS or tree[1] in {"+", "-", "*", "div", "mod", "and", "or"}) and all(
+            _checked_global_lookup_argument(value, manifest) for value in tree[2:]
         )
-    if tree[0] != "call":
+    if kind != "call":
         return False
     _, name, args = tree
-    return ((name == "concat" and len(args) >= 2)
-            or (name in {"substring-before", "substring-after"} and len(args) == 2)
-            or (name == "substr" and len(args) in {2, 3})
-            or (name in {"string", "number"} and len(args) == 1)) and all(
-                _checked_global_lookup_argument(arg) for arg in args
-            )
+    if not _lookup_call_arity(manifest, name, len(args)):
+        return False
+    if name in {"count", "sum", "position"}:
+        # These need a node-set. No current row supplies a position here.
+        return len(args) == 1 and _lookup_context_field(args[0]) is not None
+    return all(_checked_global_lookup_argument(arg, manifest) for arg in args)
 
 
-def _recognized_lookup_argument(value):
+def _recognized_lookup_argument(value, manifest):
     parsed = expression_tree(value)
     # Core's Callout.evaluate omits an extra when XPath parsing rejects its saved text.
     # Require both grammars to reject it before treating it as a retained protocol value.
-    return (_literal_lookup_text(parsed) or _checked_global_lookup_argument(parsed)
-            or (parsed is None and core_xpath_tree(value) is None))
+    if parsed is None:
+        return core_xpath_tree(value) is None
+    if _literal_lookup_text(parsed):
+        return True
+    # Even a dormant branch has to bind. Whether the opener supplies that
+    # binding depends on all effective extras, independently of this grammar.
+    return _checked_global_lookup_argument(parsed, manifest)
 
 
 def lookup_with_nonliteral_arguments(use, manifest):
     """Unrecognized active arguments, independently checked with HQ's parser."""
     detail = _short_lookup(use)
-    if detail is None or _missing_lookup_arguments(detail) or _bare_relative_lookup_extra(detail):
+    if detail is None or _missing_lookup_arguments(detail) or _bare_relative_lookup_extra(use, detail):
         return False
-    return any(
-        not _recognized_lookup_argument(value)
-        for value in _effective_lookup_arguments(detail["lookup_extras"]).values()
-    )
+    values = _evaluated_lookup_arguments(use, detail["lookup_extras"])
+    return any(not _recognized_lookup_argument(value, manifest) for value in values)
 
 
-def _bare_relative_lookup_extra(detail):
-    extras = detail["lookup_extras"]
-    if any(isinstance(extra, dict) and extra.get("key") == "force_xpath_parsing" for extra in extras):
+def lookup_session_conflict(use, manifest):
+    """A supported argument can still lack a usable binding in the observed build.
+
+    This is a property of the opener, outside the value-only HELD-NEW argument classifier.
+    """
+    at = _json(use)
+    if at is None or at.app is None:
         return False
+    detail = _short_lookup(use)
+    if detail is None or _missing_lookup_arguments(detail):
+        return False
+    values = _evaluated_lookup_arguments(use, detail["lookup_extras"])
+    return _lookup_worker_session(use, manifest, values) == "conflict"
+
+
+def _bare_relative_lookup_extra(use, detail):
     if not isinstance(detail.get("lookup_action"), str) or not isinstance(detail.get("lookup_name"), str):
         return False
-    for value in _effective_lookup_arguments(extras).values():
+    for value in _evaluated_lookup_arguments(use, detail["lookup_extras"]):
         tree = expression_tree(value)
         if tree and tree[:2] == ["path", "relative"] and not tree[3]:
             steps = tree[4]
@@ -9228,75 +9285,165 @@ def _bare_relative_lookup_extra(detail):
 
 def lookup_extra_relative_without_case_context(use, manifest):
     detail = _short_lookup(use)
-    return detail is not None and not _missing_lookup_arguments(detail) and _bare_relative_lookup_extra(detail)
+    return detail is not None and not _missing_lookup_arguments(detail) and _bare_relative_lookup_extra(use, detail)
 
 
-def _requires_worker_session(tree):
+@dataclass(frozen=True)
+class _LookupRead:
+    requires_session: bool = False
+    other_session_data: bool = False
+    truth: bool | None = None
+    number: float | None = None
+
+
+def _lookup_read(tree):
+    """Compute session references, mandatory reads and literal truth together.
+
+    XPathBoolExpr, XPathIfFunc and XPathCondFunc short-circuit at runtime.
+    Keep the references from skipped operands for binding, and each operand's
+    truth for its parent so a chain of tests never revisits its prefixes.
+    """
     if not tree:
-        return False
+        return _LookupRead()
     kind = tree[0]
     if kind == "path":
-        return tree[1] == "instance:commcaresession"
+        field = _lookup_context_field(tree)
+        return _LookupRead(field is not None, field is not None and field not in _LOOKUP_WORKER_FIELDS)
+    if kind == "number":
+        return _LookupRead(number=float(tree[1]))
+    if kind == "negative":
+        operand = _lookup_read(tree[1])
+        number = -operand.number if operand.number is not None else None
+        return _LookupRead(operand.requires_session, operand.other_session_data, number=number)
     if kind == "binary":
         _, operator, left, right = tree
+        lhs, rhs = _lookup_read(left), _lookup_read(right)
+        other = lhs.other_session_data or rhs.other_session_data
+        required = lhs.requires_session or rhs.requires_session
+        truth = None
         if operator in {"and", "or"}:
-            gate = "true" if operator == "and" else "false"
-            return _requires_worker_session(left) or (left == ["call", gate, []] and _requires_worker_session(right))
-        return _requires_worker_session(left) or _requires_worker_session(right)
+            reaches_right = lhs.truth is (operator == "and")
+            required = lhs.requires_session or (reaches_right and rhs.requires_session)
+            truth = rhs.truth if reaches_right else lhs.truth
+        elif lhs.number is not None and rhs.number is not None and operator in _LOOKUP_COMPARISONS:
+            a, b = lhs.number, rhs.number
+            equal = abs(a - b) < 1e-12  # XPathEqExpr
+            truth = {"=": equal, "!=": not equal, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[operator]
+        return _LookupRead(required, other, truth)
     if kind != "call":
-        return False
+        return _LookupRead()
     _, name, args = tree
+    reads = [_lookup_read(arg) for arg in args]
+    truth = None
     if name in {"if", "cond"} and len(args) >= 3 and len(args) % 2 == 1:
-        condition, chosen, *rest = args
-        if _requires_worker_session(condition):
-            return True
-        if condition == ["call", "true", []]:
-            return _requires_worker_session(chosen)
-        remaining = rest[0] if len(rest) == 1 else ["call", "cond", rest]
-        if condition == ["call", "false", []]:
-            return _requires_worker_session(remaining)
-        return _requires_worker_session(chosen) and _requires_worker_session(remaining)
-    return any(_requires_worker_session(argument) for argument in args)
+        required = reads[-1].requires_session
+        for index in range(len(reads) - 3, -1, -2):
+            condition, chosen = reads[index:index + 2]
+            if condition.truth is True:
+                required = chosen.requires_session
+            elif condition.truth is None:
+                required = chosen.requires_session and required
+            required = condition.requires_session or required
+    else:
+        required = any(arg.requires_session for arg in reads)
+        if name in {"true", "false"} and not args:
+            truth = name == "true"
+        elif name == "not" and len(reads) == 1 and reads[0].truth is not None:
+            truth = not reads[0].truth
+    return _LookupRead(required, any(arg.other_session_data for arg in reads), truth)
 
 
 def lookup_extra_reads_unloaded_session(use, manifest):
-    """Require a built opener and absent session on every route we can observe."""
-    at, detail, kind, module = _detail_of(use)
+    """A supported argument reads the session and no observed opener supplies it.
+
+    The missing instance is a distinct held class on both ordinary and custom tile lists.
+    An invalid active argument or result still belongs to its own refusal.
+    """
+    at, detail, kind, _ = _detail_of(use)
     if kind != "short" or at.key != "lookup_extras" or _short_lookup(use) is None or _missing_lookup_arguments(detail):
         return False
-    if not any(_requires_worker_session(expression_tree(value))
-               for value in _effective_lookup_arguments(detail["lookup_extras"]).values()):
+    if (_lookup_has_other_unsupported_setting(use, manifest, detail) or _empty_lookup_result_header(detail)
+            or lookup_result_mapping_without_expression(use, manifest)):
         return False
+    values = _evaluated_lookup_arguments(use, detail["lookup_extras"])
+    if not all(_recognized_lookup_argument(value, manifest) for value in values):
+        return False
+    observed = _lookup_worker_session(use, manifest, values)
+    return None if observed is None else observed == "missing"
+
+
+def _lookup_worker_session(use, manifest, values):
+    # A skipped reference alone cannot trigger a new binding. Its expression
+    # still needs a declaration, independently of the lookup_extras claim.
+    reads = [_lookup_read(expression_tree(value)) for value in values]
+    if not any(read.requires_session for read in reads):
+        return "unused"
+    observed = _observed_lookup_session(use, manifest)
+    # Every evaluated argument shares the opener's session. A missing or
+    # unverified binding may never expose additional data, even in a sibling
+    # expression or a conditional branch the worker might skip.
+    if observed != "loaded" and any(read.other_session_data for read in reads):
+        return "conflict"
+    return observed
+
+
+def _observed_lookup_session(use, manifest):
+    at, _, _, module = _detail_of(use)
     index = next((index for index, candidate in enumerate(at.app.modules) if candidate is module), None)
     if index is None:
         return None
     scope = {f"m{index}_case_short", f"m{index}_search_short"}
-    seen = False
+    expected = preset_source(manifest, "commcaresession")
+    observed = None
     for suite in _app_suites(at.app):
-        entries = {}
-        for entry in suite.root:
-            if entry.tag not in {"entry", "remote-request"}:
-                continue
-            entries.setdefault(_command_id(entry), entry)
-            if any(datum.get("detail-select") in scope for datum in entry.findall("./session/datum")):
-                seen = True
-                if entry.find("instance[@id='commcaresession']") is not None:
-                    return False
-        for menu in suite.root.findall("menu"):
-            if menu.find("instance[@id='commcaresession']") is None:
-                continue
-            opening = [entries[command] for command in
-                       [item.get("id") for item in menu.findall("command")] + [menu.get("id")]
-                       if command in entries]
-            if not opening:
-                continue
-            datums = [entry.findall("./session/datum") for entry in opening]
-            for prefix in zip(*datums):
-                if len({datum.get("id") for datum in prefix}) != 1:
-                    break
-                if prefix[0].get("detail-select") in scope:
-                    return False
-    return True if seen else None
+        for declarations in _lookup_session_declarations(suite.root, scope):
+            # Count declarations on one route before combining routes. Two alike on one opener
+            # are ambiguous. Two different openers may each declare the same session.
+            if not declarations:
+                observed = observed or "missing"
+            elif len(declarations) != 1 or not expected or declarations[0].get("src") != expected:
+                return "conflict"
+            else:
+                observed = "loaded"
+    return observed
+
+
+def _lookup_session_declarations(root, scope):
+    """Direct selectors and the common datum prefix that Core asks for on a menu."""
+    details = [detail.get("id") for detail in root.findall("detail") if detail.get("id") in scope]
+    if not details or len(details) != len(set(details)):
+        return
+    entries = {}
+    for entry in root:
+        if entry.tag not in {"entry", "remote-request"}:
+            continue
+        datums = [node for node in entry.findall("./session/*") if node.tag in {"datum", "instance-datum", "query"}]
+        command = _command_id(entry)
+        if command:
+            entries.setdefault(command, datums)
+        if any(datum.get("detail-select") in details for datum in datums):
+            yield entry.findall("instance[@id='commcaresession']")
+
+    # Several physical modules may contribute commands to the same menu.
+    menus = {}
+    for menu in root.findall("menu"):
+        if menu.get("id"):
+            menus.setdefault(menu.get("id"), []).append(menu)
+    for menu_id, parts in menus.items():
+        commands = [item.get("id") for menu in parts for item in menu.findall("command")]
+        opening = [entries[key] for key in [*commands, menu_id] if key in entries]
+        if not opening:
+            continue
+        for prefix in zip(*opening):
+            if not prefix[0].get("id") or len({datum.get("id") for datum in prefix}) != 1:
+                break
+            if prefix[0].get("detail-select") in details:
+                for menu in reversed(parts):
+                    declarations = menu.findall("instance[@id='commcaresession']")
+                    if declarations:
+                        yield declarations
+                        break
+                break
 
 
 def _case_id_result_template(template):
@@ -9365,7 +9512,7 @@ def lookup_missing_case_id_result_header(use, manifest):
     detail = _short_lookup(use)
     return (
         detail is not None and _empty_lookup_result_header(detail)
-        and not _missing_lookup_arguments(detail) and not _bare_relative_lookup_extra(detail)
+        and not _missing_lookup_arguments(detail) and not _bare_relative_lookup_extra(use, detail)
     )
 
 
@@ -9373,7 +9520,7 @@ def _lookup_result_with_header(use):
     detail = _short_lookup(use)
     if (detail is None or detail.get("lookup_display_results") is not True
             or _missing_lookup_arguments(detail)
-            or _bare_relative_lookup_extra(detail)):
+            or _bare_relative_lookup_extra(use, detail)):
         return None
     headings = detail.get("lookup_field_header")
     if not isinstance(headings, dict) or not any(isinstance(text, str) for text in headings.values()):
@@ -9526,7 +9673,7 @@ def lookup_with_ordered_protocol_rows(use, manifest):
         return False
     extras = detail["lookup_extras"]
     return _lookup_has_ordered_protocol_rows(extras) and all(
-        _recognized_lookup_argument(value) for value in _effective_lookup_arguments(extras).values()
+        _recognized_lookup_argument(value, manifest) for value in _evaluated_lookup_arguments(use, extras)
     )
 
 
@@ -9535,9 +9682,9 @@ def lookup_with_generic_calculations(use, manifest):
     if detail is None or _missing_lookup_arguments(detail) or _lookup_has_other_unsupported_setting(use, manifest, detail):
         return False
     extras = detail["lookup_extras"]
-    values = _effective_lookup_arguments(extras).values()
+    values = _evaluated_lookup_arguments(use, extras)
     return (not _lookup_has_ordered_protocol_rows(extras)
-            and all(_recognized_lookup_argument(value) for value in values)
+            and all(_recognized_lookup_argument(value, manifest) for value in values)
             and any(not (_supported_lookup_value(value) or _native_lookup_integer_sum(value)) for value in values))
 
 
@@ -9592,7 +9739,7 @@ def lookup_outside_fixed_text(use, manifest):
     detail = _short_lookup(use)
     if detail is None or _missing_lookup_arguments(detail):
         return False
-    if (_bare_relative_lookup_extra(detail) or _empty_lookup_result_header(detail)
+    if (_bare_relative_lookup_extra(use, detail) or _empty_lookup_result_header(detail)
             or lookup_with_native_integer_sum(use, manifest) or lookup_with_forced_extras(use, manifest)):
         return False
     return _lookup_has_other_unsupported_setting(use, manifest, detail) or lookup_with_nonliteral_arguments(use, manifest)
@@ -19382,7 +19529,6 @@ VALUE_CLASSES = {
     "menus-and-case-lists/lookup-on-the-long-detail-tabbed-or-not": lookup_on_long_detail,
     "menus-and-case-lists/lookup-enabled-lookup-action": lookup_outside_fixed_text,
     "menus-and-case-lists/lookup-extra-relative-without-case-context": lookup_extra_relative_without_case_context,
-    "menus-and-case-lists/lookup-extra-reads-unloaded-session": lookup_extra_reads_unloaded_session,
     "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps": standalone_result_list_without_web_apps,
     "menus-and-case-lists/lookup-extras-key-value": lookup_with_nonliteral_arguments,
     "menus-and-case-lists/lookup-case-id-result-without-a-header-map": lookup_missing_case_id_result_header,
@@ -19488,6 +19634,7 @@ POSITIVE_VALUE_CLASSES = {
     ),
     "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": open_relationship_from_unrestricted_text,
     "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": lookup_with_native_integer_sum,
+    "menus-and-case-lists/lookup-extra-reads-unloaded-session": lookup_extra_reads_unloaded_session,
     "menus-and-case-lists/lookup-extras-explicit-evaluation": lookup_with_forced_extras,
     "menus-and-case-lists/lookup-extras-ordered-protocol-rows": lookup_with_ordered_protocol_rows,
     "menus-and-case-lists/lookup-extras-global-calculations": lookup_with_generic_calculations,

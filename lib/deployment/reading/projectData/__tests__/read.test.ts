@@ -561,13 +561,39 @@ describe("a source project's location instance factory", () => {
 	);
 });
 
-it.each([true, false])(
-	"checks the built session for a companion-only read (declared: %s)",
-	async (declared) => {
+const session = '<instance id="commcaresession" src="jr://instance/session"/>';
+const other = '<instance id="commcaresession" src="jr://instance/casedb"/>';
+
+it.each([
+	{ name: "declared", entries: [session], expected: "jr://instance/session" },
+	{ name: "absent", entries: [""], expected: null },
+	{ name: "duplicate", entries: [session + session], expected: "" },
+	{
+		name: "one opening route supplies the session",
+		entries: ["", session],
+		expected: "jr://instance/session",
+	},
+	{
+		name: "two routes disagree",
+		entries: [other, session],
+		expected: "jr://instance/casedb",
+	},
+	{
+		name: "another profile declares a different source",
+		entries: [session],
+		profile: other,
+		expected: "jr://instance/casedb",
+	},
+])(
+	"checks the built session for a companion-only read ($name)",
+	async ({ entries, profile, expected }) => {
 		const value = "instance('commcaresession')/session/context/username";
 		const doc = patients([plainColumn(uuid(1), "case_name", "Name")]);
 		const source = await sourceFromBody(
 			exportedBody(doc, {
+				root: profile
+					? { build_profiles: { field: { name: "Field", langs: ["en"] } } }
+					: {},
 				modules: (menus) => {
 					const { short } = menus[0].case_details as {
 						short: Record<string, unknown>;
@@ -588,19 +614,23 @@ it.each([true, false])(
 				meta: { limit: 1000, next: null, offset: 0, total_count: 0 },
 				objects: [],
 			});
-			const instance = declared
-				? '<instance id="commcaresession" src="jr://instance/session"/>'
-				: "";
+			const suite = (routes: string[]) =>
+				`<suite><detail id="m0_case_short"/>${routes
+					.map(
+						(instance, index) =>
+							`<entry><command id="m0-f${index}"/>${instance}<session><datum id="case_id" detail-select="m0_case_short"/></session></entry>`,
+					)
+					.join("")}</suite>`;
+			const url = `/a/${DOMAIN}/apps/download/working-app/suite.xml`;
 			peer
 				.get(HOST)
-				.intercept({
-					path: `/a/${DOMAIN}/apps/download/working-app/suite.xml`,
-					method: "GET",
-				})
-				.reply(
-					200,
-					`<suite><detail id="m0_case_short"/><entry><command id="m0-f0"/>${instance}<session><datum id="case_id" detail-select="m0_case_short"/></session></entry></suite>`,
-				);
+				.intercept({ path: url, method: "GET" })
+				.reply(200, suite(entries));
+			if (profile)
+				peer
+					.get(HOST)
+					.intercept({ path: `${url}?profile=field`, method: "GET" })
+					.reply(200, suite([profile]));
 			serveJson(peer, `/a/${DOMAIN}/apps/source/working-app/`, source.raw);
 			const result = await read(
 				source,
@@ -611,7 +641,7 @@ it.each([true, false])(
 				result.data.suiteDetails
 					?.get("lookup:m0_case_short")
 					?.get("commcaresession"),
-			).toBe(declared ? "jr://instance/session" : null);
+			).toBe(expected);
 		});
 	},
 );
