@@ -326,6 +326,7 @@ describe("applyBlueprintChange — routes the guard through commitGuardedBatch",
 					mutations: [
 						{
 							kind: "renameCaseProperties",
+							referenceScope: "all" as const,
 							renames: [
 								{
 									caseType: "patient",

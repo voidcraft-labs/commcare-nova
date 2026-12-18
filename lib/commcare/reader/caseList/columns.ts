@@ -39,6 +39,7 @@ import {
 	TIME_SINCE_UNITS,
 	type TimeSinceUnit,
 } from "@/lib/domain/modules";
+import { nameNeedsWebApps } from "@/lib/domain/portableName";
 import { proseText } from "@/lib/domain/prose";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import type { TranslationUnitRole } from "@/lib/domain/translationUnits";
@@ -70,6 +71,7 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
+import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { instanceIdsRead } from "../expressions/surfaceUses";
 import {
 	heldText,
@@ -1847,6 +1849,13 @@ export function readDetailColumn(
 		// once per stored field, before List and Details can be joined.
 		const field = fieldOf(column);
 		if (field.xpath) {
+			if (nameNeedsWebApps(reading.column.field))
+				ctx.accounting.claimEntry(
+					{ json: column, key: "field" },
+					EXPRESSION_CLAIMS.webCasePropertyRead.entry,
+					"schema:DetailColumn.field",
+					column.place,
+				);
 			ctx.pending.register(
 				{
 					ref: {

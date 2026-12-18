@@ -220,6 +220,7 @@ describe("editing a form's starting values from records", () => {
 		const renamed = committed(reading, [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [
 					{ caseType: "person", from: "first_note", to: "opening_note" },
 				],

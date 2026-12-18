@@ -980,14 +980,14 @@ or Register button's label, a Search field's label) holding a `${` that screen s
 `application-and-settings/name-or-label-holding-a-placeholder-a-screen-fills`; and one holding a
 character XML 1.0 cannot carry, which the gate admits in no app text (`APP_TEXT_UNREPRESENTABLE`),
 under `application-and-settings/app-text-holding-a-character-xml-cannot-carry`.
-For a choice label, interval message or calculation text the reader matches the exact field spelling and
-position stored on that screen (`caseList/fieldWords.ts::sourceChoiceWordings`). HQ removes
-`#` and `=` from a locale key but preserves surrounding spaces. A different spelling in
-Nova's output moves the active wording under `column-choice-wording-rekeyed`. A key read
-only after that move cannot displace the saved wording or supply a missing one.
-Each text in a calculated field keeps its MappingItem key during the read.
-The matching uses that key and the text's identity, separately on each screen,
-even if a publish gives the variable a new name.
+For a choice label, ID mapping label, interval message or calculation text the reader matches
+the exact field spelling and position stored on that screen, including positions taken by
+unused filter columns (`caseList/fieldWords.ts::sourceChoiceWordings`). HQ removes `#` and
+`=` from a locale key but preserves surrounding spaces. For each mapping or calculation text,
+the reader pairs its saved MappingItem key with the text's identity separately on each screen.
+When a publish changes the field spelling, column position or variable name, the active wording
+moves under `column-choice-wording-rekeyed`. A key read only after that move cannot displace
+the saved wording or supply a missing one.
 
 No generated key folds into the text its output is based on: a fold would change every other
 place that text feeds. A key one of the document's generated wording units writes

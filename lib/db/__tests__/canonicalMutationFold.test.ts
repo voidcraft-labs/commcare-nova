@@ -3,6 +3,7 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import { MutationWireCanonicalityError } from "@/lib/doc/mutationAdmission";
+import { dateColumn, tileCell } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
 import type { LookupRevision } from "@/lib/lookup/types";
 import { replayCanonicalAppChangeSuffix } from "../canonicalMutationFold";
@@ -120,6 +121,143 @@ function replay(
 }
 
 describe("replayCanonicalAppChangeSuffix", () => {
+	it.each(["related", "hidden"] as const)(
+		"replays the saved rename without changing a %s column",
+		(screen) => {
+			const list = caseListConfig([
+				{ field: "case_name", header: "Name" },
+				{ field: screen === "related" ? "state" : "site", header: "Site" },
+			]);
+			const [first, second] = list.columns;
+			if (second.kind !== "plain") throw new Error("Expected a property");
+			if (screen === "related") second.via = [{ identifier: "site" }];
+			else {
+				list.tile = {};
+				first.tile = tileCell(0, 0, 6, 1);
+				second.visibleInList = false;
+				second.visibleInDetail = false;
+			}
+			const from = screen === "related" ? "a" : "site";
+			const to = screen === "related" ? "state" : "location";
+			const doc = buildDoc({
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: list,
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [
+									f({ kind: "text", id: "note", label: proseText("Note") }),
+								],
+							},
+						],
+					},
+				],
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [{ name: from, label: "Status" }],
+						relations: ["patient", "household"].map((targetType) => ({
+							identifier: "site",
+							targetType,
+							relationship: "child" as const,
+						})),
+					},
+					{
+						name: "household",
+						properties: [{ name: "state", label: "State" }],
+					},
+				],
+			});
+			const result = replay({
+				baselineSnapshotText: JSON.stringify(toPersistableDoc(doc)),
+				expectedHeadSeq: "5",
+				suffix: [
+					row("5", [
+						{
+							kind: "renameCaseProperties",
+							renames: [{ caseType: "patient", from, to }],
+						},
+					]),
+				],
+			});
+			const [menu] = Object.values(result.snapshot.modules);
+			expect(menu.caseListConfig?.columns[1]).toEqual(second);
+			expect(result.snapshot.caseTypes?.[0].properties[0].name).toBe(to);
+		},
+	);
+
+	it("replays the saved rename that swapped a hidden date with a text property", () => {
+		const list = caseListConfig([
+			{ field: "case_name", header: "Name" },
+			{ field: "visit_date", header: "Visit" },
+		]);
+		list.tile = {};
+		list.columns[0].tile = tileCell(0, 0, 6, 1);
+		const hidden = dateColumn(
+			list.columns[1].uuid,
+			"visit_date",
+			"Visit",
+			"%Y-%m-%d",
+			{
+				visibleInList: false,
+				visibleInDetail: false,
+			},
+		);
+		list.columns[1] = hidden;
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: list,
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "note", label: proseText("Note") }),
+							],
+						},
+					],
+				},
+			],
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "visit_date", label: "Visit", data_type: "date" },
+						{ name: "site", label: "Site", data_type: "text" },
+					],
+				},
+			],
+		});
+		const result = replay({
+			baselineSnapshotText: JSON.stringify(toPersistableDoc(doc)),
+			expectedHeadSeq: "5",
+			suffix: [
+				row("5", [
+					{
+						kind: "renameCaseProperties",
+						renames: [
+							{ caseType: "patient", from: "visit_date", to: "site" },
+							{ caseType: "patient", from: "site", to: "visit_date" },
+						],
+					},
+				]),
+			],
+		});
+		const [menu] = Object.values(result.snapshot.modules);
+		expect(menu.caseListConfig?.columns[1]).toEqual(hidden);
+		expect(result.snapshot.caseTypes?.[0].properties).toMatchObject([
+			{ name: "site", data_type: "date" },
+			{ name: "visit_date", data_type: "text" },
+		]);
+	});
+
 	it("allows historical invalid state to be healed before the one final gate", () => {
 		const result = replay({
 			baselineSnapshotText: JSON.stringify(INVALID_BASELINE),

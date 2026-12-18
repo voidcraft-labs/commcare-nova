@@ -192,6 +192,7 @@ describe("a tile grouping on a property only a form saves, after the property is
 		commit(groupedPatients("w", "w"), [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [{ caseType: "patient", from: "w", to: "z" }],
 			},
 		]);

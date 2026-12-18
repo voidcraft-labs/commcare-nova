@@ -14,15 +14,17 @@ import {
 	type DetailChoiceGuards,
 	hiddenDetailWalk,
 } from "@/lib/doc/caseDetailTabMutations";
-import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
-import type { Mutation, Uuid } from "@/lib/doc/types";
 import {
-	type CaseListConfig,
-	type Column,
-	hasColumnPropertyName,
-	orderedColumns,
-} from "@/lib/domain";
-import { detailTabMembership } from "@/lib/domain/detailTabs";
+	columnSnapshotMutations,
+	needsVisibleProperty,
+	planStoredLinkPositions,
+} from "@/lib/doc/caseListColumnMutations";
+
+export { needsVisibleProperty } from "@/lib/doc/caseListColumnMutations";
+
+import type { Mutation, Uuid } from "@/lib/doc/types";
+import { type CaseListConfig, type Column, orderedColumns } from "@/lib/domain";
+import { detailTabForColumn } from "@/lib/domain/detailTabs";
 import {
 	detailWalkTabs,
 	tabOnReveal,
@@ -83,16 +85,6 @@ export function projectCaseWorkspaceColumns(
 	};
 }
 
-/** A hidden property on a row list is stored by name, including when the
- * visible display is a link, a time interval or a choice label. A calculated
- * column keeps its expression even while hidden. */
-export function needsVisibleProperty(column: Column): boolean {
-	return (
-		column.kind !== "calculated" &&
-		!hasColumnPropertyName({ name: column.field })
-	);
-}
-
 /** The inspector explains the exact list change before the author hides it. */
 export function hideColumnControl(
 	column: Column,
@@ -139,6 +131,7 @@ export function removeColumnFromDisplay(
 	uuid: Column["uuid"],
 	surface: CaseDisplaySurface,
 	tile?: CaseListConfig["tile"],
+	readsTabRecords = false,
 ): Column[] {
 	return columns.map((column) => {
 		if (column.uuid !== uuid) return column;
@@ -148,9 +141,10 @@ export function removeColumnFromDisplay(
 			return {
 				...column,
 				visibleInDetail: false,
-				...(unsortedTilePropertyHiddenFromResults(tile, column) && {
-					notOnList: true as const,
-				}),
+				...(readsTabRecords &&
+					unsortedTilePropertyHiddenFromResults(tile, column) && {
+						notOnList: true as const,
+					}),
 			};
 		return {
 			...column,
@@ -158,73 +152,6 @@ export function removeColumnFromDisplay(
 			...(action.leavesList && { notOnList: true as const }),
 		};
 	});
-}
-
-/** Taking a Results-only property off the list can make it inherit a records
- * tab. Keep the visible orders intact and state the new Details positions
- * before Hide or the return to Rows. Multiple links keep their order. */
-export function planStoredLinkPositions(
-	moduleUuid: Uuid,
-	config: CaseListConfig,
-	leavingList: readonly Column[],
-	choices?: DetailChoiceGuards,
-): {
-	readonly mutations: Mutation[];
-	readonly description?: string;
-	readonly disabledReason?: string;
-} {
-	const mutations: Mutation[] = [];
-	if (!config.detailTabs || !leavingList.length) return { mutations };
-	const walks = detailWalkTabs(config);
-	const links = leavingList.filter(
-		(column) =>
-			column.kind !== "calculated" &&
-			!column.readFrom &&
-			column.visibleInDetail === false &&
-			walks.get(column.uuid)?.rowSource,
-	);
-	if (!links.length) return { mutations };
-	const translated = links.find((link) => {
-		const guard = choices?.get(link.uuid);
-		return guard === "saved" || guard === "former" || guard === "both";
-	});
-	if (translated)
-		return {
-			mutations,
-			disabledReason: `Moving ${translated.header ? `“${translated.header}”` : "this field"} would remove saved choice labels from Details. You can add it back in Details first.`,
-		};
-	const moving = new Set(links.map((column) => column.uuid));
-	const owners = detailTabMembership(config);
-	let after = config.detailColumnOrder.findLast((id) => {
-		const tab = owners.get(id);
-		return tab && !tab.rowSource;
-	});
-	const tab = after && owners.get(after);
-	if (!after || !tab)
-		return {
-			mutations,
-			disabledReason:
-				"A hidden field would read a different case. In Edit tabs, you can add a tab for the selected case and put a field there first.",
-		};
-	for (const uuid of config.detailColumnOrder) {
-		if (!moving.has(uuid)) continue;
-		mutations.push({
-			kind: "moveColumn",
-			moduleUuid,
-			surface: "detail",
-			uuid,
-			after,
-		});
-		after = uuid;
-	}
-	const subject =
-		links.length > 1
-			? `The saved places for ${links.length} hidden fields`
-			: `The saved place for ${links[0].header ? `“${links[0].header}”` : "this field"}`;
-	return {
-		mutations,
-		description: `${subject} will move to the end of “${tab.title}” in Details to keep reading the selected case. Visible fields stay in place.`,
-	};
 }
 
 function anchorReason(link: Column, choices?: DetailChoiceGuards) {
@@ -289,6 +216,7 @@ export function planColumnHide(
 		column.uuid,
 		surface,
 		config.tile,
+		!!detailTabForColumn(config, column.uuid)?.rowSource,
 	);
 	const mutations = columnSnapshotMutations(moduleUuid, column, hidden);
 	if (surface === "list") {

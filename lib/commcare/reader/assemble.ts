@@ -2210,7 +2210,13 @@ function decideGeneratedKeys(
 			});
 		}
 	const movedDestinations = new Map<string, SourceWordingRoute>();
-	const choiceWording = sourceChoiceWordings(ctx, table, units, menuPositions);
+	const choiceWording = sourceChoiceWordings(
+		ctx,
+		doc,
+		table,
+		units,
+		menuPositions,
+	);
 	const movedLocales = new Set<string>();
 	const accountedImages = new Set<HeldTranslationKey>();
 	for (const { held, target } of left) {

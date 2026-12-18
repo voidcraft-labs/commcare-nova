@@ -8,6 +8,7 @@
  */
 
 import type { BlueprintDoc, TranslationUnitId, Uuid } from "@/lib/domain";
+import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import type { TranslationUnit } from "@/lib/domain/translationUnits";
 import { storedColumnLocaleBase } from "../../suite/case-list/columns";
 import { keyAsVariable } from "../../suite/case-list/keyVariable";
@@ -65,13 +66,14 @@ export function columnFieldWordsRead(
 }
 
 /**
- * HQ builds a translatable enum's locale names from the stored expression.
- * Two expressions the reader accepts as the same calculation can still name
+ * HQ builds an enum's locale names from the stored field, position and key.
+ * Two spellings the reader accepts as the same column or rule can still name
  * different strings. Join each output to its own physical screen and position.
  * Index whole stems once, never the long expression repeated per choice.
  */
 export function sourceChoiceWordings(
 	ctx: ReadContext,
+	doc: BlueprintDoc,
 	table: AppStringTable,
 	units: ReadonlyMap<TranslationUnitId, TranslationUnit>,
 	positions: ReadonlyMap<Uuid, number>,
@@ -82,12 +84,18 @@ export function sourceChoiceWordings(
 				field: string;
 				position: number;
 				owner: string;
+				keys: ReadonlyMap<TranslationUnitId, string>;
 		  }
 		| undefined
 	>;
 	const stored = new Map<Uuid, Stored>();
 	const readings = caseListReadings(ctx);
 	for (const reading of readings.values()) {
+		const held = new Map(
+			(doc.modules[reading.module.uuid]?.caseListConfig?.columns ?? []).map(
+				(column) => [column.uuid, column],
+			),
+		);
 		for (const screen of ["short", "long"] as const) {
 			const detail = reading[screen];
 			const columns = detail.peek("columns");
@@ -96,14 +104,28 @@ export function sourceChoiceWordings(
 				const uuid = reading.uuids[index];
 				const at = column[screen];
 				if (uuid === undefined || column.carrier || at === undefined) return;
-				const kind = column.proposal.column.kind;
-				if (kind !== "plain" && kind !== "interval" && kind !== "calculated")
-					return;
 				const raw = columns[at];
-				if (
-					!isJsonObject(raw) ||
+				if (!isJsonObject(raw) || typeof raw.field !== "string") return;
+				const built = held.get(uuid);
+				let keys = reading.calculationTextKeys;
+				if (built?.kind === "id-mapping") {
+					if (raw.format !== "enum" && raw.format !== "conditional-enum")
+						return;
+					if (!Array.isArray(raw.enum)) return;
+					// The same ordered rules may be stored under different keys on
+					// Results and Details. Match each saved key to its label's identity.
+					const labels = new Map<TranslationUnitId, string>();
+					for (const [index, row] of built.mapping.entries()) {
+						const item = raw.enum[index];
+						if (isJsonObject(item) && typeof item.key === "string")
+							labels.set(caseMappingTextUnit(uuid, row, "mapping"), item.key);
+					}
+					keys = labels;
+				} else if (
 					raw.format !== "translatable-enum" ||
-					typeof raw.field !== "string"
+					(built?.kind !== "plain" &&
+						built?.kind !== "interval" &&
+						built?.kind !== "calculated")
 				)
 					return;
 				const pair = stored.get(uuid) ?? { short: undefined, long: undefined };
@@ -111,6 +133,7 @@ export function sourceChoiceWordings(
 					field: raw.field,
 					position: at + 1,
 					owner: `${detail.pointer}/columns/${at}/field`,
+					keys,
 				};
 				stored.set(uuid, pair);
 			});
@@ -134,20 +157,6 @@ export function sourceChoiceWordings(
 		const unit = units.get(id);
 		if (unit?.owner.kind !== "case-list-column") continue;
 		const { moduleUuid, columnUuid } = unit.owner;
-		// A calculated choice retains its text identity, even though the
-		// next publish can assign a different variable to it.
-		const base = unit.generated?.base;
-		const saved =
-			base === undefined
-				? undefined
-				: readings.get(moduleUuid)?.calculationTextKeys.get(base);
-		if (saved !== undefined) {
-			const names = suffixes.get(local) ?? new Map<string, string>();
-			names.set(`.enum.${keyAsVariable(saved)}`, key.slice(local.length));
-			suffixes.set(local, names);
-		}
-		if (seen.has(local)) continue;
-		seen.add(local);
 		const menu = positions.get(moduleUuid);
 		const role = unit.generated?.role;
 		const screen =
@@ -156,6 +165,17 @@ export function sourceChoiceWordings(
 			role === "searchRows" || role === "searchDetails" ? "search" : "case";
 		const source = stored.get(columnUuid)?.[screen];
 		if (menu === undefined || !source) continue;
+		// A calculation or mapping retains its text identity even when the
+		// next publish assigns the text a different variable.
+		const base = unit.generated?.base;
+		const saved = base === undefined ? undefined : source.keys.get(base);
+		if (saved !== undefined) {
+			const names = suffixes.get(local) ?? new Map<string, string>();
+			names.set(`.enum.${keyAsVariable(saved)}`, key.slice(local.length));
+			suffixes.set(local, names);
+		}
+		if (seen.has(local)) continue;
+		seen.add(local);
 		const destination = table.optionLocaleStems?.get(local) ?? local;
 		const stem = storedColumnLocaleBase(
 			target,

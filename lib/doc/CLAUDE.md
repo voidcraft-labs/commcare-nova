@@ -285,6 +285,25 @@ What else a batch asks of the whole app, and from which state:
   are read from one settled copy taken after the rewrite. A language's
   entries keep their keys unless an option moved. Swaps and cycles rebuild
   all keys together so a destination cannot overwrite its next source.
+  Replay checks the same one-to-one relation and vacancy as admission.
+  Only a new edit or its inverse checks whether a related read or write
+  would change meaning. An untyped restored property or a label, sort
+  or match key across all available cases cannot follow a single type.
+  Refuse a rename from or to that key. An attribute with the same name
+  is independent. New commands carry `referenceScope: "all"`
+  through history and peer replay. The original command used a menu’s
+  own case type, skipped fields with no projection on either screen,
+  treated worker fields as list fields and used only declared links in
+  menu expressions, automations and translations. It moved option keys
+  only on the catalog. Keep those rules for replay. Only the current
+  command can start a new edit. If a new write blocks Undo, its value can
+  identify the rename only when that destination is unique.
+- `caseListColumnMutations.ts::fieldsForRows` plans the list membership
+  and any hidden positions before the tile is removed. A new hidden
+  row must have a name and source Results can use, even when the field
+  was previously read only on a records tab. A linked property with
+  option labels can require an expression on Results and a plain read
+  on Details. Check Search on the case each detail would actually read.
 - A change to an opening record reads the stored choices of the form and
   its parent directly. An implicit menu choice alone needs the current
   link analysis to allocate tags and include a generated worker choice.

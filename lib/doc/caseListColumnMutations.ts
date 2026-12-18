@@ -9,11 +9,25 @@ import { deepEqual } from "@/lib/doc/deepEqual";
 import { wordingSourceUnit } from "@/lib/doc/localizationWorkspace";
 import { appliedBatch } from "@/lib/doc/mutations";
 import type { Mutation, Uuid } from "@/lib/doc/types";
-import type { BlueprintDoc, CaseListConfig, Column } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type CaseListConfig,
+	type CaseType,
+	type Column,
+	casePropertyIn,
+	columnKindAcceptsPropertyType,
+	columnPropertyCaseType,
+	hasColumnPropertyName,
+	hqStoresColumnAsExpression,
+} from "@/lib/domain";
 import {
 	type CaseMappingRow,
 	caseMappingTextUnit,
 } from "@/lib/domain/caseMappingRows";
+import { reachedPropertyType } from "@/lib/domain/columnRelation";
+import type { DetailChoiceGuards } from "@/lib/domain/detailChoiceGuards";
+import { detailTabMembership } from "@/lib/domain/detailTabs";
+import { detailWalkTabs } from "@/lib/domain/expression/detailRowScope";
 import {
 	columnWordingRole,
 	generatedWordingId,
@@ -26,11 +40,185 @@ import {
 	type TranslationUnitId,
 	translationSourceFingerprintsEqual,
 } from "@/lib/domain/localization";
+import { menuRecordTypes } from "@/lib/domain/modules";
 import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
 
 type ColumnContent = NonNullable<
 	Extract<Mutation, { kind: "updateColumn" }>["column"]
 >;
+
+/** Rows would add a hidden Results read where a tile has none. A
+ * records tab can supply a property the selected case cannot. Keep
+ * those columns in Details without introducing an invalid list field. */
+function tileFieldsOnlyOnDetails(
+	config: CaseListConfig,
+	{ caseType: listCaseType, caseTypes: types, offersSearch }: TileListRows,
+): Set<Uuid> {
+	const onlyDetails = new Set<Uuid>();
+	if (!config.tile || !config.detailTabs) return onlyDetails;
+	const tabs = detailTabMembership(config);
+	const results = menuRecordTypes(listCaseType, config);
+	for (const column of config.columns) {
+		if (
+			column.kind === "calculated" ||
+			column.readFrom ||
+			column.notOnList ||
+			column.sort ||
+			column.visibleInList !== false ||
+			column.visibleInDetail === false ||
+			!tabs.get(column.uuid)?.rowSource
+		)
+			continue;
+		for (const origin of results) {
+			const owner = columnPropertyCaseType(column, origin, types);
+			const property =
+				owner === undefined
+					? undefined
+					: casePropertyIn(types, owner, column.field);
+			const type =
+				owner === undefined
+					? reachedPropertyType(column, origin, types)
+					: property?.data_type;
+			if (
+				(owner !== undefined && !property) ||
+				!columnKindAcceptsPropertyType(column.kind, type) ||
+				(offersSearch &&
+					column.via &&
+					hqStoresColumnAsExpression(column, property))
+			) {
+				onlyDetails.add(column.uuid);
+				break;
+			}
+		}
+	}
+	return onlyDetails;
+}
+
+/** A hidden property on a row list is stored by name, including when the
+ * visible display is a link, a time interval or a choice label. A calculated
+ * column keeps its expression even while hidden. */
+export function needsVisibleProperty(column: Column): boolean {
+	return (
+		column.kind !== "calculated" &&
+		!hasColumnPropertyName({ name: column.field })
+	);
+}
+
+/** Taking a Results-only property off the list can make it inherit a records
+ * tab. Keep the visible orders intact and state the new Details positions
+ * before Hide or the return to Rows. Multiple links keep their order. */
+export function planStoredLinkPositions(
+	moduleUuid: Uuid,
+	config: CaseListConfig,
+	leavingList: readonly Column[],
+	choices?: DetailChoiceGuards,
+): {
+	readonly mutations: Mutation[];
+	readonly description?: string;
+	readonly disabledReason?: string;
+} {
+	const mutations: Mutation[] = [];
+	if (!config.detailTabs || !leavingList.length) return { mutations };
+	const walks = detailWalkTabs(config);
+	const links = leavingList.filter(
+		(column) =>
+			column.kind !== "calculated" &&
+			!column.readFrom &&
+			column.visibleInDetail === false &&
+			walks.get(column.uuid)?.rowSource,
+	);
+	if (!links.length) return { mutations };
+	const translated = links.find((link) => {
+		const guard = choices?.get(link.uuid);
+		return guard === "saved" || guard === "former" || guard === "both";
+	});
+	if (translated)
+		return {
+			mutations,
+			disabledReason: `Moving ${translated.header ? `“${translated.header}”` : "this field"} would remove saved choice labels from Details. You can add it back in Details first.`,
+		};
+	const moving = new Set(links.map((column) => column.uuid));
+	const owners = detailTabMembership(config);
+	let after = config.detailColumnOrder.findLast((id) => {
+		const tab = owners.get(id);
+		return tab && !tab.rowSource;
+	});
+	const tab = after && owners.get(after);
+	if (!after || !tab)
+		return {
+			mutations,
+			disabledReason:
+				"A hidden field would read a different case. In Edit tabs, you can add a tab for the selected case and put a field there first.",
+		};
+	for (const uuid of config.detailColumnOrder) {
+		if (!moving.has(uuid)) continue;
+		mutations.push({
+			kind: "moveColumn",
+			moduleUuid,
+			surface: "detail",
+			uuid,
+			after,
+		});
+		after = uuid;
+	}
+	const subject =
+		links.length > 1
+			? `The saved places for ${links.length} hidden fields`
+			: `The saved place for ${links[0].header ? `“${links[0].header}”` : "this field"}`;
+	return {
+		mutations,
+		description: `${subject} will move to the end of “${tab.title}” in Details to keep reading the selected case. Visible fields stay in place.`,
+	};
+}
+
+export interface TileListRows {
+	readonly caseType: string;
+	readonly caseTypes: readonly CaseType[];
+	readonly offersSearch: boolean;
+}
+
+/** Keep fields the selected case cannot supply out of List search.
+ * The agent and builder share both the decision and any resulting
+ * change to the position where a hidden field will reappear. */
+export function fieldsForRows(
+	moduleUuid: Uuid,
+	config: CaseListConfig,
+	results?: TileListRows,
+	choices?: DetailChoiceGuards,
+) {
+	const onlyDetails = results && tileFieldsOnlyOnDetails(config, results);
+	const leaving = config.columns.filter(
+		(column) =>
+			column.visibleInList === false &&
+			!column.sort &&
+			!column.notOnList &&
+			(needsVisibleProperty(column) || onlyDetails?.has(column.uuid)),
+	);
+	const positions = planStoredLinkPositions(
+		moduleUuid,
+		config,
+		leaving,
+		choices,
+	);
+	if (positions.disabledReason) return positions;
+	const mutations = leaving.flatMap((column) =>
+		columnVisibilityMutations(
+			column,
+			{ ...column, notOnList: true },
+			moduleUuid,
+		),
+	);
+	mutations.push(...positions.mutations);
+	const description = [
+		onlyDetails?.size
+			? "Fields that only the records on a Details tab can supply stay out of List search."
+			: undefined,
+		positions.description,
+	]
+		.filter(Boolean)
+		.join(" ");
+	return { ...positions, mutations, description };
+}
 
 /** The content owned by `updateColumn`; independent facets stay separate. */
 export function columnContentSnapshot(column: Column): ColumnContent {

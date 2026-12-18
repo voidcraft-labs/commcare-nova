@@ -1975,6 +1975,14 @@ reads either, so publish asks the person to confirm both (`lib/deployment`). A C
 
 ### Case-list emission
 
+A field left over from a saved rename can still name a property the
+catalog no longer has. Keep that name only on a direct field with no
+projection on either screen and no sort. A hidden ordinary Results field
+is a projection. Check the property again when showing or ordering by
+the field. The same boundary governs its display type. A retained owner
+still participates in renames, including a child row that alone has that
+property on an older tile with no saved placement.
+
 Keep the source of a column through both the field and its sort key.
 A worker property and a property on the selected case can share a name.
 The worker value stays a code even when the selected case has labels

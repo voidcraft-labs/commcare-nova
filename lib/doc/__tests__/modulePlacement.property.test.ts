@@ -397,6 +397,7 @@ describe("two admitted batches joined", () => {
 		const rename = (): Mutation[] => [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [{ caseType: "patient", from: "age", to: "years" }],
 			},
 		];

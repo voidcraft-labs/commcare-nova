@@ -252,7 +252,7 @@ export function columnCaseScopes(
 	doc: BlueprintDoc,
 	mod: Module,
 	column: Column,
-	resultTypes = mod.caseType
+	resultTypes: readonly string[] = mod.caseType
 		? menuRecordTypes(mod.caseType, mod.caseListConfig)
 		: [],
 ) {

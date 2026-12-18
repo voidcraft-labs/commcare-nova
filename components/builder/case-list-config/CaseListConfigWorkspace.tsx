@@ -1802,8 +1802,26 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		if (moduleUuid === undefined) return;
 		return config.tile === undefined
 			? planTileLayoutEnable({ moduleUuid, config })
-			: planTileLayoutDisable({ moduleUuid, config, choices: detailChoices });
-	}, [config, moduleUuid, detailChoices]);
+			: planTileLayoutDisable({
+					moduleUuid,
+					config,
+					choices: detailChoices,
+					results: caseType
+						? {
+								caseType,
+								caseTypes,
+								offersSearch: effectiveSearchConfig !== undefined,
+							}
+						: undefined,
+				});
+	}, [
+		config,
+		moduleUuid,
+		detailChoices,
+		caseType,
+		caseTypes,
+		effectiveSearchConfig,
+	]);
 
 	const setArrangement = useCallback(
 		(next: CaseListArrangement) => {

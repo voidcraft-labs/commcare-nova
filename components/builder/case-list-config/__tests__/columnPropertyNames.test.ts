@@ -61,11 +61,13 @@ import {
 	intervalColumn,
 	linkColumn,
 	plainColumn,
+	simpleSearchInputDef,
 	tileCell,
 	translationUnitsById,
 } from "@/lib/domain";
 import { casePropertyOf } from "@/lib/domain/caseTypes";
 import { type DetailTab, detailTabForColumn } from "@/lib/domain/detailTabs";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { eq, literal, prop, term } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
@@ -652,6 +654,7 @@ describe("property fields and Default order", () => {
 			const renamed = commitWorkspace(next, [
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all",
 					renames: [{ caseType: parent.name, from: unicode, to: "new_area" }],
 				},
 			]);
@@ -1045,6 +1048,7 @@ describe("property fields and Default order", () => {
 			);
 			const command: RenameCasePropertiesMutation = {
 				kind: "renameCaseProperties",
+				referenceScope: "all",
 				renames: [details, results].map((caseType) => ({
 					caseType,
 					from: display.field,
@@ -1180,6 +1184,7 @@ describe("property fields and Default order", () => {
 		const renamed = commitWorkspace(next, [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all",
 				renames: [{ caseType: household.name, from: unicode, to: "new_area" }],
 			},
 		]);
@@ -1393,6 +1398,7 @@ describe("property fields and Default order", () => {
 		const renamed = commitWorkspace(restored, [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all",
 				renames: [{ caseType: child.name, from: "area", to: "visit_area" }],
 			},
 		]);
@@ -1425,6 +1431,7 @@ describe("property fields and Default order", () => {
 
 	function visitTileField(
 		screen: "Details" | "Results" | "Default order" = "Details",
+		parentHasSite = true,
 	) {
 		const site = { name: "site", label: proseText("Site") };
 		const field = plainColumn(
@@ -1443,7 +1450,7 @@ describe("property fields and Default order", () => {
 		);
 		const { doc, moduleUuid, config } = admittedWorkspace(
 			[
-				{ ...parent, properties: [site] },
+				{ ...parent, properties: parentHasSite ? [site] : [] },
 				{ ...child, properties: [site, { ...site, name: "home_site" }] },
 			],
 			resolveCaseListConfig({
@@ -1459,6 +1466,185 @@ describe("property fields and Default order", () => {
 		);
 		return { doc, moduleUuid, config, field };
 	}
+
+	it.each([false, true])(
+		"returns a hidden tile field to Rows only if the patient supplies it (%s)",
+		(hasSite) => {
+			const { doc, moduleUuid, config } = visitTileField("Details", hasSite);
+			const plan = planTileLayoutDisable({
+				moduleUuid,
+				config,
+				results: {
+					caseType: parent.name,
+					caseTypes: effectiveCaseTypes(doc),
+					offersSearch: false,
+				},
+			});
+			if (!plan.ok) throw new Error(plan.reason);
+			const rows = commitWorkspace(doc, plan.mutations);
+			const saved = rows.modules[moduleUuid].caseListConfig;
+			expect(saved?.tile).toBeUndefined();
+			expect(detailTabForColumn(saved, id)?.title).toBe("Visits");
+			expect(saved?.columns[2].notOnList).toBe(hasSite ? undefined : true);
+			const list = expandDoc(rows).modules[0].case_details.short.columns;
+			expect(list.some((column) => column.field === "site")).toBe(hasSite);
+			expect(
+				toPersistableDoc(commitWorkspace(rows, diffDocsToMutations(rows, doc))),
+			).toEqual(toPersistableDoc(doc));
+		},
+	);
+
+	it("keeps a linked hidden tile field on Visits when Search cannot read its labels on Results", () => {
+		const display = { ...sharedLink.display, visibleInList: false };
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[
+				{
+					...records[0],
+					properties: [
+						{ name: "area", label: proseText("Area"), data_type: "text" },
+					],
+				},
+				child,
+				{ ...household, properties: [option("District")] },
+			],
+			resolveCaseListConfig({
+				columns: [
+					{ ...summaryName, tile: tileCell(0, 0, 12, 1) },
+					visitName,
+					display,
+				],
+				tile: {},
+				detailTabs: [summary, visits(visitName)],
+				searchInputs: [
+					simpleSearchInputDef(
+						testUuid("area-search"),
+						"area",
+						"Area",
+						"text",
+						"area",
+					),
+				],
+			}),
+		);
+		const direct = mutationCommitVerdict(
+			doc,
+			[{ kind: "setCaseListMeta", uuid: moduleUuid, patch: { tile: null } }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(direct).toMatchObject({
+			ok: false,
+			findings: expect.arrayContaining([
+				expect.objectContaining({
+					code: "CASE_LIST_COLUMN_RELATION_INVALID",
+					details: expect.objectContaining({ reason: "search" }),
+				}),
+			]),
+		});
+		const plan = planTileLayoutDisable({
+			moduleUuid,
+			config,
+			results: {
+				caseType: parent.name,
+				caseTypes: effectiveCaseTypes(doc),
+				offersSearch: true,
+			},
+		});
+		if (!plan.ok) throw new Error(plan.reason);
+		const rows = commitWorkspace(doc, plan.mutations);
+		const saved = rows.modules[moduleUuid].caseListConfig;
+		expect(detailTabForColumn(saved, id)?.title).toBe("Visits");
+		expect(saved?.columns[2]).toMatchObject({ field: "area", notOnList: true });
+		expect(validateHqJson(expandDoc(rows))).toEqual([]);
+	});
+
+	it("keeps a hidden tile field searchable after hiding and restoring ordinary Details", () => {
+		const field = plainColumn(id, "site", "Site", { visibleInList: false });
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[{ ...parent, properties: [{ name: "site", label: proseText("Site") }] }],
+			resolveCaseListConfig({
+				columns: [{ ...summaryName, tile: tileCell(0, 0, 12, 1) }, field],
+				tile: {},
+				searchInputs: [],
+			}),
+		);
+		const hide = planColumnHide(moduleUuid, config, field, "detail");
+		if (!hide.hidden) throw new Error(hide.disabledReason);
+		const hidden = commitWorkspace(doc, hide.mutations);
+		const [shown] = showColumnOnDisplay([hide.hidden], id, "detail");
+		const restored = commitWorkspace(
+			hidden,
+			columnSnapshotMutations(moduleUuid, hide.hidden, shown),
+		);
+		const saved = restored.modules[moduleUuid].caseListConfig;
+		if (!saved) throw new Error("Missing tile");
+		const plan = planTileLayoutDisable({
+			moduleUuid,
+			config: saved,
+			results: {
+				caseType: parent.name,
+				caseTypes: effectiveCaseTypes(restored),
+				offersSearch: false,
+			},
+		});
+		if (!plan.ok) throw new Error(plan.reason);
+		const rows = commitWorkspace(restored, plan.mutations);
+		expect(
+			expandDoc(rows).modules[0].case_details.short.columns.some(
+				(column) => column.field === "site",
+			),
+		).toBe(true);
+	});
+
+	it.each(["builder", "shared tool"])(
+		"protects the first Summary tile field when a reveal would inherit Visits in the %s",
+		(surface) => {
+			const field = plainColumn(id, "site", "Patient site", {
+				visibleInList: false,
+			});
+			const site = { name: "site", label: proseText("Site") };
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				[
+					{ ...parent, properties: [site] },
+					{ ...child, properties: [site] },
+				],
+				resolveCaseListConfig({
+					columns: [
+						{ ...summaryName, tile: tileCell(0, 0, 12, 1) },
+						visitName,
+						field,
+					],
+					detailColumnOrder: [visitName.uuid, field.uuid, summaryName.uuid],
+					tile: {},
+					searchInputs: [],
+					detailTabs: [
+						visits(visitName),
+						{ ...summary, startColumnUuid: field.uuid },
+					],
+				}),
+			);
+			if (surface === "builder") {
+				const plan = planColumnHide(moduleUuid, config, field, "detail");
+				expect(plan.disabledReason).toEqual(
+					expect.stringMatching(/selected case/),
+				);
+				expect(plan.mutations).toEqual([]);
+				return;
+			}
+			const update = updateColumnMutation(doc.modules[moduleUuid], id, {
+				...field,
+				visibleInDetail: false,
+			});
+			if ("error" in update) throw new Error(update.error);
+			const verdict = mutationCommitVerdict(
+				doc,
+				update.mutations,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok).toBe(false);
+			expect(verdict.nextDoc).toBe(doc);
+			expect(detailTabForColumn(config, id)?.title).toBe("Summary");
+		},
+	);
 
 	it("keeps an unsorted tile field on Visits through hide, Patient rename and reveal", () => {
 		const { doc, moduleUuid, config, field } = visitTileField();
@@ -1483,6 +1669,7 @@ describe("property fields and Default order", () => {
 		const renamed = commitWorkspace(hidden, [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all",
 				renames: [{ caseType: parent.name, from: "site", to: "home_site" }],
 			},
 		]);
@@ -1502,6 +1689,44 @@ describe("property fields and Default order", () => {
 		expect(detailTabForColumn(list, id)?.title).toBe("Visits");
 		expect(list?.columns[2]).toMatchObject({ field: "site" });
 	});
+
+	it.each(["location", "home_site"])(
+		"keeps a Visit-only field on its original case after an older hide and a rename to %s",
+		(to) => {
+			const { doc, moduleUuid } = visitTileField("Details", false);
+			const hidden = appliedBatch(doc, [
+				{
+					kind: "updateColumn",
+					moduleUuid,
+					uuid: id,
+					visibilityPatch: { surface: "detail", visible: false },
+				},
+			]).doc;
+			assertAdmittedDoc(hidden);
+			const renames = [{ caseType: child.name, from: "site", to }];
+			if (to === "home_site")
+				renames.push({ caseType: child.name, from: to, to: "site" });
+			const renamed = commitWorkspace(hidden, [
+				{ kind: "renameCaseProperties", referenceScope: "all", renames },
+			]);
+			const list = renamed.modules[moduleUuid].caseListConfig;
+			if (!list) throw new Error("Missing Visits");
+			const saved = list.columns[2];
+			expect(saved).toMatchObject({ field: to });
+			const [shown] = showColumnOnDisplay([saved], id, "detail");
+			const next = commitWorkspace(
+				renamed,
+				withDetailFieldLayout(
+					moduleUuid,
+					list,
+					columnSnapshotMutations(moduleUuid, saved, shown),
+				),
+			);
+			const revealed = next.modules[moduleUuid].caseListConfig;
+			expect(detailTabForColumn(revealed, id)?.title).toBe("Visits");
+			expect(revealed?.columns[2]).toMatchObject({ field: to });
+		},
+	);
 
 	it("refuses a stale Details hide and protects either owner of an older hide", () => {
 		const { doc, moduleUuid } = visitTileField();
@@ -1532,7 +1757,13 @@ describe("property fields and Default order", () => {
 		for (const rename of renames) {
 			const result = mutationCommitVerdict(
 				old,
-				[{ kind: "renameCaseProperties", renames: [rename] }],
+				[
+					{
+						kind: "renameCaseProperties",
+						referenceScope: "all",
+						renames: [rename],
+					},
+				],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			);
 			if (result.ok) throw new Error("Guessed the owner of Site");
@@ -1541,20 +1772,34 @@ describe("property fields and Default order", () => {
 				/Visit site.*Clients.*Results or Details/,
 			);
 		}
-		const renamed = commitWorkspace(old, [
-			{ kind: "renameCaseProperties", renames },
-		]);
+		const command = {
+			kind: "renameCaseProperties",
+			referenceScope: "all",
+			renames,
+		} as const;
+		const renamed = commitWorkspace(old, [command]);
 		const field = (current: BlueprintDoc) =>
 			current.modules[moduleUuid].caseListConfig?.columns[2];
 		expect(field(renamed)).toMatchObject({ field: "location" });
+		expect(appliedBatch(old, [command]).doc).toEqual(renamed);
+		const staleRename = mutationCommitVerdict(
+			old,
+			[{ kind: "renameCaseProperties", renames }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (staleRename.ok)
+			throw new Error("Accepted an edit that omitted a hidden column");
+		expect(staleRename.findings[0].details?.reason).toBe(
+			"earlier-reference-scope",
+		);
 
-		// An earlier rename remains replayable. An active Results sort
-		// also identifies its owner, even without a saved tile cell.
+		// The earlier command left a field hidden from both screens
+		// untouched. An explicit Results sort always identified its owner.
 		const patientRename: Mutation[] = [
 			{ kind: "renameCaseProperties", renames: [renames[0]] },
 		];
 		expect(field(appliedBatch(old, patientRename).doc)).toMatchObject({
-			field: "location",
+			field: "site",
 		});
 		const sorted = commitWorkspace(old, [
 			{
@@ -1564,7 +1809,10 @@ describe("property fields and Default order", () => {
 				sortPatch: columnSort("asc", 0),
 			},
 		]);
-		const sortedRename = commitWorkspace(sorted, patientRename);
+		const sortedRename = commitWorkspace(sorted, [
+			{ ...command, renames: [renames[0]] },
+		]);
+		expect(appliedBatch(sorted, patientRename).doc).toEqual(sortedRename);
 		const list = expandDoc(sortedRename).modules[0].case_details.short;
 		expect(list.sort_elements[0].field).toBe("location");
 	});
@@ -1738,6 +1986,7 @@ describe("property fields and Default order", () => {
 		const renamed = commitWorkspace(next, [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all",
 				renames: [
 					{ caseType: child.name, from: "site", to: "visit_site" },
 					{ caseType: parent.name, from: "site", to: "patient_site" },
@@ -2151,6 +2400,7 @@ describe("property fields and Default order", () => {
 			const renamed = commitWorkspace(next, [
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all",
 					renames: [{ caseType: owner, from: "area", to: unicode }],
 				},
 			]);

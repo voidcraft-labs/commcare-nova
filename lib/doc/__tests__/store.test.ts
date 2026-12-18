@@ -314,6 +314,7 @@ describe("the command queue is current when the write is announced", () => {
 		const rename = admitMutationBatch([
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [{ caseType: "patient", from: "a", to: "fresh" }],
 			},
 		]);
@@ -333,6 +334,7 @@ describe("the command queue is current when the write is announced", () => {
 			admitMutationBatch([
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
 					renames: [{ caseType: "patient", from: "fresh", to: "a" }],
 				},
 			]),

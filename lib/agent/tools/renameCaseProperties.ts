@@ -107,6 +107,7 @@ export const renameCasePropertiesTool = {
 		try {
 			const mutation: Mutation = {
 				kind: "renameCaseProperties",
+				referenceScope: "all",
 				renames: input.renames,
 			};
 			const commit = await guardedMutate(

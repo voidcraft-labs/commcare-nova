@@ -51,16 +51,27 @@
 
 import { z } from "zod";
 import { retireCaseFormContextTile } from "@/lib/doc/caseFormContextMutations";
-import { columnTileMutations } from "@/lib/doc/caseListColumnMutations";
+import {
+	columnTileMutations,
+	fieldsForRows,
+} from "@/lib/doc/caseListColumnMutations";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import type { Mutation } from "@/lib/doc/types";
-import { asUuid, type Column, type Uuid } from "@/lib/domain";
+import {
+	asUuid,
+	type Column,
+	effectiveCaseSearchConfig,
+	type Uuid,
+} from "@/lib/domain";
 import {
 	type CaseFormContextChoice,
 	caseFormContextChoiceSchema,
 	formContextPatch,
 	presentFormContext,
 } from "@/lib/domain/caseFormContext";
+import { detailChoiceGuards } from "@/lib/domain/detailChoiceGuards";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { type CaseTileGrouping, tileCellFor } from "@/lib/domain/modules";
 import type { ToolInvocationContext } from "../../workspace/types";
 import {
@@ -217,8 +228,24 @@ export const setCaseListTileTool = {
 					patch: { detailTile: detailPlacements === null ? null : { cells } },
 				});
 			}
-			if (tile === null)
+			if (tile === null && config.tile) {
+				const list = menuWithInheritedCaseSettings(doc, moduleUuid, mod);
+				const rows = fieldsForRows(
+					moduleUuid,
+					config,
+					list?.caseType && config.detailTabs
+						? {
+								caseType: list.caseType,
+								caseTypes: effectiveCaseTypes(doc),
+								offersSearch: effectiveCaseSearchConfig(list) !== undefined,
+							}
+						: undefined,
+					config.detailTabs ? detailChoiceGuards(doc, moduleUuid) : undefined,
+				);
+				if (rows.disabledReason) return errorResult(rows.disabledReason);
+				mutations.push(...rows.mutations);
 				mutations.push(...retireCaseFormContextTile(doc, moduleUuid));
+			}
 			const named = new Set<Uuid>();
 			for (const placement of placements ?? []) {
 				const columnUuid = asUuid(placement.columnUuid);

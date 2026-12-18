@@ -19,7 +19,8 @@
 import type { DetailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
 import {
 	columnTileMutations,
-	columnVisibilityMutations,
+	fieldsForRows,
+	type TileListRows,
 } from "@/lib/doc/caseListColumnMutations";
 import type { Mutation, Uuid } from "@/lib/doc/types";
 import {
@@ -30,10 +31,6 @@ import {
 	type TileCell,
 	tileCell,
 } from "@/lib/domain";
-import {
-	needsVisibleProperty,
-	planStoredLinkPositions,
-} from "../workspaceProjection";
 import {
 	nextFreeTilePlacement,
 	resultsTileRows,
@@ -159,42 +156,24 @@ export function planTileLayoutEnable(args: {
 /**
  * Every cell survives the return to rows. An unsorted field hidden on
  * a tile is already absent from List search. Keep it out if adding a
- * hidden row would require a property name the list can't store.
+ * hidden row would use a name or a source the list can't read.
  */
 export function planTileLayoutDisable(args: {
 	readonly moduleUuid: Uuid;
 	readonly config: CaseListConfig;
 	readonly choices?: DetailChoiceGuards;
+	readonly results?: TileListRows;
 }): TilePlanOutcome {
 	const { moduleUuid, config } = args;
-	const mutations: Mutation[] = [];
-	const leavingList: Column[] = [];
-	for (const column of config.columns) {
-		if (
-			column.visibleInList === false &&
-			!column.sort &&
-			!column.notOnList &&
-			needsVisibleProperty(column)
-		) {
-			leavingList.push(column);
-			mutations.push(
-				...columnVisibilityMutations(
-					column,
-					{ ...column, notOnList: true },
-					moduleUuid,
-				),
-			);
-		}
-	}
-	const positions = planStoredLinkPositions(
+	const positions = fieldsForRows(
 		moduleUuid,
 		config,
-		leavingList,
+		args.results,
 		args.choices,
 	);
 	if (positions.disabledReason)
 		return { ok: false, reason: positions.disabledReason };
-	mutations.push(...positions.mutations);
+	const mutations = positions.mutations;
 	mutations.push({
 		kind: "setCaseListMeta",
 		uuid: moduleUuid,

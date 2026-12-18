@@ -2722,7 +2722,11 @@ describe("changes made in Nova since the publish", () => {
 		const ref = visits();
 		const rename = { caseType: "patient", from: "visit_note", to: "notes" };
 		const now = committed(ref, [
-			{ kind: "renameCaseProperties", renames: [rename] },
+			{
+				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
+				renames: [rename],
+			},
 		]);
 		const plan = changesOf(
 			await planOf(ref, renamedVisit(ref), { now, renamesSince: [rename] }),

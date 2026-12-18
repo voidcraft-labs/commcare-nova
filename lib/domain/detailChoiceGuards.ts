@@ -278,7 +278,13 @@ export function includeSharedChoiceMenus(
 		}
 		return;
 	}
-	if (!layouts.size || before.moduleOrder.length < 2) return;
+	// The first extra menu can share a label with the original one.
+	// Only skip the lookup when neither layout can have another use.
+	if (
+		!layouts.size ||
+		(before.moduleOrder.length < 2 && after.moduleOrder.length < 2)
+	)
+		return;
 	const names = savedDetailLabels(before.localization).ordinaryNames;
 	if (!names.size) return;
 	const touched = new Set<string>();

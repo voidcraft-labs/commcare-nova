@@ -411,6 +411,7 @@ describe("a rename of the reached type's property", () => {
 		]);
 		const rename: Mutation = {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "household", from: "address", to: "street" }],
 		};
 		const verdict = mutationCommitVerdict(

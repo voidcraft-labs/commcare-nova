@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, editDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
 import { detailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
@@ -139,6 +139,40 @@ function translatedList() {
 	]);
 }
 
+function ordinaryList(first: boolean) {
+	return editDoc(translatedList(), (draft) => {
+		const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+		const entries = draft.localization?.translations.spa;
+		if (!list?.detailTabs || !entries) throw new Error("Missing Visits");
+		delete entries[visits];
+		delete entries[results];
+		if (first) {
+			const [name, visit] = list.detailColumnOrder;
+			list.detailColumnOrder = [name, area, visit];
+			list.detailTabs[1].startColumnUuid = area;
+		}
+	});
+}
+
+function areaVisibility(doc: BlueprintDoc, visible: boolean, listOnly = false) {
+	const moduleUuid = doc.moduleOrder[0];
+	return withDetailFieldLayout(
+		moduleUuid,
+		doc.modules[moduleUuid].caseListConfig,
+		[
+			{
+				kind: "updateColumn",
+				moduleUuid,
+				uuid: area,
+				visibilityPatch: listOnly
+					? { surface: "list", visible, ...(!visible && { notOnList: true }) }
+					: { surface: "detail", visible },
+			},
+		],
+		detailChoiceGuards(doc, moduleUuid),
+	);
+}
+
 it.each(["Results", "Details", "first Details field"] as const)(
 	"preserves ordinary labels through rename and reveal history on %s",
 	(screen) => {
@@ -146,18 +180,7 @@ it.each(["Results", "Details", "first Details field"] as const)(
 		const listOnly = screen === "Results";
 		const type = listOnly ? "household" : "patient";
 		const label = listOnly ? household : patient;
-		const initial = editDoc(translatedList(), (draft) => {
-			const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
-			const entries = draft.localization?.translations.spa;
-			if (!list?.detailTabs || !entries) throw new Error("Missing Visits");
-			delete entries[visits];
-			delete entries[results];
-			if (first) {
-				const [name, visit] = list.detailColumnOrder;
-				list.detailColumnOrder = [name, area, visit];
-				list.detailTabs[1].startColumnUuid = area;
-			}
-		});
+		const initial = ordinaryList(first);
 		assertAdmittedDoc(initial);
 		const moduleUuid = initial.moduleOrder[0];
 		const store = createBlueprintDocStore();
@@ -174,31 +197,7 @@ it.each(["Results", "Details", "first Details field"] as const)(
 			store.getState().commitDoc(result.nextDoc, result.mutations);
 			return current();
 		}
-		function show(visible: boolean) {
-			const doc = current();
-			return apply(
-				withDetailFieldLayout(
-					moduleUuid,
-					doc.modules[moduleUuid].caseListConfig,
-					[
-						{
-							kind: "updateColumn",
-							moduleUuid,
-							uuid: area,
-							visibilityPatch: listOnly
-								? {
-										surface: "list",
-										visible,
-										...(!visible && { notOnList: true }),
-									}
-								: { surface: "detail", visible },
-						},
-					],
-					detailChoiceGuards(doc, moduleUuid),
-				),
-			);
-		}
-		const hidden = show(false);
+		const hidden = apply(areaVisibility(current(), false, listOnly));
 		const entry = hidden.localization?.translations.spa[label];
 		expect(entry?.value).toEqual(
 			proseText(listOnly ? "Distrito norte" : "Clínica norte"),
@@ -222,7 +221,13 @@ it.each(["Results", "Details", "first Details field"] as const)(
 		for (const rename of renames) {
 			const result = mutationCommitVerdict(
 				hidden,
-				[{ kind: "renameCaseProperties", renames: [rename] }],
+				[
+					{
+						kind: "renameCaseProperties",
+						referenceScope: "all" as const,
+						renames: [rename],
+					},
+				],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			);
 			expect(result.ok ? [] : result.findings).toContainEqual(
@@ -232,12 +237,14 @@ it.each(["Results", "Details", "first Details field"] as const)(
 			);
 			expect(result.nextDoc).toBe(hidden);
 		}
-		const renamed = apply([{ kind: "renameCaseProperties", renames }]);
+		const renamed = apply([
+			{ kind: "renameCaseProperties", referenceScope: "all" as const, renames },
+		]);
 		const moved = casePropertyOptionTranslationUnitId(type, "district", "n");
 		expect(renamed.localization?.translations.spa[label]).toBeUndefined();
 		expect(renamed.localization?.translations.spa[moved]).toEqual(entry);
 		expect(translationUnitsById(renamed).get(moved)?.dormant).toBe(true);
-		const shown = show(true);
+		const shown = apply(areaVisibility(current(), true, listOnly));
 		expect(shown.modules[moduleUuid].caseListConfig?.detailTabs).toEqual(
 			initial.modules[moduleUuid].caseListConfig?.detailTabs,
 		);
@@ -255,6 +262,73 @@ it.each(["Results", "Details", "first Details field"] as const)(
 			takeHistoryStep(store, action);
 			expect(toPersistableDoc(current())).toEqual(toPersistableDoc(expected));
 		}
+	},
+);
+
+it.each(["add menu", "remove menu", "clear list"])(
+	"keeps a hidden choice on its tab when another menu shares its label (%s)",
+	(change) => {
+		const initial = ordinaryList(true);
+		const moduleUuid = initial.moduleOrder[0];
+		const other = testUuid("other-patients");
+		const add: Mutation = {
+			kind: "addModule",
+			module: {
+				uuid: other,
+				id: "other_patients",
+				name: "Other patients",
+				// A menu listing the same forms inherits Patient and can
+				// clear its own layout without changing its case type.
+				...(change === "clear list"
+					? { formsFromMenu: { menuUuid: moduleUuid } }
+					: { caseType: "patient", caseListMenuItem: {} }),
+				caseListConfig: caseListConfig([{ field: "area", header: "Area" }]),
+			},
+		};
+		const drop: Mutation =
+			change === "clear list"
+				? { kind: "updateModule", uuid: other, patch: { caseListConfig: null } }
+				: { kind: "removeModule", uuid: other };
+		// While Area is visible both edits are valid. Its tab is explicit.
+		const shared = commit(initial, [add]);
+		assertAdmittedDoc(commit(shared, [drop]));
+
+		let visible = initial;
+		if (change !== "add menu") {
+			// Put Area at the end of Summary before hiding it. The second
+			// menu explains the Patient label, so a reveal stays on Summary.
+			const tabs = shared.modules[moduleUuid].caseListConfig?.detailTabs;
+			if (!tabs) throw new Error("Missing Visits");
+			visible = commit(shared, [
+				{
+					kind: "setCaseListMeta",
+					uuid: moduleUuid,
+					patch: {
+						detailTabs: [
+							tabs[0],
+							{ ...tabs[1], startColumnUuid: testUuid("visit-name") },
+						],
+					},
+				},
+			]);
+		}
+		const hidden = commit(visible, areaVisibility(visible, false));
+		const revealed = commit(hidden, areaVisibility(hidden, true));
+		expect(revealed.modules[moduleUuid].caseListConfig?.detailTabs).toEqual(
+			visible.modules[moduleUuid].caseListConfig?.detailTabs,
+		);
+		const attempted = mutationCommitVerdict(
+			hidden,
+			[change === "add menu" ? add : drop],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(attempted.ok ? [] : attempted.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP",
+				location: expect.objectContaining({ moduleUuid }),
+			}),
+		);
+		expect(attempted.nextDoc).toBe(hidden);
 	},
 );
 
@@ -370,6 +444,7 @@ it("refuses a rename that would capture another field's saved labels and block U
 			[
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
 					renames: [{ caseType: "visit", from: "city", to }],
 				},
 			],

@@ -221,6 +221,72 @@ describe("readCases boundary interleaving", () => {
 		).toEqual(active);
 	});
 
+	it("reads the linked default sort for Quick Filter even outside the named tile slots", async () => {
+		const placed = NAMED_TILE_SLOTS.map((slot) =>
+			plainColumn(testUuid(slot), "case_name", slot),
+		);
+		const town = plainColumn(testUuid("town"), "town", "Town", {
+			via: [{ identifier: "parent" }],
+			visibleInDetail: false,
+		});
+		const config = resolveCaseListConfig({
+			columns: [town, ...placed],
+			searchInputs: [],
+			tile: {
+				namedSlots: namedTileSlotsSchema.parse(
+					Object.fromEntries(
+						NAMED_TILE_SLOTS.map((slot, i) => [slot, placed[i].uuid]),
+					),
+				),
+			},
+		});
+		const doc = buildDoc({
+			caseTypes: [
+				{ name: "household", properties: [{ name: "town", label: "Town" }] },
+				{
+					name: "patient",
+					parent_type: "household",
+					properties: [{ name: "case_name", label: "Name" }],
+				},
+			],
+			modules: [
+				{
+					name: "Clients",
+					caseType: "patient",
+					caseListMenuItem: {},
+					caseListConfig: config,
+				},
+			],
+		});
+		const order = previewCaseStoreOrder(
+			{ ...doc.modules[doc.moduleOrder[0]], caseType: "patient" },
+			doc,
+			config,
+			"en",
+			undefined,
+			"case",
+			"android",
+		);
+		expect(
+			order.plan.workerSortFields?.map((field) => field.ruleColumn),
+		).toContain(town.uuid);
+		const query = vi.fn<CaseStore["query"]>().mockResolvedValue([]);
+		await readCases(
+			{ count: vi.fn(), query, queryGrouped: vi.fn() },
+			{
+				appId: APP_ID,
+				caseType: "patient",
+				caseListConfig: config,
+				reading: CASEDB_READING,
+				tileGrouping: "flat",
+				order,
+			},
+		);
+		expect(query.mock.calls[0][0].related?.map((read) => read.uuid)).toEqual([
+			town.uuid,
+		]);
+	});
+
 	it("keeps inline result calculations out of ordinary record projections and order", async () => {
 		const uuid = testUuid("result-only-village");
 		const expression = term(prop("patient", "village"));

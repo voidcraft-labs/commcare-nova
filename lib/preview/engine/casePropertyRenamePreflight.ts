@@ -91,6 +91,7 @@ export async function preflightCasePropertyRenamesAction(input: {
 				admitted = admitMutationBatch([
 					{
 						kind: "renameCaseProperties",
+						referenceScope: "all",
 						renames: renamesFromInput(input),
 					},
 				]);

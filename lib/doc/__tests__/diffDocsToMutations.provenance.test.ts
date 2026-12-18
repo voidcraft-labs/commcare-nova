@@ -151,6 +151,7 @@ describe("a delta between two readings of CommCare HQ's app", () => {
 		const after = apply(before, [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [{ caseType: "patient", from: "visit_note", to: "note_text" }],
 			},
 		]);

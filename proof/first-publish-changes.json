@@ -1727,6 +1727,42 @@
 			},
 			{
 				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/detail[*]/field[*]/template[*]/text[*]/xpath[*]/@function",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/detail[*]/field[*]/template[*]/text[*]/xpath[*]/variable[*]/@name",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/detail[*]/field[*]/template[*]/text[*]/xpath[*]/variable[*]/locale[*]/@id",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/detail[*]/field[*]/sort[*]/text[*]/xpath[*]/@function",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/detail[*]/field[*]/sort[*]/text[*]/xpath[*]/variable[*]/@name",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/detail[*]/field[*]/sort[*]/text[*]/xpath[*]/variable[*]/locale[*]/@id",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
 				"artifact": "*app_strings:*",
 				"path": "/m*.*.*_*_*.enum.*",
 				"kind": "removed"

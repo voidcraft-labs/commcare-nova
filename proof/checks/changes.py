@@ -1722,6 +1722,14 @@ def _held_by(difference, change: Change, places: ClaimPlaces, sites: Sites) -> b
     )
 
 
+def _wording_index(applying, sites):
+    if COLUMN_CHOICE_WORDING not in applying:
+        return None
+    from proof.checks.column_choice_wording import WordingIndex
+
+    return WordingIndex(applying[COLUMN_CHOICE_WORDING], sites, applying.get(UNUSED_TRANSLATIONS, ()))
+
+
 def holders(
     difference,
     changes,
@@ -1730,6 +1738,7 @@ def holders(
     sites: Sites = NO_SITES,
     *,
     siblings=(),
+    wording=None,
 ):
     """The applying changes that hold ``difference`` and stand most exactly where it is: of the changes in
     ``applying`` a row of which names its class and a place of which stands at its location, those whose most exact
@@ -1763,12 +1772,12 @@ def holders(
         elif change.change == COLUMN_CHOICE_WORDING:
             from proof.checks import column_choice_wording
 
-            matches = column_choice_wording.holds(difference, where, sites, applying.get(UNUSED_TRANSLATIONS, ()))
+            matches = column_choice_wording.holds(difference, wording or _wording_index(applying, sites))
             score = 1 + len(unescaped(difference.at)) if matches else None
         elif change.change == UNUSED_TRANSLATIONS and COLUMN_CHOICE_WORDING in applying:
             from proof.checks import column_choice_wording
 
-            matches = column_choice_wording.unused_holds(difference, applying[COLUMN_CHOICE_WORDING], sites, where)
+            matches = column_choice_wording.unused_holds(difference, wording or _wording_index(applying, sites))
             if matches is None:
                 score = _most_exact(where, located)
             else:
@@ -1816,11 +1825,12 @@ def declared(
     applying = placed(document, changes)
     if not applying:
         return [], frozenset()
+    wording = _wording_index(applying, sites)
     found, ids = [], set()
     for difference in differences:
         if difference.check != check:
             continue
-        holding = holders(difference, changes, applying, places, sites, siblings=differences)
+        holding = holders(difference, changes, applying, places, sites, siblings=differences, wording=wording)
         if holding:
             found.append(difference)
             ids.update(holding)
@@ -1937,12 +1947,15 @@ def judged(
     it alone (``replay``)."""
     changes = list(load() if register is None else register)
     readers = frozenset(readers or ())
+    wording = _wording_index(applying, sites)
     found, seen = [], set()
     for check in ROW_CHECKS:
         for difference in checked.get(check, ()):
             if held(difference):
                 continue
-            holding = holders(difference, changes, applying, places, sites, siblings=checked.get(check, ()))
+            holding = holders(
+                difference, changes, applying, places, sites, siblings=checked.get(check, ()), wording=wording,
+            )
             if holding:
                 seen.update(holding)
                 continue
@@ -2068,10 +2081,12 @@ def replayed(record, register=None) -> dict:
     changes = list(load() if register is None else register)
     found = recorded(record)
     held_count, undeclared_count = 0, 0
+    wording = _wording_index(found.applying, found.sites)
     for check in ROW_CHECKS:
         for difference in found.checked.get(check, ()):
             if not held(difference) and holders(
                 difference, changes, found.applying, found.places, found.sites, siblings=found.checked.get(check, ()),
+                wording=wording,
             ):
                 held_count += 1
             else:
@@ -2190,9 +2205,10 @@ def rows(output: Path, document: str, register=None) -> list[dict]:
         sites = Sites.from_json((record or {}).get("sites"))
         places = NO_CLAIMS
         candidates = _evidence(output, document)
+    wording = _wording_index(applying, sites)
     printed, seen = [], set()
     for evidence in candidates:
-        if held(evidence) or holders(evidence, changes, applying, places, sites, siblings=candidates):
+        if held(evidence) or holders(evidence, changes, applying, places, sites, siblings=candidates, wording=wording):
             continue
         row = Row(
             evidence.check, evidence.artifact, evidence.path, None if evidence.check == "source" else evidence.kind

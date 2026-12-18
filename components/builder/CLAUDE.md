@@ -1218,7 +1218,11 @@ takes it out of list search in the same edit. Explain the change before
 the action. An active sort that needs the hidden field blocks the move.
 Keep both sort keys of a saved field when changing its display. A return
 to rows keeps a hidden, unsorted property out of list search if the
-hidden row cannot store its name. Preserve its tile placement. Check
+hidden row cannot store its name or Results cannot read it on every
+listed type. The builder and the shared tile tool use `fieldsForRows`
+for this decision, including linked fields that Search would otherwise
+read from the wrong case. Hiding Details on a tile keeps list membership
+unless a records tab must retain its own row. Preserve its tile placement. Check
 remembered Search Only cells before enabling a tile or showing a field
 again. Explain how to turn off that format without discarding the cell.
 

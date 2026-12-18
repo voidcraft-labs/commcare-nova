@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { f } from "@/lib/__tests__/docHelpers";
+import { editDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	caseListOrderChoiceRefusal,
+	mutationCommitVerdict,
+} from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	calculatedColumn,
+	columnSort,
 	dateColumn,
 	plainColumn,
 	proseText,
+	tileCell,
 } from "@/lib/domain";
 import { prop, term } from "@/lib/domain/expression";
 import {
@@ -51,7 +58,7 @@ describe("column reference admission", () => {
 		];
 		expect(findings(withColumns(base, columns))).toEqual([]);
 	});
-	it("rejects unresolved fields even when hidden and unsorted or hidden and sorted", () => {
+	it("rejects an unresolved field carried by an ordinary list, even without a sort", () => {
 		const base = admittedCaseListDoc();
 		for (const sort of [
 			undefined,
@@ -74,6 +81,66 @@ describe("column reference admission", () => {
 			});
 		}
 	});
+	const dormant = { visibleInList: false, visibleInDetail: false } as const;
+	it.each([
+		{
+			hidden: plainColumn(id, "former_site", "Site", dormant),
+			code: "CASE_LIST_COLUMN_UNKNOWN_FIELD",
+		},
+		{
+			hidden: dateColumn(id, "site", "Visit", "%Y-%m-%d", dormant),
+			code: "CASE_LIST_COLUMN_KIND_PROPERTY_TYPE_MISMATCH",
+		},
+	])(
+		"retains an old tile field until a screen or a sort reads it ($code)",
+		({ hidden, code }) => {
+			const start = admittedCaseListDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "site", label: proseText("Site"), data_type: "text" },
+						],
+					},
+				],
+			});
+			const base = withColumns(start, [hidden]);
+			expect(findings(base)).toMatchObject([{ code }]);
+			expect(
+				findings(withColumns(start, [{ ...hidden, notOnList: true }])),
+			).toEqual([]);
+			const moduleUuid = base.moduleOrder[0];
+			const doc = editDoc(base, (draft) => {
+				const config = draft.modules[moduleUuid].caseListConfig;
+				if (!config) throw new Error("Missing list");
+				config.tile = {};
+				config.columns[1].tile = tileCell(0, 0, 6, 1);
+			});
+			expect(findings(doc)).toEqual([]);
+			const sort = columnSort("asc", 0);
+			expect(
+				caseListOrderChoiceRefusal(doc, moduleUuid, { ...hidden, sort }),
+			).toBeDefined();
+			const edit = { kind: "updateColumn", moduleUuid, uuid: id };
+			for (const changes of [
+				[{ ...edit, visibilityPatch: { surface: "detail", visible: true } }],
+				[
+					{ ...edit, tilePatch: tileCell(6, 0, 6, 1) },
+					{ ...edit, visibilityPatch: { surface: "list", visible: true } },
+				],
+				[{ ...edit, sortPatch: sort }],
+			]) {
+				const result = mutationCommitVerdict(
+					doc,
+					changes,
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				expect(result.ok ? [] : result.findings).toMatchObject([
+					{ code, details: { field: hidden.field, columnUuid: id } },
+				]);
+			}
+		},
+	);
 	it("leaves unknown-date-property rejection to reference resolution alone", () => {
 		const result = findings(
 			withColumns(admittedCaseListDoc(), [

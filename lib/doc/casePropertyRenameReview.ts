@@ -30,6 +30,7 @@ export function reviewCasePropertyRenames(
 	}
 	const mutation = {
 		kind: "renameCaseProperties" as const,
+		referenceScope: "all" as const,
 		renames: renames.map(({ caseType, from, to }) => ({
 			caseType,
 			from,

@@ -436,7 +436,11 @@ function runtimeRelatedReads(
 	return config.columns.flatMap((column): RelatedRead[] => {
 		if (column.kind === "calculated") return [];
 		if (columnReadsDetailTabRow(config, column)) return [];
-		if (column.sort === undefined && !caseListColumnRuns(column, config))
+		if (
+			column.sort === undefined &&
+			!ruleColumns?.has(column.uuid) &&
+			!caseListColumnRuns(column, config)
+		)
 			return [];
 		const distance =
 			column.kind === "worker-distance" &&

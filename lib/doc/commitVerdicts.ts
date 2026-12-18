@@ -484,7 +484,12 @@ export interface PreparedMutationCandidate {
 	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
 	readonly sequenceAdmissionIssue?: MutationSequenceAdmissionIssue;
 	readonly targetAdmissionIssue?: true;
-	readonly renamePlanIssue?: CasePropertyRenamePlanIssue;
+	readonly renamePlanIssue?:
+		| CasePropertyRenamePlanIssue
+		| {
+				readonly mutationIndex: 0;
+				readonly reason: "incompatible-property-name";
+		  };
 	/** The first mutation the reducer refused (`MutationRefusal`): the stored
 	 *  shape cannot hold its result, so the batch commits none of it. */
 	readonly refusedMutation?: {
@@ -666,9 +671,7 @@ function* prepareSteps(
 	const renamePlan =
 		renameMutation === undefined
 			? undefined
-			: planCasePropertyRenames(prevDoc, renameMutation, {
-					checkHiddenTiles: true,
-				});
+			: planCasePropertyRenames(prevDoc, renameMutation);
 	if (renamePlan !== undefined && !renamePlan.ok)
 		return {
 			mutations,
@@ -699,39 +702,62 @@ function* prepareSteps(
 	// may have added a write, native column or preload since the rename.
 	// Recheck the rewritten carriers before validators or emitters use them.
 	if (renameMutation) {
-		const renameIndex = renameMutation.renames.findIndex(
-			({ to }) => !authoredCasePropertyNameSchema.safeParse(to).success,
-		);
-		if (
-			renameIndex !== -1 &&
-			!blueprintDocSchema.safeParse(toPersistableDoc(nextDoc)).success
-		)
-			return {
-				mutations,
-				nextDoc: prevDoc,
-				results: [],
-				renamePlanIssue: {
-					...renameMutation.renames[renameIndex],
-					mutationIndex: 0,
-					renameIndex,
-					reason: "incompatible-property-name",
-				},
-			};
+		const restored = new Map<string, number | null>();
+		for (const [index, { to }] of renameMutation.renames.entries()) {
+			if (!authoredCasePropertyNameSchema.safeParse(to).success)
+				restored.set(to, restored.has(to) ? null : index);
+		}
+		if (restored.size) {
+			const snapshot = toPersistableDoc(nextDoc);
+			const result = blueprintDocSchema.safeParse(snapshot);
+			if (!result.success) {
+				// Look up the rejected value once per finding. A container error
+				// or a name shared across types cannot identify a single rename.
+				let renameIndex: number | undefined;
+				for (const problem of result.error.issues) {
+					let value: unknown = snapshot;
+					for (const key of problem.path) {
+						if (
+							!value ||
+							typeof value !== "object" ||
+							!Object.hasOwn(value, key)
+						)
+							break;
+						value = Reflect.get(value, key);
+					}
+					if (typeof value !== "string") continue;
+					const index = restored.get(value);
+					if (index == null) continue;
+					renameIndex = index;
+					break;
+				}
+				return {
+					mutations,
+					nextDoc: prevDoc,
+					results: [],
+					renamePlanIssue: {
+						mutationIndex: 0,
+						reason: "incompatible-property-name",
+						...(renameIndex !== undefined && {
+							...renameMutation.renames[renameIndex],
+							renameIndex,
+						}),
+					},
+				};
+			}
+		}
 		// A new name can make an existing Search field or saved wording
 		// read another case type. Only the rewritten document tells us
 		// whether the same menu would still allow the inverse.
-		const inverse = planCasePropertyRenames(
-			nextDoc,
-			{
-				kind: "renameCaseProperties",
-				renames: renameMutation.renames.map(({ caseType, from, to }) => ({
-					caseType,
-					from: to,
-					to: from,
-				})),
-			},
-			{ checkHiddenTiles: true },
-		);
+		const inverse = planCasePropertyRenames(nextDoc, {
+			kind: "renameCaseProperties",
+			referenceScope: "all",
+			renames: renameMutation.renames.map(({ caseType, from, to }) => ({
+				caseType,
+				from: to,
+				to: from,
+			})),
+		});
 		if (!inverse.ok)
 			return {
 				mutations,
@@ -981,14 +1007,18 @@ function admissionIssueVerdict(
 				validationError(
 					"MUTATION_CASE_PROPERTY_RENAME_INVALID",
 					"app",
-					casePropertyRenameMessage(issue),
+					"renameIndex" in issue
+						? casePropertyRenameMessage(issue)
+						: "A setting can’t use one of these property names. You can check which properties your settings use or choose other names.",
 					{},
 					{
 						mutationIndex: String(issue.mutationIndex),
-						renameIndex: String(issue.renameIndex),
-						caseType: issue.caseType,
-						from: issue.from,
-						to: issue.to,
+						...("renameIndex" in issue && {
+							renameIndex: String(issue.renameIndex),
+							caseType: issue.caseType,
+							from: issue.from,
+							to: issue.to,
+						}),
 						reason: issue.reason,
 					},
 				),

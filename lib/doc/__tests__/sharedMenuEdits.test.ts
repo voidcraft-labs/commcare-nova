@@ -14,6 +14,7 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { workerWording } from "@/lib/doc/localizationWorkspace";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { moduleCaseProperties } from "@/lib/doc/moduleCaseProperties";
+import { appliedBatch } from "@/lib/doc/mutations";
 import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import {
 	caseListModuleMutations,
@@ -115,6 +116,7 @@ it.each(["listing", "records"] as const)(
 		assertAdmittedDoc(doc);
 		const command = {
 			kind: "renameCaseProperties" as const,
+			referenceScope: "all" as const,
 			renames: [{ caseType: owner, from: "area", to: "district" }],
 		};
 		expect(
@@ -174,6 +176,43 @@ it("indexes the declaring types once for different properties on an open site li
 	expect(reads).toBeLessThanOrEqual(3 * size);
 });
 
+it("keeps the saved swap on a menu that borrows its case type and follows a new swap", () => {
+	const doc = editDoc(twoMenus(), (draft) => {
+		draft.caseTypes?.[0].properties.push(
+			{ name: "area", label: proseText("Area") },
+			{ name: "district", label: proseText("District") },
+		);
+		const list = draft.modules[ROUTE].caseListConfig;
+		if (!list) throw new Error("Missing clinic list");
+		const id = testUuid("clinic-area");
+		list.columns.push(plainColumn(id, "area", "Area"));
+		list.listColumnOrder.push(id);
+		list.detailColumnOrder.push(id);
+	});
+	assertAdmittedDoc(doc);
+	expect(doc.modules[ROUTE].caseType).toBeUndefined();
+	const saved = {
+		kind: "renameCaseProperties" as const,
+		renames: [
+			{ caseType: "patient", from: "area", to: "district" },
+			{ caseType: "patient", from: "district", to: "area" },
+		],
+	};
+	// Earlier edits moved the catalog but skipped a menu with no case type of its own.
+	const replay = appliedBatch(doc, [saved]).doc;
+	expect(replay.caseTypes?.[0].properties.slice(-2)).toMatchObject([
+		{ name: "district", label: proseText("Area") },
+		{ name: "area", label: proseText("District") },
+	]);
+	expect(replay.modules[ROUTE]).toEqual(doc.modules[ROUTE]);
+	const current = { ...saved, referenceScope: "all" as const };
+	const next = apply(doc, [current]);
+	expect(next.modules[ROUTE].caseListConfig?.columns[1]).toMatchObject({
+		field: "district",
+	});
+	expect(appliedBatch(doc, [current]).doc).toEqual(next);
+});
+
 it("renames fields on a menu that lists another menu’s forms with one tab layout walk", () => {
 	const count = 48;
 	let starts = 0;
@@ -230,6 +269,7 @@ it("renames fields on a menu that lists another menu’s forms with one tab layo
 	const renamed = apply(doc, [
 		{
 			kind: "renameCaseProperties",
+			referenceScope: "all",
 			renames: [{ caseType: "patient", from: "area", to: "district" }],
 		},
 	]);
@@ -290,6 +330,7 @@ it("indexes and rewrites a shared form route’s own Android lookup against its 
 	const renamed = apply(doc, [
 		{
 			kind: "renameCaseProperties",
+			referenceScope: "all",
 			renames: [{ caseType: "patient", from: "scan_id", to: "card_id" }],
 		},
 	]);

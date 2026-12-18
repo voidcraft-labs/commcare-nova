@@ -33,7 +33,7 @@ import {
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 } from "@/lib/domain/localization";
-import { columnSort } from "@/lib/domain/modules";
+import { columnSort, linkColumn } from "@/lib/domain/modules";
 import { type ProseTemplate, proseText } from "@/lib/domain/prose";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -1002,6 +1002,52 @@ describe("a plain column over a property select questions write", () => {
 				generatedWordingId(COLUMN, "caseRows", propertyUnit("well")),
 			),
 		).toBe("Sano");
+	});
+
+	it("accounts for a Web Apps property on both copies of a linked column", async () => {
+		const field = "aᲐprobe";
+		const doc = editDoc(
+			patients([option("well", "Well"), option("sick", "Sick")], new Map()),
+			(draft) => {
+				draft.caseTypes?.[0].properties.push({
+					name: field,
+					label: proseText("Site"),
+					data_type: "text",
+				});
+				const config = draft.modules[draft.moduleOrder[0]].caseListConfig;
+				if (!config) throw new Error("Expected the patient list.");
+				const column = linkColumn(testUuid("web-site"), field, "Site", "Open");
+				config.columns.push(column);
+				config.listColumnOrder.push(column.uuid);
+				config.detailColumnOrder.push(column.uuid);
+			},
+		);
+		const outcome = readHqApp(
+			await inputFor(exportedBody(doc), {
+				appStrings: (app) => localAppStringTable(app, []),
+				recordDialect: recordDialectRoundTrip,
+			}),
+			{ claims: "full" },
+		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.draft.declaration).toMatchObject({
+			kind: "choices",
+			choices: [{ runsOnlyOn: "web-apps" }],
+		});
+		expect(
+			[...outcome.claims.records()]
+				.filter(
+					(row) =>
+						row.entry === "expressions-and-data/web-apps-case-property-read",
+				)
+				.map((row) => row.where)
+				.sort(),
+		).toEqual([
+			"/modules/0/case_details/long/columns/1/field",
+			"/modules/0/case_details/short/columns/1/field",
+		]);
 	});
 
 	it("accounts for each stored choice formula and attribute without inventing a formula for a saved value", async () => {

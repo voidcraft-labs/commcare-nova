@@ -130,7 +130,11 @@ describe("renameCaseProperties shared SA/MCP tool", () => {
 
 		expect(outcome.result).not.toHaveProperty("error");
 		expect(outcome.mutations).toEqual([
-			{ kind: "renameCaseProperties", renames: input.renames },
+			{
+				kind: "renameCaseProperties",
+				referenceScope: "all",
+				renames: input.renames,
+			},
 		]);
 		expect(harness.recordMutations).toHaveBeenCalledTimes(1);
 		expect(harness.recordMutations.mock.calls[0]?.[1]).toBe(

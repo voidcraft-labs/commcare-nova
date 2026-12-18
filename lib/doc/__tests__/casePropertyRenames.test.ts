@@ -46,6 +46,8 @@ import {
 	fieldCaseWriteViews,
 	plainColumn,
 	resolveTranslationUnitValue,
+	type SelectOptionsSource,
+	simpleSearchInputDef,
 	snapshotTranslationUnits,
 	tileCell,
 } from "@/lib/domain";
@@ -168,7 +170,7 @@ function catalogOnlyFixture(): BlueprintDoc {
 function rename(
 	...renames: RenameCasePropertiesMutation["renames"]
 ): RenameCasePropertiesMutation {
-	return { kind: "renameCaseProperties", renames };
+	return { kind: "renameCaseProperties", referenceScope: "all", renames };
 }
 
 function admittedRename(
@@ -227,6 +229,189 @@ function expectRoundTrip(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 }
 
 describe("explicit app-wide case-property rename", () => {
+	describe("literal reads of restored cases", () => {
+		// A restored row can be of any type. Both taking the property away
+		// and giving it a value where the worker saw none change that read.
+		function checkMoves(doc: BlueprintDoc, name: string) {
+			const declared = editDoc(doc, (draft) => {
+				draft.caseTypes?.[0].properties.push({
+					name,
+					label: proseText("District"),
+					data_type: "text",
+				});
+			});
+			for (const [start, from, to] of [
+				[declared, name, "new_name"],
+				[doc, "c", name],
+			] as const) {
+				assertAdmittedDoc(start);
+				const command = rename(
+					{ caseType: "patient", from: "b", to: "other_answer" },
+					{ caseType: "patient", from, to },
+				);
+				const result = mutationCommitVerdict(
+					start,
+					[command],
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				expect(result).toMatchObject({
+					ok: false,
+					findings: [
+						{
+							code: "MUTATION_CASE_PROPERTY_RENAME_INVALID",
+							details: {
+								reason: "restored-read-changes-meaning",
+								renameIndex: "1",
+								from,
+								to,
+							},
+						},
+					],
+				});
+				expect(result.nextDoc).toBe(start);
+			}
+		}
+
+		it.each(["ID", "position"])(
+			"protects a Search check on a case chosen by %s",
+			(by) => {
+				const name = "first.name";
+				const doc = editDoc(fixture(), (draft) => {
+					const menu = draft.modules[MODULE];
+					if (!menu.caseListConfig) throw new Error("Missing patient list");
+					const rule = eq(
+						{
+							kind: "project",
+							of:
+								by === "ID"
+									? {
+											kind: "cases",
+											source: "casedb",
+											where: [
+												eq(
+													{ kind: "prop", property: "case_id" },
+													literal("home-1"),
+												),
+											],
+										}
+									: {
+											kind: "cases",
+											source: "casedb",
+											restoredPosition: 2,
+											where: [],
+										},
+							value: { kind: "restored-property", name },
+						},
+						literal("Pat"),
+					);
+					menu.caseSearchConfig = {};
+					menu.caseListConfig.searchInputs = [
+						simpleSearchInputDef(
+							testUuid("rename-search"),
+							"a",
+							"Name",
+							"text",
+							"a",
+							{
+								validation: { rule },
+							},
+						),
+					];
+				});
+				checkMoves(doc, name);
+			},
+		);
+
+		function choices(optionsSource: SelectOptionsSource) {
+			return editDoc(catalogOnlyFixture(), (draft) => {
+				draft.fields[FIELD_A] = {
+					uuid: FIELD_A,
+					id: "pick_case",
+					kind: "single_select",
+					label: proseText("Choose a case"),
+					optionsSource,
+				};
+			});
+		}
+
+		it.each([
+			["label", { labelProperty: "district" }],
+			["sort", { sortProperty: "district" }],
+			["match", { propertyMatch: { property: "district", text: "North" } }],
+			[
+				"second match",
+				{
+					propertyMatch: {
+						property: "region",
+						text: "West",
+						alternateProperty: "district",
+						alternateText: "North",
+					},
+				},
+			],
+		] as const)("protects the %s for all available cases", (_, slots) => {
+			checkMoves(choices({ kind: "available-cases", ...slots }), "district");
+		});
+
+		it.each(["filter", "label", "value", "sort"])(
+			"protects a queried choice's %s",
+			(slot) => {
+				const name = "first.name";
+				const child = term({ kind: "restored-property", name });
+				checkMoves(
+					choices({
+						kind: "query",
+						rows: {
+							kind: "cases",
+							source: "casedb",
+							where: slot === "filter" ? [eq(child, literal("Pat"))] : [],
+						},
+						rowLabel:
+							slot === "label"
+								? child
+								: term({ kind: "prop", property: "case_name" }),
+						rowValue:
+							slot === "value"
+								? child
+								: term({ kind: "prop", property: "case_id" }),
+						...(slot === "sort" && { rowSort: child }),
+					}),
+					name,
+				);
+			},
+		);
+
+		it("keeps attributes and literal match values independent of property names", () => {
+			for (const doc of [
+				choices({
+					kind: "query",
+					rows: { kind: "cases", source: "casedb", where: [] },
+					rowLabel: term({
+						kind: "restored-property",
+						name: "state",
+						attribute: true,
+					}),
+					rowValue: term({ kind: "prop", property: "case_id" }),
+				}),
+				choices({
+					kind: "available-cases",
+					propertyMatch: {
+						property: "region",
+						text: "c",
+						alternateText: "state",
+					},
+				}),
+			]) {
+				const next = apply(
+					doc,
+					admittedRename({ caseType: "patient", from: "c", to: "state" }),
+				);
+				expect(next.fields[FIELD_A]).toEqual(doc.fields[FIELD_A]);
+				expect(next.caseTypes?.[0].properties[2].name).toBe("state");
+			}
+		});
+	});
+
 	it.each(["first.name", "Ωprobe", "_probe"])(
 		"renames a read of %s and admits its exact inverse after serialization",
 		(property) => {
@@ -315,6 +500,37 @@ describe("explicit app-wide case-property rename", () => {
 			ok: false,
 			renameIndex: 0,
 			reason: expect.stringContaining(message),
+		});
+	});
+
+	it("identifies the later Saves to target when Undo restores several names", () => {
+		const start = editDoc(fixture(), (draft) => {
+			for (const name of ["first.name", "last.name"])
+				draft.caseTypes?.[0].properties.push({
+					name,
+					label: proseText(name),
+					data_type: "text",
+				});
+		});
+		const command = rename(
+			{ caseType: "patient", from: "first.name", to: "first_name" },
+			{ caseType: "patient", from: "last.name", to: "last_name" },
+		);
+		const changed = apply(start, [command]);
+		const inverse = invertCasePropertyRenameMutation(command, start, changed);
+		const latest = apply(changed, savesTo(changed, FIELD_B, "last_name"));
+		expect(
+			reviewCasePropertyRenames(
+				latest,
+				inverse.renames,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			),
+		).toEqual({
+			ok: false,
+			renameIndex: 1,
+			reason: expect.stringContaining(
+				"“last_name” can’t use the name “last.name”",
+			),
 		});
 	});
 
@@ -1186,7 +1402,7 @@ describe("explicit app-wide case-property rename", () => {
 		).toContain("automation_template_property");
 	});
 
-	it.each(["catalog", "form"])("follows a parent from the %s", (source) => {
+	function parentAutomation(source: "catalog" | "form") {
 		const automationUuid = testUuid("rename-extension-parent-automation");
 		const start = editDoc(fixture(), (start) => {
 			const patient = start.caseTypes?.[0];
@@ -1251,41 +1467,85 @@ describe("explicit app-wide case-property rename", () => {
 			};
 			start.automationOrder = [automationUuid];
 		});
-		expect(
-			referencingSlotsOf(
-				start,
-				casePropertyTargetKey("household", "state"),
-			).get(automationUuid),
-		).toEqual(
-			expect.arrayContaining([
-				"automation_criterion_property",
-				"automation_update_property",
-			]),
-		);
+		return { start, automationUuid };
+	}
 
-		const next = apply(
-			start,
-			admittedRename({
-				caseType: "household",
-				from: "state",
-				to: "parent_state",
-			}),
-		);
-		const automation = next.automations?.[automationUuid];
-		if (automation?.kind !== "case-update") {
-			throw new Error("missing automatic update");
-		}
-		expect(automation.criteria[0]).toMatchObject({
-			scope: "parent",
-			property: "parent_state",
+	it("replays a saved swap before automations followed parents declared only by forms", () => {
+		const { start, automationUuid } = parentAutomation("form");
+		const doc = editDoc(start, (draft) => {
+			draft.caseTypes?.[1].properties.push({
+				name: "region",
+				label: proseText("Region"),
+				data_type: "text",
+			});
 		});
-		expect(automation.updates[0]).toMatchObject({
-			target: { scope: "parent", property: "parent_state" },
-			value: {
-				source: { scope: "parent", property: "parent_state" },
-			},
+		assertAdmittedDoc(doc);
+		const renames = [
+			{ caseType: "household", from: "state", to: "region" },
+			{ caseType: "household", from: "region", to: "state" },
+		];
+		const replay = appliedBatch(doc, [
+			{ kind: "renameCaseProperties", renames },
+		]).doc;
+		expect(replay.caseTypes?.[1].properties).toMatchObject([
+			{ name: "region", label: proseText("State") },
+			{ name: "state", label: proseText("Region") },
+		]);
+		expect(replay.automations).toEqual(doc.automations);
+		const current = rename(...renames);
+		const next = apply(doc, [current]);
+		expect(next.automations?.[automationUuid]).toMatchObject({
+			criteria: [{ scope: "parent", property: "region" }],
+			updates: [
+				{
+					target: { scope: "parent", property: "region" },
+					value: { source: { scope: "parent", property: "region" } },
+				},
+			],
 		});
+		expect(appliedBatch(doc, [current]).doc).toEqual(next);
 	});
+
+	it.each(["catalog", "form"] as const)(
+		"follows a parent from the %s",
+		(source) => {
+			const { start, automationUuid } = parentAutomation(source);
+			expect(
+				referencingSlotsOf(
+					start,
+					casePropertyTargetKey("household", "state"),
+				).get(automationUuid),
+			).toEqual(
+				expect.arrayContaining([
+					"automation_criterion_property",
+					"automation_update_property",
+				]),
+			);
+
+			const next = apply(
+				start,
+				admittedRename({
+					caseType: "household",
+					from: "state",
+					to: "parent_state",
+				}),
+			);
+			const automation = next.automations?.[automationUuid];
+			if (automation?.kind !== "case-update") {
+				throw new Error("missing automatic update");
+			}
+			expect(automation.criteria[0]).toMatchObject({
+				scope: "parent",
+				property: "parent_state",
+			});
+			expect(automation.updates[0]).toMatchObject({
+				target: { scope: "parent", property: "parent_state" },
+				value: {
+					source: { scope: "parent", property: "parent_state" },
+				},
+			});
+		},
+	);
 
 	it.each([
 		["self-rename", [{ caseType: "patient", from: "a", to: "a" }]],

@@ -142,6 +142,7 @@ it("keeps the saved property key when a literal parent link can reach beyond the
 	expect(
 		planCasePropertyRenames(doc, {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "new-record", from: "visiting", to: property }],
 		}),
 	).toMatchObject({
@@ -162,6 +163,7 @@ it("keeps the saved property key when a literal parent link can reach beyond the
 	expect(
 		planCasePropertyRenames(doc, {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [renames[0]],
 		}),
 	).toMatchObject({
@@ -175,6 +177,7 @@ it("keeps the saved property key when a literal parent link can reach beyond the
 		expect(
 			planCasePropertyRenames(doc, {
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: batch,
 			}),
 		).toMatchObject({

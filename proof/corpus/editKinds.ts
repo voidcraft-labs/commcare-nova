@@ -1076,6 +1076,7 @@ const renameCaseProperties: KindGenerator = (ctx) =>
 			batch([
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
 					renames: [{ caseType, from, to: ctx.mint.name("renamed") }],
 				},
 			]),

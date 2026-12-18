@@ -387,12 +387,24 @@ describe("loadReferenceDocument", () => {
 		const { appId, revision } = await published();
 		const there = { caseType: "patient", from: "note", to: "remark" };
 		const back = { caseType: "patient", from: "remark", to: "note" };
-		await edit(appId, [{ kind: "renameCaseProperties", renames: [there] }]);
+		await edit(appId, [
+			{
+				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
+				renames: [there],
+			},
+		]);
 		const once = okOf(await reference(appId, revision));
 		expect(once.renamesSince).toEqual([there]);
 		await edit(
 			appId,
-			[{ kind: "renameCaseProperties", renames: [back] }],
+			[
+				{
+					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
+					renames: [back],
+				},
+			],
 			COLLEAGUE,
 		);
 		const answer = okOf(await reference(appId, revision));
@@ -491,6 +503,7 @@ function storedRead(source: object, observedAt: string) {
 const move = (from: string, to: string) => ({ caseType: "patient", from, to });
 const rename = (...renames: ReturnType<typeof move>[]): Mutation => ({
 	kind: "renameCaseProperties",
+	referenceScope: "all" as const,
 	renames,
 });
 const remove = (property: string, caseType = "patient"): Mutation => ({
@@ -846,6 +859,7 @@ describe("published comparisons at a new fold", () => {
 			southId = "b".repeat(32);
 		const rename = (from: string, to: string) => ({
 			kind: "renameCaseProperties" as const,
+			referenceScope: "all" as const,
 			renames: [{ caseType: "patient", from, to }],
 		});
 		await publish(north, northId, await headDoc(appId), revision, {

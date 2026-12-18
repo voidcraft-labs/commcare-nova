@@ -22,11 +22,13 @@
  * as a respelling, or a respelling recorded as a change workers see; a blank translation of a text
  * whose role allows one filled with the source's text.
  */
+import { createHash } from "node:crypto";
 import AdmZip from "adm-zip";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
+import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { TEST_RUNTIME_TARGET } from "@/lib/commcare/__tests__/runtimeTargetFixture";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -52,12 +54,18 @@ import { compileCcz } from "../../compiler";
 import { expandDoc } from "../../expander";
 import { localeFileIssue, readLocaleFileAsCore } from "../../localeFile";
 import { projectTranslationsForTarget } from "../../targetOverlay";
+import { validateHqJson } from "../../validator/hqJsonOracle";
 import { runValidation } from "../../validator/runner";
+import { targetWireIdentity } from "../../wireIdentity";
+import { withBatchCandidate } from "../candidate";
 import { choiceLabelDoc, patients, uuid } from "../caseList/__tests__/fixtures";
 import { holdText, unheldText } from "../heldText";
 import { cleanTrans } from "../hqText";
+import { matchingResolver } from "../identity";
+import { externalIdentityMap } from "../identityMap";
 import { readHqApp } from "../index";
 import { inSpanish } from "../menus/__tests__/menuReading";
+import type { ReaderInput } from "../types";
 import { exportedBody, inputFor } from "./novaExport";
 
 type JsonObject = Record<string, unknown>;
@@ -1810,17 +1818,34 @@ describe("an app translation over a choice's label", () => {
 		"m0.case_short.case_if(stage  'a', $nova_text_0000000000, stage)_2.enum.knova_text_0000000000";
 	const UNIT = casePropertyOptionTranslationUnitId("patient", "stage", "a");
 	const fra = "fra" as LanguageTag;
-	const readOptions = async (body: JsonObject) => {
-		const outcome = readHqApp({
-			...(await inputFor(body)),
-			appStrings: (read) => localAppStringTable(read, []),
-		});
+	const readOptions = async (
+		body: JsonObject,
+		options: Partial<ReaderInput> = {},
+		androidOnly = false,
+	) => {
+		const outcome = readHqApp(
+			await inputFor(body, {
+				appStrings: (read, words) =>
+					localAppStringTable(read, [], targetWireIdentity([], words)),
+				...options,
+			}),
+		);
 		expect(outcome.defects).toEqual([]);
 		if (outcome.kind !== "read")
 			throw new Error(
 				JSON.stringify(outcome.findings.map((one) => [one.code, one.detail])),
 			);
 		const draft = outcome.draft;
+		const { declaration } = draft;
+		if (androidOnly) {
+			if (declaration.kind !== "choices")
+				throw new Error("No platform can run the list");
+			const choice = declaration.choices[declaration.proposed];
+			expect(choice.runsOnlyOn).toBe("android");
+			const doc = withBatchCandidate(draft.doc, choice.mutations);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			return { ...draft, doc };
+		}
 		expect(runValidation(draft.doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		return draft;
 	};
@@ -1844,6 +1869,270 @@ describe("an app translation over a choice's label", () => {
 			),
 		};
 	};
+
+	it.each(["removed filter", "shortened worker path", "rewritten rule"])(
+		"keeps the saved ID mapping label through a %s",
+		async (change) => {
+			const body = exportedBody(mappingDoc());
+			const details = get(body, ["modules", 0, "case_details"]) as JsonObject;
+			const columns = (screen: string) =>
+				get(details, [screen, "columns"]) as JsonObject[];
+			const short = columns("short");
+			const long = columns("long");
+			let field = "notes";
+			let published = field;
+			let variable = "ka";
+			if (change === "removed filter") {
+				long.splice(1, 0, { ...long[0], format: "filter", field: "dob" });
+			} else if (change === "shortened worker path") {
+				field = "user/step/area";
+				published = "user/area";
+				for (const detail of [short, long]) detail[1].field = field;
+			} else {
+				// Results keeps the literal key. Details stores the same test
+				// as an expression, so HQ hashes its key before localizing it.
+				for (const detail of [short, long])
+					detail[1].format = "conditional-enum";
+				const key = ". = 'a'";
+				set(long[1], ["enum", 0, "key"], key);
+				variable = `h${createHash("md5").update(key).digest("hex").slice(0, 8)}`;
+			}
+			const stem = `m0.case_long.case_${field}_${long.length}`;
+			const source = `${stem}.enum.${variable}`;
+			const target = `m0.case_long.case_${published}_2.enum.ka`;
+			const results = target.replace("case_long", "case_short");
+			const translations = body.translations as Record<string, JsonObject>;
+			translations.fr = { ...translations.fr, [target]: "Unused" };
+			const inactive = await readOptions(structuredClone(body));
+			const inactiveFrench = expandDoc(inactive.doc).translations?.fr;
+			expect(inactiveFrench?.[target]).toBeUndefined();
+			expect(localAppStringTable(inactive.doc, []).languages.fr[target]).toBe(
+				"Alpha",
+			);
+
+			translations.fr[source] = "Actif";
+			if (change === "rewritten rule") translations.fr[results] = "Liste";
+			let draft = await readOptions(body);
+			for (let publish = 0; publish < 2; publish++) {
+				const sent = exportedBody(draft.doc);
+				const french = (sent.translations as Record<string, JsonObject>).fr;
+				expect(french[source]).toBeUndefined();
+				expect(french[target]).toBe("Actif");
+				const local = localAppStringTable(draft.doc, []).languages.fr;
+				expect(local[target]).toBe("Actif");
+				expect(local[results]).toBe(
+					change === "rewritten rule" ? "Liste" : "Alpha",
+				);
+				const moves = draft.facts.sameStateRewrites
+					.filter((row) => row.register === "column-choice-wording-rekeyed")
+					.map((row) => row.path);
+				expect(moves).toEqual(
+					publish === 0
+						? [
+								`/modules/0/case_details/long/columns/${long.length - 1}/field`,
+								`/translations/fr/${source.replaceAll("/", "~1")}`,
+								`/translations/fr/${target.replaceAll("/", "~1")}`,
+							]
+						: [],
+				);
+				if (publish === 0) draft = await readOptions(sent);
+			}
+		},
+	);
+
+	it.each([
+		{ label: "its own override", second: "Deuxième" },
+		{ label: "its ordinary label", second: undefined },
+	])(
+		"keeps each saved ID mapping when the next column takes its place with $label",
+		async ({ second }) => {
+			const body = exportedBody(mappingDoc());
+			const path = ["modules", 0, "case_details", "long", "columns"];
+			const long = get(body, path) as JsonObject[];
+			long.splice(1, 0, { ...long[0], format: "filter", field: "dob" });
+			long.push({
+				...long[2],
+				header: { en: "Other notes" },
+				enum: [{ key: "a", value: { en: "Beta", fr: "Bêta" } }],
+			});
+			const key = (at: number) => `m0.case_long.case_notes_${at}.enum.ka`;
+			const translations = body.translations as Record<string, JsonObject>;
+			translations.fr = {
+				...translations.fr,
+				[key(2)]: "Unused",
+				[key(3)]: "Premier",
+				...(second && { [key(4)]: second }),
+			};
+			// Position 3 supplies the first column's override and becomes
+			// the second column's destination. Only a saved override moves.
+			const places = [
+				pointer([...path, 2, "field"]),
+				`/translations/fr/${key(2)}`,
+				`/translations/fr/${key(3)}`,
+			];
+			if (second)
+				places.push(
+					pointer([...path, 3, "field"]),
+					`/translations/fr/${key(4)}`,
+				);
+
+			let draft = await readOptions(body);
+			for (let publish = 0; publish < 2; publish++) {
+				const { doc, facts } = draft;
+				const moves = facts.sameStateRewrites
+					.filter((row) => row.register === "column-choice-wording-rekeyed")
+					.map((row) => row.path);
+				expect(new Set(moves)).toEqual(new Set(publish === 0 ? places : []));
+				expect(facts.unusedTranslationKeys).not.toContain(
+					`/translations/fr/${key(2)}`,
+				);
+				const sent = exportedBody(doc);
+				expect((get(sent, path) as JsonObject[]).slice(1)).toMatchObject([
+					{ header: { en: "Notes" } },
+					{ header: { en: "Other notes" } },
+				]);
+				const french = (sent.translations as Record<string, JsonObject>).fr;
+				expect(french[key(2)]).toBe("Premier");
+				expect(french[key(3)]).toBe(second);
+				expect(french[key(4)]).toBeUndefined();
+
+				const archive = new AdmZip(
+					compileCcz(expandDoc(doc), doc.appName, doc, {
+						runtimeTarget: TEST_RUNTIME_TARGET,
+					}),
+				);
+				const labels = readLocaleFileAsCore(
+					archive.readAsText("fr/app_strings.txt"),
+				);
+				expect(labels.get(key(2))).toBe("Premier");
+				expect(labels.get(key(3))).toBe(second ?? "Bêta");
+				expect(labels.has(key(4))).toBe(false);
+				if (publish === 0) draft = await readOptions(sent);
+			}
+		},
+	);
+
+	it.each([
+		{ distance: true, override: true },
+		{ distance: false, override: true },
+		{ distance: false, override: false },
+	])(
+		"republishes native Translatable Text (distance $distance, override $override)",
+		async ({ distance, override }) => {
+			const body = exportedBody(mappingDoc());
+			const details = ["modules", 0, "case_details"];
+			const column = (screen: string) => [...details, screen, "columns", 1];
+			const fields = {
+				short: distance ? "external_id" : "notes",
+				long: distance ? "external-id" : "notes",
+			};
+			for (const screen of ["short", "long"] as const)
+				Object.assign(get(body, column(screen)) as JsonObject, {
+					format: "translatable-enum",
+					field: fields[screen],
+					useXpathExpression: false,
+					enum: [{ key: "visit", value: { en: "Visit", fr: "Visite" } }],
+				});
+			const sort = [...details, "short", "sort_elements"];
+			if (distance)
+				set(body, sort, [
+					{
+						field: "external_id",
+						type: "distance",
+						direction: "ascending",
+						blanks: "first",
+						display: { en: "" },
+						sort_calculation: "",
+						doc_type: "SortElement",
+					},
+				]);
+			const original = `m0.case_long.case_${fields.long}_2.enum.kvisit`;
+			const translations = body.translations as Record<string, JsonObject>;
+			if (override)
+				translations.fr = { ...translations.fr, [original]: "Suivi" };
+
+			let draft = await readOptions(
+				body,
+				{
+					recordDialect: recordDialectRoundTrip,
+				},
+				distance,
+			);
+			for (let publish = 0; publish < 2; publish++) {
+				const { doc, identities, facts } = draft;
+				const identity = targetWireIdentity([], identities.columnFieldWords);
+				const list = doc.modules[doc.moduleOrder[0]].caseListConfig;
+				const saved = list?.columns[1];
+				if (saved?.kind !== "calculated" || !saved.texts?.[0])
+					throw new Error("Missing translated column");
+				expect(saved.texts).toMatchObject([{ label: "Visit" }]);
+				if (distance) expect(saved.sort?.comparator).toBe("distance");
+				const key = `case_text_${saved.texts[0].uuid.replaceAll("-", "")}`;
+				const app = expandDoc(doc, { identity });
+				expect(validateHqJson(app)).toEqual([]);
+				const sent = exportedBody(doc, { expand: { identity } });
+				if (distance)
+					expect(get(sent, sort)).toMatchObject([
+						{ field: "external_id", type: "distance" },
+					]);
+
+				const archive = new AdmZip(
+					compileCcz(app, doc.appName, doc, {
+						runtimeTarget: TEST_RUNTIME_TARGET,
+						identity,
+					}),
+				);
+				const french = readLocaleFileAsCore(
+					archive.readAsText("fr/app_strings.txt"),
+				);
+				for (const screen of ["short", "long"] as const) {
+					const field = fields[screen];
+					expect(get(sent, column(screen))).toMatchObject({
+						format: "translatable-enum",
+						field,
+						useXpathExpression: !distance,
+						enum: [{ key, value: { en: "Visit", fr: "Visite" } }],
+					});
+					// Only a calculation uses the short local stem. Distance
+					// keeps the native spelling that belongs to this screen.
+					const local = distance ? field : "calculated_property";
+					const id = `m0.case_${screen}.case_${local}_2.enum.k${key}`;
+					expect(french.get(id)).toBe(
+						screen === "long" && override ? "Suivi" : "Visite",
+					);
+				}
+				const target = `m0.case_long.case_${fields.long}_2.enum.k${key}`;
+				expect(app.translations?.fr?.[original]).toBeUndefined();
+				expect(app.translations?.fr?.[target]).toBe(
+					override ? "Suivi" : undefined,
+				);
+				const moves = facts.sameStateRewrites
+					.filter((row) => row.register === "column-choice-wording-rekeyed")
+					.map((row) => row.path);
+				expect(moves).toEqual(
+					publish === 0 && override
+						? [
+								pointer([...column("long"), "field"]),
+								`/translations/fr/${original}`,
+								`/translations/fr/${target}`,
+							]
+						: [],
+				);
+				if (publish === 0)
+					draft = await readOptions(
+						sent,
+						{
+							recordDialect: recordDialectRoundTrip,
+							resolver: matchingResolver(
+								doc.appId,
+								externalIdentityMap(doc, identity),
+							),
+						},
+						distance,
+					);
+			}
+		},
+	);
 
 	it.each(["nova_text_0000000000", "flag"])(
 		"keeps each screen's active translation when a calculation remints %s",

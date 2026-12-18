@@ -435,6 +435,7 @@ const edits: Array<[string, (size: number) => Mutation[]]> = [
 		() => [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [{ caseType: "visit", from: "note", to: "remark" }],
 			},
 		],

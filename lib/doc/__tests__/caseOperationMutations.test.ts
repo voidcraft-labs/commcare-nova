@@ -1361,6 +1361,7 @@ describe("case-operation persistence and reference participation", () => {
 		const direct = { property: "nickname", value: term(formField(NAME)) };
 		const renamePatient: Mutation = {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "patient", from: "nickname", to: "display_name" }],
 		};
 		doc = editDoc(doc, (doc) => {
@@ -1383,17 +1384,29 @@ describe("case-operation persistence and reference participation", () => {
 				via: [{ identifier: "parent" }],
 			});
 		});
-		expect(() => replay(withParent, [renamePatient])).toThrow(
-			"saves nickname on whichever case the link reaches",
-		);
-		expect(() =>
-			replay(withParent, [
-				{
-					kind: "renameCaseProperties",
-					renames: [{ caseType: "visit", from: "nickname", to: "visit_name" }],
-				},
-			]),
-		).toThrow("saves nickname on whichever case the link reaches");
+		for (const command of [
+			renamePatient,
+			{
+				kind: "renameCaseProperties",
+				referenceScope: "all",
+				renames: [{ caseType: "visit", from: "nickname", to: "visit_name" }],
+			},
+		]) {
+			const verdict = mutationCommitVerdict(
+				withParent,
+				[command],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (verdict.ok) throw new Error("Renamed only one end of a shared write");
+			expect(verdict.nextDoc).toBe(withParent);
+			expect(verdict.findings[0]).toMatchObject({
+				code: "MUTATION_CASE_PROPERTY_RENAME_INVALID",
+				message: expect.stringContaining(
+					"saves “nickname” on whichever case the link reaches",
+				),
+				details: { reason: "shared-write-changes-meaning" },
+			});
+		}
 		expect(withParent.forms[formUuid].caseOperations?.[0].writes).toEqual([
 			direct,
 			{ ...direct, via: [{ identifier: "parent" }] },
@@ -1420,6 +1433,7 @@ describe("case-operation persistence and reference participation", () => {
 		const next = apply(doc, [
 			{
 				kind: "renameCaseProperties",
+				referenceScope: "all" as const,
 				renames: [
 					{ caseType: "patient", from: "nickname", to: "display_name" },
 				],

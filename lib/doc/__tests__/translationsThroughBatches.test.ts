@@ -218,6 +218,7 @@ describe("renaming a case property keeps the translations of its choices", () =>
 			admitMutationBatch([
 				{
 					kind: "renameCaseProperties",
+					referenceScope: "all" as const,
 					renames: [{ caseType: "patient", from: "stage", to: "phase" }],
 				},
 			]),

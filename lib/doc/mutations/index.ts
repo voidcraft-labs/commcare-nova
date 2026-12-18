@@ -17,7 +17,7 @@ import {
 	applyCasePropertyRenamePlan,
 	applyReservedNameWrites,
 	CasePropertyRenamePlanError,
-	planCasePropertyRenames,
+	casePropertyRenameRelation,
 } from "@/lib/doc/casePropertyRenames";
 import { rebuildFieldParent } from "@/lib/doc/fieldParent";
 import {
@@ -121,7 +121,7 @@ function dispatchMutation(
 			// draft no write has reached stands at the value of the document
 			// it was drawn from, whose answers are derived once and kept.
 			const before = settledCopyOf(draft);
-			const plan = planCasePropertyRenames(before, mut);
+			const plan = casePropertyRenameRelation(before, mut);
 			if (!plan.ok) throw new CasePropertyRenamePlanError(plan.issue);
 			applyCasePropertyRenamePlan(draft, plan.plan, before);
 			applyReservedNameWrites(draft, mut);

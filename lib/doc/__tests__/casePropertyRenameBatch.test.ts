@@ -102,6 +102,7 @@ describe("a case property rename", () => {
 		const doc = clinicApp();
 		const rename: Mutation = {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "patient", from: "stage", to: "phase" }],
 		};
 		const renameMenu: Mutation = {
@@ -131,6 +132,7 @@ describe("a case property rename", () => {
 		};
 		const rename: Mutation = {
 			kind: "renameCaseProperties",
+			referenceScope: "all" as const,
 			renames: [{ caseType: "patient", from: "tier", to: "level" }],
 		};
 		const declared = appliedBatch(doc, [declare]).doc;

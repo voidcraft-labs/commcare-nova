@@ -1601,6 +1601,9 @@ function createMutationSchema({
 		// invertible command.
 		z.object({
 			kind: z.literal("renameCaseProperties"),
+			// Absent only on saved commands from before renames followed
+			// inherited menus, hidden columns and links supplied by forms.
+			referenceScope: z.literal("all").optional(),
 			renames: z
 				.array(
 					z.strictObject({

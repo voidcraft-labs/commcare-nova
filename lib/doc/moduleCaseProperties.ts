@@ -2,6 +2,7 @@ import {
 	type AppLocalization,
 	type BlueprintDoc,
 	type CaseType,
+	type Column,
 	columnPropertyBindings,
 	effectiveCaseTypes,
 	type Module,
@@ -16,7 +17,11 @@ import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
 import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
 import { casePropertyIn } from "@/lib/domain/caseTypes";
 import { menuChoiceGuards } from "@/lib/domain/detailChoiceGuards";
-import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
+import {
+	columnCaseScopes,
+	columnRunsOnResults,
+	unsortedTilePropertyHiddenFromResults,
+} from "@/lib/domain/expression/detailRowScope";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 
@@ -65,6 +70,34 @@ const savedOptionOwners = partAnswer(
 	},
 );
 
+/** Before a hide recorded which screen kept a field, an unplaced tile
+ * could have belonged to Results or to its row on Details. If only one
+ * side has the property, both planning and replay must follow that side. */
+export function unplacedTileOrigins(
+	doc: BlueprintDoc,
+	menu: Module,
+	column: Column,
+	results: readonly string[],
+) {
+	const list = menu.caseListConfig;
+	if (
+		!list?.detailTabs ||
+		column.visibleInDetail !== false ||
+		column.notOnList ||
+		column.tile ||
+		!unsortedTilePropertyHiddenFromResults(list.tile, column)
+	)
+		return;
+	const details = columnCaseScopes(
+		doc,
+		menu,
+		{ ...column, notOnList: true },
+		results,
+	);
+	if (details.some((type) => !results.includes(type)))
+		return [...results, ...details];
+}
+
 /** A menu field may have a single stored spelling on several concrete types.
  * Renames, dependency edges and the ambiguity check share those same owners.
  * A reference-index pass shares the relation catalog across every carrier. */
@@ -72,6 +105,7 @@ export function* moduleCaseProperties(
 	doc: BlueprintDoc,
 	mod: Module,
 	readRelations: () => readonly CaseType[] = () => caseTypesWithRelations(doc),
+	originalScope = false,
 ): Generator<MenuProperty> {
 	const list = mod.caseListConfig;
 	const lookup = list?.deviceLookup;
@@ -131,7 +165,9 @@ export function* moduleCaseProperties(
 	// the same pre-rename layout that the reference index used. This also
 	// shares the membership index across the columns on a records tab.
 	const original = doc.modules[mod.uuid] ?? mod;
-	const listing = menuWithInheritedCaseSettings(doc, mod.uuid, original);
+	const listing = originalScope
+		? original
+		: menuWithInheritedCaseSettings(doc, mod.uuid, original);
 	if (!listing?.caseType) return;
 	let relations: readonly CaseType[] | undefined;
 	const catalog = () => {
@@ -163,29 +199,43 @@ export function* moduleCaseProperties(
 	// tabs. Results reads the supplying menu's record types.
 	const resultTypes = menuRecordTypes(listing.caseType, listing.caseListConfig);
 	const saved =
-		doc.localization && list?.columns.length
+		!originalScope && doc.localization && list?.columns.length
 			? savedOptionOwners(doc.localization)
 			: undefined;
 	// Ordinary translations have no column ID. Resolve their owners
 	// from the same layout and labels that a reveal uses.
 	const details =
-		doc.localization && original.caseListConfig?.detailTabs
+		!originalScope && doc.localization && original.caseListConfig?.detailTabs
 			? menuChoiceGuards(doc, mod.uuid).retained
 			: undefined;
 	for (const column of list?.columns ?? []) {
-		if (column.kind === "calculated" || column.readFrom) continue;
+		if (column.kind === "calculated" || (!originalScope && column.readFrom))
+			continue;
+		// The first rename command visited explicit hidden Results sorts,
+		// but no field without a projection on either screen.
+		if (
+			originalScope &&
+			column.visibleInDetail === false &&
+			!columnRunsOnResults(original, column) &&
+			(column.notOnList === true || !column.sort || column.field === "case_id")
+		)
+			continue;
 		const retained =
 			column.kind === "plain" && saved?.size
 				? saved.get(makeTranslationUnitId(column.uuid, column.field))
 				: undefined;
+		const possible = originalScope
+			? undefined
+			: unplacedTileOrigins(doc, original, column, resultTypes);
+		const reached = (
+			possible ?? columnCaseScopes(doc, original, column, resultTypes)
+		).flatMap((type) =>
+			column.via ? columnPropertyBindings(column, type, catalog()) : [type],
+		);
+		const known = possible && owners(reached, column.field);
 		const types = [
 			...new Set([
-				...columnCaseScopes(doc, original, column, resultTypes).flatMap(
-					(type) =>
-						column.via
-							? columnPropertyBindings(column, type, catalog())
-							: [type],
-				),
+				...(known?.length ? known : reached),
 				...(retained ?? []),
 				...(details?.get(column.uuid) ?? []),
 			]),

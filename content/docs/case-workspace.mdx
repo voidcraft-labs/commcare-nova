@@ -315,6 +315,10 @@ the selected case in **Edit tabs** and put a field there first.
 When you rename a case property, hidden fields follow the new name.
 If a field reads a record on a Details tab, you can show it again on that
 tab. A field with the same name on the selected case keeps its own value.
+When you switch from a tile to rows, some fields can stay on a Details
+tab but can’t join List search. For example, a patient list might show
+the reason for each visit on a Visits tab. If only visits have a reason,
+the field stays on that tab and out of List search.
 
 The same choice can have different labels on a patient and a visit. If
 hiding the first field on a tab would change which case supplies its
@@ -1927,9 +1931,15 @@ one; Nova does not treat it as a second spelling of Case status.
 
 Changing a search field's internal name keeps rules that use its answer
 connected to that field. You do not need to find and rename those references
-yourself. Renaming a case property works the same way: Nova updates every
-formula that reads it, including queries of your records in form formulas,
-and the rename review counts those places too.
+yourself. When you rename a case property, Nova updates formulas that
+read it on that case type and counts those uses in the rename review.
+
+Some questions and searches read a property across all the cases on a
+worker’s device. For example, a question might use `district` to label
+both clinics and households. Renaming it for clinics alone could leave
+some labels blank. Renaming another property to `district` could fill
+in labels that used to be blank. Nova points out the setting so you can
+review it before changing either name.
 
 ## Manage the data used for testing
 

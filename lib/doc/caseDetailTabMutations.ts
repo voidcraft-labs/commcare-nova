@@ -269,19 +269,23 @@ export function changedStoredWalk(
 	if (!before.detailTabs && !after.detailTabs) return;
 	const formerOwner = (guard?: DetailChoiceGuard) =>
 		guard === "former" || guard === "both";
-	const held = (column: Column) =>
-		hiddenDetailWalk(column, choices) ||
-		(column.kind === "plain" &&
-			column.visibleInDetail === false &&
-			formerOwner(finalChoice?.(column.uuid)));
 	const unmarkedHide = (column: Column) =>
 		column.visibleInDetail === false &&
 		!column.notOnList &&
 		unsortedTilePropertyHiddenFromResults(after.tile, column);
+	// A hidden tile field can still belong to the list. Its saved
+	// Details position must also keep supplying the same case on reveal,
+	// including when it starts an ordinary tab after a records tab.
+	const held = (column: Column) =>
+		hiddenDetailWalk(column, choices) ||
+		unmarkedHide(column) ||
+		(column.kind === "plain" &&
+			column.visibleInDetail === false &&
+			formerOwner(finalChoice?.(column.uuid)));
 	if (
 		!(replacement && held(replacement)) &&
 		!before.columns.some(held) &&
-		!after.columns.some((column) => held(column) || unmarkedHide(column))
+		!after.columns.some(held)
 	)
 		return;
 	const previous = new Map(
@@ -479,7 +483,9 @@ export function implicitTabMembershipChange(
 		if (m.kind === "removeModule") layouts.add(m.uuid);
 		if (
 			m.kind === "updateModule" &&
-			("caseType" in m.patch || "formsFromMenu" in m.patch)
+			("caseType" in m.patch ||
+				"formsFromMenu" in m.patch ||
+				m.patch.caseListConfig === null)
 		)
 			layouts.add(m.uuid);
 		if (m.kind === "moveColumn" && m.surface === "detail") {
