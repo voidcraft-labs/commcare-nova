@@ -240,3 +240,63 @@ def exercise_search(document, driver, observe):
             return {"kind": "setCaseListMeta", "uuid": module, "patch": {"searchCondition": changed}}
 
     exercise_saved_search(document, driver, "worker-pattern", configure, inspect)
+
+
+COUNT_ANSWERS = ("2", "-1", "2026-01-01")
+COUNT_MESSAGE = "Enter a whole number that is zero or greater"
+
+
+def exercise_child_count(document, driver, observe):
+    """Add the condition in Nova so the installed query and its prompt check come from the real count printer."""
+    from proof.matrix.bases.search import field, save_list_filter, save_search
+
+    def configure(author, app_id):
+        save_list_filter(author, app_id, 1, "")
+        save_search(author, app_id, 1, auto_launch=True, fields=[field("children", "Child count", exclude=True)])
+
+    def inspect(project, stage, menu, read, adopted):
+        if stage == "published":
+            doc = adopted["doc"]
+            module = doc["moduleOrder"][1]
+            [prompt] = doc["modules"][module]["caseListConfig"]["searchInputs"]
+            ref = {"kind": "input", "searchInputUuid": prompt["uuid"]}
+            link = {"kind": "subcase", "identifier": "parent", "searchUnqualified": True}
+            clause = {
+                "kind": "eq",
+                "left": {"kind": "count", "via": link},
+                "right": {"kind": "double", "value": {"kind": "term", "term": ref}},
+            }
+            return {"kind": "updateSearchInput", "moduleUuid": module, "uuid": prompt["uuid"], "searchInput": {
+                "kind": "advanced", "name": "children", "label": "Child count", "type": "text",
+                "predicate": {"kind": "when-input-present", "input": ref, "clause": clause},
+            }}
+        if stage == "edited":
+            [prompt] = menu.search_config.properties
+            [guard] = prompt.validations
+            assert guard.text["en"] == COUNT_MESSAGE
+            seed = casedata.document_case_database(document)
+            sample = next(case for case in seed.cases if case.case_type == "client")
+            cases = tuple(
+                replace(sample, case_id=key, name=key, owner_id=seed.user_id, properties=(),
+                        indices=(("parent", "client", "two", "child"),) if key != "two" else ())
+                for key in ("two", "child-a", "child-b")
+            )
+            observe(project, replace(seed, cases=cases))
+
+    exercise_saved_search(document, driver, "child-count", configure, inspect)
+
+
+def check_child_count(value, response):
+    """Core's FunctionUtils.toNumeric accepts a date, but HQ's _extract_subcase_query_parts needs an integer."""
+    params = response["params"]
+    assert list(params["case_type"]) == ["client"] and "children" not in params, response
+    [query] = params["_xpath_query"]
+    if value == "-1":
+        assert query == "match-none()" and response["status"] == 200 and response["ids"] == [], response
+    else:
+        assert query == f"subcase-count('parent') = {value}", response
+        if value == "2":
+            assert response["status"] == 200 and response["ids"] == ["two"], response
+        else:
+            assert response["status"] == 400, response
+            assert "must be compared to a positive integer" in response["refusal"], response

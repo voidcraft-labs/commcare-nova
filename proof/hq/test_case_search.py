@@ -207,6 +207,10 @@ def test_subcase_count_coerces_bounds_and_preserves_the_zero_bucket(hq, monkeypa
         assert found("> '+٠'") == {one, two}
         assert found("= 0001.90") == {one}
         assert found("= '+1'") == {one}
+        assert found("= 2") == {two}
+        # Core's number() accepts this date. HQ reads the original token as arithmetic.
+        with pytest.raises(CaseFilterError, match="must be compared to a positive integer"):
+            found("= 2026-01-01")
         with pytest.raises(CaseFilterError):
             found("= +1")
 
