@@ -11,7 +11,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 20
+          fetch-depth: 3
+      - name: Check out the tested base before installing dependencies
+        run: |
+          set -euo pipefail
+          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
+          base=6f574d294d9880a7ee0a4efb1aa8cd7868205764
+          prior=$(git rev-parse HEAD)
+          git fetch --no-tags --depth=1 origin "$base"
+          git switch --detach "$base"
+          git config user.name "$(git show -s --format=%an "$prior")"
+          git config user.email "$(git show -s --format=%ae "$prior")"
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -25,17 +35,61 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Check the files restored by grouped edits and platform changes
-        run: npm test -- --maxWorkers=2 lib/routing/__tests__/builderActions-useUndoRedo.test.tsx lib/db/__tests__/mediaDeletion.postgres.test.ts lib/routing/__tests__/historyStep.test.ts lib/media/__tests__/savedRegisterFiles.test.ts lib/doc/__tests__/{alwaysOfferedRegistration,store}.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Check the previous Undo decision
-        if: ${{ !cancelled() }}
+      - name: Create the candidate with the staged hook
+        id: candidate
         run: |
-          git restore --source=3a69843fffabbd38f943d1a8993d3bf0b1a3188e --worktree -- lib components ':!**/__tests__/**'
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/routing/__tests__/builderActions-useUndoRedo.test.tsx -t "entire Register setting|ready AMR label" > "$RUNNER_TEMP/controls" 2>&1; then tail -24 "$RUNNER_TEMP/controls"; exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:' "$RUNNER_TEMP/controls" | cut -c1-280 | head -45
-          grep ' FAIL ' "$RUNNER_TEMP/controls" | grep -E "entire Register setting|ready AMR label"
+          set -euo pipefail
+          base=6f574d294d9880a7ee0a4efb1aa8cd7868205764
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "e9f2d8ff53a3e9a1c10a53ba3e94678dc880de8f"
+          git diff --cached --check
+          echo 'staged=true' >> "$GITHUB_OUTPUT"
+          npx lefthook install
+          test -x "$(git rev-parse --git-path hooks/pre-commit)"
+          RAYON_NUM_THREADS=2 git commit -m 'Let builders remove unused Register file links and check files before restoring them' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
+          git diff --exit-code HEAD
+          git diff --check "$base"..HEAD
+          git rev-parse HEAD HEAD^{tree} HEAD^
+          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
+          git bundle verify "$RUNNER_TEMP/candidate.bundle"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate
+          path: ${{ runner.temp }}/candidate.bundle
+          if-no-files-found: error
+          retention-days: 3
+      - name: Verify the project after staged formatting
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
+      - name: Check types
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: npm run typecheck
+      - uses: ./.github/actions/pull-test-image
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Reproduce a partial grouped Undo with the original replay
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          paths=(lib/doc/batchReplay.ts lib/collab/reconciler.ts)
+          git restore --source=HEAD^ --worktree -- "${paths[@]}"
+          trap 'git restore --worktree -- "${paths[@]}"' EXIT
+          status=0
+          NO_COLOR=1 npm test -- --maxWorkers=1 lib/collab/__tests__/reconciler.test.ts -t 'peer-invalidated Register Undo' > "$RUNNER_TEMP/earlier.log" 2>&1 || status=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,30p'
+          test "$status" -eq 1
+          grep -Eq ' FAIL .*peer-invalidated Register Undo' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
+      - name: Check Register files, the save queue and Undo
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: >-
+          NO_COLOR=1 npm test -- --maxWorkers=2
+          lib/doc/__tests__/alwaysOfferedRegistration.test.ts
+          lib/doc/__tests__/store.test.ts
+          lib/collab/__tests__/reconciler.test.ts
+          lib/media/__tests__/savedRegisterFiles.test.ts
+          lib/routing/__tests__/builderActions-useUndoRedo.test.tsx
+          lib/routing/__tests__/historyStep.test.ts
+          lib/routing/__tests__/openingDayHistory.test.ts
+          lib/doc/__tests__/wholeAppDerivationCost.test.ts
+          lib/db/__tests__/mediaDeletion.postgres.test.ts
