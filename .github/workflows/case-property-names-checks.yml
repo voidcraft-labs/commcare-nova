@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
+          base=b6a515985d1948fffc710bbcd1bde5208bf46f93
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -39,14 +39,14 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
+          base=b6a515985d1948fffc710bbcd1bde5208bf46f93
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "69defd612e11711b71b7a63c8fc7130a9f6b259e"
+          test "$(git write-tree)" = "df10cdfb7dbb6511835c68eee91f78cbfd5c8ca2"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Read case properties by their saved names and keep the right case on each screen' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Keep hidden labels and open case links through a property rename' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -67,10 +67,29 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Check hidden and linked case reads on the earlier revision
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD)
+          git switch --detach "$candidate^"
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          paths=(lib/doc/__tests__/sharedMenuEdits.test.ts lib/doc/__tests__/casePropertyRenames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts components/builder/case-list-config/__tests__/columnPropertyNames.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'protects an open site link|indexes the declaring types|protects an open link when only|preserves ordinary labels through rename|restores visit wording when an older|uses an ordinary visit translation|protects a hidden walk when the first' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
       - name: Check case reads, menu columns and worker labels
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
+          lib/doc/__tests__/sharedMenuEdits.test.ts
+          lib/doc/__tests__/casePropertyRenames.test.ts
+          lib/doc/__tests__/caseColumnOptionHistory.test.ts
+          lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
           components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
           lib/commcare/reader/__tests__/heldTexts.test.ts
           lib/commcare/reader/__tests__/generatedWording.test.ts
@@ -82,3 +101,8 @@ jobs:
           lib/publish/__tests__/firstPublishCopy.test.ts
           proof/ci/__tests__/firstPublishChanges.test.ts
           lib/preview/__tests__/platformCells.test.ts
+          lib/agent/tools/__tests__/caseProperties.test.ts
+          lib/agent/tools/__tests__/renameCaseProperties.test.ts
+          lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
+          lib/domain/__tests__/casePropertyName.test.ts
+          lib/domain/__tests__/detailTabWording.test.ts
