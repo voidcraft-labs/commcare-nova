@@ -42,7 +42,10 @@ localized variables. In HQ an option label or interval message uses the
 complete stored expression as its locale field, with every `#` and `=` removed
 (`id_strings.py::detail_column_enum_variable`). Its suffix names the stored
 mapping key (`MappingItem.key_as_variable`). An option or interval uses the
-fixed-width placeholder, an ordinary value mapping the saved value. Each
+fixed-width placeholder, an ordinary value mapping the saved value. A
+calculation binds each saved variable to its own text identity. Its HQ
+locale uses the published expression and the emitted variable even when
+Search reads from another instance on the device. Each
 detail uses its own field position and row type. In a local archive choice
 labels use `calculated_property` like the header, so adding options grows
 the suite and its language files linearly. `optionLocaleStems` pairs each

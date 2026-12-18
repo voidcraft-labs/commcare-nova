@@ -107,6 +107,50 @@ export interface SequenceMove<Id extends string> {
 	readonly after: Id | null;
 }
 
+/** A run of moves on one screen. Keep each member's neighbors for the
+ * duration of the run so each move relinks only its two ends. As in
+ * spliceAfter, a stale or self anchor leaves the member where it was. */
+export function moveMembers<Id extends string>(
+	sequence: readonly Id[],
+	moves: readonly SequenceMove<Id>[],
+): Id[] {
+	const left = new Map<Id, Id | null>();
+	const right = new Map<Id | null, Id | undefined>();
+	let previous: Id | null = null;
+	for (const id of sequence) {
+		left.set(id, previous);
+		right.set(previous, id);
+		previous = id;
+	}
+	// Keep the single-command behavior even on malformed prior state.
+	if (
+		left.size !== sequence.length ||
+		moves.some((move) => move.after === undefined)
+	)
+		return moves.reduce(
+			(order, move) => spliceAfter(order, move.uuid, move.after),
+			[...sequence],
+		);
+	for (const { uuid, after } of moves) {
+		if (after === uuid || (after !== null && !left.has(after))) continue;
+		const prior = left.get(uuid);
+		if (prior !== undefined) {
+			const next = right.get(uuid);
+			right.set(prior, next);
+			if (next !== undefined) left.set(next, prior);
+		}
+		const next = right.get(after);
+		right.set(after, uuid);
+		left.set(uuid, after);
+		right.set(uuid, next);
+		if (next !== undefined) left.set(next, uuid);
+	}
+	const result: Id[] = [];
+	for (let id = right.get(null); id !== undefined; id = right.get(id))
+		result.push(id);
+	return result;
+}
+
 /**
  * The moves that turn one sequence into another.
  *
@@ -132,6 +176,21 @@ export function sequenceMovesTo<Id extends string>(
 	const working = before.filter((uuid) => target.has(uuid));
 	const known = new Set(working);
 	const moves: SequenceMove<Id>[] = [];
+
+	if (known.size === before.length && before.length === after.length) {
+		// A permutation, including the inverse of moving hidden fields
+		// between tabs. Each step fixes the next output position. The
+		// untouched suffix is still in its original relative order.
+		let cursor = 0;
+		let previous: Id | null = null;
+		for (const uuid of after) {
+			while (cursor < before.length && !known.has(before[cursor])) cursor++;
+			if (before[cursor] !== uuid) moves.push({ uuid, after: previous });
+			known.delete(uuid);
+			previous = uuid;
+		}
+		return moves;
+	}
 
 	after.forEach((uuid, index) => {
 		if (working[index] === uuid) return;

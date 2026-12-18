@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from proof.checks import changes, column_choice_wording, source
+from proof.checks.compare.build_files import compare_parsed_builds, parse_build_files
+from proof.rules import RULES
 
 
 CHANGE = changes.COLUMN_CHOICE_WORDING
@@ -121,3 +123,150 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
         assert len(declare(a, b, places)) == 3
         b["modules"][0]["search_config"].update(inline_search=True, auto_launch=True)
         assert not declare(a, b, places)
+
+
+def column(body):
+    return body["modules"][0]["case_details"]["short"]["columns"][1]
+
+
+def test_an_omitted_language_must_use_the_build_fallback_and_still_needs_its_own_disclosure():
+    a, b = app(ORIGINAL, {OLD: "Actif"}), app(PUBLISHED, {NEW: "Actif"})
+    labels = column(b)["enum"][0]["value"]
+    labels["fr"] = "Active"
+    moved = declare(a, b)
+    assert len(moved) == 3
+    assert [d.at for d in source.compare_sources("choices", a, b) if d not in moved] == [
+        "/modules/0/case_details/short/columns/1/enum/0/value/fr",
+    ]
+    labels["fr"] = "Pending"
+    assert not declare(a, b)
+    labels["fr"] = "Active"
+    for body in (a, b):
+        body["langs"].append("es")
+        column(body)["enum"][0]["value"]["es"] = "Activo"
+        body["build_profiles"] = {"second": {"langs": ["es", "fr"]}}
+    assert not declare(a, b)
+
+
+@pytest.mark.parametrize("saved,printed", [(r"Act\nive", "Act\nive"), (r"Act\#ive", "Act#ive"), ("Actif\rrest", "Actif")])
+def test_only_the_spelling_of_the_same_device_text_can_move(saved, printed):
+    a, b = app(ORIGINAL, {OLD: saved, NEW: "Unused"}), app(PUBLISHED, {NEW: printed})
+    moved = declare(a, b)
+    assert len(moved) == 3
+    assert {(row.before, row.after) for row in moved if row.at.startswith("/translations")} == {
+        (saved, None), ("Unused", printed),
+    }
+    assert not declare(a, app(PUBLISHED, {NEW: printed + "!"}))
+    assert not declare(app(ORIGINAL, {OLD: " " + saved}), b)
+    assert not declare(app(ORIGINAL, {OLD: saved + "\rother=Injected"}), b)
+
+
+def test_calculated_text_follows_the_bound_piece_through_a_remint():
+    prior = ["nova_text_0000000000", "nova_text_0000000001"]
+    current = ["case_text_" + c * 32 for c in "ab"]
+
+    def stored(keys, order=(0, 1), literal="a"):
+        field = f"if(_stage = '{literal}', ${keys[order[0]]}, ${keys[order[1]]})"
+        key = f"m0.case_short.case_{field.replace('=', '')}_2.enum.k{keys[0]}"
+        body = app(field, {key: "Actif"})
+        column(body)["enum"] = [
+            {"key": name, "value": {"en": label}} for name, label in zip(keys, ["Active", "Pending"], strict=True)
+        ]
+        return body, f"/app/translations/fr/{key}"
+
+    a, old = stored(prior)
+    b, new = stored(current)
+    places = (OWNER, old, new)
+    moved = declare(a, b, places)
+    assert len(moved) == 5
+    assert {d.at for d in moved if d.at.endswith("/key")} == {
+        f"/modules/0/case_details/short/columns/1/enum/{i}/key" for i in range(2)
+    }
+    for missing in places:
+        assert not declare(a, b, tuple(p for p in places if p != missing))
+    for order in ((1, 0), (0, 0)):
+        other, wrong = stored(current, order)
+        assert not declare(a, other, (OWNER, old, wrong))
+    column(b)["enum"][1]["value"]["en"] = "Inactive"
+    assert not declare(a, b, places)
+    b, new = stored(current)
+    column(b)["enum"].reverse()
+    assert not declare(a, b, places)
+    # An identical literal can read differently after HQ's global substitution.
+    a, old = stored(prior, literal=prior[0])
+    b, new = stored(current, literal=prior[0])
+    assert not declare(a, b, (OWNER, old, new))
+
+
+def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
+    def stored(start):
+        keys = [f"case_text_{i:032x}" for i in range(start, start + 80)]
+        field = "concat(" + ", ".join("$" + key for key in keys) + ")"
+        body = app(field, {f"m0.case_short.case_{field}_2.enum.k{key}": "Actif" for key in keys})
+        column(body)["enum"] = [{"key": key, "value": {"en": "Active"}} for key in keys]
+        return body, field
+
+    (a, original), (b, emitted) = stored(0), stored(80)
+    evidence = json.dumps(column_choice_wording.move_sites(a, b).as_json()["column_choice_wording"])
+    assert evidence.count(original) == evidence.count(emitted) == 2  # field and locale stem
+    assert evidence.count("Actif") == 160  # both raw values per override
+
+
+@pytest.mark.parametrize("profile", [None, "default-profile"])
+def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profile):
+    # Only the first label has an override. The new expression also changes
+    # the key of the second label in the suite and in every language.
+    def stored(field):
+        field = field.replace(", stage)", ", $nova_text_0000000001)")
+        stem = f"m0.case_short.case_{field.replace('=', '')}_2.enum."
+        key = stem + "knova_text_0000000000"
+        body = app(field, {key: "Actif"})
+        column(body)["enum"].append({"key": "nova_text_0000000001", "value": {"en": "Pending"}})
+        return body, stem
+
+    def build(body, stem, *, pending="Pending"):
+        expression = column(body)["field"].replace("$nova_text_", "$knova_text_")
+        names = ("knova_text_0000000000", "knova_text_0000000001")
+        variables = "".join(f'<variable name="{name}"><locale id="{stem}{name}"/></variable>' for name in names)
+        suite = (f'<suite><detail id="m0_case_short"><field/><field><template><text>'
+                 f'<xpath function="{expression}">{variables}</xpath>'
+                 '</text></template></field></detail></suite>')
+        prefix = f"{profile}/" if profile else ""
+        return {
+            prefix + "suite.xml": suite,
+            prefix + "default/app_strings.txt": f"{stem}{names[0]}=Active\n{stem}{names[1]}={pending}\n",
+            prefix + "fr/app_strings.txt": f"{stem}{names[0]}=Actif\n",
+        }
+
+    a, old = stored(ORIGINAL)
+    b, new = stored(PUBLISHED)
+    before, after = build(a, old), build(b, new)
+    places = (OWNER, *(f"/app/translations/fr/{stem}knova_text_0000000000" for stem in (old, new)))
+    saved = column_choice_wording.move_sites(a, b)
+    parsed = [parse_build_files(files, rules=RULES, profile_id=profile) for files in (before, after)]
+    rows = compare_parsed_builds(*parsed, check="proof2", document="choices")
+    assert len(rows) == 10  # Two suite references, four keys per effective language.
+
+    def held(files, disclosed=places, differences=rows):
+        document = SimpleNamespace(hq_authored=True, first_publish_places=((CHANGE, disclosed),))
+        sites = changes.merged_sites(saved, column_choice_wording.build_sites(before, files, saved, profile=profile))
+        replay = changes.Sites.from_json(json.loads(json.dumps(sites.as_json())))
+        return changes.declared(document, "proof2", differences, sites=replay)[0]
+
+    assert held(after) == rows
+    for missing in places:
+        assert not held(after, tuple(p for p in places if p != missing))
+    assert not held(build(b, new, pending="Unknown"))
+    path = next(name for name in after if name.endswith("suite.xml"))
+    suite = after[path]
+    for altered in (
+        suite.replace("'a'", "'b'"), suite.replace("case_short", "case_long"),
+        suite.replace("<field/>", ""), suite.replace('name="knova_text_0000000001"', 'name="other"'),
+        suite.replace('.enum.knova_text_0000000001"', '.enum.knova_text_0000000000"'),
+    ):
+        assert not held({**after, path: altered})
+    for row in rows:
+        assert not held(after, differences=[replace(row, after="Wrong")])
+        assert not held(after, differences=[replace(row, artifact="elsewhere/" + row.artifact)])
+        if row.artifact == path:
+            assert not held(after, differences=[replace(row, at=row.at.replace("field[2]", "field[1]"))])

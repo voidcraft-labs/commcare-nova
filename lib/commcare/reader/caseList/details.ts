@@ -1513,6 +1513,8 @@ export interface CaseListReading {
 	/** Each minted column's uuid, by its index in the join. */
 	readonly uuids: readonly Uuid[];
 	readonly joined: JoinedDetails;
+	/** Each calculation text's original MappingItem key. */
+	readonly calculationTextKeys: ReadonlyMap<TranslationUnitId, string>;
 	/** The registration of the list filter, where the short detail holds one. */
 	readonly filter?: number;
 	/** Whether every column and key was read: false where a finding stands on the list. */
@@ -3350,6 +3352,7 @@ export function readCaseDetails(
 		if (detailed.length) config.detailTabs = detailed;
 	}
 	const named = applicationReading(ctx)?.languages.tagOf !== undefined;
+	const calculationTextKeys = new Map<TranslationUnitId, string>();
 	joined.columns.forEach((column, index) => {
 		const uuid = uuids[index] as Uuid;
 		const other =
@@ -3594,17 +3597,19 @@ export function readCaseDetails(
 		if (built.kind === "calculated")
 			for (const [index, piece] of (built.texts ?? []).entries()) {
 				const key = column.proposal.textKeys?.[index];
-				if (key !== undefined)
-					ctx.translations.set(
-						makeTranslationUnitId(
-							"column",
-							uuid,
-							"calculation-text",
-							piece.uuid,
-						),
-						"text",
-						byLanguage(column.proposal.texts[key]),
-					);
+				if (key === undefined) continue;
+				const base = makeTranslationUnitId(
+					"column",
+					uuid,
+					"calculation-text",
+					piece.uuid,
+				);
+				calculationTextKeys.set(base, key);
+				ctx.translations.set(
+					base,
+					"text",
+					byLanguage(column.proposal.texts[key]),
+				);
 			}
 		if (built.kind === "interval" && column.proposal.texts[""] !== undefined)
 			ctx.translations.set(
@@ -3681,6 +3686,7 @@ export function readCaseDetails(
 		tile,
 		uuids,
 		joined,
+		calculationTextKeys,
 		...(filter !== undefined && { filter }),
 		whole,
 		dropped,

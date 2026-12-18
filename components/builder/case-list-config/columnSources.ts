@@ -5,6 +5,7 @@
 // catalog's parent chain, and the column's own walk where none of those is
 // it. Pure, so the picker's offer is a function of the catalog alone.
 
+import { freeze } from "immer";
 import {
 	type BlueprintDoc,
 	type CaseType,
@@ -55,6 +56,9 @@ export function caseViewWorkerRecord(
 	]);
 	if (!record)
 		throw new Error("The case-view catalog lost the worker’s record.");
+	// This projection owns every declaration and label. Settle them
+	// together so the order picker can share the name index across rows.
+	freeze(record, true);
 	return record;
 }
 

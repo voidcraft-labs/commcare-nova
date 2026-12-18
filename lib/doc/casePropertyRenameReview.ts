@@ -38,9 +38,9 @@ function issueReason(reason: CasePropertyRenamePlanIssue): string {
 		case "source-missing":
 			return "This property is no longer in the app. Refresh the list.";
 		case "shared-write-changes-meaning":
-			return `A linked write in ${reason.dependent} could still save “${reason.from}”. You can rename the property on every case type the write reaches or change the form first.`;
+			return `A linked write in ${reason.dependent} saves “${reason.linkedProperty}” on whichever case the link reaches. You can review that write first.`;
 		case "related-read-changes-meaning":
-			return `This would change ${reason.dependent}. Choose which related cases it should read, or rename the property on every case type the link can reach.`;
+			return `This would change ${reason.dependent}. You can review which related cases it reads first.`;
 		case "shared-menu-property":
 			return "A menu reads this property on several record types. Give it the same new name on each type, or change the menu field first.";
 		case "occupied-destination":

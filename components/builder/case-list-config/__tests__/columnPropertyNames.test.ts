@@ -32,23 +32,30 @@ import {
 } from "@/lib/doc/languageMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
-import { userFacingError } from "@/lib/doc/userFacingErrors";
+import {
+	offeredChoiceRefusal,
+	userFacingError,
+} from "@/lib/doc/userFacingErrors";
 import {
 	type CaseType,
 	type Column,
 	calculatedColumn,
 	casePropertyOptionTranslationUnitId,
 	columnSort,
+	idMappingColumn,
+	idMappingEntry,
 	intervalColumn,
 	linkColumn,
 	plainColumn,
 	tileCell,
 	translationUnitsById,
 } from "@/lib/domain";
+import { casePropertyOf } from "@/lib/domain/caseTypes";
 import { type DetailTab, detailTabForColumn } from "@/lib/domain/detailTabs";
 import { eq, literal, prop, term } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
+import { isDeeplySettled } from "@/lib/domain/settled";
 import { nextColumnDisplay } from "../columnDisplayState";
 import {
 	type ColumnEditContext,
@@ -57,7 +64,7 @@ import {
 	columnCardSchemas,
 	resolveColumnProperty,
 } from "../columnEditorSchemas";
-import { columnEditorCaseType } from "../columnSources";
+import { caseViewWorkerRecord, columnEditorCaseType } from "../columnSources";
 import { searchRequestProperties } from "../searchRequestProperties";
 import {
 	columnPropertyIssue,
@@ -69,6 +76,7 @@ import {
 import {
 	columnsAfterRuleSequence,
 	orderChoiceColumn,
+	orderChoiceLabel,
 	orderChoiceSources,
 } from "../sortPriority";
 import { planTileLayoutDisable } from "../tile/tileMutationPlan";
@@ -271,6 +279,211 @@ describe("property fields and Default order", () => {
 
 	it("offers the parent-only choice column in Default order", () => {
 		expect(orderChoiceSources([linked], child).saved).toEqual([linked]);
+	});
+
+	it.each([false, true])(
+		"checks competing parent sorts in one pass over the list (occupied %s)",
+		(occupied) => {
+			const count = 48;
+			const fields = Array.from({ length: count }, (_, i) =>
+				plainColumn(testUuid(`owner-name-${i}`), "case_name", `Parent ${i}`, {
+					via: [{ identifier: "parent" }],
+					...(occupied && i === 0 && { sort: columnSort("asc", 4) }),
+				}),
+			);
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				[child, parent],
+				resolveCaseListConfig({ columns: fields, searchInputs: [] }),
+			);
+			const sorted = config.columns.filter((column) => column.sort);
+			const { saved } = orderChoiceSources(
+				config.columns.filter((column) => !column.sort),
+				child,
+				sorted,
+			);
+			expect(saved).toHaveLength(count - Number(occupied));
+			// Count reads of the actual list independently of the work on a
+			// choice's own field. Checking an alias must not walk every sibling.
+			let reads = 0;
+			const measured = editDoc(doc, (draft) => {
+				const list = draft.modules[moduleUuid].caseListConfig;
+				if (!list) throw new Error("Missing list");
+				list.columns = new Proxy([...config.columns], {
+					get(target, key, receiver) {
+						if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+						return Reflect.get(target, key, receiver);
+					},
+				});
+			});
+			reads = 0;
+			const reasons = saved.map((column) =>
+				caseListOrderChoiceRefusal(measured, moduleUuid, {
+					...column,
+					sort: columnSort("asc", sorted.length),
+				}),
+			);
+			expect(reads).toBeGreaterThan(0);
+			expect(reads).toBeLessThan(20 * count);
+			for (const reason of reasons) {
+				if (occupied) expect(reason).toContain("Parent 0");
+				else expect(reason).toBeUndefined();
+			}
+			const changed = columnsAfterRuleSequence(config.columns, [
+				...sorted,
+				saved[saved.length - 1],
+			]);
+			const verdict = mutationCommitVerdict(
+				doc,
+				columnSnapshotBatchMutations(moduleUuid, config, changed),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok).toBe(!occupied);
+			if (!verdict.ok)
+				expect(reasons.at(-1)).toBe(offeredChoiceRefusal(verdict.findings));
+		},
+	);
+
+	it("compares an offered field with the first Results field, even in another stored order", () => {
+		const raw = plainColumn(id, native, "Site code");
+		const mapped = idMappingColumn(
+			testUuid("mapped-site"),
+			native,
+			"Site name",
+			[idMappingEntry("north", "North")],
+		);
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[patient],
+			resolveCaseListConfig({
+				columns: [raw, mapped],
+				listColumnOrder: [mapped.uuid, raw.uuid],
+				searchInputs: [],
+			}),
+		);
+		const reason = caseListOrderChoiceRefusal(doc, moduleUuid, {
+			...raw,
+			sort: columnSort("asc", 0),
+		});
+		const verdict = mutationCommitVerdict(
+			doc,
+			columnSnapshotBatchMutations(
+				moduleUuid,
+				config,
+				columnsAfterRuleSequence(config.columns, [raw]),
+			),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (verdict.ok) throw new Error("A raw order landed on the mapping");
+		expect(reason).toContain("Site name");
+		expect(reason).toBe(offeredChoiceRefusal(verdict.findings));
+	});
+
+	it.each([false, true])(
+		"allows separate positions for one expression only in a named tile (named %s)",
+		(named) => {
+			const expression = term(prop(patient.name, native));
+			const first = calculatedColumn(id, "First site", expression, {
+				sort: columnSort("asc", 4),
+			});
+			const second = calculatedColumn(
+				testUuid("second-site"),
+				"Second site",
+				expression,
+			);
+			const calculation = testUuid("by-name");
+			const slots = {
+				topLeftImage: testUuid("image-a"),
+				topLeftText: first.uuid,
+				topRightImage: testUuid("image-b"),
+				topRightText: second.uuid,
+				middleLeftImage: testUuid("image-c"),
+				middleLeftText: testUuid("text-c"),
+				middleRightImage: testUuid("image-d"),
+				middleRightText: testUuid("text-d"),
+				bottomLeftImage: testUuid("image-e"),
+				bottomLeftText: testUuid("text-e"),
+			};
+			const columns: Column[] = [first, second];
+			if (named)
+				for (const uuid of Object.values(slots))
+					if (uuid !== first.uuid && uuid !== second.uuid)
+						columns.push(plainColumn(uuid, "case_name", "Name"));
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				[patient],
+				resolveCaseListConfig({
+					columns,
+					searchInputs: [],
+					calculatedSorts: [
+						{
+							uuid: calculation,
+							expression: term(prop(patient.name, "case_name")),
+							direction: "asc",
+							priority: 0,
+						},
+					],
+					...(named && {
+						tile: { namedSlots: slots },
+						savedNamedTileSortRows: [first.uuid, calculation, first.uuid],
+					}),
+				}),
+			);
+			const reason = caseListOrderChoiceRefusal(doc, moduleUuid, {
+				...second,
+				sort: columnSort("asc", 2),
+			});
+			const next = columnsAfterRuleSequence(
+				config.columns,
+				[first, second],
+				new Map([
+					[first.uuid, 1],
+					[second.uuid, 2],
+				]),
+			);
+			const verdict = mutationCommitVerdict(
+				doc,
+				columnSnapshotBatchMutations(moduleUuid, config, next),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok).toBe(named);
+			expect(reason).toBe(
+				verdict.ok ? undefined : offeredChoiceRefusal(verdict.findings),
+			);
+		},
+	);
+
+	it("lets blank worker headers share one property index without freezing the editor's data", () => {
+		const properties = Array.from({ length: 64 }, (_, n) => ({
+			uuid: testUuid(`worker-${n}`),
+			slug: `area_${n}`,
+			label: `Area ${n}`,
+		}));
+		const record = caseViewWorkerRecord(properties);
+		// The name index is kept across calls only on a settled catalog.
+		expect(isDeeplySettled(record.properties)).toBe(true);
+		for (const property of properties) {
+			expect(casePropertyOf(record, property.slug)?.label).toEqual(
+				proseText(property.label),
+			);
+			expect(Object.isFrozen(property)).toBe(false);
+		}
+	});
+
+	it("names the source of identically labelled order choices", () => {
+		const names = [
+			plainColumn(id, "case_name", ""),
+			plainColumn(testUuid("parent-name"), "case_name", "", {
+				via: [{ identifier: "parent" }],
+			}),
+			plainColumn(testUuid("worker-name"), "case_name", "", {
+				readFrom: "worker-record",
+			}),
+		];
+		expect(
+			names.map((column) => orderChoiceLabel(column, "Case name")),
+		).toEqual([
+			"Case name",
+			"Case name (parent case)",
+			"Case name (worker’s record)",
+		]);
 	});
 
 	it("keeps the case, parent and worker choices separate when they share a name", () => {
@@ -870,6 +1083,106 @@ describe("property fields and Default order", () => {
 			}
 		},
 	);
+
+	it.each([false, true])(
+		"checks a visible Visit field from Results before offering a tile sort (household site %s)",
+		(hasSite) => {
+			const site = { name: "site", label: proseText("Site") };
+			const types = records.map((type) => ({
+				...type,
+				properties: type.name === household.name && !hasSite ? [] : [site],
+			}));
+			const fromParent = plainColumn(
+				testUuid("visit-parent-site"),
+				"site",
+				"Patient site",
+				{
+					...detailsOnly,
+					via: [{ identifier: "parent" }],
+				},
+			);
+			const workspace = admittedWorkspace(
+				types,
+				resolveCaseListConfig({
+					columns: [
+						plainColumn(id, "site", "Site", { tile: tileCell(0, 0, 12, 1) }),
+						visitName,
+						fromParent,
+					],
+					searchInputs: [],
+					tile: {},
+					detailTabs: [{ ...summary, startColumnUuid: id }, visits(visitName)],
+				}),
+			);
+			sortedApp(workspace, fromParent, hasSite);
+		},
+	);
+
+	it("keeps a tile's order on the selected case when Visits owns hidden fields", () => {
+		const site = { name: "site", label: proseText("Site") };
+		const types = records.map((type) => ({ ...type, properties: [site] }));
+		const hidden = { ...detailsOnly, visibleInDetail: false } as const;
+		const local = plainColumn(id, "site", "Visit site", hidden);
+		const fromParent = plainColumn(
+			testUuid("parent-site"),
+			"site",
+			"Parent site",
+			{
+				...hidden,
+				via: [{ identifier: "parent" }],
+			},
+		);
+		const workspace = admittedWorkspace(
+			types,
+			resolveCaseListConfig({
+				columns: [
+					{ ...summaryName, tile: tileCell(0, 0, 12, 1) },
+					visitName,
+					local,
+					fromParent,
+				],
+				searchInputs: [],
+				tile: {},
+				detailTabs: [summary, visits(visitName)],
+			}),
+		);
+		const { config, moduleUuid, doc } = workspace;
+		const retained = resultsLinkDisabledReasons(config);
+		const choices = orderChoiceSources(config.columns, types[0], [], retained);
+		expect(choices.byProperty.has(site.name)).toBe(false);
+		expect(choices.properties).toContainEqual(site);
+		for (const column of [local, fromParent]) {
+			expect(choices.saved).toContainEqual(column);
+			expect(retained.get(column.uuid)).toContain("Visits");
+			const rule = {
+				...orderChoiceColumn(column, true),
+				sort: columnSort("asc", 0),
+			};
+			const verdict = mutationCommitVerdict(
+				doc,
+				columnSnapshotBatchMutations(
+					moduleUuid,
+					config,
+					columnsAfterRuleSequence(config.columns, [rule]),
+				),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toContainEqual(
+				expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+			);
+		}
+		const app = sortedApp(
+			workspace,
+			seedColumnForProperty(site, proseTemplateText, {
+				visibleInList: false,
+				visibleInDetail: false,
+			}),
+			true,
+		);
+		expect(app.modules[0].case_details.short.sort_elements[0].field).toBe(
+			"site",
+		);
+	});
 
 	it("renames a hidden field on its own records tab without renaming the selected case or worker field", () => {
 		const display = linkColumn(id, "site", "Visit site", "Open", detailsOnly);

@@ -130,7 +130,24 @@ it("keeps the saved property key when a literal parent link can reach beyond the
 				{ name: property, label: proseText("Members"), data_type: "int" },
 			],
 		});
+	// The link can also reach cases of a type without this property.
+	// Moving a value into its path would expose it to an existing write.
+	open.caseTypes.push({
+		name: "new-record",
+		properties: [
+			{ name: "visiting", label: proseText("Visits"), data_type: "int" },
+		],
+	});
 	const doc = settledCopyOf(freeze(open, true));
+	expect(
+		planCasePropertyRenames(doc, {
+			kind: "renameCaseProperties",
+			renames: [{ caseType: "new-record", from: "visiting", to: property }],
+		}),
+	).toMatchObject({
+		ok: false,
+		issue: { reason: "shared-write-changes-meaning", linkedProperty: property },
+	});
 	for (const type of [...types, "other-record"])
 		expect(
 			referencingSlotsOf(doc, casePropertyTargetKey(type, property)).get(

@@ -19,10 +19,7 @@ import {
 	translationUnitsById,
 } from "@/lib/domain";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
-import {
-	followsRestoredWritePath,
-	linkedWritePropertyScope,
-} from "@/lib/domain/caseWriteViews";
+import { followsRestoredWritePath } from "@/lib/domain/caseWriteViews";
 import {
 	columnPropertyScope,
 	nameAfterReachedPropertyRename,
@@ -76,13 +73,14 @@ export interface CasePropertyRenamePlanIssue {
 	readonly to: string;
 	readonly reason: CasePropertyRenamePlanIssueReason;
 	readonly dependent?: string;
+	readonly linkedProperty?: string;
 }
 
 export class CasePropertyRenamePlanError extends Error {
 	constructor(readonly issue: CasePropertyRenamePlanIssue) {
 		super(
 			issue.reason === "shared-write-changes-meaning"
-				? `A linked write in ${issue.dependent} saves ${issue.from} on whichever case the link reaches. Review that write before renaming the property.`
+				? `A linked write in ${issue.dependent} saves ${issue.linkedProperty} on whichever case the link reaches. Review that write before renaming the property.`
 				: issue.dependent
 					? `Renaming ${issue.from} would change ${issue.dependent}. Choose which linked cases it should read before renaming the property.`
 					: `The case-property rename does not define one lossless partial bijection (${issue.reason}).`,
@@ -145,7 +143,7 @@ export function planCasePropertyRenames(
 	| { readonly ok: true; readonly plan: CasePropertyRenamePlan }
 	| { readonly ok: false; readonly issue: CasePropertyRenamePlanIssue } {
 	const sources = new Map<string, number>();
-	const firstSourceByName = new Map<string, number>();
+	const firstChangeByName = new Map<string, number>();
 	const destinations = new Map<string, number>();
 	for (const [renameIndex, entry] of mutation.renames.entries()) {
 		if (entry.from === entry.to)
@@ -161,8 +159,9 @@ export function planCasePropertyRenames(
 			return issue(entry, renameIndex, "duplicate-source");
 		}
 		sources.set(sourceKey, renameIndex);
-		if (!firstSourceByName.has(entry.from))
-			firstSourceByName.set(entry.from, renameIndex);
+		for (const name of [entry.from, entry.to])
+			if (!firstChangeByName.has(name))
+				firstChangeByName.set(name, renameIndex);
 		const destinationKey = pairKey(entry.caseType, entry.to);
 		if (destinations.has(destinationKey)) {
 			return issue(entry, renameIndex, "duplicate-destination");
@@ -195,6 +194,16 @@ export function planCasePropertyRenames(
 		const index = sources.get(pairKey(type, field));
 		return index === undefined ? undefined : mutation.renames[index]?.to;
 	};
+	// A read of a missing property must stay blank. If the name is
+	// moving away too, the reference follows its source (including swaps).
+	const captured = (types: readonly string[], field: string) => {
+		for (const type of types) {
+			const key = pairKey(type, field);
+			if (!sources.has(key) && destinations.has(key))
+				return destinations.get(key);
+		}
+		return undefined;
+	};
 	const affected = (
 		column: Pick<PropertyColumn, "via" | "field">,
 		origin: string,
@@ -203,9 +212,12 @@ export function planCasePropertyRenames(
 		const scope = columnPropertyScope(column, origin, relations);
 		// An open link can reach both a property known only through a
 		// write and older cases whose property name cannot change.
-		let index: number | undefined;
-		if (scope.open) index = firstSourceByName.get(column.field);
-		else if (
+		let index = scope.open
+			? firstChangeByName.get(column.field)
+			: captured(scope.types, column.field);
+		if (
+			index === undefined &&
+			!scope.open &&
 			nameAfterReachedPropertyRename(column.field, scope, newName).conflict
 		) {
 			for (const type of scope.types) {
@@ -242,30 +254,19 @@ export function planCasePropertyRenames(
 		for (const op of form.caseOperations ?? []) {
 			for (const write of op.writes ?? []) {
 				if (!followsRestoredWritePath(write)) continue;
-				const scope = linkedWritePropertyScope(
-					doc,
-					form.uuid,
-					op,
-					write,
-					relations,
-				);
-				if (
-					!nameAfterReachedPropertyRename(write.property, scope, newName)
-						.conflict
-				)
-					continue;
-				for (const type of scope.types) {
-					const i = sources.get(pairKey(type, write.property));
-					if (i !== undefined)
-						return {
-							ok: false,
-							issue: {
-								...issue(mutation.renames[i], i, "shared-write-changes-meaning")
-									.issue,
-								dependent: form.name,
-							},
-						};
-				}
+				// HQ follows a restored link even to a case outside the
+				// catalog. Its literal write cannot follow either move.
+				const i = firstChangeByName.get(write.property);
+				if (i !== undefined)
+					return {
+						ok: false,
+						issue: {
+							...issue(mutation.renames[i], i, "shared-write-changes-meaning")
+								.issue,
+							dependent: form.name,
+							linkedProperty: write.property,
+						},
+					};
 			}
 		}
 	}
@@ -300,6 +301,13 @@ export function planCasePropertyRenames(
 	}
 	for (const menu of Object.values(doc.modules)) {
 		for (const property of moduleCaseProperties(doc, menu)) {
+			const capture = captured(property.types, property.name);
+			if (capture !== undefined)
+				return issue(
+					mutation.renames[capture],
+					capture,
+					"shared-menu-property",
+				);
 			if (property.types.length < 2) continue;
 			const indexes = property.types.map((type) =>
 				sources.get(pairKey(type, property.name)),

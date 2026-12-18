@@ -10,6 +10,7 @@
 import type { BlueprintDoc, TranslationUnitId, Uuid } from "@/lib/domain";
 import type { TranslationUnit } from "@/lib/domain/translationUnits";
 import { storedColumnLocaleBase } from "../../suite/case-list/columns";
+import { keyAsVariable } from "../../suite/case-list/keyVariable";
 import { enumLocaleStem } from "../../suite/case-list/wording";
 import { columnFieldWordOf } from "../../suite/wire";
 import type { ColumnFieldWordRow, ColumnScreen } from "../../wireIdentity";
@@ -85,7 +86,8 @@ export function sourceChoiceWordings(
 		| undefined
 	>;
 	const stored = new Map<Uuid, Stored>();
-	for (const reading of caseListReadings(ctx).values()) {
+	const readings = caseListReadings(ctx);
+	for (const reading of readings.values()) {
 		for (const screen of ["short", "long"] as const) {
 			const detail = reading[screen];
 			const columns = detail.peek("columns");
@@ -95,7 +97,8 @@ export function sourceChoiceWordings(
 				const at = column[screen];
 				if (uuid === undefined || column.carrier || at === undefined) return;
 				const kind = column.proposal.column.kind;
-				if (kind !== "plain" && kind !== "interval") return;
+				if (kind !== "plain" && kind !== "interval" && kind !== "calculated")
+					return;
 				const raw = columns[at];
 				if (
 					!isJsonObject(raw) ||
@@ -123,14 +126,28 @@ export function sourceChoiceWordings(
 		}
 	>();
 	const destinations = new Set<string>();
+	const suffixes = new Map<string, Map<string, string>>();
 	const seen = new Set<string>();
 	for (const [key, id] of Object.entries(table.wordingUnits ?? {})) {
 		const local = enumLocaleStem(key);
-		if (!local || seen.has(local)) continue;
-		seen.add(local);
+		if (!local) continue;
 		const unit = units.get(id);
 		if (unit?.owner.kind !== "case-list-column") continue;
 		const { moduleUuid, columnUuid } = unit.owner;
+		// A calculated choice retains its text identity, even though the
+		// next publish can assign a different variable to it.
+		const base = unit.generated?.base;
+		const saved =
+			base === undefined
+				? undefined
+				: readings.get(moduleUuid)?.calculationTextKeys.get(base);
+		if (saved !== undefined) {
+			const names = suffixes.get(local) ?? new Map<string, string>();
+			names.set(`.enum.${keyAsVariable(saved)}`, key.slice(local.length));
+			suffixes.set(local, names);
+		}
+		if (seen.has(local)) continue;
+		seen.add(local);
 		const menu = positions.get(moduleUuid);
 		const role = unit.generated?.role;
 		const screen =
@@ -155,7 +172,10 @@ export function sourceChoiceWordings(
 		if (!stem) return;
 		const source = sources.get(stem);
 		if (!source) return destinations.has(stem) ? ("inert" as const) : undefined;
-		const suffix = id.slice(stem.length);
+		const names = suffixes.get(source.local);
+		const saved = id.slice(stem.length);
+		const suffix = names ? names.get(saved) : saved;
+		if (!suffix) return "inert" as const;
 		const unit = table.wordingUnits?.[source.local + suffix];
 		if (!unit) return "inert" as const;
 		return {

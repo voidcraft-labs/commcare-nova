@@ -1633,6 +1633,40 @@ describe("a related property read across different case types", () => {
 			},
 		});
 	});
+	it.each([true, false])(
+		"protects a blank reached value at a rename destination (open %s)",
+		(open) => {
+			const doc = editDoc(relatedDoc(open), (draft) => {
+				const patient = draft.caseTypes?.[0];
+				const household = draft.caseTypes?.[1];
+				const col = draft.modules[MODULE].caseListConfig?.columns.at(-1);
+				if (!patient || !household || col?.kind !== "plain")
+					throw new Error("Missing site status");
+				// Only the own case write declares patient.a. The column
+				// currently reads a value only when site is a household.
+				draft.forms[FORM].caseOperations?.splice(1, 1);
+				patient.properties = patient.properties.filter(
+					({ name }) => name !== "a",
+				);
+				household.properties[0].name = "state";
+				col.field = "state";
+			});
+			assertAdmittedDoc(doc);
+			const plan = (to: string) =>
+				planCasePropertyRenames(
+					doc,
+					rename({ caseType: "patient", from: "a", to }),
+				);
+			expect(plan("state")).toMatchObject({
+				ok: false,
+				issue: {
+					reason: "related-read-changes-meaning",
+					dependent: expect.stringContaining("site → state column in Patients"),
+				},
+			});
+			expect(plan("other_name").ok).toBe(true);
+		},
+	);
 	it("renames both known bindings together and preserves the unrestricted link", () => {
 		const doc = relatedDoc(false);
 		const next = apply(

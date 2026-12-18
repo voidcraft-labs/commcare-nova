@@ -352,7 +352,7 @@ Agent, MCP, replay, hydration, autosave folding, and direct `appliedBatch` calle
 outside this context and continue to consume the canonical mutation dialect
 with no ambient language behavior.
 
-A write through an unqualified case link depends on the property on each reachable type, including the types of replacement selections in shared form entries. Its actual submitted key can follow an app-wide rename when every destination takes the same name. An open destination retains its existing spelling. A linked write adds dependency edges without declaring a property on a case type it may never reach.
+A write through an unqualified case link depends on the property on each reachable type, including the types of replacement selections in shared form entries. HQ can follow that link beyond the app's declared relationships. An open read or write keeps its literal key, so a rename must avoid both moving that key away and moving a different value into it. A linked write adds dependency edges without declaring a property on a case type it may never reach. A closed read follows a swap, but a previously absent binding must stay absent. Recheck the inverse on the resulting document when saved wording can add a new owner to a hidden field.
 
 The reference index follows a shared entry’s choice back to the parent form that writes a link or saves through it. Basic browse offers the list’s extra case types. Advanced browse selects only the declared type. Android can also keep a case selected through an active standalone Search or passed automatically from an earlier form. Web Apps checks that selection against the destination list again.
 

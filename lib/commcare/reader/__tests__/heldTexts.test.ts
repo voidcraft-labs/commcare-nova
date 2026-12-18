@@ -1843,6 +1843,89 @@ describe("an app translation over a choice's label", () => {
 		};
 	};
 
+	it.each(["nova_text_0000000000", "flag"])(
+		"keeps each screen's active translation when a calculation remints %s",
+		async (key) => {
+			const body = exportedBody(choiceLabelDoc());
+			const column = (screen: string) => [
+				"modules",
+				0,
+				"case_details",
+				screen,
+				"columns",
+				1,
+			];
+			const source = KEY.replaceAll("stage", "_stage").replaceAll(
+				"nova_text_0000000000",
+				key,
+			);
+			for (const screen of ["short", "long"]) {
+				set(
+					body,
+					[...column(screen), "field"],
+					`if(_stage = 'a', $${key}, _stage)`,
+				);
+				set(body, [...column(screen), "enum", 0, "key"], key);
+			}
+			const translations = body.translations as Record<string, JsonObject>;
+			translations.fr = {
+				...translations.fr,
+				[source]: "Actif",
+				[source.replace("case_short", "case_long")]: "Dossier actif",
+				[`m0.case_short.case_calculated_property_2.enum.k${key}`]: "Unused",
+			};
+			let read = await readOptions(body);
+			for (let publish = 0; publish < 2; publish++) {
+				const { doc } = read;
+				const columns = doc.modules[doc.moduleOrder[0]].caseListConfig?.columns;
+				expect(columns?.[1]).toMatchObject({
+					kind: "calculated",
+					texts: [{ label: "Active" }],
+				});
+				const sent = exportedBody(doc);
+				const french = (sent.translations as Record<string, JsonObject>).fr;
+				const local = localAppStringTable(doc, []).languages.fr;
+				for (const [screen, value] of [
+					["short", "Actif"],
+					["long", "Dossier actif"],
+				] as const) {
+					const path = column(screen);
+					const field = String(get(sent, [...path, "field"]));
+					const name = String(get(sent, [...path, "enum", 0, "key"]));
+					expect(name).toMatch(/^case_text_[a-f0-9]{32}$/);
+					expect(field).toContain(`$${name}`);
+					const target = `m0.case_${screen}.case_${field.replaceAll("=", "")}_2.enum.k${name}`;
+					expect(french[target]).toBe(value);
+					expect(
+						french[source.replace("case_short", `case_${screen}`)],
+					).toBeUndefined();
+					expect(
+						Object.entries(local)
+							.filter(
+								([id]) =>
+									id.startsWith(`m0.case_${screen}.`) &&
+									id.endsWith(`.enum.k${name}`),
+							)
+							.map(([, text]) => text),
+					).toEqual([value]);
+					expect(local[target]).toBeUndefined();
+				}
+				expect(Object.values(french)).not.toContain("Unused");
+				expect(
+					read.facts.sameStateRewrites
+						.filter((row) => row.register === "column-choice-wording-rekeyed")
+						.map((row) => row.path),
+				).toEqual(
+					expect.arrayContaining([
+						pointer([...column("short"), "field"]),
+						pointer([...column("long"), "field"]),
+					]),
+				);
+				if (publish === 0) read = await readOptions(sent);
+			}
+		},
+	);
+
 	it("uses the stored column's spelling until publish and keeps a dormant destination from taking over", async () => {
 		const source = KEY.replace("stage  'a'", "stage'a'");
 		const body = exportedBody(choiceLabelDoc());

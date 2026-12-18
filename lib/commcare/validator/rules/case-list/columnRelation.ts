@@ -169,6 +169,25 @@ export function nativeDetailNames(
 	moduleUuid: Uuid,
 	doc: BlueprintDoc,
 ): ValidationError[] {
+	return checkDetailNames(mod, moduleUuid, doc);
+}
+
+/** Adding a rule leaves Details in place. Keep the full layout to
+ * resolve the row behind each field, even when checking just the
+ * competing rules on Results. */
+export function orderChoiceNames(mod: Module, doc: BlueprintDoc) {
+	const config = mod.caseListConfig;
+	const details = config && detailPropertyCheck(config, mod, doc);
+	return (candidate: Module, uuid: Uuid) =>
+		checkDetailNames(candidate, uuid, doc, details);
+}
+
+function checkDetailNames(
+	mod: Module,
+	moduleUuid: Uuid,
+	doc: BlueprintDoc,
+	details?: ReturnType<typeof detailPropertyCheck>,
+): ValidationError[] {
 	const config = mod.caseListConfig;
 	if (!config) return [];
 	const needsCheck = (column: Column) =>
@@ -200,7 +219,7 @@ export function nativeDetailNames(
 	}
 
 	const errors: ValidationError[] = [];
-	const usesProperty = detailPropertyCheck(config, mod, doc);
+	const usesProperty = details ?? detailPropertyCheck(config, mod, doc);
 	for (const [index, column] of config.columns.entries()) {
 		if (!needsCheck(column)) continue;
 		const raw =

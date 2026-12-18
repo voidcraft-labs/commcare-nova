@@ -471,6 +471,7 @@ export function buildShortDetail(args: {
 			imageMappingLocales: args.imageMappingLocales,
 		}),
 		optionLocaleStems: args.optionLocaleStems,
+		calculationDoc: doc,
 		...(args.lookupNaming && { lookupNaming: args.lookupNaming }),
 		columnFieldWord,
 	};
