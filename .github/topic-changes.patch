@@ -233,7 +233,7 @@ index fab3873d5..fee0ac71e 100644
    over that keeps HQ's table through the JSON resources cannot change its
    index there, because the JSON resources cannot set one: changing the index
 diff --git a/e2e/tests/app/bring-in.spec.ts b/e2e/tests/app/bring-in.spec.ts
-index 9b8eaf28b..b09b90d2b 100644
+index 9b8eaf28b..8bd7af45c 100644
 --- a/e2e/tests/app/bring-in.spec.ts
 +++ b/e2e/tests/app/bring-in.spec.ts
 @@ -1,4 +1,5 @@
@@ -242,7 +242,7 @@ index 9b8eaf28b..b09b90d2b 100644
  import type {
  	CreateAnswer,
  	HqAppPicker,
-@@ -140,6 +141,60 @@ async function documentIsMarked(page: Page): Promise<boolean> {
+@@ -140,6 +141,62 @@ async function documentIsMarked(page: Page): Promise<boolean> {
  	);
  }
  
@@ -292,7 +292,9 @@ index 9b8eaf28b..b09b90d2b 100644
 +		await title.press("Enter");
 +	});
 +	await expect(undo).toBeEnabled();
-+	await save(original, () => undo.click());
++	/* Keep the persistent import notice open for its action below. It can
++	 * cover the header, so use the Undo button from the keyboard. */
++	await save(original, () => undo.press("Enter"));
 +	await expect(undo).toBeDisabled();
 +	await expect(redo).toBeEnabled();
 +	await expect(
@@ -303,7 +305,7 @@ index 9b8eaf28b..b09b90d2b 100644
  test("each of the three entries reaches the picker, and Back from the new-app page's returns to the composer with no page load", {
  	tag: "@seed:bring-in",
  }, async ({ scenario, page, baseURL }) => {
-@@ -362,6 +417,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
+@@ -362,6 +419,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
  			}),
  		).toBeVisible({ timeout: 20_000 });
  		await markDocument(page);
@@ -311,7 +313,7 @@ index 9b8eaf28b..b09b90d2b 100644
  		await page
  			.getByRole("button", { name: BRING_IN_ACTIONS.bringItIn, exact: true })
  			.click();
-@@ -375,6 +431,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
+@@ -375,6 +433,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
  		const toast = page.getByText(BROUGHT_IN_TOAST_TITLE, { exact: true });
  		await expect(toast).toBeVisible();
  		await expect(toast).toHaveCount(1);
@@ -319,7 +321,7 @@ index 9b8eaf28b..b09b90d2b 100644
  		await page
  			.getByRole("button", {
  				name: BRING_IN_ACTIONS.seeWhatCameIn,
-@@ -527,10 +584,12 @@ test("Back to a home that was empty shows the app just created there", {
+@@ -527,10 +586,12 @@ test("Back to a home that was empty shows the app just created there", {
  	await page.getByRole("button", { name: "Get started", exact: true }).click();
  	await expect(page).toHaveURL(new RegExp(`${NEW_APP}$`));
  	await expectBuilderDataLoaded(page);
