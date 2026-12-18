@@ -4,27 +4,56 @@
 // list held before it; Web Apps sorts by the pick alone, and Preview breaks
 // its ties by case id.
 
-import type { Kysely } from "kysely";
+import { Kysely, PostgresDialect } from "kysely";
+import { Pool } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { rowsMatchingFilterText } from "@/components/preview/shared/listFilter";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import {
+	readFilteredPage,
+	rowsMatchingFilterText,
+} from "@/components/preview/shared/listFilter";
+import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
+import {
+	LIST_REPLAY_LIMIT,
+	SLEEP_NEGATIVE,
+} from "@/lib/case-store/sql/sleepWait";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
+	type CalculatedSort,
 	type CaseListConfig,
+	type ColumnLoadBehavior,
+	type ColumnSort,
+	calculatedColumn,
 	columnSort,
 	dateColumn,
 	NAMED_TILE_SLOTS,
 	plainColumn,
 	proseText,
+	tileCell,
 } from "@/lib/domain";
-import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
+import {
+	and,
+	between,
+	coalesce,
+	concat,
+	eq,
+	ifExpr,
+	literal,
+	lt,
+	or,
+	prop,
+	term,
+} from "@/lib/domain/expression/builders";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import { choiceValueColumns } from "@/proof/targeted/documents/choiceValueColumns";
 import {
@@ -33,16 +62,23 @@ import {
 	LIST_ORDER,
 	pickCaseListSort,
 } from "../../caseListSortMenu";
+import { groupedPageRows, tileGroupCards } from "../../caseTileGrouping";
 import type { ColumnDisplayContext } from "../../columnDisplay";
 import { previewPlatformRules } from "../../platform";
-import { readCases } from "../caseDataBindingHelpers";
+import { dataRefusalCopy } from "../../runtimeMessages";
+import { readCaseData, readCases } from "../caseDataBindingHelpers";
 import type { CaseRowWithCalculated } from "../caseDataBindingTypes";
-import { caseListOrderTerms } from "../caseListFilterFields";
+import {
+	caseListFilterContext,
+	caseListOrderTermsForChoice,
+} from "../caseListFilterFields";
 import {
 	previewCaseListOrderPlan,
 	previewCaseStoreOrder,
 	previewWorkerCaseListOrderPlan,
 } from "../caseListOrder";
+import { previewDataRefusalSubject } from "../dataRefusal";
+import { serverPreviewDataRefusalOf } from "../serverDataRefusal";
 
 const APP_ID = "app-case-list-sort-pick";
 const PROJECT_ID = "project-case-list-sort-pick";
@@ -117,16 +153,14 @@ const MEMBERS: Record<string, readonly [string, string, string | undefined]> = {
 
 async function seededStore(
 	doc: BlueprintDoc,
-	members: Record<
-		string,
-		readonly [string, string, string | undefined]
-	> = MEMBERS,
+	members: typeof MEMBERS = MEMBERS,
+	db = dbHandle.db as unknown as Kysely<Database>,
 ): Promise<PostgresCaseStore> {
 	const store = new PostgresCaseStore({
 		projectId: PROJECT_ID,
 		actorUserId: "owner-a",
 		ownerId: "owner-a",
-		db: dbHandle.db as unknown as Kysely<Database>,
+		db,
 		sampleGenerator: new HeuristicCaseGenerator(),
 	});
 	await store.applySchemaChange({
@@ -361,6 +395,77 @@ describe("a pick in the list's Sort by orders the rows in the case store", () =>
 	});
 });
 
+it("opens Details without running a sort dropped from a named tile", async () => {
+	const placed = NAMED_TILE_SLOTS.map((slot) =>
+		plainColumn(testUuid(`order-${slot}`), "case_name", slot),
+	);
+	const detail = calculatedColumn(
+		testUuid("detail-name"),
+		"Member",
+		term(prop(CASE_TYPE, "case_name")),
+		{ notOnList: true, visibleInList: false },
+	);
+	const kept = testUuid("first-calculation");
+	const dropped = testUuid("second-calculation");
+	const columns = [...placed, detail];
+	const config: CaseListConfig = {
+		columns,
+		listColumnOrder: columns.map(({ uuid }) => uuid),
+		detailColumnOrder: columns.map(({ uuid }) => uuid),
+		searchInputs: [],
+		tile: {
+			namedSlots: Object.fromEntries(
+				NAMED_TILE_SLOTS.map((slot, index) => [slot, placed[index].uuid]),
+			) as NonNullable<NonNullable<CaseListConfig["tile"]>["namedSlots"]>,
+		},
+		calculatedSorts: [
+			{
+				uuid: kept,
+				direction: "asc",
+				priority: 0,
+				expression: term(literal("fixed")),
+			},
+			{
+				uuid: dropped,
+				direction: "asc",
+				priority: 1,
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [term(literal(-1)), term(prop(CASE_TYPE, "case_name"))],
+				},
+			},
+		],
+	};
+	const doc = buildDoc({
+		appId: APP_ID,
+		caseTypes: [{ name: CASE_TYPE, properties: [] }],
+		modules: [
+			{
+				name: "Members",
+				caseType: CASE_TYPE,
+				caseListMenuItem: {},
+				caseListConfig: config,
+			},
+		],
+	});
+	const store = await seededStore(doc, { one: ["Bea", "", undefined] });
+	const [listedCase] = await listedRows(store, doc, config, LIST_ORDER);
+	expect(listedCase.calculated[kept]).toBe("fixed");
+	expect(listedCase.calculated).not.toHaveProperty(dropped);
+	const opened = await readCaseData(store, {
+		reading: CASEDB_READING,
+		appId: APP_ID,
+		caseType: CASE_TYPE,
+		caseTypeSchemas: buildCaseTypeMap(doc),
+		caseListConfig: config,
+		caseId: listedCase.case_id,
+		ancestorDepth: 0,
+	});
+	if (opened.kind !== "row") throw new Error(opened.kind);
+	expect(opened.row.calculated).toEqual({ [detail.uuid]: "Bea" });
+});
+
 it("uses the displayed date when a named tile slot lost its native sort node", async () => {
 	const first = dateColumn(
 		testUuid("tile-visit-first"),
@@ -471,9 +576,12 @@ it("uses the displayed date when a named tile slot lost its native sort node", a
 		today: new Date("2026-05-06T12:00:00Z"),
 		projectProse: (template) => projectProseTemplate(template, doc).text,
 	};
-	expect(
-		textRows.map((row) => caseListOrderTerms(row, display, plan, textPick)),
-	).toEqual([
+	const terms = caseListOrderTermsForChoice(
+		plan,
+		caseListFilterContext(config.columns, display),
+		textPick,
+	);
+	expect(textRows.map(terms)).toEqual([
 		[{ text: "01/02/26", comparator: "text" }],
 		[{ text: "31/01/26", comparator: "text" }],
 	]);
@@ -495,6 +603,990 @@ it("uses the displayed date when a named tile slot lost its native sort node", a
 		rules,
 	);
 	expect(await listed(store, doc, config, chosen)).toEqual(["feb", "jan"]);
+});
+
+async function memberSearch(
+	names: Record<string, string>,
+	calculation: CalculatedSort | CalculatedSort[],
+	nameSort?: ColumnSort,
+	{ grouped, db }: { grouped?: boolean; db?: Kysely<Database> } = {},
+) {
+	const name = plainColumn(NAME, "case_name", "Name", {
+		sort: nameSort,
+		...(grouped && { tile: tileCell(0, 0, 12, 1) }),
+	});
+	const code = calculatedColumn(
+		testUuid("code"),
+		"Code",
+		term(prop(CASE_TYPE, "case_id")),
+		grouped ? { tile: tileCell(0, 1, 12, 1) } : {},
+	);
+	const config = resolveCaseListConfig({
+		columns: [name, code],
+		optimizations: true,
+		searchInputs: [],
+		calculatedSorts: Array.isArray(calculation) ? calculation : [calculation],
+		...(grouped && {
+			tile: { grouping: { identifier: "parent", headerRows: 1 } },
+		}),
+	});
+	const doc = buildDoc({
+		appId: APP_ID,
+		caseTypes: [{ name: CASE_TYPE, properties: [] }],
+		modules: [
+			{
+				name: "Members",
+				caseType: CASE_TYPE,
+				caseListMenuItem: {},
+				caseSearchConfig: {},
+				caseListConfig: config,
+			},
+		],
+	});
+	const members: typeof MEMBERS = {};
+	for (const [id, value] of Object.entries(names))
+		members[id] = [value, "", undefined];
+	const store = await seededStore(doc, members, db);
+	const read = async (
+		platform: "web-apps" | "android",
+		loadBehavior?: ColumnLoadBehavior,
+		choice = LIST_ORDER,
+		page = { offset: 0, limit: 10 },
+		drawLoad?: string,
+		filterBeforeSort?: true,
+	) => {
+		const list = { ...config, columns: [name, { ...code, loadBehavior }] };
+		const order = previewCaseStoreOrder(
+			{ ...doc.modules[doc.moduleOrder[0]], caseType: CASE_TYPE },
+			doc,
+			list,
+			"eng",
+			choice,
+			"search",
+			platform,
+		);
+		const result = await readCases(store, {
+			reading: SEARCH_READING,
+			tileGrouping: previewPlatformRules(platform).tileGrouping,
+			appId: APP_ID,
+			caseType: CASE_TYPE,
+			caseTypeSchemas: buildCaseTypeMap(doc),
+			caseListConfig: list,
+			order: { ...order, drawLoad },
+			filterBeforeSort,
+			searchPopulation: {
+				heldBy: { ownerIds: ["owner-a"] },
+				request: { maximum: 500 },
+			},
+			page,
+		});
+		if (result.kind !== "rows") throw new Error(result.kind);
+		return {
+			...result,
+			ids: result.rows.map((row) => row.case_id),
+			plan: order.plan,
+			list,
+		};
+	};
+	return { read, doc, config, store };
+}
+
+// On Web Apps a deferred list evaluates sort fields in EntitySorter.compare.
+// A negative wait makes evaluating the calculation observable.
+const negativeWait: CalculatedSort = {
+	uuid: testUuid("independent-id-order"),
+	expression: {
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(-1)), term(prop(CASE_TYPE, "case_id"))],
+	},
+	direction: "desc",
+	priority: 0,
+};
+const negativeWaitError = {
+	code: "22P02",
+	message: expect.stringContaining(SLEEP_NEGATIVE),
+};
+
+it("opens a deferred Web Apps Search with one hit without evaluating its only sort key", async () => {
+	const { read } = await memberSearch({ one: "Ana" }, negativeWait);
+	expect((await read("web-apps", "defer")).ids).toEqual(["one"]);
+	for (const platform of ["web-apps", "android"] as const) {
+		const failure = await read(platform).catch((error: unknown) => error);
+		expect(failure).toMatchObject(negativeWaitError);
+		const refusal = serverPreviewDataRefusalOf(failure);
+		if (!refusal) throw new Error("Expected a refusal the case list can show.");
+		const subject = previewDataRefusalSubject(refusal.reason, undefined);
+		expect(dataRefusalCopy("eng", "list", subject)).toMatchObject({
+			title: "A calculation stopped this case list",
+			body: expect.stringContaining("negative wait"),
+		});
+		expect(dataRefusalCopy("spa", "list", subject)).toMatchObject({
+			title: "Un cálculo detuvo esta lista de casos",
+			body: expect.stringContaining("espera negativo"),
+		});
+	}
+});
+
+it("evaluates an eager wait beyond the page even when a Web Apps pick replaces Default order", async () => {
+	const names = Object.fromEntries(
+		Array.from({ length: 50 }, (_, i) => [`visit-${i}`, "Ana"]),
+	);
+	const { read, doc, config } = await memberSearch(
+		{ ...names, last: "Zed" },
+		{
+			...negativeWait,
+			priority: 1,
+			expression: ifExpr(
+				eq(prop(CASE_TYPE, "case_name"), literal("Zed")),
+				negativeWait.expression,
+				term(prop(CASE_TYPE, "case_id")),
+			),
+		},
+		columnSort("asc", 0),
+	);
+	const byName = picks(doc, config, "web-apps", [NAME]);
+	const page = { offset: 0, limit: 50 };
+	// No independent rule breaks the ties after a pick. On a deferred
+	// list no comparison reaches Zed, so the first page can still open.
+	const first = await read("web-apps", "defer", byName, page);
+	expect(first.ids).toEqual(Object.keys(names).sort());
+	await expect(read("web-apps", undefined, byName, page)).rejects.toMatchObject(
+		negativeWaitError,
+	);
+});
+
+it.each(["android", "web-apps"] as const)(
+	"%s Quick Filter matches the UTC opening day of an independent Search order",
+	async (platform) => {
+		const opened = term(prop(CASE_TYPE, "date_opened"));
+		const rule: CalculatedSort = {
+			uuid: testUuid("opening-day-order"),
+			priority: 0,
+			direction: "asc",
+			expression: {
+				kind: "call",
+				fn: "sleep",
+				args: [term(literal(0)), opened],
+			},
+		};
+		const { read, store, doc, config } = await memberSearch({}, rule);
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: "one",
+				case_type: CASE_TYPE,
+				case_name: "Ana",
+				status: "open",
+				opened_on: new Date("2026-02-05T23:00:00-03:00"),
+				properties: {},
+			},
+		});
+		// Friday in UTC. The only field carrying the date is the order.
+		// Web Apps skips a singleton's comparison and completes it for
+		// filtering. Android projects the sort value itself. Without a
+		// wait both platforms read a separate calculated projection.
+		for (const expression of [rule.expression, opened]) {
+			config.calculatedSorts = [{ ...rule, expression }];
+			const { rows, list, plan } = await read(platform, "defer");
+			const matches = (text: string) => {
+				const page = readFilteredPage(
+					list.columns,
+					rows,
+					text,
+					searchDisplay(doc),
+					plan,
+					{
+						optimizations: true,
+						fuzzy: false,
+						rules: previewPlatformRules(platform).listFilter,
+						edited: true,
+						imageReference: () => undefined,
+					},
+				);
+				expect(page.refusal).toBeUndefined();
+				return page.rows.map(({ case_id }) => case_id);
+			};
+			expect(matches("2026-02-06")).toEqual(["one"]);
+			expect(matches("2026-02-05")).toEqual([]);
+			expect(matches("Fri")).toEqual([]);
+			expect(rows[0].calculated[rule.uuid]).toBe("2026-02-06");
+		}
+	},
+);
+
+it.each(["and", "or"] as const)(
+	"evaluates Search order %s left to right before folding a deciding comparison",
+	async (kind) => {
+		const name = term(prop(CASE_TYPE, "case_name"));
+		const id = term(prop(CASE_TYPE, "case_id"));
+		const waited = eq(
+			{ kind: "call", fn: "sleep", args: [term(literal(-1)), name] },
+			literal("Ana"),
+		);
+		const deciding =
+			kind === "and" ? lt(literal(2), literal(1)) : lt(literal(1), literal(2));
+		const join = (
+			left: CalculatedSort["expression"],
+			right: CalculatedSort["expression"],
+		) => (kind === "and" ? and(left, right) : or(left, right));
+		const order = (test: CalculatedSort["expression"]) => ({
+			...negativeWait,
+			expression: ifExpr(test, name, id),
+		});
+		const { read, config, store, doc } = await memberSearch(
+			{ one: "Ana" },
+			order(join(waited, deciding)),
+		);
+		for (const platform of ["android", "web-apps"] as const)
+			await expect(read(platform)).rejects.toMatchObject(negativeWaitError);
+		// For one hit Web Apps skips the comparison. Quick Filter still
+		// needs its failure, whether completed later or on the whole page.
+		for (const filterFirst of [undefined, true] as const) {
+			const { rows } = await read(
+				"web-apps",
+				"defer",
+				LIST_ORDER,
+				{ offset: 0, limit: 10 },
+				undefined,
+				filterFirst,
+			);
+			expect(rows[0].invalidWaits).toEqual([negativeWait.uuid]);
+			expect(rows[0].calculated[negativeWait.uuid]).toBeNull();
+		}
+
+		config.calculatedSorts = [order(join(deciding, waited))];
+		for (const [platform, loading] of [
+			["android", undefined],
+			["web-apps", undefined],
+			["web-apps", "defer"],
+		] as const) {
+			const { rows } = await read(platform, loading);
+			expect(rows[0].invalidWaits ?? []).toEqual([]);
+			expect(rows[0].calculated[negativeWait.uuid]).toBe(
+				kind === "and" ? "one" : "Ana",
+			);
+		}
+
+		// A blank comparison is false. Only OR reaches the next test.
+		const missing = eq(prop(CASE_TYPE, "external_id"), literal("X"));
+		config.calculatedSorts = [order(join(missing, waited))];
+		const { rows } = await read("web-apps", "defer");
+		expect(rows[0].invalidWaits ?? []).toEqual(
+			kind === "and" ? [] : [negativeWait.uuid],
+		);
+
+		// The device's list filter can split out a constant conjunct to
+		// keep it row-bound. Its position must survive that split.
+		const filtered = (predicate: CalculatedSort["expression"]) =>
+			store.query({
+				appId: APP_ID,
+				caseType: CASE_TYPE,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+				reading: CASEDB_READING,
+				predicate,
+			});
+		await expect(filtered(join(waited, deciding))).rejects.toMatchObject(
+			negativeWaitError,
+		);
+		await expect(filtered(join(deciding, waited))).resolves.toHaveLength(
+			kind === "and" ? 0 : 1,
+		);
+	},
+);
+
+it("keeps the wire order of Search range and selection tests containing waits", async () => {
+	const wait = (value: string | number): CalculatedSort["expression"] => ({
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(-1)), term(literal(value))],
+	});
+	const order = (test: CalculatedSort["expression"]) => ({
+		...negativeWait,
+		expression: ifExpr(test, term(literal("yes")), term(literal("no"))),
+	});
+	const { read, config } = await memberSearch(
+		{ one: "Ana" },
+		order(between(literal(2), { lower: wait(0), upper: literal(1) })),
+	);
+	await expect(read("android")).rejects.toMatchObject(negativeWaitError);
+	for (const test of [
+		between(literal(2), { lower: literal(3), upper: wait(4) }),
+		{
+			kind: "multi-select-contains",
+			quantifier: "all",
+			property: prop(CASE_TYPE, "case_name"),
+			values: [literal("Ben"), wait("Ana")],
+		},
+	] satisfies CalculatedSort["expression"][]) {
+		config.calculatedSorts = [order(test)];
+		const { rows } = await read("web-apps", "defer");
+		expect(rows[0].invalidWaits ?? []).toEqual([]);
+		expect(rows[0].calculated[negativeWait.uuid]).toBe("no");
+	}
+});
+
+it("evaluates every coalesce argument in a Search order but only the chosen if branch", async () => {
+	// XPathFuncExpr evaluates both arguments before XpathCoalesceFunc picks
+	// the nonblank ID. XPathIfFunc evaluates the selected branch alone.
+	const id = term(prop(CASE_TYPE, "case_id"));
+	const eager = coalesce(id, negativeWait.expression);
+	const { read, config, store } = await memberSearch(
+		{ a: "Ana" },
+		{ ...negativeWait, expression: eager },
+	);
+	const singleton = await read("web-apps", "defer");
+	expect(singleton.rows).toMatchObject([
+		{
+			case_id: "a",
+			calculated: { [negativeWait.uuid]: null },
+			invalidWaits: [negativeWait.uuid],
+		},
+	]);
+
+	await store.insert({
+		appId: APP_ID,
+		row: {
+			case_id: "b",
+			case_type: CASE_TYPE,
+			case_name: "Zora",
+			status: "open",
+			properties: {},
+		},
+	});
+	const loaders = [
+		["web-apps", undefined],
+		["web-apps", "defer"],
+		["android", undefined],
+	] as const;
+	for (const [platform, loading] of loaders)
+		await expect(read(platform, loading)).rejects.toMatchObject(
+			negativeWaitError,
+		);
+
+	config.calculatedSorts = [
+		{ ...negativeWait, expression: ifExpr(eq(id, literal("")), eager, id) },
+	];
+	for (const [platform, loading] of loaders) {
+		const { ids, rows } = await read(platform, loading);
+		expect(ids).toEqual(["b", "a"]);
+		for (const row of rows) {
+			expect(row.calculated[negativeWait.uuid]).toBe(row.case_id);
+			expect(row.invalidWaits ?? []).toEqual([]);
+		}
+	}
+});
+
+function replayOrder(threshold: 0 | 1): CalculatedSort {
+	// The same calculation always succeeds at zero and fails on its
+	// first wait at one, regardless of the random sequence.
+	let expression: CalculatedSort["expression"] = {
+		kind: "call",
+		fn: "sleep",
+		args: [
+			ifExpr(
+				lt({ kind: "call", fn: "random", args: [] }, literal(threshold)),
+				term(literal(-1)),
+				term(literal(0)),
+			),
+			term(prop(CASE_TYPE, "case_id")),
+		],
+	};
+	for (let level = 0; level < 7; level++)
+		expression = coalesce(term(literal("")), expression);
+	return { ...negativeWait, expression };
+}
+
+it("keeps a deferred replay limit separate from a negative wait until Web Apps needs the key", async () => {
+	const rule = replayOrder(0);
+	const { read, config, store } = await memberSearch({ a: "Ana" }, rule);
+	const page = (filterFirst?: true) =>
+		read(
+			"web-apps",
+			"defer",
+			LIST_ORDER,
+			{ offset: 0, limit: 1 },
+			undefined,
+			filterFirst,
+		);
+	// With one hit only Quick Filter might ask for this value. It comes
+	// from a later projection or from the whole page's comparison.
+	for (const filterFirst of [undefined, true] as const) {
+		const { ids, rows } = await page(filterFirst);
+		expect(ids).toEqual(["a"]);
+		expect(rows[0].calculated[rule.uuid]).toBeNull();
+		expect(rows[0].replayLimits).toEqual([rule.uuid]);
+		expect(rows[0].invalidWaits ?? []).toEqual([]);
+	}
+	await store.insert({
+		appId: APP_ID,
+		row: {
+			case_id: "b",
+			case_type: CASE_TYPE,
+			case_name: "Ben",
+			status: "open",
+			properties: {},
+		},
+	});
+	// Picking the first page now requires a comparison before filtering.
+	await expect(page(true)).rejects.toMatchObject({
+		code: "22P02",
+		message: expect.stringContaining(LIST_REPLAY_LIMIT),
+	});
+	config.calculatedSorts = [replayOrder(1)];
+	await expect(page(true)).rejects.toMatchObject(negativeWaitError);
+});
+
+it.each([true, false])(
+	"reports the first required comparison when both errors affect matches (limit first: %s)",
+	async (limitFirst) => {
+		const limited = { ...replayOrder(0), uuid: testUuid("limited-order") };
+		const first = limitFirst ? limited : negativeWait;
+		// Keep the physical fields in the same order. Only priority changes.
+		const rules = [negativeWait, limited].map((key) => ({
+			...key,
+			priority: key === first ? 0 : 1,
+		}));
+		const { read, doc } = await memberSearch(
+			{ a: "Clinic A", b: "Clinic B" },
+			rules,
+		);
+		// With a cache the name matches before the filter needs any sort.
+		const { rows, list, plan } = await read(
+			"web-apps",
+			"cache-and-defer",
+			LIST_ORDER,
+			{ offset: 0, limit: 10 },
+			undefined,
+			true,
+		);
+		expect(rows).toHaveLength(2);
+		for (const row of rows)
+			expect(Object.keys(row.sortPeers ?? {})[0]).toBe(first.uuid);
+		const filter = (page: typeof rows) =>
+			readFilteredPage(list.columns, page, "clinic", searchDisplay(doc), plan, {
+				optimizations: true,
+				fuzzy: false,
+				rules: previewPlatformRules("web-apps").listFilter,
+				edited: true,
+				imageReference: () => undefined,
+			});
+		for (const row of rows) expect(filter([row]).rows).toEqual([row]);
+		expect(filter(rows).refusal?.reason.kind).toBe(
+			limitFirst ? "list-replay-limit" : "negative-sort-wait",
+		);
+	},
+);
+
+it("keeps a selected coalesce draw across Android Search pages and evaluates a hidden wait containing a draw", async () => {
+	const draw = (wait: number): CalculatedSort["expression"] => ({
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(wait)), { kind: "call", fn: "uuid", args: [] }],
+	});
+	const blank = term(literal(""));
+	const rule: CalculatedSort = {
+		uuid: testUuid("coalesce-draw"),
+		priority: 0,
+		direction: "asc",
+		// Both selection passes reach their fallback after the eager pass.
+		expression: coalesce(blank, coalesce(blank, draw(0))),
+	};
+	const { read, config } = await memberSearch(
+		{ a: "Ana", b: "Ben", c: "Cal", d: "Dee" },
+		rule,
+	);
+	const page = async (load: string, offset: number, limit: number) => {
+		const { rows } = await read(
+			"android",
+			undefined,
+			LIST_ORDER,
+			{ offset, limit },
+			load,
+		);
+		return rows.map((row) => ({
+			id: row.case_id,
+			key: String(row.calculated[rule.uuid]),
+		}));
+	};
+	const load = testUuid("first-search-draw");
+	const first = await page(load, 0, 2);
+	const second = await page(load, 2, 2);
+	expect(first).toHaveLength(2);
+	expect(second).toHaveLength(2);
+	const rows = [...first, ...second];
+	expect(rows.map(({ id }) => id).sort()).toEqual(["a", "b", "c", "d"]);
+	const keys = rows.map(({ key }) => key);
+	expect(new Set(keys).size).toBe(4);
+	for (const key of keys)
+		expect(key).toMatch(
+			/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+		);
+	expect(keys).toEqual([...keys].sort());
+	expect(await page(load, 0, 4)).toEqual(rows);
+	expect(await page(testUuid("next-search-draw"), 0, 4)).not.toEqual(rows);
+
+	config.calculatedSorts = [
+		{
+			...rule,
+			expression: coalesce(term(prop(CASE_TYPE, "case_id")), draw(-1)),
+		},
+	];
+	await expect(page(load, 0, 2)).rejects.toMatchObject(negativeWaitError);
+	await expect(read("web-apps", "defer")).rejects.toMatchObject(
+		negativeWaitError,
+	);
+});
+
+it("skips a deferred Web Apps Search calculation when names already decide the order", async () => {
+	const { read } = await memberSearch(
+		{ a: "Ana", b: "Zora", c: "Ben" },
+		{ ...negativeWait, priority: 1 },
+		columnSort("asc", 0),
+	);
+	expect((await read("web-apps", "defer")).ids).toEqual(["a", "c", "b"]);
+	await expect(read("web-apps")).rejects.toMatchObject(negativeWaitError);
+	await expect(read("web-apps", "cache")).rejects.toMatchObject(
+		negativeWaitError,
+	);
+});
+
+it("compares deferred keys only within surviving numeric ties on a complete Web Apps Search", async () => {
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const { read, doc, config } = await memberSearch(
+		{ a: "001", b: "1", c: "012", d: "011" },
+		{
+			...negativeWait,
+			priority: 1,
+			label: "Next visit",
+			expression: concat(
+				term(literal("Visit ")),
+				ifExpr(
+					eq(prop(CASE_TYPE, "case_id"), literal("a")),
+					negativeWait.expression,
+					name,
+				),
+			),
+		},
+		columnSort("asc", 0, undefined, undefined, "integer"),
+	);
+	const filtered = async (choice: CaseListSortChoice, limit = 4) => {
+		const { rows, list, plan } = await read(
+			"web-apps",
+			"defer",
+			choice,
+			{ offset: 0, limit },
+			undefined,
+			true,
+		);
+		return (text: string) =>
+			readFilteredPage(list.columns, rows, text, searchDisplay(doc), plan, {
+				optimizations: true,
+				fuzzy: false,
+				rules: previewPlatformRules("web-apps").listFilter,
+				edited: true,
+				imageReference: () => undefined,
+				sortChoice: choice,
+			});
+	};
+	const failed = {
+		rows: [],
+		refusal: { reason: { kind: "negative-sort-wait" } },
+	};
+	const own = await filtered(LIST_ORDER);
+	// Name matches before the wait. Filtering out 1 breaks the numeric
+	// tie with 001, even when two other rows are still present.
+	expect(own("0").rows.map((row) => row.case_id)).toEqual(["a", "d", "c"]);
+	expect(own("1")).toMatchObject(failed);
+	expect(own("")).toMatchObject(failed);
+	expect(own("missing")).toMatchObject(failed);
+	const pick = picks(doc, config, "web-apps", [negativeWait.uuid]);
+	const picked = await filtered(pick);
+	expect(picked("00").rows.map((row) => row.case_id)).toEqual(["a"]);
+	expect(picked("0")).toMatchObject(failed);
+	// The same choice fails unfiltered and on a partial page, whose
+	// comparisons have to run before the local filter.
+	await expect(read("web-apps", "defer", pick)).rejects.toMatchObject(
+		negativeWaitError,
+	);
+	await expect(filtered(pick, 1)).rejects.toMatchObject(negativeWaitError);
+});
+
+it("shares a deferred draw with Quick Filter when a whole Search tile group fits", async () => {
+	const { read, doc, config } = await memberSearch(
+		{ a: "Ana", b: "Cal", c: "Ben" },
+		{
+			...negativeWait,
+			label: "Next visit",
+			priority: 1,
+			comparator: "text",
+			expression: ifExpr(
+				eq(prop(CASE_TYPE, "case_id"), literal("a")),
+				negativeWait.expression,
+				{ kind: "call", fn: "uuid", args: [] },
+			),
+		},
+		columnSort("asc", 0),
+		{ grouped: true },
+	);
+	const choice = picks(doc, config, "web-apps", [negativeWait.uuid]);
+	const { rows, list, plan, grouped } = await read(
+		"web-apps",
+		"defer",
+		choice,
+		{ offset: 0, limit: 1 },
+		undefined,
+		true,
+	);
+	expect(grouped?.totalGroupCount).toBe(1);
+	const keys = rows.map((row) => row.calculated[negativeWait.uuid]);
+	expect(keys).toEqual([expect.any(String), expect.any(String), null]);
+	expect(keys[0]).not.toBe(keys[1]);
+	expect(keys.slice(0, 2)).toEqual(keys.slice(0, 2).sort().reverse());
+	const matches = readFilteredPage(
+		list.columns,
+		rows,
+		"Ana",
+		searchDisplay(doc),
+		plan,
+		{
+			optimizations: true,
+			fuzzy: false,
+			rules: previewPlatformRules("web-apps").listFilter,
+			edited: true,
+			imageReference: () => undefined,
+			sortChoice: choice,
+		},
+	);
+	expect(matches.rows.map((row) => row.case_id)).toEqual(["a"]);
+});
+
+it("keeps valid quick filter values beside failed waits on the same deferred Search page", async () => {
+	const id = term(prop(CASE_TYPE, "case_id"));
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const direct = testUuid("direct-wait");
+	const nested = testUuid("nested-wait");
+	const { read } = await memberSearch(
+		{
+			a: "Max",
+			b: "Ana",
+			c: "Lana",
+			d: "Bea",
+			e: "Nia",
+			f: "Cal",
+			g: "Zora",
+		},
+		[
+			{
+				uuid: direct,
+				priority: 1,
+				direction: "asc",
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [
+						ifExpr(
+							eq(name, literal("Lana")),
+							term(literal(-1)),
+							term(literal(0)),
+						),
+						ifExpr(eq(name, literal("Max")), term(literal("")), id),
+					],
+				},
+			},
+			{
+				uuid: nested,
+				priority: 2,
+				direction: "asc",
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [
+						term(literal(1)),
+						ifExpr(eq(name, literal("Max")), negativeWait.expression, name),
+					],
+				},
+			},
+		],
+		columnSort("asc", 0),
+	);
+	const page = await read("web-apps", "defer", LIST_ORDER, {
+		offset: 3,
+		limit: 3,
+	});
+	expect(page).toMatchObject({
+		searchMatchCount: 7,
+		totalCount: 7,
+		pageOffset: 3,
+		pageSize: 3,
+	});
+	// Max has a genuine blank in the first key. Its nested wait fails in
+	// the second key, where the same batch must recover both neighbors.
+	expect(
+		page.rows.map(({ case_id, calculated, invalidWaits }) => [
+			case_id,
+			calculated[direct],
+			calculated[nested],
+			invalidWaits ?? [],
+		]),
+	).toEqual([
+		["c", null, "Lana", [direct]],
+		["a", "", null, [nested]],
+		["e", "e", "Nia", []],
+	]);
+});
+
+it("batches a full deferred Search page of negative waits without retrying individual cells", async () => {
+	let statements = 0;
+	let errors = 0;
+	const pool = new Pool({ connectionString: dbHandle.uri, max: 1 });
+	const db = new Kysely<Database>({
+		dialect: new PostgresDialect({ pool }),
+		log: (event) => {
+			statements++;
+			if (event.level === "error") errors++;
+		},
+	});
+	try {
+		const id = term(prop(CASE_TYPE, "case_id"));
+		const prefix = term(literal("Code "));
+		const nested = testUuid("concat-negative-wait");
+		const mixed = testUuid("concat-conditional-wait");
+		const { read } = await memberSearch(
+			{},
+			[
+				{ ...negativeWait, priority: 1 },
+				{
+					uuid: nested,
+					priority: 2,
+					direction: "asc",
+					expression: concat(prefix, negativeWait.expression),
+				},
+				{
+					uuid: mixed,
+					priority: 3,
+					direction: "asc",
+					expression: concat(
+						prefix,
+						ifExpr(eq(id, literal("member-25")), negativeWait.expression, {
+							kind: "call",
+							fn: "sleep",
+							args: [term(literal(1)), id],
+						}),
+					),
+				},
+			],
+			columnSort("asc", 0),
+			{ db },
+		);
+		await dbHandle.pool.query(
+			`insert into cases
+				(case_id, case_name, case_type, app_id, project_id, owner_id, status,
+				 opened_on, modified_on, properties)
+			select 'member-' || n, 'Name ' || n, $1, $2, $3, 'owner-a', 'open',
+				now(), now(), '{}'
+			from generate_series(1, 50) n`,
+			[CASE_TYPE, APP_ID, PROJECT_ID],
+		);
+		const page = (limit: number) =>
+			read("web-apps", "defer", LIST_ORDER, { offset: 0, limit });
+		statements = 0;
+		errors = 0;
+		expect((await page(1)).rows).toHaveLength(1);
+		const oneRow = statements;
+		expect(oneRow).toBeGreaterThan(0);
+		statements = 0;
+		const { rows } = await page(50);
+		expect(rows).toHaveLength(50);
+		const ids = new Set(rows.map((row) => row.case_id));
+		expect(ids.size).toBe(50);
+		expect(ids.has("member-25")).toBe(true);
+		for (const row of rows) {
+			// A failed argument fails the whole concat, without leaving its
+			// prefix. Only one row takes the negative branch of the last key.
+			const failed = row.case_id === "member-25";
+			const invalid = [negativeWait.uuid, nested];
+			if (failed) invalid.push(mixed);
+			expect(row.invalidWaits).toHaveLength(invalid.length);
+			expect(row.invalidWaits).toEqual(expect.arrayContaining(invalid));
+			expect(row.calculated[negativeWait.uuid]).toBeNull();
+			expect(row.calculated[nested]).toBeNull();
+			expect(row.calculated[mixed]).toBe(failed ? null : `Code ${row.case_id}`);
+		}
+		expect(errors).toBe(0);
+		expect(statements).toBeLessThanOrEqual(oneRow);
+		expect(statements).toBeLessThan(rows.length);
+	} finally {
+		await db.destroy();
+	}
+});
+
+it("compares only folded name ties in deferred Search before paging the results", async () => {
+	// Émile ties Emile. Their descending IDs reverse Preview's final tie-break.
+	// Zora has no tie, so its negative wait must never run, even on its page.
+	const id = term(prop(CASE_TYPE, "case_id"));
+	const wait = ifExpr(
+		eq(id, literal("c")),
+		term(literal(-1)),
+		term(literal(0)),
+	);
+	const { read } = await memberSearch(
+		{ a: "Émile", b: "Emile", c: "Zora" },
+		{
+			...negativeWait,
+			priority: 1,
+			expression: { kind: "call", fn: "sleep", args: [wait, id] },
+		},
+		columnSort("asc", 0),
+	);
+	const page = (offset: number) =>
+		read("web-apps", "defer", LIST_ORDER, { offset, limit: 1 });
+	expect((await page(0)).ids).toEqual(["b"]);
+	expect((await page(2)).ids).toEqual(["c"]);
+});
+
+function searchDisplay(doc: BlueprintDoc): ColumnDisplayContext {
+	return {
+		reading: "results",
+		calculatedTemporalTypes: new Map(),
+		caseProperties: [],
+		today: new Date("2026-05-06T12:00:00Z"),
+		projectProse: (template) => projectProseTemplate(template, doc).text,
+	};
+}
+
+it("keeps deferred waits with their cases across batches in one Web Apps Search tile group", async () => {
+	const id = term(prop(CASE_TYPE, "case_id"));
+	const { read, doc } = await memberSearch(
+		{},
+		{
+			...negativeWait,
+			priority: 1,
+			expression: ifExpr(
+				or(eq(id, literal("member-2")), eq(id, literal("member-1"))),
+				negativeWait.expression,
+				{ kind: "call", fn: "sleep", args: [term(literal(0)), id] },
+			),
+		},
+		columnSort("asc", 0),
+		{ grouped: true },
+	);
+	// All 101 cases lack a parent. Name orders them by descending number,
+	// with failed waits in the last slot of one batch and the first of the next.
+	await dbHandle.pool.query(
+		`insert into cases
+			(case_id, case_name, case_type, app_id, project_id, owner_id, status,
+			 opened_on, modified_on, properties)
+		select 'member-' || n,
+			case when n = 1 then 'South Clinic'
+				else 'North Clinic ' || lpad((101 - n)::text, 3, '0') end,
+			$1, $2, $3, 'owner-a', 'open', now(), now(), '{}'
+		from generate_series(1, 101) n`,
+		[CASE_TYPE, APP_ID, PROJECT_ID],
+	);
+	const { grouped, list, plan } = await read("web-apps", "defer", LIST_ORDER, {
+		offset: 0,
+		limit: 1,
+	});
+	if (!grouped) throw new Error("Expected grouped Search results.");
+	expect(grouped.totalGroupCount).toBe(1);
+	const { rows, keyOf } = groupedPageRows(grouped);
+	expect(rows).toHaveLength(101);
+	for (const [index, row] of rows.entries()) {
+		const failed = index >= 99;
+		expect(row.case_id).toBe(`member-${101 - index}`);
+		expect(row.invalidWaits ?? []).toEqual(failed ? [negativeWait.uuid] : []);
+		expect(row.calculated[negativeWait.uuid]).toBe(failed ? null : row.case_id);
+	}
+	const display = searchDisplay(doc);
+	const filter = (text: string) =>
+		readFilteredPage(list.columns, rows, text, display, plan, {
+			optimizations: true,
+			fuzzy: false,
+			rules: previewPlatformRules("web-apps").listFilter,
+			edited: true,
+			imageReference: () => undefined,
+		});
+	// Only South Clinic reaches the failed wait. Clear restores the whole card.
+	expect(filter("Clinic").rows).toEqual(rows);
+	expect(filter("North")).toMatchObject({
+		rows: [],
+		refusal: { reason: { kind: "negative-sort-wait" } },
+	});
+	const cleared = filter("");
+	expect(cleared.refusal).toBeUndefined();
+	expect(tileGroupCards(cleared.rows, keyOf)).toEqual(grouped.groups);
+});
+
+it("fails a deferred Web Apps Search when a tie beyond the first page needs the calculation", async () => {
+	const { read, doc, config } = await memberSearch(
+		{ a: "Ana", b: "Émile", c: "Emile" },
+		{ ...negativeWait, priority: 1 },
+		columnSort("asc", 0),
+	);
+	// The worker's pick replaces the whole order, even for tied names.
+	const byName = picks(doc, config, "web-apps", [NAME, NAME]);
+	const picked = await read("web-apps", "defer", byName);
+	expect(picked.ids).toEqual(["b", "c", "a"]);
+	await expect(
+		read("web-apps", "defer", LIST_ORDER, { offset: 0, limit: 1 }),
+	).rejects.toMatchObject(negativeWaitError);
+});
+
+it("normalizes Search sort values only when the platform loads asynchronous entities", async () => {
+	const sort = testUuid("independent-name-order");
+	const { read, doc } = await memberSearch(
+		{ a: "Émile", b: "Emile", c: "Zora", d: "\u0301", e: "\u1ab0" },
+		{
+			uuid: sort,
+			expression: {
+				kind: "call",
+				fn: "sleep",
+				args: [term(literal(0)), term(prop(CASE_TYPE, "case_name"))],
+			},
+			direction: "asc",
+			comparator: "text",
+			blanks: "last",
+			priority: 0,
+		},
+	);
+	const raw = ["b", "c", "a", "d", "e"];
+	// U+0301 becomes blank and goes last. The mark outside the block stays.
+	const folded = ["a", "b", "c", "e", "d"];
+	for (const platform of ["web-apps", "android"] as const) {
+		expect((await read(platform)).ids).toEqual(raw);
+		const deferred = await read(platform, "defer");
+		expect(deferred.ids).toEqual(folded);
+		expect(deferred.rows[0].calculated[sort]).toBe("Émile");
+	}
+	// Name has no sort of its own, so a pick reads the raw template.
+	const picked = await read("android", "defer", {
+		picks: [{ column: NAME, reversed: false }],
+		thenListOrder: true,
+	});
+	expect(picked.ids).toEqual(raw);
+	expect((await read("web-apps", "cache")).ids).toEqual(raw);
+	expect((await read("android", "cache")).ids).toEqual(folded);
+	// Name is uncached. Its raw template matches Emile exactly and Émile
+	// fuzzily. Formplayer retains that score order within the folded tie.
+	const { rows, list, plan, ids } = await read("web-apps", "cache-and-defer");
+	expect(ids).toEqual(folded);
+	const matches = rowsMatchingFilterText(
+		list.columns,
+		rows,
+		"emile",
+		searchDisplay(doc),
+		plan,
+		{
+			optimizations: true,
+			fuzzy: true,
+			rules: previewPlatformRules("web-apps").listFilter,
+			edited: true,
+			imageReference: () => undefined,
+			sortChoice: LIST_ORDER,
+		},
+	);
+	expect(matches.map(({ case_id }) => case_id)).toEqual(["b", "a"]);
 });
 
 describe("a pick and the filter's closeness on Web Apps with fuzzy search", () => {
@@ -550,5 +1642,63 @@ describe("a pick and the filter's closeness on Web Apps with fuzzy search", () =
 			thenListOrder: false,
 		};
 		expect(await shown(choice)).toEqual(["t-2", "t-1"]);
+	});
+});
+
+it("stops deferred Search calculations at a failed wait but reports a chosen fallback's error", async () => {
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const wait = (
+		value: CalculatedSort["expression"],
+	): CalculatedSort["expression"] => ({
+		kind: "call",
+		fn: "sleep",
+		args: [
+			ifExpr(eq(name, literal("Ana")), term(literal(-1)), term(literal(0))),
+			value,
+		],
+	});
+	const rule: CalculatedSort = {
+		...negativeWait,
+		priority: 1,
+		expression: ifExpr(eq(wait(name), literal("Ben")), term(literal("ok")), {
+			kind: "call",
+			fn: "uuid",
+			args: [term(literal(10_001))],
+		}),
+	};
+	// The failed argument would leave a date with no day if concat kept
+	// running and its result reached the date parser.
+	const date: CalculatedSort = {
+		uuid: testUuid("deferred-date-with-wait"),
+		priority: 2,
+		direction: "asc",
+		expression: {
+			kind: "date-coerce",
+			value: concat(term(literal("2026-02-")), wait(term(literal("10")))),
+		},
+	};
+	const { read } = await memberSearch(
+		{ a: "Ana", b: "Ben", c: "Cal" },
+		[rule, date],
+		columnSort("asc", 0),
+	);
+	const page = (offset: number) =>
+		read("web-apps", "defer", LIST_ORDER, { offset, limit: 2 });
+	const { rows } = await page(0);
+	expect(
+		rows.map((row) => [
+			row.case_id,
+			row.calculated[rule.uuid],
+			row.calculated[date.uuid],
+			row.invalidWaits ?? [],
+		]),
+	).toEqual([
+		["a", null, null, expect.arrayContaining([rule.uuid, date.uuid])],
+		["b", "ok", "2026-02-10", []],
+	]);
+	// Cal really is a false comparison, so its oversized uuid must fail.
+	await expect(page(2)).rejects.toMatchObject({
+		code: "22P02",
+		message: expect.stringContaining("nova_uuid_length_over_limit"),
 	});
 });

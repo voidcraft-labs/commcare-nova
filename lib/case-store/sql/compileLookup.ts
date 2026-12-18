@@ -142,37 +142,53 @@ export function workerLookupSchemas(
 
 function workerLookupRows(
 	rows: readonly LookupFixtureRow[],
+	heldDraws: boolean,
 ): RawBuilder<unknown> {
 	// WITH ORDINALITY preserves restore order, including equal rows and
 	// remote rows without a Nova identity. Values remain a bound parameter.
+	// A held draw follows the row across a refresh, even if another ID
+	// moved. A repeated ID also needs its occurrence among equal IDs.
+	const seen = heldDraws ? new Map<string, number>() : undefined;
 	const encoded = JSON.stringify(
-		rows.map((row) => ({
-			id: row.id,
-			values: row.values,
-			content: { attributes: row.attributes, occurrences: row.occurrences },
-		})),
+		rows.map((row) => {
+			let occurrence: number | undefined;
+			if (seen && row.id) {
+				occurrence = seen.get(row.id) ?? 0;
+				seen.set(row.id, occurrence + 1);
+			}
+			return {
+				id: row.id,
+				occurrence,
+				values: row.values,
+				content: { attributes: row.attributes, occurrences: row.occurrences },
+			};
+		}),
 	);
-	return sql`SELECT item->>'id' AS id,item->'values' AS values,item->'content' AS content,position AS order_key
+	const drawOrdinal = heldDraws
+		? sql`, coalesce(item->>'occurrence', position::text) AS draw_ordinal`
+		: sql``;
+	return sql`SELECT item->>'id' AS id,item->'values' AS values,item->'content' AS content,position AS order_key${drawOrdinal}
 		FROM jsonb_array_elements(${encoded}::jsonb) WITH ORDINALITY AS source(item,position)`;
 }
 
 export type WorkerLookupRowsSource = (
 	tableId: string,
 	rows: readonly LookupFixtureRow[],
+	heldDraws: boolean,
 ) => RawBuilder<unknown>;
 
 /** Share each referenced table's captured rows across one SQL statement. */
 export function collectWorkerLookupCtes() {
 	const tables = new Map<
 		string,
-		{ name: string; rows: readonly LookupFixtureRow[] }
+		{ name: string; rows: readonly LookupFixtureRow[]; heldDraws: boolean }
 	>();
-	const source: WorkerLookupRowsSource = (tableId, rows) => {
+	const source: WorkerLookupRowsSource = (tableId, rows, heldDraws) => {
 		let table = tables.get(tableId);
 		if (!table) {
-			table = { name: `worker_lookup_${tables.size}`, rows };
+			table = { name: `worker_lookup_${tables.size}`, rows, heldDraws };
 			tables.set(tableId, table);
-		}
+		} else table.heldDraws ||= heldDraws;
 		return sql.id(table.name);
 	};
 	return {
@@ -180,8 +196,8 @@ export function collectWorkerLookupCtes() {
 		appendCtes: () =>
 			sql.join(
 				[...tables.values()].map(
-					({ name, rows }) =>
-						sql`, ${sql.id(name)} AS MATERIALIZED (${workerLookupRows(rows)})`,
+					({ name, rows, heldDraws }) =>
+						sql`, ${sql.id(name)} AS MATERIALIZED (${workerLookupRows(rows, heldDraws)})`,
 				),
 				sql``,
 			),
@@ -196,6 +212,32 @@ export interface LookupRowScope {
 
 /** Module-scoped expression builder (same idiom as the sibling compilers). */
 const eb = expressionBuilder<Database, keyof Database>();
+
+/** Each fixture predicate runs in the row's context, still anchored to
+ * the outer case. A stored row has a unique ID. Restored rows may
+ * share an ID or have none, so they also carry a draw ordinal. */
+function lookupRowContext(
+	ctx: ExpressionCompileContext,
+	tableId: string,
+	rowAlias: string,
+) {
+	return {
+		...ctx,
+		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
+		lookupRowScope: { tableId, rowAlias },
+		drawRowKeys: [
+			...(ctx.drawRowKeys ?? []),
+			`${rowAlias}.id`,
+			...(ctx.lookupTableSchemas?.projection
+				? [
+						ctx.nextSortDraw
+							? `${rowAlias}.draw_ordinal`
+							: `${rowAlias}.order_key`,
+					]
+				: []),
+		],
+	};
+}
 
 /** Compile a `table-lookup` expression to its first-match scalar subquery. */
 export function compileTableLookup(
@@ -225,10 +267,10 @@ export function compileTableLookup(
 	// a relation walk's inner predicate compiles at an incremented
 	// depth, so its alias can never shadow an outer lookup's row.
 	const rowAlias = `lkr_${ctx.relationPathDepth ?? 0}`;
-	const whereExpr = compilePredicate(expr.where, {
-		...ctx,
-		lookupRowScope: { tableId: expr.tableId, rowAlias },
-	});
+	const whereExpr = compilePredicate(
+		expr.where,
+		lookupRowContext(ctx, expr.tableId, rowAlias),
+	);
 
 	return projectLookupRows(ctx, expr.tableId, rowAlias)
 		.where(whereExpr)
@@ -263,11 +305,7 @@ export function compileLookupCollection(
 ) {
 	const rowAlias = `lkr_${ctx.relationPathDepth ?? 0}`;
 	let query = projectLookupRows(ctx, expr.tableId, rowAlias);
-	const rowContext = {
-		...ctx,
-		relationPathDepth: (ctx.relationPathDepth ?? 0) + 1,
-		lookupRowScope: { tableId: expr.tableId, rowAlias },
-	};
+	const rowContext = lookupRowContext(ctx, expr.tableId, rowAlias);
 	const compilePredicate = ctx.compilePredicate;
 	if (expr.where.length > 0 && compilePredicate === undefined)
 		throw new Error(
@@ -277,10 +315,22 @@ export function compileLookupCollection(
 				slot: "A fixture row collection can filter the worker’s rows.",
 			}),
 		);
-	if (compilePredicate !== undefined)
-		for (const where of expr.where)
-			query = query.where(compilePredicate(where, rowContext));
+	if (compilePredicate !== undefined && expr.where.length)
+		query = query.where(
+			compilePredicate(collectionCondition(expr.where), rowContext),
+		);
 	return { query, rowAlias, rowContext };
+}
+
+/** Keep consecutive Boolean brackets in one predicate. Separate SQL
+ * WHERE clauses can be reordered, losing a reached wait or evaluating
+ * one on a row already excluded. Preserve every test for the predicate
+ * compiler, including a constant false after an earlier wait. */
+export function collectionCondition(
+	filters: readonly DomainExpression[],
+): DomainExpression {
+	const [first, ...rest] = filters;
+	return rest.length ? { kind: "and", clauses: [first, ...rest] } : first;
 }
 
 function projectLookupRows(
@@ -296,9 +346,10 @@ function projectLookupRows(
 		const rows = projection.rows.get(tableId);
 		if (!rows)
 			throw new Error("This worker’s current lookup rows are unavailable.");
+		const heldDraws = ctx.nextSortDraw !== undefined;
 		const source =
-			ctx.workerLookupRowsSource?.(tableId, rows) ??
-			sql`(${workerLookupRows(rows)})`;
+			ctx.workerLookupRowsSource?.(tableId, rows, heldDraws) ??
+			sql`(${workerLookupRows(rows, heldDraws)})`;
 		query = ctx.db.selectFrom(
 			source.as(rowAlias),
 		) as unknown as DynamicLookupRowsQuery;

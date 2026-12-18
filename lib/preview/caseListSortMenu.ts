@@ -15,6 +15,7 @@ import type {
 	Column,
 	SortDirection,
 } from "@/lib/domain";
+import { namedTileHeading } from "./caseTileRendering";
 import type { PreviewPlatformRules } from "./platform";
 
 /** One pick: the column whose field or carrier orders the list, and whether
@@ -65,6 +66,7 @@ type SortMenuColumn =
 interface SortField {
 	readonly id?: string;
 	readonly namedHeading?: boolean;
+	readonly slotHeading?: string;
 	readonly column: SortMenuColumn;
 	readonly hidden: boolean;
 	readonly rule:
@@ -76,6 +78,12 @@ function detailFields(
 	plan: CaseListOrderPlan,
 	columns: readonly Column[],
 ): readonly SortField[] {
+	const sources = new Map<string, Column>();
+	if (plan.carriers.length || plan.workerSortFields)
+		for (const column of columns) {
+			const id = column.uuid;
+			if (!sources.has(id)) sources.set(id, column);
+		}
 	const fields: SortField[] = [
 		...plan.fields.map((field) => ({
 			column: field.column,
@@ -83,9 +91,7 @@ function detailFields(
 			rule: field.rule,
 		})),
 		...plan.carriers.flatMap((carrier) => {
-			const column = columns.find(
-				(candidate) => candidate.uuid === carrier.column,
-			);
+			const column = sources.get(carrier.column);
 			return column === undefined
 				? []
 				: [{ column, hidden: true, rule: carrier.rule }];
@@ -107,16 +113,19 @@ function detailFields(
 		})),
 	];
 	if (!plan.workerSortFields) return fields;
-	const byRank = new Map(
-		fields.flatMap((field) =>
-			field.rule === undefined ? [] : [[field.rule.order, field] as const],
-		),
-	);
-	return plan.workerSortFields.flatMap(({ id, column, rank, hasHeading }) => {
+	const byRank = new Map<number, SortField>();
+	const byColumn = new Map<string, SortField>();
+	for (const field of fields) {
+		if (field.rule) byRank.set(field.rule.order, field);
+		// A link and its carrier share a column. The slot shows the first
+		// field's label, even when a later field supplies its ordering rule.
+		const id = field.column.uuid;
+		if (!byColumn.has(id)) byColumn.set(id, field);
+	}
+	return plan.workerSortFields.flatMap((slot) => {
+		const { id, column, rank, hasHeading } = slot;
 		const byOrder = rank === undefined ? undefined : byRank.get(rank);
-		const own =
-			(id === column ? byOrder : undefined) ??
-			fields.find((field) => field.column.uuid === column);
+		const own = (id === column ? byOrder : undefined) ?? byColumn.get(column);
 		return own === undefined
 			? []
 			: [
@@ -124,6 +133,10 @@ function detailFields(
 						...own,
 						id,
 						namedHeading: hasHeading,
+						slotHeading:
+							id === column
+								? undefined
+								: (namedTileHeading(slot, sources) ?? ""),
 						rule: byOrder?.rule,
 					},
 				];
@@ -180,15 +193,16 @@ export function caseListSortOptions(args: {
 }): readonly CaseListSortOption[] {
 	const { plan, columns, rules, tiled, choice } = args;
 	const fields = detailFields(plan, columns);
-	const nameOf = (field: SortField) =>
-		field.namedHeading === true &&
-		(field.id !== field.column.uuid || field.rule === undefined)
-			? field.column.header || "\u00a0"
-			: field.hidden
-				? (field.rule?.label?.text ?? "")
-				: field.column.kind === "overdue-marker"
-					? ""
-					: field.column.header;
+	const nameOf = (field: SortField) => {
+		if (field.slotHeading !== undefined) return field.slotHeading;
+		if (field.namedHeading && field.rule === undefined)
+			return field.column.header || "\u00a0";
+		if (field.hidden) return field.rule?.label?.text ?? "";
+		return field.column.kind === "overdue-marker" ? "" : field.column.header;
+	};
+	const pick = choice.picks[0];
+	const ordered =
+		pick && rules.lists === "named-fields" ? [] : listOrderFields(fields);
 	const listed =
 		rules.lists === "named-fields"
 			? fields.filter(
@@ -197,9 +211,11 @@ export function caseListSortOptions(args: {
 						((!field.hidden && field.column.kind !== "overdue-marker") ||
 							nameOf(field) !== ""),
 				)
-			: listOrderFields(fields).filter((field) => tiled || !field.hidden);
-	const pick = choice.picks[0];
-	const ordered = listOrderFields(fields);
+			: ordered.filter((field) => tiled || !field.hidden);
+	const priorities =
+		pick || rules.marks === "pick-only"
+			? undefined
+			: new Map(ordered.map((field, index) => [field, index + 1]));
 	return listed.map((field): CaseListSortOption => {
 		const option = {
 			...(field.id !== undefined && { id: field.id }),
@@ -219,13 +235,12 @@ export function caseListSortOptions(args: {
 						: arrowOf(direction, pick.reversed),
 			};
 		}
-		if (rules.marks === "pick-only") return option;
-		const place = ordered.indexOf(field);
-		if (place < 0) return option;
+		const priority = priorities?.get(field);
+		if (priority === undefined) return option;
 		return {
 			...option,
 			arrow: arrowOf(direction, false),
-			...(ordered.length > 1 && { priority: place + 1 }),
+			...(ordered.length > 1 && { priority }),
 		};
 	});
 }
@@ -245,13 +260,13 @@ export function pickCaseListSort(
 	rules: PreviewPlatformRules["sortMenu"],
 ): CaseListSortChoice {
 	const latest = choice.picks[0];
-	const ordered = listOrderFields(detailFields(plan, columns));
-	const reversed =
-		latest === undefined
-			? rules.firstPickOfOnlyRule === "reverses" &&
-				ordered.length === 1 &&
-				(ordered[0]?.id ?? ordered[0]?.column.uuid) === column
-			: latest.column === column && !latest.reversed;
+	let reversed = latest?.column === column && !latest.reversed;
+	if (!latest && rules.firstPickOfOnlyRule === "reverses") {
+		const ordered = detailFields(plan, columns).filter((field) => field.rule);
+		reversed =
+			ordered.length === 1 &&
+			(ordered[0].id ?? ordered[0].column.uuid) === column;
+	}
 	const pick = { column, reversed };
 	return rules.ties === "earlier-order"
 		? {

@@ -17,6 +17,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+const PAUSED = Symbol("paused");
+
 /** A sync readiness decision: either a not-ready state to show without
  *  fetching, or the fetch thunk to run. Returning the thunk from a guarded
  *  branch lets the caller narrow ids INSIDE `prepare`, so the fetch stays
@@ -37,6 +39,9 @@ export function useReloadableResource<T extends { kind: string }>(opts: {
 	/** Keep this prior state on screen during a revalidation
 	 *  (stale-while-revalidate); anything else falls back to `loading`. */
 	readonly keepStale: (prev: T) => boolean;
+	/** Retire any in-flight load and keep the current state without reading
+	 * again until resumed. The caller still checks the state's identity. */
+	readonly paused?: boolean;
 	/** Stable identity for the inputs that should re-fire the load. Callers
 	 * derive one token with a fixed-arity `useMemo`; the resource's own effect
 	 * therefore always has the same dependency shape even while optional query
@@ -56,6 +61,10 @@ export function useReloadableResource<T extends { kind: string }>(opts: {
 
 	const load = useCallback(async (): Promise<void> => {
 		const o = latest.current;
+		if (o.paused) {
+			setFetching(false);
+			return;
+		}
 		const prep = o.prepare();
 		if ("notReady" in prep) {
 			setState(prep.notReady);
@@ -79,7 +88,7 @@ export function useReloadableResource<T extends { kind: string }>(opts: {
 
 	// The caller's complete trigger set is represented by ONE stable token.
 	// `load` is stable and reads current inputs through the latest ref.
-	const reloadToken = opts.reloadToken;
+	const reloadToken = opts.paused ? PAUSED : opts.reloadToken;
 	useEffect(() => {
 		void reloadToken;
 		void load();

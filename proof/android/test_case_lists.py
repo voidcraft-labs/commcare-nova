@@ -611,6 +611,29 @@ def test_android_map_uses_locations_shapes_and_colors_from_both_installed_archiv
             }, name
 
 
+def test_named_tile_uses_the_rendered_location_on_each_android_archive(android_documents, hq, android_evidence):
+    from proof.observe.visit_layout_data import named_heading_visits
+
+    with _archives(android_documents["tile-named-headings"], named_heading_visits()) as (served, archives):
+        for name, archive in archives.items():
+            listed = _list(served, archive, name, "m0-f0", [])
+            android_evidence(f"named-tile-{name}", listed)
+            text = _texts(listed["rows"][0])
+            assert "Village\u2005West" in text, (name, text)
+            assert any("Site" in cell and "Open" in cell for cell in text), (name, text)
+            assert any(cell.startswith("Due") for cell in text), (name, text)
+            assert "Location\u20051.25 2.75" in text, (name, text)
+            assert "12 24 15 24 15 20" in text, (name, text)
+            assert "Points\u200512 24 14 22" in text, (name, text)
+            # EntityMapUtils reads the whole location. Even the bare
+            # boundary has a hyphenated format Android does not recognize.
+            cases = {item["label"]: item for item in listed["caseMap"]}
+            assert set(cases) == {"Amina", "Baraka"}, (name, cases)
+            for item in cases.values():
+                assert item["invalid"] and "location" not in item, (name, item)
+                assert item["boundary"] == item["points"] == [], (name, item)
+
+
 def test_installed_detail_tabs_read_each_nodeset_in_the_selected_case_context():
     from proof.android.selfcheck import DetailSelfCheck
     from proof.observe import services

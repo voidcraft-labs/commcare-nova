@@ -171,6 +171,7 @@ import {
 	type CaseListComparator,
 	type CaseListConfig,
 	type CaseListOrderPlan,
+	type CaseListSingleFieldOrder,
 	type CaseListSortKey,
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -180,10 +181,11 @@ import {
 	type CaseType,
 	type Column,
 	type ColumnVia,
+	caseDeclarationNamed,
 	caseListColumnRuns,
-	caseListSingleFieldOrder,
-	caseListSortPick,
+	caseListPickedOrders,
 	caseOperationRunsPerSelectedCase,
+	casePropertyIn,
 	caseSelectionCardinality,
 	caseSelectionMaximum,
 	caseSortDistanceValue,
@@ -252,6 +254,10 @@ import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { isExpression } from "@/lib/domain/expression/types";
+import {
+	drawsPerCaseRowCheck,
+	pausesPerCaseRow,
+} from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	capturesDeviceLocation,
 	deviceLocationSchema,
@@ -335,12 +341,20 @@ type CaseListCalculationScope = "record" | "completed-search";
 
 function runtimeCalculatedColumns(
 	config: CaseListConfig | undefined,
-	locale?: CaseListOrderLocale,
-	scope: CaseListCalculationScope = "record",
+	locale: CaseListOrderLocale | undefined,
+	scope: CaseListCalculationScope | "detail",
 	resultSearchAnswers?: ReadonlyMap<Uuid, string | null>,
-	order?: CaseListOrderPlan,
+	order?: CaseStoreOrder,
 ) {
 	if (!config) return undefined;
+	// Independent sort values belong only to the short detail. Opening a
+	// record by ID must not evaluate them, including rules a tile dropped.
+	const sorts =
+		scope === "detail"
+			? []
+			: (order?.plan.calculations.map(({ sort }) => sort) ??
+				config.calculatedSorts ??
+				[]);
 	const columns = config.columns.filter(
 		(column): column is Extract<Column, { kind: "calculated" }> =>
 			column.kind === "calculated" &&
@@ -382,14 +396,13 @@ function runtimeCalculatedColumns(
 					)
 				: [],
 		),
-		...(
-			order?.calculations.map(({ sort }) => sort) ??
-			config.calculatedSorts ??
-			[]
-		).map((rule) => ({
+		...sorts.map((rule) => ({
 			uuid: rule.uuid,
 			expression: rule.expression,
 			deviceText: true as const,
+			orderCalculation: true as const,
+			...(order?.deferSortWaits &&
+				pausesPerCaseRow(rule.expression) && { deferredWait: true as const }),
 		})),
 		...(config.detailTabs ?? []).flatMap((tab) =>
 			tab.displayCondition
@@ -407,8 +420,22 @@ function runtimeCalculatedColumns(
 function runtimeRelatedReads(
 	config: CaseListConfig | undefined,
 	caseType: string,
+	plan?: CaseListOrderPlan,
 ): RelatedRead[] | undefined {
 	if (config === undefined) return undefined;
+	// The quick filter reads even an unranked sort. A named template can
+	// move a sort to another slot, or drop it for a duplicate expression.
+	const physical = plan?.workerSortFields;
+	const ruleColumns =
+		physical && new Set(physical.map((slot) => slot.ruleColumn));
+	const distanceKeys = new Set(
+		plan?.fields.flatMap(({ key }) =>
+			key?.kind === "distance-property" &&
+			(!ruleColumns || ruleColumns.has(key.column))
+				? [key.column]
+				: [],
+		),
+	);
 	return config.columns.flatMap((column): RelatedRead[] => {
 		if (column.kind === "calculated") return [];
 		if (columnReadsDetailTabRow(config, column)) return [];
@@ -453,6 +480,9 @@ function runtimeRelatedReads(
 				uuid: workerDistanceValueId(column.uuid),
 				expression,
 				display: "distance",
+				...(distanceKeys.has(column.uuid) && {
+					distanceSortId: caseSortDistanceValue(column.uuid),
+				}),
 				...(column.showOwner && { showOwner: column.showOwner }),
 			});
 		return reads;
@@ -494,6 +524,7 @@ function caseReadCore(
 		readonly deviceCasePatch?: DeviceCaseDatabase;
 		readonly searchPopulation?: SearchPopulation;
 		readonly caseListConfig?: CaseListConfig;
+		readonly filterBeforeSort?: true;
 	},
 	predicate: Expression | undefined,
 	datumNodeTest?: Expression,
@@ -521,6 +552,7 @@ function caseReadCore(
 		restoreScope: args.restoreScope,
 		deviceCasePatch: args.deviceCasePatch,
 		searchPopulation: args.searchPopulation,
+		...(args.filterBeforeSort && { filterBeforeSort: true as const }),
 	};
 }
 
@@ -532,13 +564,21 @@ function runningCasePredicate(args: Parameters<typeof readCases>[1]) {
 	});
 }
 
+/** EntityDatum.getEntityFromID checks the datum, without comparing display
+ * keys. Keep the submitted Search and its cutoff in front of that check. */
+export function runningCaseMembershipQuery(
+	args: Parameters<typeof readCases>[1],
+) {
+	const { predicate, datumNodeTest } = runningCasePredicate(args);
+	return caseReadCore(args, predicate, datumNodeTest);
+}
+
 /** The worker's entire Results query before its transport page. */
 export function runningCaseSelectionQuery(
 	args: Parameters<typeof readCases>[1],
 ) {
-	const { predicate, datumNodeTest } = runningCasePredicate(args);
 	return {
-		...caseReadCore(args, predicate, datumNodeTest),
+		...runningCaseMembershipQuery(args),
 		sort: buildCaseStoreSortKeys(
 			args.order,
 			args.caseType,
@@ -678,10 +718,11 @@ async function readCaseListPopulation(
 		caseIds?: readonly string[];
 		caseTypeSchemas?: ReadonlyMap<string, CaseType>;
 		caseListConfig?: CaseListConfig;
-		/** The list's order plan and the language its keys read; absent
-		 *  where the read has no list to order (the selection check by
-		 *  `caseIds`), which then sorts by case id alone. */
+		/** The list's order plan and the language its keys read. A selection
+		 *  check can carry the plan but never needs to execute it. */
 		order?: CaseStoreOrder;
+		/** The worker's quick filter precedes Web Apps comparisons. */
+		filterBeforeSort?: true;
 		parentCase?: ParentCaseSelection;
 		inputValues?: SearchInputValues;
 		resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
@@ -750,9 +791,13 @@ async function readCaseListPopulation(
 					args.order?.locale,
 					args.searchPopulation?.request ? "completed-search" : "record",
 					args.resultSearchAnswers,
+					args.order,
+				),
+				related: runtimeRelatedReads(
+					args.caseListConfig,
+					args.caseType,
 					args.order?.plan,
 				),
-				related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 				limit: page?.limit,
 				offset: page?.offset,
 			},
@@ -817,9 +862,13 @@ async function readCaseListPopulation(
 							args.order?.locale,
 							"completed-search",
 							args.resultSearchAnswers,
+							args.order,
+						),
+						related: runtimeRelatedReads(
+							args.caseListConfig,
+							args.caseType,
 							args.order?.plan,
 						),
-						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 					}),
 			offset: page?.offset,
 			limit:
@@ -969,13 +1018,15 @@ async function readCaseListPopulation(
 					page.offset,
 					Math.floor((totalCount - 1) / page.limit) * page.limit,
 				);
-	const queryAtOffset = (offset: number) =>
-		store.query({
-			...caseReadCore(
-				args,
-				composedQuery.predicate,
-				composedQuery.datumNodeTest,
-			),
+	// Rechecking selected device IDs needs only the datum. A second draw of
+	// a sort key could even fail on a case the worker just picked. A named
+	// registration in Search still draws its row, as does any paged list.
+	const checkingChoice =
+		page === undefined && args.caseIds !== undefined && !args.searchPopulation;
+	const queryAtOffset = (offset: number) => {
+		if (checkingChoice && !args.datumOrder) return store.query(countArgs);
+		return store.query({
+			...countArgs,
 			...(args.datumOrder
 				? { datumOrder: true as const }
 				: {
@@ -985,13 +1036,18 @@ async function readCaseListPopulation(
 							args.order?.locale,
 							"record",
 							undefined,
+							args.order,
+						),
+						related: runtimeRelatedReads(
+							args.caseListConfig,
+							args.caseType,
 							args.order?.plan,
 						),
-						related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 					}),
 			limit: page?.limit,
 			offset: page === undefined ? undefined : offset,
 		});
+	};
 	let rows = await queryAtOffset(pageOffset);
 
 	// COUNT and SELECT are intentionally separate, so a delete can remove the
@@ -1103,9 +1159,13 @@ async function readGroupedCases(
 				args.order?.locale,
 				"record",
 				undefined,
+				args.order,
+			),
+			related: runtimeRelatedReads(
+				args.caseListConfig,
+				args.caseType,
 				args.order?.plan,
 			),
-			related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 			indexIdentifier: grouping.identifier,
 			...(grouping.key !== undefined && { indexGroupKey: grouping.key }),
 			...(grouping.test !== undefined && { indexTest: grouping.test }),
@@ -1530,7 +1590,7 @@ export async function readFilterPreview(
 			args.order?.locale,
 			"record",
 			undefined,
-			args.order?.plan,
+			args.order,
 		),
 		related: runtimeRelatedReads(args.caseListConfig, args.caseType),
 		sort: buildCaseStoreSortKeys(args.order, args.caseType),
@@ -1550,6 +1610,12 @@ export async function readFilterPreview(
  *  worker-language text its sort keys read. */
 export interface CaseStoreOrder {
 	readonly plan: CaseListOrderPlan;
+	/** This platform loads the list with Core's AsyncEntity. */
+	readonly normalizeSort?: true;
+	/** Web Apps leaves these independent values to the comparison or filter. */
+	readonly deferSortWaits?: true;
+	/** Android evaluates independent sort values once per list load. */
+	readonly drawLoad?: string;
 	readonly caseProperties: readonly CaseProperty[];
 	/** Every case type's effective catalog, where a column read through a
 	 *  relation finds the type its walk reaches and that type's options. */
@@ -1569,7 +1635,7 @@ export interface CaseStoreOrder {
  *
  * Where the worker picked a field in the list's Sort by, the picks come
  * first, newest first, each the field alone as the plan states it
- * (`caseListOrder.ts::caseListSingleFieldOrder`), then the plan's rules only
+ * (`caseListOrder.ts::caseListPickedOrders`), then the plan's rules only
  * where the choice keeps them for ties, then the case id. A pick the plan no
  * longer holds orders nothing.
  *
@@ -1639,8 +1705,15 @@ function buildCaseStoreSortKeys(
 	const columns = new Map<string, Column>(
 		available.map(({ column }) => [column.uuid, column]),
 	);
-	const listOrder = rules.flatMap(({ rule, key, comparator }) =>
-		sortKeysForRule(
+	const sortKeys = (
+		key: CaseListSortKey,
+		comparator: CaseListComparator,
+		rule: Pick<
+			CaseListSingleFieldOrder,
+			"direction" | "blanks" | "templateFallback"
+		>,
+	): CaseStoreSortKey[] => {
+		const keys = sortKeysForRule(
 			key,
 			comparator,
 			rule.direction,
@@ -1648,28 +1721,22 @@ function buildCaseStoreSortKeys(
 			caseType,
 			columns,
 			order,
-		),
-	);
-	const picked = (order.choice?.picks ?? []).flatMap((pick) => {
-		const { column } = caseListSortPick(order.plan, pick.column);
-		if (unavailableIds.has(column)) return [];
-		const alone = caseListSingleFieldOrder(
-			order.plan,
-			pick.column,
-			pick.reversed,
 		);
-		return alone === undefined
+		return order.normalizeSort && !rule.templateFallback
+			? keys.map((key) => ({ ...key, normalizeSort: true as const }))
+			: keys;
+	};
+	const listOrder = rules.flatMap(({ rule, key, comparator }) =>
+		sortKeys(key, comparator, rule),
+	);
+	const picked = caseListPickedOrders(
+		order.plan,
+		order.choice?.picks ?? [],
+	).flatMap(({ column, order: alone }) =>
+		unavailableIds.has(column)
 			? []
-			: sortKeysForRule(
-					alone.key,
-					alone.comparator,
-					alone.direction,
-					alone.blanks,
-					caseType,
-					columns,
-					order,
-				);
-	});
+			: sortKeys(alone.key, alone.comparator, alone),
+	);
 	if (picked.length === 0) return [...listOrder, stablePageTieBreaker];
 	return [
 		...picked,
@@ -1685,7 +1752,10 @@ function sortKeysForRule(
 	blanks: "first" | "last",
 	caseType: string,
 	columns: ReadonlyMap<string, Column>,
-	order: Pick<CaseStoreOrder, "caseTypes" | "caseProperties" | "locale">,
+	order: Pick<
+		CaseStoreOrder,
+		"caseTypes" | "caseProperties" | "locale" | "drawLoad" | "deferSortWaits"
+	>,
 ): CaseStoreSortKey[] {
 	const source =
 		"property" in key
@@ -1747,8 +1817,26 @@ function sortKeysForRule(
 			concat(textLiteral(`[${column.linkText}](`), term(raw), textLiteral(")")),
 		);
 	};
-	if (key.kind === "independent-calculation")
-		return [expressionKey(key.sort.expression)];
+	if (key.kind === "independent-calculation") {
+		const { expression, uuid } = key.sort;
+		const draws = drawsPerCaseRowCheck(expression);
+		const waits = pausesPerCaseRow(expression);
+		if (!draws && !waits) return [expressionKey(expression)];
+		return [
+			{
+				kind: "expression",
+				expression,
+				comparator,
+				direction,
+				blanks,
+				orderCalculation: {
+					uuid,
+					...(draws && order.drawLoad && { load: order.drawLoad }),
+					...(waits && order.deferSortWaits && { deferredWait: true as const }),
+				},
+			},
+		];
+	}
 	if (key.kind === "distance-property") {
 		return [
 			{
@@ -1766,12 +1854,12 @@ function sortKeysForRule(
 	}
 	if (key.kind === "option-label") {
 		const optionType = key.readFrom ? USERCASE_CASE_TYPE : reachedType(key.via);
-		const property = (
+		const property =
 			!key.readFrom && key.via === undefined
-				? order.caseProperties
-				: (order.caseTypes.find((type) => type.name === optionType)
-						?.properties ?? [])
-		).find((candidate) => candidate.name === key.property);
+				? caseDeclarationNamed(order.caseProperties, key.property)
+				: optionType === undefined
+					? undefined
+					: casePropertyIn(order.caseTypes, optionType, key.property);
 		const raw = term(read(key.property, key.via));
 		const options = property?.options ?? [];
 		if (property === undefined || options.length === 0) {
@@ -1855,7 +1943,6 @@ function sortKeysForRule(
 				...displayOwner,
 				mode: "display",
 				expression: term(raw),
-				valueId: caseSortDistanceValue(column.uuid),
 				comparator: "text",
 				direction,
 				blanks,
@@ -2031,7 +2118,11 @@ export async function readCaseData(
 			detailResultSnapshot: args.detailResultSnapshot,
 		}),
 		calculated: [
-			...(runtimeCalculatedColumns(args.caseListConfig, args.locale) ?? []),
+			...(runtimeCalculatedColumns(
+				args.caseListConfig,
+				args.locale,
+				"detail",
+			) ?? []),
 			...(args.contextModuleUuid && contextLine
 				? [{ uuid: args.contextModuleUuid, expression: contextLine }]
 				: []),
@@ -2164,9 +2255,8 @@ export async function readDetailRecordsPage(
 			field.kind === "calculated" ? { ...field, rowField: undefined } : field,
 		),
 		detailTabs: undefined,
-		calculatedSorts: undefined,
 	};
-	const calculated = runtimeCalculatedColumns(detail, locale) ?? [];
+	const calculated = runtimeCalculatedColumns(detail, locale, "detail") ?? [];
 	const related = runtimeRelatedReads(detail, caseType) ?? [];
 	const visibleWhenAny = args.omitBlankRows
 		? fields.flatMap((column): RelatedRead[] => {

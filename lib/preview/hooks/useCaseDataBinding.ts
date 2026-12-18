@@ -220,6 +220,9 @@ type LoadingState<T extends { kind: string }> =
 export function useCases(args: {
 	appId: string | undefined;
 	caseType: string | undefined;
+	/** PreviewShell can still show this list while the next screen mounts.
+	 * Never start a read for the next worker with the departing list's pick. */
+	outgoing?: boolean;
 	/** Exact case identities to read, inside every other constraint. The
 	 * running list uses it after a no-matches registration: the wire's
 	 * return frame re-keys the inline search to the new case, so Results
@@ -272,8 +275,16 @@ export function useCases(args: {
 	 *  (`lib/preview/caseListSortMenu.ts`). A new choice reads the list again
 	 *  with the settled rows kept on screen, as any other query edit does. */
 	sortChoice?: CaseListSortChoice;
+	/** The filter is local. Sample its presence only on an actual read.
+	 * Editing it requests a new read only for a full-list redraw. */
+	filterBeforeSort?: boolean;
+	filterRedraw?: number;
+	orderDrawLoad?: string;
 }): {
 	state: LoadingState<LoadCasesResult>;
+	/** The previous page belongs to an earlier sort or filter draw. Back
+	 * must wait before focusing a row even before the effect marks it busy. */
+	waitingForOrder: boolean;
 	/** Server-derived cause of the effective query's narrowing. Blank prompt
 	 *  values and empty evaluated owner expressions remain unconstrained. */
 	queryConstraintSource: CaseQueryConstraintContext;
@@ -317,6 +328,9 @@ export function useCases(args: {
 		csqlRuntime,
 		chosenCaseIds,
 		sortChoice,
+		filterBeforeSort,
+		filterRedraw,
+		orderDrawLoad,
 	} = args;
 	const journal = useDeviceJournal();
 	const caseIdsKey = caseIds === undefined ? "all" : caseIds.join("\u0001");
@@ -357,9 +371,10 @@ export function useCases(args: {
 	 * project old rows through the new module's columns or row actions. A new
 	 * claim is no such boundary: it only adds a case the device holds, so it
 	 * re-reads through the case data revision and the settled rows stay on
-	 * screen. */
+	 * screen. A fresh Android order owns a different page of cases even
+	 * when the same list has returned at exactly the same offset. */
 	const requestIdentity = ready
-		? `${runtimeScopeId}\u0000${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${requestScopeKey}\u0000${replacementRevision}\u0000${pageOffset ?? "default"}\u0000${pageLimit ?? "default"}\u0000${personaUuid ?? "me"}\u0000${parentCaseSelectionKey(parentCase)}\u0000${caseIdsKey}\u0000${search}\u0000${defaultSearch}\u0000${deviceKey}\u0000${automaticSelection === true}\u0000${searchSubmission ?? ""}\u0000${previewRun ?? ""}\u0000${androidLookupReceipt ?? ""}\u0000${androidLookupDisplay ?? ""}\u0000${androidLookupCommand ? JSON.stringify(androidLookupCommand) : ""}\u0000${androidLookupProfile ?? ""}\u0000${androidLookupOpening?.evidence.signature ?? ""}\u0000${androidLookupSelectedCases ? canonicalJsonText(androidLookupSelectedCases) : ""}`
+		? `${runtimeScopeId}\u0000${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${requestScopeKey}\u0000${replacementRevision}\u0000${pageOffset ?? "default"}\u0000${pageLimit ?? "default"}\u0000${personaUuid ?? "me"}\u0000${parentCaseSelectionKey(parentCase)}\u0000${caseIdsKey}\u0000${search}\u0000${defaultSearch}\u0000${deviceKey}\u0000${automaticSelection === true}\u0000${searchSubmission ?? ""}\u0000${previewRun ?? ""}\u0000${androidLookupReceipt ?? ""}\u0000${androidLookupDisplay ?? ""}\u0000${androidLookupCommand ? JSON.stringify(androidLookupCommand) : ""}\u0000${androidLookupProfile ?? ""}\u0000${androidLookupOpening?.evidence.signature ?? ""}\u0000${androidLookupSelectedCases ? canonicalJsonText(androidLookupSelectedCases) : ""}\u0000${orderDrawLoad ?? ""}`
 		: "";
 	const reloadToken = useMemo(
 		() => [
@@ -379,6 +394,7 @@ export function useCases(args: {
 			chosenCaseIds,
 			androidPriorLookupReceipts,
 			sortChoice,
+			filterRedraw,
 		],
 		[
 			requestIdentity,
@@ -397,11 +413,14 @@ export function useCases(args: {
 			chosenCaseIds,
 			androidPriorLookupReceipts,
 			sortChoice,
+			filterRedraw,
 		],
 	);
 	interface KeyedCasesState {
 		readonly kind: "cases";
 		readonly key: string;
+		readonly sortChoice?: CaseListSortChoice;
+		readonly filterRedraw?: number;
 		readonly value: LoadingState<LoadCasesResult>;
 	}
 	const resource = useReloadableResource<KeyedCasesState>({
@@ -418,6 +437,8 @@ export function useCases(args: {
 						fetch: async () => ({
 							kind: "cases" as const,
 							key: requestIdentity,
+							sortChoice,
+							filterRedraw,
 							value: await loadCasesAction({
 								appId,
 								caseType,
@@ -470,6 +491,8 @@ export function useCases(args: {
 								...(chosenCaseIds !== undefined && { chosenCaseIds }),
 								...(sortChoice !== undefined &&
 									sortChoice.picks.length > 0 && { sortChoice }),
+								...(filterBeforeSort && { filterBeforeSort: true as const }),
+								...(orderDrawLoad && { orderDrawLoad }),
 								viewerLocation: readsHere
 									? viewerPositionStore.getState().takeForListRead()
 									: null,
@@ -493,19 +516,43 @@ export function useCases(args: {
 		keepStale: (prev) =>
 			prev.key === requestIdentity &&
 			(prev.value.kind === "rows" || prev.value.kind === "empty"),
+		paused: args.outgoing,
 		reloadToken,
 	});
-	const state: LoadingState<LoadCasesResult> = !ready
-		? { kind: "idle" }
-		: resource.state.key === requestIdentity
-			? resource.state.value
-			: { kind: "loading" };
+	const prior = resource.state;
+	const priorOrderRows =
+		prior.key === requestIdentity &&
+		(prior.sortChoice !== sortChoice || prior.filterRedraw !== filterRedraw) &&
+		prior.value.kind === "rows"
+			? prior.value.rows
+			: undefined;
+	// A Web Apps filter edit can draw fresh values even with the same sort.
+	// Reusing the old ties on Clear can report a comparison the new draw
+	// skips. The first keystroke can also reach a deferred failure on a
+	// previously unfiltered page, before any peer groups were requested.
+	const staleComparisons = useMemo(
+		() =>
+			priorOrderRows?.some(
+				(row) =>
+					row.sortPeers !== undefined ||
+					row.invalidWaits?.length ||
+					row.replayLimits?.length,
+			),
+		[priorOrderRows],
+	);
+	const state: LoadingState<LoadCasesResult> =
+		!ready || (args.outgoing && resource.state.key !== requestIdentity)
+			? { kind: "idle" }
+			: resource.state.key === requestIdentity && !staleComparisons
+				? resource.state.value
+				: { kind: "loading" };
 	const queryConstraintSource =
 		state.kind === "rows" || state.kind === "empty"
 			? state.constraintSource
 			: "unconstrained";
 	return {
 		state,
+		waitingForOrder: priorOrderRows !== undefined,
 		fetching: resource.fetching,
 		reload: resource.reload,
 		queryConstraintSource,

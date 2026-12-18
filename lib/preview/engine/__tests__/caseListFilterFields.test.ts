@@ -4,13 +4,30 @@
 // its ties through.
 
 import { describe, expect, it } from "vitest";
-import { testMediaAssetId } from "@/__tests__/helpers/uuid";
-import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
-import { proseText } from "@/lib/domain";
+import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildDoc,
+	editDoc,
+	f,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
+import {
+	type CalculatedSort,
+	type CaseListOrderOptions,
+	calculatedColumn,
+	caseListOrderPlan,
+	columnSort,
+	linkColumn,
+	proseText,
+} from "@/lib/domain";
+import { literal, term } from "@/lib/domain/expression";
 import { caseListRawText } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
 import {
 	calculatedDeviceText,
+	caseListFilterContext,
+	caseListFilterFields,
+	caseListFilterLoading,
 	installedImageReferences,
 	mediaImageReference,
 	orderTermsTie,
@@ -43,26 +60,155 @@ describe("a calculated value as a device's entity holds it", () => {
 	});
 });
 
+const row: CaseRowWithCalculated = {
+	case_id: "a",
+	case_type: "client",
+	case_name: "Amina",
+	app_id: "app",
+	owner_id: "worker",
+	status: "open",
+	opened_on: null,
+	modified_on: null,
+	closed_on: null,
+	external_id: null,
+	parent_case_id: null,
+	properties: { tags: ["vip", "follow_up"] },
+	calculated: {},
+};
+
 describe("a property as a device holds it", () => {
 	it("joins a multi select's tokens with one space, never as JSON", () => {
-		const row = {
-			case_id: "a",
-			case_type: "client",
-			case_name: "Amina",
-			app_id: "app",
-			owner_id: "worker",
-			status: "open",
-			opened_on: null,
-			modified_on: null,
-			closed_on: null,
-			external_id: null,
-			parent_case_id: null,
-			properties: { tags: ["vip", "follow_up"] },
-			calculated: {},
-		} as CaseRowWithCalculated;
 		expect(caseListRawText(row, "tags")).toBe("vip follow_up");
 		expect(caseListRawText(row, "missing")).toBe("");
 	});
+});
+
+describe("faster loading on wide lists", () => {
+	const options: CaseListOrderOptions = {
+		mediaOn: true,
+		calculatedType: () => undefined,
+		expressionText: (column) => column.uuid,
+	};
+
+	it.each([8, 48])(
+		"distinguishes %i links from their sort carriers in one pass over the slots",
+		(size) => {
+			const links = Array.from({ length: size }, (_, i) => ({
+				...linkColumn(testUuid(`link-${i}`), `url_${i}`, "Site", "Open", {
+					sort: columnSort("asc", i),
+				}),
+				loadBehavior: "cache" as const,
+			}));
+			const config = resolveCaseListConfig({
+				columns: links,
+				searchInputs: [],
+				optimizations: true,
+			});
+			const plan = caseListOrderPlan(config, [], options);
+			expect(plan.carriers).toHaveLength(size);
+			// Every carrier survived. Only half the unranked fields survived.
+			// Both share an ID, and either can come last.
+			let visits = 0;
+			const workerSortFields = plan.carriers.flatMap(({ column, rule }, i) => {
+				const ranks = i % 2 ? [rule.order] : [rule.order, undefined];
+				if (i % 4 === 0) ranks.reverse();
+				return ranks.map((rank) => ({
+					get id() {
+						visits++;
+						return column;
+					},
+					column,
+					rank,
+					hasHeading: true,
+					hasSort: rank !== undefined,
+				}));
+			});
+			const loading = caseListFilterLoading(
+				{ ...plan, workerSortFields },
+				config,
+				"optimized-field",
+			);
+			expect(loading?.cached).toEqual(
+				new Set(
+					plan.carriers.filter((_, i) => i % 2 === 0).map((c) => c.column),
+				),
+			);
+			expect(visits).toBeLessThanOrEqual(2 * workerSortFields.length);
+		},
+	);
+
+	it.each([8, 48])(
+		"identifies failed waits among %i keys without rescanning failures per field",
+		(size) => {
+			const calculatedSorts = Array.from(
+				{ length: size },
+				(_, priority): CalculatedSort => ({
+					uuid: testUuid(`wait-${priority}`),
+					priority,
+					direction: "asc",
+					expression: {
+						kind: "call",
+						fn: "sleep",
+						args: [
+							term(literal(priority % 2 ? -1 : 0)),
+							term(literal(priority)),
+						],
+					},
+				}),
+			);
+			const config = resolveCaseListConfig({
+				columns: [
+					{
+						...calculatedColumn(testUuid("code"), "Code", term(literal("A"))),
+						loadBehavior: "defer",
+					},
+				],
+				searchInputs: [],
+				optimizations: true,
+				calculatedSorts,
+			});
+			const plan = caseListOrderPlan(config, [], options);
+			const failures = calculatedSorts
+				.filter((_, i) => i % 2)
+				.map((c) => c.uuid);
+			let visits = 0;
+			const invalidWaits = new Proxy(failures, {
+				get(target, key, receiver) {
+					if (typeof key === "string" && /^\d+$/.test(key)) visits++;
+					return Reflect.get(target, key, receiver);
+				},
+			});
+			const fields = caseListFilterFields(
+				{
+					...row,
+					invalidWaits,
+					calculated: Object.fromEntries(
+						calculatedSorts.map(({ uuid }, i) => [
+							uuid,
+							i % 2 ? null : String(i),
+						]),
+					),
+				},
+				caseListFilterContext(config.columns, {
+					caseProperties: [],
+					calculatedTemporalTypes: new Map(),
+					today: new Date("2026-05-06T12:00:00Z"),
+					projectProse: () => "",
+				}),
+				plan,
+				() => undefined,
+				caseListFilterLoading(plan, config, "deferred"),
+			);
+			expect(fields.slice(1)).toEqual(
+				calculatedSorts.map((_, i) =>
+					i % 2
+						? { refusal: "negative-sort-wait" }
+						: { text: String(i), sortText: String(i) },
+				),
+			);
+			expect(visits).toBeLessThanOrEqual(2 * failures.length);
+		},
+	);
 });
 
 describe("an uploaded image's path", () => {
@@ -156,7 +302,8 @@ describe("order terms that tie", () => {
 		expect(ties("integer", "5", "05")).toBe(true);
 		expect(ties("integer", "5.7", "5")).toBe(true);
 		expect(ties("integer", "-0.5", "0")).toBe(false);
-		expect(ties("integer", "-0", "0")).toBe(true);
+		expect(ties("integer", "-0", "0")).toBe(false);
+		expect(ties("integer", "-.2", "-0")).toBe(true);
 		expect(ties("integer", " 7 ", "7")).toBe(true);
 	});
 
@@ -166,10 +313,27 @@ describe("order terms that tie", () => {
 		expect(ties("decimal", "1e3", "1000")).toBe(false);
 	});
 
-	it("compares decimals by their exact value", () => {
+	it("compares the doubles Core reads, including both signs of zero", () => {
 		expect(ties("decimal", "1.50", "1.5")).toBe(true);
-		expect(ties("decimal", "-0.0", "0")).toBe(true);
-		expect(ties("decimal", "0.1", "0.10000000000000000001")).toBe(false);
+		expect(ties("decimal", "\t1.\n", "1")).toBe(true);
+		expect(ties("decimal", ".2", ".8")).toBe(false);
+		expect(ties("decimal", "-0.0", "0")).toBe(false);
+		expect(ties("decimal", "0.1", "0.10000000000000000001")).toBe(true);
+		expect(ties("text", "0.1", "0.10000000000000000001")).toBe(false);
+	});
+
+	it("reads day numbers for dates only under numeric comparisons", () => {
+		expect(ties("decimal", "2026-1-2", "2026-01-02")).toBe(true);
+		expect(ties("integer", "2026-1-2", "2026-1-3")).toBe(false);
+		expect(ties("text", "2026-1-2", "2026-01-02")).toBe(false);
+	});
+
+	it("keeps dates outside the store's timestamp range with other non-numbers", () => {
+		expect(ties("decimal", "0000-02-29", "none")).toBe(true);
+		expect(ties("integer", "\t0-1-2", "none")).toBe(true);
+		expect(ties("decimal", "294277-1-1", "none")).toBe(true);
+		expect(ties("decimal", "0001-01-02", "none")).toBe(false);
+		expect(ties("text", "0000-02-29", "none")).toBe(false);
 	});
 
 	it("needs every term to tie", () => {

@@ -18,6 +18,7 @@ import {
 	caseListColumnValueType,
 	caseListOrderPlan,
 	caseListOrdersByMapping,
+	caseListPickedOrders,
 	columnSort,
 	dateColumn,
 	idMappingColumn,
@@ -26,6 +27,8 @@ import {
 	imageMapEntry,
 	intervalColumn,
 	linkColumn,
+	NAMED_TILE_SLOTS,
+	namedTileSlotsSchema,
 	phoneColumn,
 	plainColumn,
 	type Uuid,
@@ -162,6 +165,35 @@ describe("case-list property lookups", () => {
 		expect(caseListColumnValueType(column, [], settings)).toBe("int");
 		properties[0] = { name: "weight", data_type: "decimal" };
 		expect(caseListColumnValueType(column, [], settings)).toBe("text");
+	});
+});
+
+describe("the worker's retained Sort by picks", () => {
+	it.each([8, 64])("resolves %i picks in one pass over the fields", (size) => {
+		const columns = Array.from({ length: size }, (_, index) => {
+			const name = `value_${index}`;
+			return plainColumn(id(name), name, name);
+		});
+		const order = plan(columns);
+		const picks = columns
+			.map(({ uuid }) => ({
+				column: uuid,
+				reversed: true,
+			}))
+			.reverse();
+		let reads = 0;
+		const fields = order.fields.map((field) => ({
+			...field,
+			get column() {
+				reads++;
+				return field.column;
+			},
+		}));
+		const resolved = caseListPickedOrders({ ...order, fields }, picks);
+		expect(
+			resolved.map(({ column, order }) => [column, order.direction]),
+		).toEqual(picks.map(({ column }) => [column, "desc"]));
+		expect(reads).toBeLessThanOrEqual(3 * size);
 	});
 });
 
@@ -506,6 +538,13 @@ describe("authored rules", () => {
 		expect(result.authored).toEqual([
 			expect.objectContaining({ column: id("link"), landsOn: "carrier" }),
 		]);
+		// The link also has its own displayed field with the same column ID.
+		// The ranked pick compares the carrier's raw property, not the link.
+		const [picked] = caseListPickedOrders(result, [
+			{ column: id("link"), reversed: false },
+		]);
+		expect(picked.carrier).toBe(result.carriers[0]);
+		expect(picked.order.key).toEqual({ kind: "property", property: "site" });
 	});
 
 	it("over a shown link over case_id stay positional and keep the link text", () => {
@@ -605,6 +644,36 @@ describe("the join to the first field with the element's text", () => {
 
 describe("a tile list", () => {
 	const TILE = {};
+
+	it("inserts new calculated sorts around the last saved occurrence of a named tile rule", () => {
+		const columns = NAMED_TILE_SLOTS.map((slot) =>
+			plainColumn(id(slot), "case_name", slot),
+		);
+		const config = list(columns, {
+			namedSlots: namedTileSlotsSchema.parse(
+				Object.fromEntries(
+					NAMED_TILE_SLOTS.map((slot, index) => [slot, columns[index].uuid]),
+				),
+			),
+		});
+		const sort = (name: string, priority: number) => ({
+			uuid: id(name),
+			expression: term(prop("household", name)),
+			...asc(priority),
+		});
+		// The first saved age sets its menu position. Its last occurrence
+		// keeps age after two new rules, with one new rule trailing it.
+		config.calculatedSorts = [
+			sort("age", 2),
+			sort("weight", 0),
+			sort("zone", 1),
+			sort("phone", 3),
+		];
+		config.savedNamedTileSortRows = [id("age"), id("removed"), id("age")];
+		const result = caseListOrderPlan(config, CATALOG, options());
+		expect(result.savedRows).toEqual([4, 2, 3, 4, 5]);
+		expect(result.calculations.map(({ order }) => order)).toEqual([4, 2, 3, 5]);
+	});
 
 	it("has no field for a column hidden from Results, and its rule rides a bare-name carrier", () => {
 		const result = plan(

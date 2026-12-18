@@ -8,7 +8,7 @@ import {
 	effectiveCaseTypes,
 	moduleFormsReadSearch,
 	orderedColumns,
-	tileCellOnlyOnAndroid,
+	tileCellIsGroupBody,
 	type Uuid,
 } from "@/lib/domain";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
@@ -29,9 +29,13 @@ import {
 	formEntryParentCase,
 	parentCaseConstraint,
 } from "../caseSelectionNavigation";
-import { tileResultsColumns } from "../caseTileRendering";
+import {
+	tileResultsColumns,
+	tileValuePresentation,
+} from "../caseTileRendering";
 import {
 	type ColumnDisplayContext,
+	columnRawText,
 	projectCalculatedValue,
 	projectColumnDisplay,
 	resolveCalculatedTemporalType,
@@ -45,7 +49,10 @@ import {
 	readDetailRecordsPage,
 } from "../engine/caseDataBindingHelpers";
 import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
-import { previewCaseListOrderLocale } from "../engine/caseListOrder";
+import {
+	previewCaseListOrderLocale,
+	previewWorkerCaseListOrderPlan,
+} from "../engine/caseListOrder";
 import { previewSessionValues } from "../engine/identity";
 import {
 	previewCaseStoreBindings,
@@ -495,20 +502,11 @@ export async function appTestFormCaseContext(
 	if (kind === "line")
 		return { ...base, value: row.row.calculated[owner] ?? "" };
 	const reading = searchedReading(searched);
-	const list = appTestCellProjector(context, owner, "list", reading)(row.row);
-	const config = context.doc.modules[owner]?.caseListConfig;
-	const slots = config
-		? tileResultsColumns(orderedColumns(config, "list"), config.tile)
-		: [];
-	const cells = slots.flatMap(({ column }) => {
-		const value = list.find((field) => field.uuid === column.uuid);
-		if (
-			!value ||
-			!column.tile ||
-			(tileCellOnlyOnAndroid(column, column.tile) &&
-				previewPlatformRules(state.platform).searchOnlyTileCell === "hidden")
-		)
-			return [];
+	const project = appTestCellProjector(context, owner, "persistent", reading);
+	const list = new Map(project(row.row).map((field) => [field.uuid, field]));
+	const cells = project.tileColumns.flatMap(({ column }) => {
+		const value = list.get(column.uuid);
+		if (!value || !column.tile) return [];
 		return [{ ...value, placement: column.tile }];
 	});
 	if (!inline || !expanded) return { ...base, cells };
@@ -584,9 +582,9 @@ export async function appTestFormCaseContext(
 }
 
 export function appTestCellProjector(
-	context: AppTestContext,
+	context: Pick<AppTestContext, "doc" | "language" | "rules" | "lookup">,
 	moduleUuid: import("@/lib/domain").Uuid,
-	surface: "list" | "detail",
+	layout: "list" | "detail" | "persistent",
 	/** What the read the cells come from stands for (`searchedReading`). */
 	reading: CaseQueryReading,
 	recordColumns?: {
@@ -598,15 +596,63 @@ export function appTestCellProjector(
 ) {
 	const mod = projectWorkerModule(context.doc, context.language, moduleUuid);
 	if (!mod) throw new AppTestActionError("This menu is unavailable.");
-	const allColumns = mod.caseListConfig
-		? orderedColumns(mod.caseListConfig, surface).filter((column) =>
-				surface === "list"
-					? column.visibleInList !== false &&
-						(mod.caseListConfig?.tile !== undefined ||
-							ordinaryCaseResultCell(column))
-					: column.visibleInDetail !== false,
+	const config = mod.caseListConfig;
+	const surface = layout === "persistent" ? "list" : layout;
+	const detail = surface === "detail";
+	const localizedValues = workerLocalizedValues(context.doc, context.language);
+	// A persistent tile uses its owner's case short detail even when
+	// the chosen row comes from Search.
+	const searchOutput =
+		layout !== "persistent" &&
+		reading.columns === "results" &&
+		!moduleFormsReadSearch(mod);
+	const ordered = config
+		? orderedColumns(config, surface).map((column) =>
+				projectWorkerColumn(column, searchOutput, detail, localizedValues),
 			)
 		: [];
+	const listOrderedColumns = detail ? [] : ordered;
+	const orderPlan =
+		!detail && config?.tile?.namedSlots
+			? previewWorkerCaseListOrderPlan(
+					mod,
+					context.doc,
+					config,
+					searchOutput ? "search" : "case",
+				)
+			: undefined;
+	// Filter only the rendered cells. The map still reads hidden addresses.
+	const groupHeaderRows =
+		layout === "list" && context.rules.tileGrouping === "grouped"
+			? config?.tile?.grouping?.headerRows
+			: undefined;
+	const rawCells = new Set<Uuid>();
+	const tileColumns =
+		!detail && config?.tile
+			? tileResultsColumns(listOrderedColumns, config.tile, orderPlan).filter(
+					(entry) => {
+						const presentation = tileValuePresentation(
+							entry,
+							context.rules,
+							tileCellIsGroupBody(entry.column.tile, groupHeaderRows),
+						);
+						if (presentation === "raw" || presentation === "group-raw")
+							rawCells.add(entry.column.uuid);
+						return presentation !== "hidden";
+					},
+				)
+			: [];
+	const headings = new Map(
+		tileColumns.map(({ column, prefixLabel }) => [column.uuid, prefixLabel]),
+	);
+	const allColumns =
+		!detail && config?.tile
+			? tileColumns.map(({ column }) => column)
+			: ordered.filter((column) =>
+					detail
+						? column.visibleInDetail !== false
+						: column.visibleInList !== false && ordinaryCaseResultCell(column),
+				);
 	const columns = recordColumns
 		? allColumns
 				.slice(recordColumns.start, recordColumns.end)
@@ -617,7 +663,6 @@ export function appTestCellProjector(
 	// A Search's Results and its Details read results rows; a browse list
 	// and its Details read casedb rows.
 	const columnsReading = reading.columns;
-	const localizedValues = workerLocalizedValues(context.doc, context.language);
 	const properties = projectLocalizedCaseProperties(
 		caseType,
 		caseTypes.find((type) => type.name === caseType)?.properties ?? [],
@@ -629,9 +674,6 @@ export function appTestCellProjector(
 		caseTypes,
 		localizedValues,
 	);
-	const searchOutput =
-		reading.columns === "results" && !moduleFormsReadSearch(mod);
-	const detail = surface === "detail";
 	const display: ColumnDisplayContext = {
 		readsCaseImageDescriptions: context.rules.readsCaseImageDescriptions,
 		caseProperties: properties,
@@ -681,28 +723,24 @@ export function appTestCellProjector(
 		projectProse: (template) =>
 			projectProseTemplate(template, context.doc).text,
 	};
-	return (
+	const project = (
 		row:
 			| import("../engine/caseDataBindingTypes").CaseRowWithCalculated
 			| {
 					fixture: import("@/lib/case-store/store").DetailFixtureRow["calculated"];
 			  },
 	) =>
-		columns.map((col) => {
-			const column = projectWorkerColumn(
-				col,
-				searchOutput,
-				detail,
-				localizedValues,
-			);
+		columns.map((column) => {
 			return {
 				uuid: column.uuid,
-				label: caseColumnLabel(
-					column,
-					display.caseProperties,
-					display.projectProse,
-					surface,
-				),
+				label:
+					headings.get(column.uuid) ??
+					caseColumnLabel(
+						column,
+						display.caseProperties,
+						display.projectProse,
+						surface,
+					),
 				format:
 					column.kind === "calculated" && column.showAs
 						? column.showAs
@@ -712,7 +750,16 @@ export function appTestCellProjector(
 							row.fixture[column.uuid],
 							display.calculatedTemporalTypes.get(column.uuid),
 						)
-					: projectColumnDisplay(column, row, display)),
+					: rawCells.has(column.uuid)
+						? {
+								kind: "value" as const,
+								text:
+									column.kind === "calculated"
+										? String(row.calculated[column.uuid] ?? "")
+										: columnRawText(column, row, columnsReading),
+							}
+						: projectColumnDisplay(column, row, display)),
 			};
 		});
+	return Object.assign(project, { listOrderedColumns, orderPlan, tileColumns });
 }

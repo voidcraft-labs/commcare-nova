@@ -11,6 +11,7 @@
 
 import { type SearchWorkflow, searchOpensOnList } from "@/lib/domain";
 import type { CaseQueryConstraintSource } from "@/lib/preview/engine/caseDataBindingTypes";
+import type { SearchInputValues } from "@/lib/preview/engine/runtimeBindings";
 import type { PreviewPlatformRules } from "./platform";
 
 export type CaseListStep =
@@ -127,6 +128,33 @@ export function caseListReadsResults(
 		if (run.searchRelevant === "undecided") return false;
 	}
 	return run.hasSubmitted;
+}
+
+/**
+ * A refresh can leave the Search action undecided while the same submission
+ * still owns the worker's place and Android's order draws. Withhold its
+ * answers from reads until the condition holds again. A draft and a blank
+ * submission both have empty answers, but only a submission owns Results.
+ */
+export function caseListSearch(
+	step: CaseListStep | "waiting",
+	run: Parameters<typeof caseListReadsResults>[1] & {
+		readonly submitted: SearchInputValues;
+	},
+	previous: SearchInputValues | undefined,
+) {
+	const active =
+		run.searchRelevant === true && run.hasSubmitted ? run.submitted : undefined;
+	const refreshing =
+		run.searchRelevant === "undecided" &&
+		run.standingSearch &&
+		run.hasSubmitted &&
+		previous === run.submitted;
+	return {
+		readsList: caseListReadsResults(step, run),
+		active,
+		forPlace: refreshing ? previous : active,
+	};
 }
 
 /**

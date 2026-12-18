@@ -1756,6 +1756,42 @@ def test_web_apps_shows_the_named_slots_in_layout_order(
     assert shown[-1]["text"] == "Visit part 7\u2005Amina 7"
 
 
+def test_web_apps_reads_the_named_tile_heading_as_part_of_the_location(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence
+):
+    from proof.observe.visit_layout_data import named_heading_visits
+
+    with webapps_hq.project(webapps_documents["tile-named-headings"], "maximum", case_list_map=True) as project:
+        with project.released(formplayer_runner, database=named_heading_visits()) as release:
+            run = Session(release, editor_driver).run([*_to_visits("named-headings"), steps.SCREEN])
+    assert run.page_errors == []
+    listed = run.screens[0]["list"]
+    answer = run.answered("navigate_menu")[-1].json()
+    evidence("named-tile-headings", {
+        "list": listed, "styles": answer["styles"], "entities": answer["entities"], "errors": run.console_errors,
+    })
+    assert listed["tiles"] and listed["mapOffered"]
+    shown = _placed(next(row for row in listed["rows"] if row["id"] == "row-west"))
+    assert len(shown) == 10, shown
+    assert shown[1] == "Village\u2005West"
+    assert "Site" in shown[3] and "Open" in shown[3], shown
+    assert shown[5].startswith("Due"), shown
+    assert shown[7] == "Location\u20051.25 2.75"
+    assert shown[8] == "12 24 15 24 15 20"
+    assert shown[9] == "Points\u200512 24 14 22"
+    # The map splits the first Address field on spaces. Its input includes
+    # the heading even though the case holds a valid pair of coordinates.
+    [index] = [i for i, style in enumerate(answer["styles"]) if style.get("displayFormat") == "Address"]
+    assert index == 7
+    assert {entity["id"]: entity["data"][index] for entity in answer["entities"]} == {
+        "west": shown[7], "east": shown[7],
+    }
+    assert any(
+        "Invalid LatLng" in entry["error"] and "Location\u20051.25" in entry["error"]
+        for entry in run.console_errors
+    ), run.console_errors
+
+
 def test_web_apps_keeps_the_selected_case_above_forms_and_expands_the_chosen_detail(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence
 ):

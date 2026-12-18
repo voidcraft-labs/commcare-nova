@@ -406,6 +406,22 @@ test("counts Search results against the displayed case's multiple choices", asyn
 		"Results when blue is selected",
 		resultCount(multiSelectAny(displayed, literal("blue"))),
 	);
+	// The property projection has already joined the selected case's
+	// tokens before the surrounding calculation reads the resulting text.
+	const firstTags: Expression = {
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "search-results",
+			where: [eq(prop("visit", "case_id"), literal("first"))],
+		},
+		value: tags,
+	};
+	const colors = calculatedColumn(
+		testUuid("first-colors"),
+		"First colors",
+		concat(term(literal("Colors ")), firstTags),
+	);
 	const schema: CaseType = {
 		name: "visit",
 		properties: [
@@ -421,16 +437,28 @@ test("counts Search results against the displayed case's multiple choices", asyn
 			heldBy: { ownerIds: ["owner"] },
 			request: { maximum: 500 },
 		},
-		calculated: [same, blue],
+		calculated: [same, blue, colors],
 	});
 	expect(
 		Object.fromEntries(
 			rows.map(({ case_id, calculated }) => [case_id, calculated]),
 		),
 	).toEqual({
-		first: { [same.uuid]: "2", [blue.uuid]: "3" },
-		second: { [same.uuid]: "1", [blue.uuid]: "0" },
-		third: { [same.uuid]: "2", [blue.uuid]: "3" },
+		first: {
+			[same.uuid]: "2",
+			[blue.uuid]: "3",
+			[colors.uuid]: "Colors red blue",
+		},
+		second: {
+			[same.uuid]: "1",
+			[blue.uuid]: "0",
+			[colors.uuid]: "Colors red blue",
+		},
+		third: {
+			[same.uuid]: "2",
+			[blue.uuid]: "3",
+			[colors.uuid]: "Colors red blue",
+		},
 	});
 });
 
@@ -1086,6 +1114,57 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			.select(sql<string>`${casedbModified}::text`.as("modified"))
 			.executeTakeFirstOrThrow(),
 	).toEqual({ modified: "2026-01-02" });
+	// Web Apps reads a New York calendar day with a UTC JVM. A bare
+	// nodeset takes the whole-day path. An unpacked Date can carry 05:00
+	// in the runtime zone even though the worker sees midnight.
+	const worker = context(db, "America/New_York");
+	worker.bindings.dayNumberEpoch = "utc";
+	const fractional = (value: Expression, ctx = worker) =>
+		sql<boolean>`${compilePredicate(
+			gt(
+				{ kind: "call", fn: "abs", args: [value] },
+				{ kind: "call", fn: "floor", args: [value] },
+			),
+			ctx,
+		)}`;
+	// Only non-final candidates are unpacked, including a path returned
+	// by if(). The same properties in a Search result are text.
+	const nested = ifExpr(eq(opened, modified), modified, opened);
+	const results = context(db, "America/New_York", "results");
+	results.bindings.dayNumberEpoch = "utc";
+	const wholeDay = (epoch: "utc" | "device-zone") => {
+		const ctx = context(db, "Pacific/Auckland");
+		ctx.bindings.dayNumberEpoch = epoch;
+		return compileExpression(
+			{ kind: "call", fn: "floor", args: [opened] },
+			ctx,
+		);
+	};
+	expect(
+		await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", caseId)
+			.select([
+				fractional(opened).as("path"),
+				fractional(dateCoerce(opened)).as("date"),
+				fractional(coalesce(opened, modified)).as("selected"),
+				fractional(coalesce(term(literal("")), opened)).as("fallback"),
+				fractional(coalesce(nested, opened)).as("nested"),
+				fractional(coalesce(opened, modified), results).as("results"),
+				wholeDay("utc").as("web"),
+				wholeDay("device-zone").as("android"),
+			])
+			.executeTakeFirstOrThrow(),
+	).toEqual({
+		path: false,
+		date: true,
+		selected: true,
+		fallback: false,
+		nested: true,
+		results: false,
+		web: 20454,
+		android: 20455,
+	});
 	// HQ's results instance writes `date_opened` as the UTC day and
 	// `last_modified` as its instant text.
 	expect(await read("results")).toEqual({

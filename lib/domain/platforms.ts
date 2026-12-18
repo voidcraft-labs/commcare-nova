@@ -1264,7 +1264,7 @@ export const PLATFORM_FEATURES: Readonly<
 		channel: "structure",
 		webApps: {
 			reading: "different",
-			note: "the location is hidden in Results and shown as coordinates in Details, and a project space with the case list map can show each case's first location on a map",
+			note: "a location placed on a named tile appears in Results. Other Results layouts hide it. Details shows the coordinates, and a project space with the case list map can show each case's first location on a map",
 		},
 		android: { reading: "runs" },
 	},

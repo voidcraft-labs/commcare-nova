@@ -2026,6 +2026,16 @@ store compares text lowercased by code point, a number only where its trimmed
 text is a plain decimal, and places blanks by the rule's `blanks` whatever its
 direction (`lib/case-store/postgres/store.ts`).
 
+The list's order and quick filter share the platform's choice of entity
+loader (`caseListFilterLoading`). On a deferred list in Web Apps or a
+list with an optimized field on Android, Core's
+`AsyncEntity.evaluateSortData` applies `StringUtils.normalize` to each
+sort expression, including an uncached independent rule. Preview strips
+U+0300 through U+036F after NFD before deciding blanks and comparing keys.
+The quick filter uses the same comparison for ties. A Sort by pick with
+no sort expression still reads the field's original template. Ordinary
+loading keeps accents, as does caching alone in Web Apps.
+
 A column read through a relation (`Column.via`) reads the related case's value
 as the device holds it, which the case store projects beside the row under the
 column's uuid in `row.calculated` (`QueryArgs.related`,
@@ -2038,11 +2048,104 @@ Independent order calculations read case rows in the same SQL query as the
 visible fields' sort rules. An Android distance rule reads the current
 worker fix once per query, uses Core's rounded metres, and assigns a missing
 case location the sentinel 2147483647. Changing the worker fix can reverse
-the row order. Named calculations join the Android Sort by choices under
-their translated name without adding a visible cell.
+the row order. A visible worker-distance field keeps this sort value even
+without a rank. `runtimeRelatedReads` supplies its `distanceSortId` beside
+the kilometres label for Results. The case store projects the metres once
+whether or not the worker picks Distance. When two named slots display
+the same distance, the first can inherit the metres key from the second.
+Picking the second orders by its kilometres label and leaves the first
+slot's filter value in metres. Named calculations join the
+Android Sort by choices under their translated name without adding a
+visible cell.
 
-The quick filter (`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
-matches what a device's search matches, all from the plan: each shown column's
+For maps, `caseMap.ts::workerMapFields` follows the physical fields of the
+same order plan in Preview and App Tests. A named location in a text slot
+includes the localized heading and separator in the map input, even if the
+result no longer parses. A raw slot loses the address format. Android skips
+the named template's layer formats. Appended ordinary fields keep their
+ordinary formats.
+
+Independent calculations using `random()` or `uuid()` follow
+`PreviewPlatformRules.orderDraws`. Web Apps gets fresh draws on every page
+request. Formplayer filters the whole list before paging
+(`EntityScreenHelper.initEntities`, `EntityListResponse.paginateEntities`).
+When all results fit, editing **Filter results** requests fresh draws.
+Resetting a Sort by pick already makes that request. When only a page is loaded,
+Preview's **Filter this page** narrows that page in place. It keeps the
+draws and the pick, since either change could replace the cases being filtered.
+Before a Search runs, the empty answer map belongs to the draft. Only a
+relevant action with `searchRun.hasSubmitted` supplies a Search population,
+including a blank submission or automatic Search. A fixed registration
+result still has its own case IDs. Android opens a list with a Search
+action on the worker's device cases. Inline Search opens on its fields
+instead. Back can restore a submitted Search on a newly mounted list.
+While its answers or action condition are pending, `caseListReadsResults`
+keeps the device browse list and its Register action out of view.
+When a table refresh leaves the Search action undecided, `caseListSearch`
+pauses the read. If the action still applies, the worker keeps the page,
+sort and filter. `useCaseListPage` rechecks which cases the worker can
+choose on every restore change, including a new lookup manifest, and
+retires choices made before that change. Android keeps each case's order
+draws through that read and a visit to Details. A fresh list, Search,
+Preview session or replacement of the case population gets fresh draws.
+The Android load key belongs to the read identity. A form menu retires
+that key and pauses the Android list that drew those values. Other lists
+can refresh behind the menu. A screen awaiting its replacement keeps
+its rows and scroll height. On return, rows from a previous draw cannot
+stand in for a pending page. When a sort pick changes or Web Apps
+redraws the order after a filter edit, the quick filter waits for that
+read's comparison groups and any failures. A failure from an earlier
+draw cannot stop the new read. The filter stays editable. Map actions
+and row choices wait for the current results and any selection check.
+The worker's surviving sort rules determine whether a list draws.
+This identity affects ordering alone. Search
+still uses its own request criteria, order and cutoff before any device sort.
+When the quick filter reads a sort value, it uses the exact value that
+ordered the case. Details reads
+its own calculated columns by case ID and skips independent list sorts,
+including any the short detail dropped from a named tile.
+Each named text slot keeps its source field's localized heading, including
+the label of a hidden sort. Its U+2005 separator remains even without a
+heading. Moving the sort to another slot leaves this wording in place.
+Quick Filter, Sort by and the tile pinned to a form read the same short
+detail. A named tile's map reads the physical slots and any fields the
+worker appends to sort the list. Even the default order can append an
+address with no slot. A raw slot carries no address format.
+Numeric ties use the case store's range for calendar dates.
+Rechecking whether a chosen case is still available uses the same Search
+cutoff and device conditions without computing the list's display or
+sorting values again. A full list still evaluates eager waits for every
+returned case before paging, even after a worker picks a different order.
+
+Web Apps can open a deferred list without reading a negative `sleep()`
+when earlier keys break every tie. In that case the store projects the
+skipped values only for the returned page. A valid blank is an empty
+string. `invalidWaits` identifies a negative wait by column and `replayLimits`
+identifies a column where Nova stopped repeating a calculation. If a quick filter
+term reaches such a column before finding a match, `readFilteredPage`
+returns the refusal instead of partial results. The worker can still
+edit or clear the filter. A wait needed to order an unfiltered list or
+choose a page fails on read. The case store reports that failure with
+`SLEEP_NEGATIVE`. Preview, the builder sample and App Tests show the
+negative wait in the list's filter or order. Only the quick filter offers
+to change or clear its text.
+
+A `list-replay-limit` refusal explains Nova's limit on repeated fallback
+calculations. Keep it separate from the worker's negative wait and from
+any restriction on what a builder can import, change or publish.
+
+Web Apps keeps the filter on a sort pick (`CloudcareUrl.setSort`).
+The next read takes `filterBeforeSort` without the text. When the entire
+list fits, the store returns the cases tied on every earlier comparison
+as `sortPeers` for each deferred key in active comparison order.
+`readFilteredPage` checks the
+remaining ties after matching. A failed wait stops a comparison only if
+at least two matches still need that key. The same rule covers a whole
+page of tile groups before the cards are rebuilt.
+
+On an ordinary list the quick filter
+(`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
+matches each shown column's
 text, each hidden field's text (the raw property, or a hidden calculated
 column's value), and each carrier's raw value, in a tile list too. A field's
 text is what the device's entity holds, the string its template evaluates to
@@ -2055,12 +2158,29 @@ of the first entry its value holds, read from the image's media row
 registry; a row not yet read holds no text); a calculated column holds XPath's
 string of its value (`true`, `false`, a date's ISO day) though the cell reads
 Yes, No or a formatted date; a multi select's raw value is its tokens joined by
-one space. The rule is
-Core's entity filter, ported in `lib/preview/listFilterMatch.ts`
-(`StringUtils.normalize` and `fuzzyMatch`, `EntitySortUtil.sortEntities`):
-accents folded, every term required, and with fuzzy search on a near miss
-matched against a word of each field's sort text, the value its plan key
-orders by (a field with no key has none; a carrier's raw value is its own).
+one space. An independent order calculation has a blank template, so on
+an ordinary list only fuzzy search can match its sort value.
+
+`caseListFilterLoading` follows the short detail's actual loading choices.
+Web Apps uses Core's `AsyncEntity` for a deferred detail
+(`EntityScreenHelper.initEntities`). Android requires a deferred or cached
+detail with at least one deferred or cached field (`EntityLoaderHelper`,
+`Detail.shouldOptimize`). A hidden field carries neither choice and contributes
+neither flag to the detail. This includes a raw named tile slot and an
+Android-only custom tile cell, both stored in the invisible format. A named
+tile rebuilds its slots without those field flags and can retain the detail
+flags. The filter reads the surviving sorts in physical slot order.
+
+`AsyncEntity.getNormalizedField` calls `getSortField` for **every** field.
+That makes an independent calculation's returned value available to a
+substring match and gives a date its raw sort value. A field without a
+sort contributes nothing unless the detail enables caching and the field
+itself is uncached. In that case `evaluateSortData` uses the template
+verbatim. Core lowercases it for a substring match without folding accents
+and uses the original words for fuzzy matching. Otherwise Core normalizes
+each value, folding accents. Every term must match, with fuzzy search also
+trying the words of each field's sort text (`lib/preview/listFilterMatch.ts`,
+`StringUtils.normalize`, `StringUtils.fuzzyMatch`, `EntitySortUtil.sortEntities`).
 The platform rule `listFilter` holds what each runtime does around it: Web
 Apps splits the typed text on single spaces, skips an empty text and, with
 fuzzy search on, orders the matches closest first only among the rows the
@@ -2069,11 +2189,12 @@ the filter's matches by score, then Formplayer sorts them again with a stable
 sort by the order it shows, the worker's Sort by pick alone where there is one
 and the list's order otherwise, `EntityScreenHelper.initEntities`), judging a
 tie by each key's text as the case store compares it
-(`caseListFilterFields.ts::caseListOrderTerms` over the list's
-`CaseListSortChoice`, `orderTermsTie`); Android splits on runs of
-whitespace, puts the closest matches first across the whole list and, once
-the worker has typed, runs an emptied box as one empty
-term. The required question's asterisk follows the platform rule
+(`caseListFilterFields.ts::caseListOrderTermsForChoice` resolves the list's
+`CaseListSortChoice` once before `orderTermsTie` compares the matching rows).
+Android splits on runs of whitespace and puts the closest matches first across the whole list.
+Android runs an emptied box as one empty term. A pick also runs the
+untouched box that way (`EntitySelectActivity.getSortOptionsList`,
+`EntityListAdapter.filterByString`). The required question's asterisk follows the platform rule
 `requiredMark` (`platform.ts::requiredMarkShown`): every one in Web Apps, and
 on Android only where the project space's
 `cc-label-required-questions-with-asterisk` is `yes`, Nova's own value being
@@ -2090,9 +2211,10 @@ where a device also appends tokens outside the catalog; text compares by
 code point, where Core compares by UTF-16 code unit (they differ only above the
 Basic Multilingual Plane); rows that tie on every rule come in case id order,
 where a device keeps the order its storage holds them in, under the filter's
-closeness too; and a number written
-in a form the plain decimal pattern does not match (an exponent, a leading `+`,
-a bare `.5`) is no number in Preview. The filter reads a calculated decimal as
+closeness too. Web Apps compares numeric ties using Core's double precision,
+including `.5`, the two signs of zero and the day number of a date. Its
+epoch is midnight UTC even when the worker's day begins in another zone.
+Android uses midnight in the device zone. The filter reads a calculated decimal as
 the case store's number text, where a device prints its own `Double`.
 
 ## The list's Sort by
@@ -2109,16 +2231,18 @@ numbered in the list's own order before a pick; and Web Apps' sort fields
 (`Detail.getOrderedFieldIndicesForSorting`): every one in a tile list's Sort
 By, only the shown ones in a list of columns, where Web Apps sorts by a
 clicked header and Preview offers the same fields in its menu. A pick orders
-by that field alone (`caseListOrder.ts::caseListSingleFieldOrder`, rule 11);
-picking it again turns it around, and on Android a first pick of the list's
+by that field alone (`caseListOrder.ts::caseListPickedOrders`, rule 11).
+Picking it again turns it around, and on Android a first pick of the list's
 only sort field turns it around at once (`SortableEntityAdapter.sort`).
 Android keeps the earlier picks, newest first, then the list's own rules, to
 break ties, since it sorts the list it holds again with a stable sort; Web
 Apps sorts afresh by the one pick (`EntityScreenHelper.sortEntities`), and
-new filter text lets the pick go (`CloudcareUrl.setSearch`). The choice is
+new full-list filter text lets the pick go (`CloudcareUrl.setSearch`).
+Preview's page-only filter keeps it as described above. The choice is
 `CaseListSortChoice`, plain JSON on `loadCasesAction`'s `sortChoice`,
-checked by `caseListSortChoiceSchema`; `buildCaseStoreSortKeys` puts the
-picks' keys first, so the case store orders every page by them, and a pick
+checked by `caseListSortChoiceSchema`. `buildCaseStoreSortKeys` resolves all
+retained picks against one index of the plan and puts their keys first,
+so the case store orders every page by them, and a pick
 the plan no longer holds orders nothing. The choice belongs to the list's
 authored identity and the platform, and a pick keeps the page.
 
@@ -2315,6 +2439,12 @@ Case-search scalar prompt defaults run through `engine/searchExpressionEvaluatio
 Preview derives navigation from the effective Search action, not from the mere presence of the compatibility settings bag. An explicit zero-input Search action on the worker's list renders one functional manual Search action; what launches on its own is the author's workflow, below. An owner-only exclusion still constrains every Results query, but it mounts no Search screen and triggers no automatic transition by itself. For a prompted Search, `searchButtonDisplayCondition` gates the whole combined Search pane in the list action's pre-prompt context. A count of the worker's cases waits for the device snapshot and evaluates over its `casedb` instance. An unavailable snapshot puts a retry in Results. The condition never reacts to the pane's draft, and the pane's submit remains available whenever the action is relevant.
 
 What a worker sees first is the author's workflow (`moduleSearchWorkflow`) as the platform plays it, decided by `lib/preview/caseListPhase.ts::caseListStep` in order: Android keeps the Search screen after a submitted search found nothing (`zeroSearchResults`); a module with no effective search is `browse`; a menu whose forms read the search (`moduleFormsReadSearch`) starts in `results` under skip to results in Web Apps. Android waits in `search` for the worker to submit the query in either inline workflow. A held Android case can open from Results; an unheld case returns to the device home with Session Refresh Required and the form does not post a claim. On Web Apps (`searchActionAutoLaunch`), with the Search button's condition holding, skip to results is `results` and search first is `search` until a search is submitted; everything else is `browse`: list first, search first and skip to results on Android, and a false Search button condition in Web Apps. A Search-first menu with no visible fields still checks its hidden answers on submit. Web Apps can offer Clear to empty them and dismiss the errors. `search` shows only the Search pane, no results query runs (`useCases` gets no case type); `results` shows a search's rows with a **Search again** ghost action that reopens Search and refocuses the first prompt, and for skip to results Search again opens the Search screen until the worker searches, as the Web Apps client asks for the query screen with a forced manual search; that request is the module's search state `manual`, which stands and lets go as a search does (`searchStanding.ts::previewSearchReopened`), so a crumb above the list, Home, a submission or a new session drop it and the menu runs its default search again, as Web Apps drops `force_manual_search` with the address's query data (`proof/formplayer/test_search.py::test_formplayer_runs_the_default_search_unless_search_again_forces_its_screen` holds Formplayer to the switch, and `proof/webapps/test_search.py::test_web_apps_forces_the_sidebars_search_and_runs_the_default_search_again_after_home` the client to forcing its own search and dropping it at Home). The default search runs where the step is `results` with nothing submitted, and those Results read nothing until it has (`caseListPhase.ts::caseListReadsResults`): their rows are the default search's, hidden values included. A search that stands on the screen is the list's standing query, whether its menu's forms read it or a Search action ran it: a list shown again takes it back with the worker's answers, and no default search runs over it (`caseListPhase.ts::caseListLaunchesDefaultSearch`), as Formplayer answers the prompts from the session's query data before it runs the query (`MenuSessionRunnerService.java::handleQueryScreen`) and Web Apps restores that query data with the page's address on a step back through history (`cloudcare/js/formplayer/utils/utils.js::CloudcareUrl.fromJson`). A search the worker left behind (a crumb above the list, a submission, Home, § The completed-search context) stands no more, so the list runs its default search again, or opens on its list, on a list Preview only hid as on one built afresh: the screen's run follows the module's search where it stands, a Search action's included (`searchStanding.ts::previewSearchRunFollows`). The list's search run and its default search belong to one Preview session (`previewSessionId` in the run's scope and in the opening, `caseListPhase.ts::caseListDefaultSearchOpening` and `caseListDefaultSearchLaunch`): a new worker, platform or Preview run starts the run over and runs the default search again with the list's settings unchanged, as Formplayer builds a new session's query screen afresh, and a Search screen refused as it opens runs none (`caseListLaunchesDefaultSearch`'s `refused`), until the refusal lifts. A list Preview only hid (a form of the menu returned to it) keeps its state; one built afresh (history returning to it past another module's list) is where the gate decides, which `e2e/tests/app/search-workflow.spec.ts` holds. Where the Search button's condition decides the step (Web Apps' search first and skip to results) and is not yet decided (the session waiting for its worker, its lookup tables loading), the screen waits, showing neither the worker's list nor the Search screen (`caseListScreenStep`); a condition whose lookup load failed is false. The `results` of a menu whose forms do not read the search is the Search action's Results (the search population, `heldOnDevice`, the claim at the chosen result). `resultsConstraintContext` reads an unconstrained empty answer on `results` as the worker's search rather than an invitation to add case data, so the empty state and the unfiltered-count probe say "nothing matched" there. Post-submit routing reads the after-submit plan, so a case form in a menu whose forms read the search returns to the module (Search) rather than to a previous screen that was the search itself.
+
+In wide Web Apps, the Search pane belongs to the query and Results screens.
+Choosing a case that opens a form menu hides the pane until the worker goes
+back. This follows `isSidebarEnabled` and `showMenu` in HQ's Web Apps client.
+Back restores focus to the chosen case once its page arrives, unless the
+worker has moved focus elsewhere.
 
 On Android, a list with a standalone Search action opens on the worker's
 device cases. The draft and a blank submission can both hold an empty
@@ -3237,11 +3367,10 @@ condition on `commcare_project` pass here and fail for half the workers.
 server-side, and `DeploymentTargetProvider` carries it — durable server state,
 so deliberately not the ephemeral session store.
 
-The same rule carries two kept settings. Fuzzy search in case lists: the list
-filter is Core's entity filter (`lib/preview/listFilterMatch.ts`), with accents
-folded, every term required, and with the project space's
-`cc-fuzzy-search-enabled` on, a near miss matched against each sorted field's
-words. The platform rule `listFilter` holds what each runtime does around it:
+The same rule carries two kept settings. With the project space's
+`cc-fuzzy-search-enabled` on, Core's list filter also tries a near miss
+against the words of each field's sort value (see Results order and the
+quick filter). The platform rule `listFilter` holds what each runtime does around it:
 Web Apps splits the typed text on single spaces, keeps the list's own order and
 skips an empty text; Android splits on runs of whitespace, puts the closest
 matches first and, once the worker has typed, runs an emptied box as one empty

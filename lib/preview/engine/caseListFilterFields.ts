@@ -7,12 +7,13 @@
 // template evaluates to (commcare-core `cases/entity/NodeEntityFactory.getEntity`,
 // `fieldData[i] = template.evaluate(...)`), and a `Text` of type XPath wraps
 // its expression in `string(...)` (`suite/model/Text.java::ensureCacheIsParsed`).
-// The filter matches that text (`cases/entity/Entity.getNormalizedField`,
+// The ordinary filter matches that text (`cases/entity/Entity.getNormalizedField`,
 // `util/EntitySortUtil.sortEntities`), not what the cell draws: a link column
 // in Web Apps draws its wording and holds `[text](address)`, an image map draws
 // an image and holds the image's `jr://file/` path, and a calculated column
 // draws Preview's worker-facing value and holds XPath's string of it
 // (`xpath/expr/FunctionUtils.toString`: `true`, `false`, a date's ISO day).
+// AsyncEntity uses the field's sort value for both kinds of match.
 //
 // The order's ties are read from the same values: two rows tie on a rule where
 // the rule's key text compares equal under its comparator, as the case store
@@ -28,16 +29,18 @@ import {
 	placedMediaRef,
 	withPlacedMediaFiles,
 } from "@/lib/commcare/multimedia/placedFiles";
+import { columnLoadBehavior } from "@/lib/commcare/suite/case-list/optimizations";
 import {
 	type BlueprintDoc,
 	type CaseListComparator,
+	type CaseListConfig,
 	type CaseListOrderPlan,
+	type CaseListPickedOrder,
 	type CaseListShortField,
 	type CaseListSortKey,
 	type CaseProperty,
 	type Column,
-	caseListSingleFieldOrder,
-	caseListSortPick,
+	caseListPickedOrders,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -51,6 +54,7 @@ import {
 	type CaseListSortChoice,
 	LIST_ORDER,
 } from "@/lib/preview/caseListSortMenu";
+import { namedTileHeading } from "@/lib/preview/caseTileRendering";
 import {
 	type CalculatedTemporalType,
 	type ColumnDisplayContext,
@@ -58,7 +62,13 @@ import {
 	mappingPositionText,
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
-import { xpathToString } from "@/lib/preview/xpath/coerce";
+import { normalizeForFilter } from "@/lib/preview/listFilterMatch";
+import {
+	type PreviewPlatformRules,
+	previewPlatformRules,
+} from "@/lib/preview/platform";
+import { toNumber, xpathToString } from "@/lib/preview/xpath/coerce";
+import { javaTrim } from "@/lib/preview/xpath/javaString";
 import { XPathDate } from "@/lib/preview/xpath/types";
 import type { AssetMetaRow } from "@/lib/session/store";
 import type {
@@ -66,11 +76,75 @@ import type {
 	CaseRowWithCalculated,
 } from "./caseDataBindingTypes";
 
-/** One field of a row as the filter reads it: the text it matches, and the
- *  sort text fuzzy search reads, `null` for a field that keeps no sort key. */
-export interface CaseListFilterField {
+interface FieldText {
 	readonly text: string;
 	readonly sortText: string | null;
+	readonly rawFallback?: true;
+}
+
+export type DeferredSortFailure = "negative-sort-wait" | "list-replay-limit";
+
+/** A field with no key has no fuzzy text. A deferred calculation stops
+ * the filter only if a term reaches this field. */
+export type CaseListFilterField =
+	| FieldText
+	| { readonly refusal: DeferredSortFailure };
+
+/** A failed worker wait and Nova's own limit have different explanations.
+ * Index each row's failures once per scan, regardless of the field count. */
+export function deferredSortFailures(row: CaseRowWithCalculated) {
+	if (!row.invalidWaits?.length && !row.replayLimits?.length) return;
+	const failures = new Map<string, DeferredSortFailure>();
+	for (const uuid of row.invalidWaits ?? [])
+		failures.set(uuid, "negative-sort-wait");
+	for (const uuid of row.replayLimits ?? [])
+		failures.set(uuid, "list-replay-limit");
+	return failures;
+}
+
+interface AsyncFilter {
+	readonly cacheEnabled: boolean;
+	readonly cached: ReadonlySet<Uuid>;
+}
+
+/** The short detail promotes each shown column's load behavior. A named tile
+ * rebuilds its slots without field flags, retaining only the original fields
+ * appended after the slots. Android's Detail.shouldOptimize needs a flag on
+ * a real field too. Nova emits no legacy cache sort (order -2). */
+export function caseListFilterLoading(
+	plan: CaseListOrderPlan | undefined,
+	config: Pick<CaseListConfig, "optimizations">,
+	sortTextWhen: PreviewPlatformRules["listFilter"]["sortTextWhen"],
+): AsyncFilter | undefined {
+	if (!config.optimizations || !plan) return undefined;
+	let deferred = false;
+	let cacheEnabled = false;
+	let optimizedField = false;
+	const cached = new Set<Uuid>();
+	// A link and its separate sort carrier can share an ID. Keep every
+	// physical rank, including the unranked field, for each ID.
+	const ranks = new Map<string, Set<number | undefined>>();
+	for (const { id, rank } of plan.workerSortFields ?? []) {
+		const seen = ranks.get(id);
+		if (seen) seen.add(rank);
+		else ranks.set(id, new Set([rank]));
+	}
+	for (const { column, hidden, rule } of plan.fields) {
+		// HQ's invisible format includes raw named slots and custom
+		// Android-only cells, even though both can hold a tile position.
+		if (hidden) continue;
+		const behavior = columnLoadBehavior(config, column);
+		if (!behavior) continue;
+		if (behavior !== "cache") deferred = true;
+		if (behavior !== "defer") cacheEnabled = true;
+		if (plan.workerSortFields && !ranks.get(column.uuid)?.has(rule?.order))
+			continue;
+		optimizedField = true;
+		if (behavior !== "defer") cached.add(column.uuid);
+	}
+	if (sortTextWhen === "deferred" ? !deferred : !optimizedField)
+		return undefined;
+	return { cacheEnabled, cached };
 }
 
 /**
@@ -215,66 +289,159 @@ export function columnDeviceText(
 	}
 }
 
+interface FilterContext extends ColumnDisplayContext {
+	readonly columnsById: ReadonlyMap<Uuid, Column>;
+	readonly orderProperties: ReadonlyMap<string, CaseProperty>;
+}
+
+/** Bind the worker's columns and localized catalog once per filter pass.
+ * A cell can have its own option wording. The order uses the property's
+ * wording instead. Keep the first declaration even in an open catalog. */
+export function caseListFilterContext(
+	columns: readonly Column[],
+	context: ColumnDisplayContext,
+): FilterContext {
+	const orderProperties = new Map<string, CaseProperty>();
+	for (const property of context.caseProperties) {
+		const name = property.name;
+		if (!orderProperties.has(name)) orderProperties.set(name, property);
+	}
+	const columnProperties = new Map(context.columnProperties);
+	for (const column of columns) {
+		if (
+			column.kind !== "plain" ||
+			column.via !== undefined ||
+			column.readFrom ||
+			columnProperties.has(column.uuid)
+		)
+			continue;
+		const property = orderProperties.get(column.field);
+		if (property) columnProperties.set(column.uuid, property);
+	}
+	return {
+		...context,
+		columnsById: new Map(columns.map((column) => [column.uuid, column])),
+		orderProperties,
+		columnProperties,
+		// Every local column is bound above. A miss has no options.
+		caseProperties: [],
+	};
+}
+
 /**
  * A row's fields as the device's filter reads them, in the short detail's
  * order (commcare-core `util/EntitySortUtil.sortEntities`): each shown
  * column's `columnDeviceText`, and with the list's order plan each hidden
  * field's text (the raw value, or a hidden calculated column's value) and
  * each carrier's raw value, a hidden field's template and HQ's appended
- * carrier both holding the raw value. A field's sort text, which fuzzy search
- * reads, is the value its plan key orders by; a field that keeps no key has
- * none, and a carrier's raw value is its own.
+ * carrier both holding the raw value. Core's AsyncEntity.getNormalizedField
+ * reads getSortField for every field, including the blank-template fields
+ * that carry independent order calculations.
  */
 export function caseListFilterFields(
-	columns: readonly Column[],
 	row: CaseRowWithCalculated,
-	context: ColumnDisplayContext,
+	context: FilterContext,
 	plan: CaseListOrderPlan | undefined,
 	imageReference: ImageReference,
+	loading?: AsyncFilter,
 ): CaseListFilterField[] {
 	const shownText = (column: Column) =>
 		columnDeviceText(column, row, context, imageReference);
+	const columns = context.columnsById;
 	if (plan === undefined)
-		return columns.map((column) => ({
-			text: shownText(column),
-			sortText: null,
-		}));
-	const shown = new Set<Uuid>(columns.map((column) => column.uuid));
-	const named = new Set<Uuid>();
+		return Array.from(columns.values())
+			.filter((column) => column.visibleInList !== false)
+			.map((column) => ({ text: shownText(column), sortText: null }));
 	const fields: CaseListFilterField[] = [];
-	for (const field of plan.fields) {
-		const { column } = field;
-		named.add(column.uuid);
-		if (!field.hidden && !shown.has(column.uuid)) continue;
-		const text =
-			!field.hidden || column.kind === "calculated"
-				? shownText(column)
-				: columnRawText(column, row, context.reading);
-		fields.push({
-			text,
-			sortText:
-				field.key === undefined
-					? null
-					: sortKeyText(field.key, field, row, context),
-		});
+	const slots = plan.workerSortFields;
+	const byColumn = slots && new Map<Uuid, FieldText>();
+	const byOrder = slots && new Map<number, FieldText>();
+	const failures = loading && deferredSortFailures(row);
+	function matchField(
+		sortColumn: Uuid,
+		text: string,
+		sortText: string | null,
+		cached: boolean,
+	): CaseListFilterField {
+		if (!loading) return { text, sortText };
+		if (sortText !== null) {
+			const refusal = failures?.get(sortColumn);
+			return refusal ? { refusal } : { text: sortText, sortText };
+		}
+		// AsyncEntity.evaluateSortData reaches getFieldString only for
+		// an uncached field on a cache-enabled detail.
+		if (loading.cacheEnabled && !cached)
+			return { text, sortText: text, rawFallback: true };
+		return { text: "", sortText: null };
 	}
-	for (const column of columns)
-		if (!named.has(column.uuid))
-			fields.push({ text: shownText(column), sortText: null });
+	function add(
+		id: Uuid,
+		text: string,
+		sortText: string | null,
+		order?: number,
+	) {
+		if (byColumn && byOrder) {
+			const field = { text, sortText };
+			if (!byColumn.has(id)) byColumn.set(id, field);
+			if (order !== undefined) byOrder.set(order, field);
+		} else {
+			fields.push(
+				matchField(id, text, sortText, loading?.cached.has(id) ?? false),
+			);
+		}
+	}
+	// NodeEntityFactory reads every physical field, including map fields
+	// for which the list draws no ordinary cell.
+	for (const field of plan.fields) {
+		const column = columns.get(field.column.uuid) ?? field.column;
+		const text =
+			loading && !loading.cacheEnabled
+				? ""
+				: !field.hidden || column.kind === "calculated"
+					? shownText(column)
+					: columnRawText(column, row, context.reading);
+		add(
+			column.uuid,
+			text,
+			field.key === undefined
+				? null
+				: sortKeyText(field.key, column, row, context),
+			field.rule?.order,
+		);
+	}
 	for (const carrier of plan.carriers) {
 		const raw = carrierRawText(carrier, row, context);
-		fields.push({
-			text: raw,
-			sortText:
-				carrier.key.kind === "distance-property"
-					? String(row.calculated[caseSortDistanceValue(carrier.column)] ?? "")
-					: raw,
-		});
+		add(
+			carrier.column,
+			raw,
+			carrier.key.kind === "distance-property"
+				? String(row.calculated[caseSortDistanceValue(carrier.column)] ?? "")
+				: raw,
+			carrier.rule.order,
+		);
 	}
-	for (const calc of plan.calculations)
-		fields.push({
-			text: "",
-			sortText: String(row.calculated[calc.sort.uuid] ?? ""),
+	for (const { sort, order } of plan.calculations)
+		add(sort.uuid, "", String(row.calculated[sort.uuid] ?? ""), order);
+	if (slots && byColumn && byOrder)
+		return slots.map((slot) => {
+			const { id, column, rank, ruleColumn, hasSort } = slot;
+			// buildNamedTileFields moves a sort to the first matching slot.
+			// The others have only their template, including its heading.
+			// An appended carrier can share a column with a link. Its
+			// own template is the address without the link's wording.
+			const ranked = rank === undefined ? undefined : byOrder.get(rank);
+			const field =
+				(id === column ? ranked : undefined) ?? byColumn.get(column);
+			const heading = namedTileHeading(slot, columns);
+			const text =
+				(heading === undefined ? "" : `${heading}\u2005`) + (field?.text ?? "");
+			const sortText =
+				rank !== undefined
+					? ranked?.sortText
+					: hasSort
+						? byColumn.get(ruleColumn ?? column)?.sortText
+						: null;
+			return matchField(ruleColumn ?? column, text, sortText ?? null, false);
 		});
 	return fields;
 }
@@ -288,7 +455,13 @@ function keyRawText(
 	context: ColumnDisplayContext,
 ): string {
 	return columnRawText(
-		{ uuid: column.uuid, field: key.property, via: key.via },
+		{
+			uuid: column.uuid,
+			field: key.property,
+			via: key.via,
+			readFrom: key.readFrom,
+			showOwner: key.showOwner,
+		},
 		row,
 		context.reading,
 	);
@@ -301,7 +474,13 @@ function carrierRawText(
 	context: ColumnDisplayContext,
 ): string {
 	return columnRawText(
-		{ uuid: carrier.column, field: carrier.field, via: carrier.via },
+		{
+			uuid: carrier.column,
+			field: carrier.field,
+			via: carrier.via,
+			readFrom: carrier.readFrom,
+			showOwner: carrier.showOwner,
+		},
 		row,
 		context.reading,
 	);
@@ -317,11 +496,10 @@ function carrierRawText(
  */
 function sortKeyText(
 	key: CaseListSortKey,
-	field: CaseListShortField,
+	column: Column,
 	row: CaseRowWithCalculated,
 	context: ColumnDisplayContext,
 ): string {
-	const { column } = field;
 	switch (key.kind) {
 		case "distance-property":
 		case "distance-calculated":
@@ -367,73 +545,81 @@ interface OrderTerm {
  * The terms a row's order compares, as the case store builds its keys
  * (`caseDataBindingHelpers.ts::buildCaseStoreSortKeys`): each of the worker's
  * picks in the list's Sort by first, newest first, as the field alone orders
- * the list (`caseListSingleFieldOrder`, rule 11); then the plan's rules in
- * their order where there is no pick or the choice keeps the list's order
- * after its picks. A rule over a multi select's option labels is two terms,
- * its known labels in catalog order each followed by a space, then the raw
- * value. The case id the store orders by last is no rule and no term of it,
- * and a pick the plan no longer holds orders nothing.
+ * the list (rule 11), followed by the list's own order where no pick still
+ * resolves or the choice keeps it. Resolve the picks and order the rules
+ * once for all matching rows. The store's case id tie-breaker is no rule.
  */
-export function caseListOrderTerms(
+export function caseListOrderTermsForChoice(
+	plan: CaseListOrderPlan | undefined,
+	context: FilterContext,
+	choice: CaseListSortChoice = LIST_ORDER,
+	loading?: AsyncFilter,
+): (row: CaseRowWithCalculated) => readonly OrderTerm[] {
+	if (plan === undefined) return () => [];
+	const picks = caseListPickedOrders(plan, choice.picks);
+	const rules: {
+		order: number;
+		read(row: CaseRowWithCalculated): OrderTerm[];
+	}[] = [];
+	if (picks.length === 0 || choice.thenListOrder) {
+		for (const field of plan.fields) {
+			const { key, rule } = field;
+			if (rule === undefined || key === undefined) continue;
+			rules.push({
+				order: rule.order,
+				read: (row) =>
+					fieldOrderTerms(key, field.comparator, field, row, context),
+			});
+		}
+		for (const { sort, order, comparator } of plan.calculations)
+			rules.push({
+				order,
+				read: (row) => [
+					{ text: String(row.calculated[sort.uuid] ?? ""), comparator },
+				],
+			});
+		for (const carrier of plan.carriers)
+			rules.push({
+				order: carrier.rule.order,
+				read: (row) => [carrierTerm(carrier, row, context)],
+			});
+		rules.sort((a, b) => a.order - b.order);
+	}
+	// AsyncEntity normalizes sort text. A pick without a sort value
+	// falls back to the raw template, which keeps its accents.
+	const sortTerms = (terms: OrderTerm[]) =>
+		loading
+			? terms.map((term) => ({ ...term, text: normalizeForFilter(term.text) }))
+			: terms;
+	return (row) => [
+		...picks.flatMap((pick) => {
+			const terms = pickOrderTerms(pick, row, context);
+			return pick.order.templateFallback ? terms : sortTerms(terms);
+		}),
+		...rules.flatMap((rule) => sortTerms(rule.read(row))),
+	];
+}
+
+function carrierTerm(
+	carrier: CaseListOrderPlan["carriers"][number],
 	row: CaseRowWithCalculated,
 	context: ColumnDisplayContext,
-	plan: CaseListOrderPlan | undefined,
-	choice: CaseListSortChoice = LIST_ORDER,
-): readonly OrderTerm[] {
-	if (plan === undefined) return [];
-	const picked = choice.picks.flatMap((pick) =>
-		pickOrderTerms(plan, pick.column, pick.reversed, row, context),
-	);
-	if (choice.picks.length > 0 && !choice.thenListOrder) return picked;
-	const rules: { order: number; terms: OrderTerm[] }[] = [];
-	for (const field of plan.fields) {
-		if (field.rule === undefined || field.key === undefined) continue;
-		rules.push({
-			order: field.rule.order,
-			terms: fieldOrderTerms(field.key, field.comparator, field, row, context),
-		});
-	}
-	for (const calc of plan.calculations)
-		rules.push({
-			order: calc.order,
-			terms: [
-				{
-					text: String(row.calculated[calc.sort.uuid] ?? ""),
-					comparator: calc.comparator,
-				},
-			],
-		});
-	for (const carrier of plan.carriers)
-		rules.push({
-			order: carrier.rule.order,
-			terms: [
-				{
-					text:
-						carrier.key.kind === "distance-property"
-							? String(
-									row.calculated[caseSortDistanceValue(carrier.column)] ?? "",
-								)
-							: carrierRawText(carrier, row, context),
-					comparator: carrier.comparator,
-				},
-			],
-		});
-	return [
-		...picked,
-		...rules.sort((a, b) => a.order - b.order).flatMap((rule) => rule.terms),
-	];
+): OrderTerm {
+	return {
+		text:
+			carrier.key.kind === "distance-property"
+				? String(row.calculated[caseSortDistanceValue(carrier.column)] ?? "")
+				: carrierRawText(carrier, row, context),
+		comparator: carrier.comparator,
+	};
 }
 
 /** The terms of the order by one field or carrier alone. */
 function pickOrderTerms(
-	plan: CaseListOrderPlan,
-	column: string,
-	reversed: boolean,
+	{ order, field, carrier }: CaseListPickedOrder,
 	row: CaseRowWithCalculated,
-	context: ColumnDisplayContext,
+	context: FilterContext,
 ): OrderTerm[] {
-	const order = caseListSingleFieldOrder(plan, column, reversed);
-	if (order === undefined) return [];
 	if (order.key.kind === "independent-calculation")
 		return [
 			{
@@ -441,25 +627,7 @@ function pickOrderTerms(
 				comparator: order.comparator,
 			},
 		];
-	const { column: source } = caseListSortPick(plan, column);
-	const carrier = plan.carriers.find(
-		(candidate) => candidate.column === source,
-	);
-	if (carrier !== undefined)
-		return [
-			{
-				text:
-					carrier.key.kind === "distance-property"
-						? String(
-								row.calculated[caseSortDistanceValue(carrier.column)] ?? "",
-							)
-						: carrierRawText(carrier, row, context),
-				comparator: order.comparator,
-			},
-		];
-	const field = plan.fields.find(
-		(candidate) => candidate.column.uuid === source,
-	);
+	if (carrier !== undefined) return [carrierTerm(carrier, row, context)];
 	return field === undefined
 		? []
 		: fieldOrderTerms(order.key, order.comparator, field, row, context);
@@ -470,12 +638,12 @@ function fieldOrderTerms(
 	comparator: CaseListComparator,
 	field: CaseListShortField,
 	row: CaseRowWithCalculated,
-	context: ColumnDisplayContext,
+	context: FilterContext,
 ): OrderTerm[] {
 	if (key.kind !== "option-label")
 		return [
 			{
-				text: sortKeyText(key, field, row, context),
+				text: sortKeyText(key, field.column, row, context),
 				comparator:
 					key.kind === "property" ||
 					key.kind === "calculated" ||
@@ -488,10 +656,8 @@ function fieldOrderTerms(
 		];
 	const raw = keyRawText(key, field.column, row, context);
 	const property =
-		key.via === undefined
-			? context.caseProperties.find(
-					(candidate) => candidate.name === key.property,
-				)
+		key.via === undefined && !key.readFrom
+			? context.orderProperties.get(key.property)
 			: context.relatedProperties?.get(field.column.uuid);
 	const options = property?.options ?? [];
 	if (property === undefined || options.length === 0)
@@ -531,15 +697,11 @@ function singleSelectLabel(
 	return option === undefined ? raw : context.projectProse(option.label);
 }
 
-/** A whole number or decimal, as the numeric comparators read one. */
-const SORT_NUMBER = /^-?[0-9]+(\.[0-9]+)?$/;
-
 /**
  * Whether two rows' order terms compare equal on every term, as the case
- * store compares them (`sortKeys.ts::compileSortKey`): a blank only with a blank;
- * `text` by the lower-cased text; `integer` and `decimal` with every text that
- * is no number alike, and numbers by their value, truncated toward zero for
- * `integer`, which also tells a negative fraction from zero.
+ * store compares them (`sortKeys.ts::compileSortKey`). EntitySorter checks
+ * blanks before coercing strings. Object.is agrees with Double.compare on
+ * ties, including equal NaNs and distinct positive and negative zeros.
  */
 export function orderTermsTie(
 	a: readonly OrderTerm[],
@@ -550,29 +712,23 @@ export function orderTermsTie(
 		const other = b[index];
 		return (
 			other !== undefined &&
-			termClass(term.text, term.comparator) ===
-				termClass(other.text, term.comparator)
+			term.comparator === other.comparator &&
+			Object.is(orderValue(term), orderValue(other))
 		);
 	});
 }
 
-/** The class of values a term's text compares equal to. */
-function termClass(text: string, comparator: CaseListComparator): string {
-	if (text === "") return "blank";
-	if (comparator === "text") return `text:${text.toLowerCase()}`;
-	const trimmed = text.replace(/^ +| +$/g, "");
-	if (!SORT_NUMBER.test(trimmed)) return "no-number";
-	const negative = trimmed.startsWith("-");
-	const [whole = "", fraction = ""] = (
-		negative ? trimmed.slice(1) : trimmed
-	).split(".");
-	const integer = whole.replace(/^0+/, "");
-	const decimals = fraction.replace(/0+$/, "");
-	const zero = integer === "" && decimals === "";
-	if (comparator === "integer") {
-		const truncated = integer === "" ? "0" : `${negative ? "-" : ""}${integer}`;
-		return `integer:${truncated}:${negative && !zero ? "negative" : "not-negative"}`;
-	}
-	if (zero) return "decimal:0";
-	return `decimal:${negative ? "-" : ""}${integer === "" ? "0" : integer}${decimals === "" ? "" : `.${decimals}`}`;
+function orderValue({ text, comparator }: OrderTerm): string | number {
+	if (text === "" || comparator === "text") return text.toLowerCase();
+	// This comparison groups rows already ordered by coreSortNumber. Its
+	// timestamp check puts dates outside PostgreSQL's AD range with NaNs.
+	// In particular, parsing a year-zero leap day through XPath would fold
+	// it to 1 AD and throw while rounding the nonexistent February 29.
+	const year = /^([0-9]+)-/.exec(javaTrim(text))?.[1];
+	if (year !== undefined && (Number(year) === 0 || Number(year) > 294_276))
+		return NaN;
+	// Only Formplayer re-sorts fuzzy matches within ties. It counts a
+	// date in the worker's zone from its server's UTC epoch.
+	const value = toNumber(text, previewPlatformRules("web-apps").dayNumberEpoch);
+	return comparator === "integer" ? Math.trunc(value) : value;
 }

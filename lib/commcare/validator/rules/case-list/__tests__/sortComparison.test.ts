@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+import { calculatedSortMutations } from "@/lib/doc/calculatedSortMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { appliedBatch } from "@/lib/doc/mutations";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import type { Mutation } from "@/lib/doc/types";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
@@ -13,6 +19,7 @@ import {
 } from "@/lib/domain";
 import { prop, term } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { runHistoryStep } from "@/lib/routing/historyStep";
 import { findings } from "./caseListRuleFixture";
 
 /* A rule's comparison is the author's choice. An edit elsewhere that makes the
@@ -133,6 +140,133 @@ describe("a rule's comparison", () => {
 		expect(findings(doc)).toEqual([]);
 		const verdict = retype(doc, score("int"));
 		expectAdmitted(verdict);
+	});
+});
+
+describe("blank values in an order calculation", () => {
+	const rule: CalculatedSort = {
+		uuid: testUuid("score-sort"),
+		expression: term(prop("patient", "score")),
+		direction: "asc",
+		priority: 0,
+	};
+	const descending: CalculatedSort = { ...rule, direction: "desc" };
+	const last: CalculatedSort = { ...rule, blanks: "last" };
+
+	function fixture() {
+		const doc = listDoc({
+			property: score("text"),
+			columns: [],
+			calculatedSorts: [rule],
+		});
+		assertAdmittedDoc(doc);
+		const moduleUuid = doc.moduleOrder[0];
+		const edit = (from: CalculatedSort, to: CalculatedSort) =>
+			calculatedSortMutations(moduleUuid, [from], [to]);
+		const update = (
+			patch: Extract<Mutation, { kind: "updateCalculatedSort" }>["patch"],
+		): Mutation => ({
+			kind: "updateCalculatedSort",
+			moduleUuid,
+			uuid: rule.uuid,
+			patch,
+		});
+		return { doc, moduleUuid, edit, update };
+	}
+
+	function commit(doc: BlueprintDoc, batch: Mutation[]) {
+		const verdict = mutationCommitVerdict(
+			doc,
+			batch,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		return verdict;
+	}
+
+	it("refuses a redundant blank placement in one patch or in either order of concurrent edits", () => {
+		const { doc, moduleUuid, edit, update } = fixture();
+		const turn = edit(rule, descending);
+		const place = edit(rule, last);
+		const turned = commit(doc, turn).nextDoc;
+		const placed = commit(doc, place).nextDoc;
+		for (const [base, batch] of [
+			[doc, [update({ direction: "desc", blanks: "last" })]],
+			[turned, place],
+			[placed, turn],
+		] as const) {
+			const verdict = mutationCommitVerdict(
+				base,
+				batch,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (verdict.ok) throw new Error("Accepted descending with blanks last");
+			expect(verdict.findings).toMatchObject([
+				{
+					code: "CASE_LIST_CALCULATED_SORT_TYPE_ERROR",
+					location: { moduleUuid },
+					details: { sortUuid: rule.uuid, shape: "default-blanks" },
+				},
+			]);
+			expect(userFacingError(verdict.findings[0])).toContain("blank values");
+		}
+		// A fresh direction change also clears the old override.
+		const fresh = commit(placed, edit(last, descending));
+		expect(fresh.nextDoc).toEqual(turned);
+	});
+
+	it("keeps a blank placement that becomes an override later in the batch and on replay", () => {
+		const { doc, moduleUuid, update } = fixture();
+		const saved = commit(doc, [
+			update({ blanks: "first" }),
+			update({ direction: "desc" }),
+		]);
+		const config = saved.nextDoc.modules[moduleUuid].caseListConfig;
+		expect(config?.calculatedSorts).toEqual([
+			{ ...descending, blanks: "first" },
+		]);
+		assertAdmittedDoc(saved.nextDoc);
+		const wire = JSON.parse(JSON.stringify(saved.mutations));
+		const replayed = appliedBatch(doc, admitMutationBatch(wire));
+		expect(replayed.doc).toEqual(saved.nextDoc);
+	});
+
+	it("refuses undo when a peer's blank placement would become the default", () => {
+		const { doc, edit } = fixture();
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		const mine = commit(doc, edit(rule, descending));
+		store.getState().commitDoc(mine.nextDoc, mine.mutations);
+		store.getState().takeCommandBatches();
+		const peer = commit(
+			mine.nextDoc,
+			edit(descending, { ...descending, blanks: "first" }),
+		);
+		store.getState().beginRemoteApply();
+		try {
+			store.getState().applyMany(peer.mutations);
+		} finally {
+			store.getState().endRemoteApply();
+		}
+		const before = store.getState();
+		expect(before.doc).toEqual(peer.nextDoc);
+		expect(
+			runHistoryStep(before, "undo", {
+				canEdit: true,
+				lookupCommitState: {
+					kind: "ready",
+					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+				},
+			}),
+		).toMatchObject({
+			kind: "refused",
+			message: expect.stringMatching(
+				/blank values first.*choose the direction again/,
+			),
+		});
+		expect(store.getState()).toBe(before);
+		expect(store.getState().takeCommandBatches()).toEqual([]);
 	});
 });
 
