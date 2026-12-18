@@ -44,20 +44,49 @@ const APP_STRING_ID_PREFIX = "app-string-id:";
 /** Both a generated pattern and a runtime UI-catalog key: the target's. */
 const TARGET_OWNED_PATTERN = "android.package.name.*";
 
-function escapeLiteral(text: string): string {
-	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** One surface pattern as HQ's `re.match` reads it: anchored at the start only, or, `whole`, at
- *  both ends, as the id function the pattern is registered for spells a key. */
-function patternMatcher(pattern: string, whole = false): RegExp {
-	let source = "^";
-	for (const char of pattern) {
-		if (char === "*") source += ".*";
-		else if (char === "#") source += "[0-9]+";
-		else source += escapeLiteral(char);
-	}
-	return new RegExp(whole ? `${source}$` : source);
+/** HQ matches a prefix. A producer's own spelling must match the whole key.
+ * An option key can contain a long calculation with many underscores. A
+ * backtracking .* for each part of *.*_*_*.alt_text.* tries every split
+ * before discovering that an enum key has no .alt_text. Keep just one
+ * match bit per pattern position, updated once per character of the key. */
+function patternMatcher(
+	pattern: string,
+	whole = false,
+): (key: string) => boolean {
+	const first = pattern.search(/[*#]/);
+	if (first < 0)
+		return (key) => (whole ? key === pattern : key.startsWith(pattern));
+	const prefix = pattern.slice(0, first);
+	const tail = pattern.slice(first);
+	return (key) => {
+		if (!key.startsWith(prefix)) return false;
+		// matched[i] means the first i characters of the pattern tail
+		// match the input so far. Only a run of stars can match no input.
+		const matched = new Array<boolean>(tail.length + 1).fill(false);
+		matched[0] = true;
+		for (let i = 0; tail[i] === "*"; i++) matched[i + 1] = true;
+		for (let at = first; at < key.length; at++) {
+			if (!whole && matched[tail.length]) return true;
+			const char = key[at];
+			const digit = char >= "0" && char <= "9";
+			const text = /./.test(char);
+			let previous = matched[0];
+			matched[0] = false;
+			let live = false;
+			for (let i = 0; i < tail.length; i++) {
+				const same = matched[i + 1];
+				// A star can also be skipped after consuming this character.
+				// A digit run must consume at least one ASCII digit.
+				if (tail[i] === "*") matched[i + 1] = matched[i] || (same && text);
+				else if (tail[i] === "#") matched[i + 1] = digit && (previous || same);
+				else matched[i + 1] = previous && tail[i] === char;
+				previous = same;
+				live ||= matched[i + 1];
+			}
+			if (!live) return false;
+		}
+		return matched[tail.length];
+	};
 }
 
 /**
@@ -70,7 +99,7 @@ export function generatedAppStringPatternSpells(
 	pattern: string,
 	key: string,
 ): boolean {
-	return patternMatcher(pattern, true).test(key);
+	return patternMatcher(pattern, true)(key);
 }
 
 /** The generated patterns, from the surface, in its order. */
@@ -88,7 +117,7 @@ const GENERATED_MATCHERS = GENERATED_APP_STRING_PATTERNS.map((pattern) =>
 /** The first generated pattern `key` matches at its start, as HQ's `re.match` reads it; undefined
  *  where it matches none. */
 export function generatedAppStringPattern(key: string): string | undefined {
-	const index = GENERATED_MATCHERS.findIndex((matcher) => matcher.test(key));
+	const index = GENERATED_MATCHERS.findIndex((matches) => matches(key));
 	return index < 0 ? undefined : GENERATED_APP_STRING_PATTERNS[index];
 }
 
@@ -108,9 +137,7 @@ export function translationKeyOwner(
 	// This title is also part of the training runtime catalog. A project
 	// space owns its catalog wording independently of its apps.
 	if (written === "training.root.title") return "target";
-	if (GENERATED_MATCHERS.some((matcher) => matcher.test(written))) {
-		return "generated";
-	}
+	if (generatedAppStringPattern(written) !== undefined) return "generated";
 	return codes.has(written) ? "language-name" : "target";
 }
 

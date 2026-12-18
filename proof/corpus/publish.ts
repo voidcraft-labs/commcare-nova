@@ -2858,6 +2858,8 @@ export interface BringInRecord {
 	readonly legacySearchGroupWordingPlaces?: readonly string[];
 	/** Exact calculated columns and the choice wording keys changed on publish. */
 	readonly columnChoiceWordingPlaces?: readonly string[];
+	/** Separately removed translations when a calculated column's locale keys move. */
+	readonly unusedTranslationKeyPlaces?: readonly string[];
 	/** Exact stored default order rows normalized by the current reading. */
 	readonly searchOrderSuffixPlaces?: readonly string[];
 	/** Arguments and generated columns for lookups that need the worker's session. */
@@ -3887,6 +3889,14 @@ async function bringInOverPeer(input: {
 					checked.declaration.firstPublishFacts,
 					["column-choice-wording-rekeyed"],
 				)[0].places,
+				...(checked.plan.publishChanges.includes(
+					"unused-translation-keys-removed",
+				) && {
+					unusedTranslationKeyPlaces: firstPublishChangePlaces(
+						checked.declaration.firstPublishFacts,
+						["unused-translation-keys-removed"],
+					)[0].places,
+				}),
 			}),
 			...(checked?.plan.publishChanges.includes(
 				"search-order-unused-suffix-removed",

@@ -1,5 +1,6 @@
 import { current, type Draft, isDraft } from "immer";
 import {
+	moveMembers,
 	spliceAfter,
 	spliceEntryAfter,
 	withoutEntry,
@@ -248,6 +249,84 @@ export function applyModuleMutation(
 	if (written !== undefined) holdSearchAnswerColumns(draft, written);
 }
 
+/** Returning a tile to Rows can take many hidden properties off the
+ * list and move their saved Details positions together. Index only a
+ * consecutive run on one menu and screen, never across a membership
+ * change or an intervening edit. A single edit takes the ordinary path. */
+export function applyColumnRun(
+	draft: Draft<BlueprintDocShape>,
+	batch: readonly Mutation[],
+	start: number,
+	check?: (doc: Draft<BlueprintDocShape>, mutation: Mutation) => void,
+): number {
+	const first = batch[start];
+	const second = batch[start + 1];
+	if (
+		first.kind === "updateColumn" &&
+		first.visibilityPatch?.surface === "list" &&
+		second?.kind === "updateColumn" &&
+		second.visibilityPatch?.surface === "list" &&
+		second.moduleUuid === first.moduleUuid
+	) {
+		const config = draft.modules[first.moduleUuid]?.caseListConfig;
+		if (!config) return 0;
+		const positions = new Map(
+			config.columns.map((column, i) => [column.uuid, i]),
+		);
+		if (positions.size !== config.columns.length) return 0;
+		let end = start;
+		for (; end < batch.length; end++) {
+			const m = batch[end];
+			if (
+				m.kind !== "updateColumn" ||
+				m.visibilityPatch?.surface !== "list" ||
+				m.moduleUuid !== first.moduleUuid
+			)
+				break;
+			check?.(draft, m);
+			reduceModuleMutation(draft, m, positions);
+			// A property column's Results visibility changes neither Details
+			// membership nor another calculation's Search eligibility. Settle
+			// on entry and on a calculation's own change. Settling replaces
+			// calculated columns in place with their identities intact.
+			const i = positions.get(m.uuid);
+			if (
+				end === start ||
+				(i !== undefined && config.columns[i].kind === "calculated")
+			)
+				holdSearchAnswerColumns(draft, m.moduleUuid);
+		}
+		return end - start;
+	}
+	if (
+		first.kind !== "moveColumn" ||
+		second?.kind !== "moveColumn" ||
+		second.moduleUuid !== first.moduleUuid ||
+		second.surface !== first.surface
+	)
+		return 0;
+	const config = draft.modules[first.moduleUuid]?.caseListConfig;
+	const key =
+		first.surface === "list" ? "listColumnOrder" : "detailColumnOrder";
+	if (!config?.[key]) return 0;
+	const members = new Set(config.columns.map((column) => column.uuid));
+	const moves: Extract<Mutation, { kind: "moveColumn" }>[] = [];
+	let end = start;
+	for (; end < batch.length; end++) {
+		const m = batch[end];
+		if (
+			m.kind !== "moveColumn" ||
+			m.moduleUuid !== first.moduleUuid ||
+			m.surface !== first.surface
+		)
+			break;
+		check?.(draft, m);
+		if (members.has(m.uuid)) moves.push(m);
+	}
+	if (moves.length) config[key] = moveMembers(config[key], moves);
+	return end - start;
+}
+
 /** The menu whose list or Search a write can change a column's stored shape on. */
 function writtenListModule(mut: ModuleMutation): Uuid | undefined {
 	switch (mut.kind) {
@@ -297,6 +376,7 @@ function holdSearchAnswerColumns(
 function reduceModuleMutation(
 	draft: Draft<BlueprintDocShape>,
 	mut: ModuleMutation,
+	positions?: ReadonlyMap<Uuid, number>,
 ): void {
 	switch (mut.kind) {
 		case "addModule": {
@@ -724,7 +804,9 @@ function reduceModuleMutation(
 		case "updateColumn": {
 			const config = draft.modules[mut.moduleUuid]?.caseListConfig;
 			if (!config) return;
-			const idx = config.columns.findIndex((c) => c.uuid === mut.uuid);
+			const idx = positions
+				? (positions.get(mut.uuid) ?? -1)
+				: config.columns.findIndex((c) => c.uuid === mut.uuid);
 			if (idx === -1) return;
 			const current = config.columns[idx];
 			if (mut.visibilityPatch) {

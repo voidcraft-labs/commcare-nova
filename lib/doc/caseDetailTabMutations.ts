@@ -7,21 +7,22 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formerTabs } from "@/lib/domain/columnOptionOwners";
-import { type DetailTab, detailTabMembership } from "@/lib/domain/detailTabs";
-import type { Expression } from "@/lib/domain/expression";
-import {
-	detailTabRowScope,
-	detailWalkTabs,
-	usesRetainedDetailTab,
-} from "@/lib/domain/expression/detailRowScope";
-import { columnAddMutation } from "./caseListColumnMutations";
-import { deepEqual } from "./deepEqual";
 import {
 	type DetailChoiceGuard,
 	type DetailChoiceGuards,
 	detailChoiceGuards,
 	includeSharedChoiceMenus,
-} from "./detailChoiceGuards";
+} from "@/lib/domain/detailChoiceGuards";
+import { type DetailTab, detailTabMembership } from "@/lib/domain/detailTabs";
+import type { Expression } from "@/lib/domain/expression";
+import {
+	detailTabRowScope,
+	detailWalkTabs,
+	unsortedTilePropertyHiddenFromResults,
+	usesRetainedDetailTab,
+} from "@/lib/domain/expression/detailRowScope";
+import { columnAddMutation } from "./caseListColumnMutations";
+import { deepEqual } from "./deepEqual";
 import { withDetailFieldLayout } from "./detailFieldVisibility";
 import { sequenceMovesTo } from "./mutations/sequence";
 import type { Mutation } from "./types";
@@ -228,7 +229,7 @@ export function reorderDetailTabFields(
 export {
 	type DetailChoiceGuards,
 	detailChoiceGuards,
-} from "./detailChoiceGuards";
+} from "@/lib/domain/detailChoiceGuards";
 
 /** The saved Details position still supplies the wording and the row a
  * reveal will read, even when Results reads the same link from the menu. */
@@ -273,10 +274,14 @@ export function changedStoredWalk(
 		(column.kind === "plain" &&
 			column.visibleInDetail === false &&
 			formerOwner(finalChoice?.(column.uuid)));
+	const unmarkedHide = (column: Column) =>
+		column.visibleInDetail === false &&
+		!column.notOnList &&
+		unsortedTilePropertyHiddenFromResults(after.tile, column);
 	if (
 		!(replacement && held(replacement)) &&
 		!before.columns.some(held) &&
-		!after.columns.some(held)
+		!after.columns.some((column) => held(column) || unmarkedHide(column))
 	)
 		return;
 	const previous = new Map(
@@ -327,10 +332,27 @@ export function changedStoredWalk(
 			old.kind === "calculated" ||
 			old.readFrom !== column.readFrom ||
 			!sameColumnVia(old.via, column.via) ||
-			old.field !== column.field ||
-			(!held(old) && !held(column))
+			old.field !== column.field
 		)
 			continue;
+		// A Details-only patch can silently transfer a tile field to
+		// the selected case, even on the same tab. Undoing a reveal
+		// explicitly puts the field back on Results in the same batch.
+		if (
+			old.visibleInDetail !== false &&
+			!old.notOnList &&
+			unsortedTilePropertyHiddenFromResults(before.tile, old) &&
+			unmarkedHide(column) &&
+			oldTabs.get(old.uuid)?.rowSource
+		)
+			return {
+				column,
+				from: oldTabs.get(old.uuid),
+				wasHidden: false,
+				losesWording: false,
+				tileOwner: true,
+			};
+		if (!held(old) && !held(column)) continue;
 		// Taking a Results-only field off the list (or undoing that edit)
 		// transfers its menu origin to the saved position. Otherwise compare
 		// the Details rows independently of the field's use on Results.
@@ -399,15 +421,16 @@ export function changedStoredWalk(
 		if (sameRow(from, to)) continue;
 		// Hiding a revealed first field can put it immediately before its
 		// tab if the next reveal will still restore that exact row.
+		// Undo can also restore a Details-only field saved there. The
+		// final document must identify the same tab from its wording.
 		if (
 			from &&
 			old.visibleInDetail !== false &&
 			column.visibleInDetail === false &&
-			!column.notOnList &&
 			column.kind === "plain" &&
 			(finalChoice
 				? finalChoice(column.uuid) === "former"
-				: guard === "restorable")
+				: !column.notOnList && guard === "restorable")
 		) {
 			nextFormer ??= formerTabs(
 				after,
@@ -432,7 +455,7 @@ export function changedStoredWalk(
 export interface DetailTabMoveIssue {
 	readonly moduleUuid: Uuid;
 	readonly hiddenLink?: string;
-	readonly choice?: "choice" | "saved" | "field";
+	readonly choice?: "choice" | "saved" | "field" | "tile";
 }
 
 /** Recheck the old and new field identities at admission. A stale neighbor
@@ -499,13 +522,16 @@ export function implicitTabMembershipChange(
 			return {
 				moduleUuid: uuid,
 				...(change.wasHidden && { hiddenLink: change.column.header }),
-				choice: change.losesWording
-					? "saved"
-					: change.column.via
-						? undefined
-						: choices.has(change.column.uuid)
-							? "choice"
-							: "field",
+				choice:
+					"tileOwner" in change
+						? "tile"
+						: change.losesWording
+							? "saved"
+							: change.column.via
+								? undefined
+								: choices.has(change.column.uuid)
+									? "choice"
+									: "field",
 			};
 	}
 	for (const uuid of moved) {

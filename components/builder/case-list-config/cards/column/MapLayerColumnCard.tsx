@@ -7,12 +7,14 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { CASE_MAP_LAYER_KINDS, type Column } from "@/lib/domain";
+import type { ColumnEditContext } from "../../columnEditorSchemas";
 import { mapLayerLabels } from "../../MapLayerSetupDialog";
 import { FormattedTextColumnCard } from "./FormattedTextColumnCard";
 
 export function MapLayerColumnCard(props: {
 	value: Extract<Column, { kind: "map-layer" }>;
 	onChange: (next: Column) => void;
+	ctx: ColumnEditContext;
 	errors?: readonly string[];
 }) {
 	return (

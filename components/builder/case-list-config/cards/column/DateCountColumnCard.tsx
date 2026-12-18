@@ -15,6 +15,7 @@ import {
 	DATE_COUNT_PERIODS,
 	type DateCountPeriod,
 } from "@/lib/domain";
+import type { ColumnEditContext } from "../../columnEditorSchemas";
 import { columnWithSource } from "../../columnSources";
 import { ColumnFieldRow } from "./ColumnFieldRow";
 import { ThresholdInput } from "./IntervalThresholdRow";
@@ -37,21 +38,24 @@ type CalendarColumn = Extract<
 interface CardProps<Value extends CalendarColumn> {
 	value: Value;
 	onChange: (next: Column) => void;
+	ctx: ColumnEditContext;
 	errors?: readonly string[];
 }
 
-function DateSource({ value, onChange, errors }: CardProps<CalendarColumn>) {
+function DateSource({
+	value,
+	onChange,
+	ctx,
+	errors,
+}: CardProps<CalendarColumn>) {
 	return (
 		<ColumnFieldRow
-			via={value.via}
-			readFrom={value.readFrom}
-			showOwner={value.showOwner}
+			column={value}
+			context={ctx}
 			onSourceChange={(via, field, readFrom, showOwner) =>
 				onChange(columnWithSource(value, via, field, readFrom, showOwner))
 			}
-			field={value.field}
 			onFieldChange={(field) => onChange({ ...value, field })}
-			header={value.header}
 			onHeaderChange={(header) => onChange({ ...value, header })}
 			propertyFilter={(p) =>
 				columnKindAcceptsPropertyType(value.kind, p.data_type)

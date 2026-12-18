@@ -216,6 +216,7 @@ export function buildLongDetail(args: {
 			imageMappingLocales: args.imageMappingLocales,
 		}),
 		optionLocaleStems: args.optionLocaleStems,
+		calculationDoc: args.doc,
 		...(args.lookupNaming && { lookupNaming: args.lookupNaming }),
 		...(args.columnFieldWord && { columnFieldWord: args.columnFieldWord }),
 	};

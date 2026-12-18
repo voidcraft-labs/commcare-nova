@@ -349,6 +349,40 @@ it("shares the saved option inventory across menus", () => {
 	expect(reads).toBeLessThan(10 * size);
 });
 
+it("refuses a rename that would capture another field's saved labels and block Undo", () => {
+	const doc = editDoc(translatedList(), (draft) => {
+		const visit = draft.caseTypes?.find((type) => type.name === "visit");
+		const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
+		if (!visit || !list) throw new Error("Missing Visits");
+		visit.properties.push({ ...areaProperty("North city"), name: "city" });
+		const column = plainColumn(testUuid("visit-city"), "city", "City", {
+			notOnList: true,
+			visibleInList: false,
+		});
+		list.columns.push(column);
+		list.listColumnOrder.push(column.uuid);
+		list.detailColumnOrder.push(column.uuid);
+	});
+	assertAdmittedDoc(doc);
+	const move = (to: string) =>
+		mutationCommitVerdict(
+			doc,
+			[
+				{
+					kind: "renameCaseProperties",
+					renames: [{ caseType: "visit", from: "city", to }],
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+	expect(move("district").ok).toBe(true);
+	const result = move("area");
+	expect(result.ok ? [] : result.findings).toContainEqual(
+		expect.objectContaining({ code: "MUTATION_CASE_PROPERTY_RENAME_INVALID" }),
+	);
+	expect(result.nextDoc).toBe(doc);
+});
+
 it("keeps each parent’s labels when hiding and restoring a shared field", () => {
 	let current = translatedList();
 	const column = { moduleUuid: current.moduleOrder[0], uuid: area };

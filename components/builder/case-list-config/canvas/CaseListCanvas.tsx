@@ -14,6 +14,7 @@
 
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { useCaseSelectionMaximumOffer } from "@/lib/doc/hooks/useCaseListSummary";
+import { useDetailChoiceGuards } from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
 import type {
 	CaseListConfig,
@@ -169,6 +170,7 @@ export function CaseListCanvas({
 	onWordingChange,
 	onDeviceLookupChange,
 }: CaseListCanvasProps) {
+	const detailChoices = useDetailChoiceGuards(moduleUuid);
 	const canEdit = useCanEdit();
 	const maximum = useCaseSelectionMaximumOffer();
 	const platforms = useDeclaredPlatforms();
@@ -328,6 +330,7 @@ export function CaseListCanvas({
 								onCreateCalculated={onAddCalculated}
 								createDisabledReason={addColumnDisabledReason}
 								results={config}
+								detailChoices={detailChoices}
 							/>
 						</div>
 					</section>

@@ -55,6 +55,10 @@
    ``app_strings.py``'s strategies lay over the header HQ's build writes
    there, and which reads as that header's English wording only where the
    reading names the column's id by its stored word.
+7. The fourth field of the same Case Detail names the village with
+   Translatable Text. The first equality has no surrounding spaces. HQ
+   removes the equals sign but keeps spaces in the locale key. Publishing
+   the ordinary spaced expression must move the northern label with it.
 
 It saves no setting. Web Apps is off, as ``Application.cloudcare_enabled``
 defaults, and its content runs on Android, so its preselected declaration is
@@ -82,6 +86,8 @@ FILTER = "dob > '2000-01-01'"
 # (``id_strings.py::detail_column_header_locale``: the menu, the detail, the model, the field and the column's place
 # from one).
 EXTERNAL_ID_HEADER_KEY = "m2.case_long.case_external-id_3.header"
+VILLAGE_FIELD = "if(village='north', $nova_text_0000000000, if(village = 'south', $nova_text_0000000001, village))"
+NORTH_KEY = "m2.case_long.case_" + VILLAGE_FIELD.replace("=", "") + "_4.enum.knova_text_0000000000"
 
 
 def registration_source(name):
@@ -180,6 +186,8 @@ def save_list(authoring, app_id, menu, *, columns, sort_elements, filter=None, l
 
 
 def build(authoring) -> str:
+    from corehq.apps.app_manager.models import MappingItem
+
     app_id = _pages.new_app(authoring)
     _pages.rename_app(authoring, app_id, NAME)
     _pages.new_case_module(authoring, app_id, name="Patients", case_type=CASE_TYPE)
@@ -267,9 +275,20 @@ def build(authoring) -> str:
         authoring,
         app_id,
         2,
-        columns=[_column("name", "Name"), _column("date_opened", "Opened"), _column("external-id", "Reference")],
+        columns=[
+            _column("name", "Name"), _column("date_opened", "Opened"), _column("external-id", "Reference"),
+            _column(
+                VILLAGE_FIELD, "Village", format="translatable-enum", useXpathExpression=True,
+                enum=[
+                    MappingItem(key="nova_text_0000000000", value={"en": "North"}),
+                    MappingItem(key="nova_text_0000000001", value={"en": "South"}),
+                ],
+            ),
+        ],
     )
-    _pages.save_ui_translations(authoring, app_id, {"en": {EXTERNAL_ID_HEADER_KEY: "Patient reference"}})
+    _pages.save_ui_translations(authoring, app_id, {"en": {
+        EXTERNAL_ID_HEADER_KEY: "Patient reference", NORTH_KEY: "North village",
+    }})
     return app_id
 
 

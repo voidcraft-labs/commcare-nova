@@ -15,10 +15,10 @@ import { partAnswer } from "@/lib/domain/answers";
 import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
 import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
 import { casePropertyIn } from "@/lib/domain/caseTypes";
+import { menuChoiceGuards } from "@/lib/domain/detailChoiceGuards";
 import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { menuChoiceGuards } from "./detailChoiceGuards";
 
 interface MenuProperty {
 	readonly slot:

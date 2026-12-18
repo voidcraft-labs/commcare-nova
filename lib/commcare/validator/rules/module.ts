@@ -11,13 +11,17 @@ import {
 	advancedKindBlockerSentence,
 	advancedKindBlockers,
 	type BlueprintDoc,
+	type Column,
 	type Module,
 	menuFormUuidsOf,
 	moduleHasCaseListMenuItem,
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
 import { caseParentSelectionVerdict } from "@/lib/domain/caseParentSelection";
+import { columnRunsOnResults } from "@/lib/domain/expression/detailRowScope";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { effectiveAppLocalization } from "@/lib/domain/localization";
 import { retainedNavigationPackageProblem } from "@/lib/domain/mediaPlacement";
 import {
@@ -25,6 +29,7 @@ import {
 	navigationMediaProblem,
 	navigationMediaProblemText,
 } from "@/lib/domain/navigationPackaging";
+import { moduleCaseListOrderPlan } from "../../suite/case-list/orderPlanOptions";
 import { type ValidationError, validationError } from "../errors";
 import type { LookupTypeIndex } from "../lookupTypeContext";
 import { ancestorExistsCannotNestSubcase } from "./case-list/ancestorExistsCannotNestSubcase";
@@ -38,7 +43,11 @@ import { caseTileLayout } from "./case-list/caseTileLayout";
 import { columnKindPropertyType } from "./case-list/columnKindPropertyType";
 import { columnNotOnList } from "./case-list/columnNotOnList";
 import { columnReferences } from "./case-list/columnReferences";
-import { columnRelation, nativeDetailNames } from "./case-list/columnRelation";
+import {
+	columnRelation,
+	nativeDetailNames,
+	orderChoiceNames,
+} from "./case-list/columnRelation";
 import { csqlPredicateRepresentability } from "./case-list/csqlPredicateRepresentability";
 import { dateAddOnDeviceCompatibility } from "./case-list/dateAddOnDeviceCompatibility";
 import { dateColumnPattern } from "./case-list/dateColumnPattern";
@@ -338,18 +347,137 @@ function parentCaseSelection(
 
 /**
  * The rules that read a column's order rule. The commit gate runs them in
- * `MODULE_RULES`, and Default order's Add menu runs exactly these over the
- * list a choice would leave (`lib/doc/commitVerdicts.ts::caseListOrderChoiceRefusal`),
- * so a choice the menu offers is one the gate admits.
+ * `MODULE_RULES`. Default order's Add menu checks the same rules on the
+ * fields each choice can affect, with the unchanged Details layout.
  */
-export const CASE_LIST_ORDER_RULES: readonly ModuleRule[] = [
-	nativeDetailNames,
-	sortPriorityUniqueness,
-	sortPropertyOwnership,
-	caseTileHiddenCalculatedSort,
-	columnNotOnList,
-	sortLabel,
-];
+function listOrderRules(names: ModuleRule): readonly ModuleRule[] {
+	return [
+		names,
+		sortPriorityUniqueness,
+		sortPropertyOwnership,
+		caseTileHiddenCalculatedSort,
+		columnNotOnList,
+		sortLabel,
+	];
+}
+
+export const CASE_LIST_ORDER_RULES = listOrderRules(nativeDetailNames);
+
+/** The Add menu offers independent choices. The list is already admitted.
+ * Adding a last, unnamed rule can only compete with elements of the same
+ * join text and the first Results field with that text (caseListOrderPlan,
+ * rules 4 and 5). In particular two choices aren't competing order rules.
+ * Keep the real order plan's first field and rule owners for each value. */
+const orderChoices = documentAnswerBy(
+	"Default order choices by menu",
+	(uuid: Uuid) => uuid,
+	(doc, uuid: Uuid) => {
+		const mod = menuWithInheritedCaseSettings(doc, uuid);
+		const config = mod?.caseListConfig;
+		if (!config) return;
+		const rules = listOrderRules(orderChoiceNames(mod, doc));
+		const plan = moduleCaseListOrderPlan(mod, doc, true);
+		const byId = new Map(config.columns.map((column) => [column.uuid, column]));
+		const first = new Map<string, Column>();
+		for (const { joinText, column } of plan.fields)
+			if (!first.has(joinText)) first.set(joinText, column);
+
+		// An admitted list has only one rule per text, except for a named
+		// tile's positional rows. Keep the winning position, any direct
+		// element, and the position that also owns a saved field sort.
+		const occupied = new Map<string, Map<string, Column>>();
+		for (const rule of plan.authored) {
+			const column = byId.get(rule.column);
+			if (!column) continue;
+			const group = occupied.get(rule.joinText) ?? new Map<string, Column>();
+			if (rule.element.kind === "property") group.set("property", column);
+			else if (rule.landsOn !== undefined) group.set("position", column);
+			if (column.sort?.savedFieldSort) group.set("saved", column);
+			occupied.set(rule.joinText, group);
+		}
+
+		// Independent calculations have no column join. The composer
+		// renumbers them with all the columns, putting this choice last.
+		// The plan above has already read any repeated physical tile rows.
+		const {
+			calculatedSorts: _calculations,
+			savedNamedTileSortRows: _rows,
+			...layout
+		} = config;
+		const view = (columns: Column[]): Module => {
+			const order = columns.map((column) => column.uuid);
+			return {
+				...mod,
+				caseListConfig: {
+					...layout,
+					columns,
+					listColumnOrder: order,
+					detailColumnOrder: order,
+				},
+			};
+		};
+		return (choice: Column) => {
+			if (!choice.sort) return;
+			// A Details field can be valid on its tab's records but
+			// reach another case when a tile starts sorting by it.
+			// Its original placement is still valid. Check the new
+			// Results origin with the same rules as a full commit.
+			const previous = byId.get(choice.uuid);
+			if (
+				previous &&
+				!columnRunsOnResults(mod, previous) &&
+				!choice.notOnList &&
+				choice.kind !== "calculated"
+			) {
+				const result = view([choice]);
+				if (result.caseListConfig) delete result.caseListConfig.detailTabs;
+				for (const rule of [
+					columnRelation,
+					columnReferences,
+					columnKindPropertyType,
+				]) {
+					const [finding] = rule(result, uuid, doc);
+					if (finding) return finding;
+				}
+			}
+			const own = moduleCaseListOrderPlan(view([choice]), doc, true)
+				.authored[0];
+			const peers = new Map<Uuid, Column>();
+			if (own) {
+				const landing = first.get(own.joinText);
+				if (landing) {
+					// A shown link can display one text but sort by another.
+					const { sort: _sort, ...field } = landing;
+					peers.set(landing.uuid, field as Column);
+				}
+				for (const column of occupied.get(own.joinText)?.values() ?? [])
+					peers.set(column.uuid, column);
+			}
+			let priority = 0;
+			for (const peer of peers.values())
+				priority = Math.max(priority, (peer.sort?.priority ?? -1) + 1);
+			peers.set(choice.uuid, {
+				...choice,
+				sort: { ...choice.sort, priority },
+			} as Column);
+			const candidate = view([...peers.values()]);
+			for (const rule of rules) {
+				const [finding] = rule(candidate, uuid, doc);
+				if (finding) return finding;
+			}
+		};
+	},
+);
+
+/** A picker uses the first finding's builder line. A real commit checks
+ * the complete module, with positions in the full list. */
+export function caseListOrderChoiceFinding(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	column: Column,
+): ValidationError | undefined {
+	return orderChoices(doc, moduleUuid)?.(column);
+}
 
 export const MODULE_RULES: readonly ModuleRule[] = [
 	localizedMenuMedia,

@@ -372,6 +372,10 @@ address beside each member. In the column's **From** menu, choose the
 household link, then choose the address. **Follow another link** lets you
 continue from the household to another case.
 
+When you change **From**, Nova keeps the same property if the new case
+can supply it. Otherwise, you can choose a replacement under **Information
+from** or cancel to keep the column as it was.
+
 An app can also have older cases with links its current forms never create.
 **Choose another link** lets you enter the link name those cases carry.
 **Use a property by name** lets you enter the information to show when the
@@ -1899,6 +1903,10 @@ When a search field needs a custom matching condition, a required condition,
 or a check, or the Search button needs a display condition, the sidebar shows
 its summary and opens the same full condition editor in the center. The
 condition is never duplicated in both places.
+
+Some custom Search conditions read a property that a standard match can't
+use. If switching to a standard match would change the property, Nova
+shows both names before you confirm. You can cancel to keep the condition.
 
 A custom **Date style** can use any CommCare date pattern but a straight
 apostrophe (`'`), which CommCare HQ's date column has no way to store. A curved

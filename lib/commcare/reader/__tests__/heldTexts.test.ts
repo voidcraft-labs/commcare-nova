@@ -43,6 +43,7 @@ import {
 	NO_SEARCH_SCREEN_TITLE,
 	plainColumn,
 } from "@/lib/domain/modules";
+import { proseText } from "@/lib/domain/prose";
 import { SEARCH_RUNTIME_VALIDATION_MESSAGES } from "@/lib/domain/searchRuntimeValidationMessages";
 import { casePropertyOptionTranslationUnitId } from "@/lib/domain/translationUnits";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -50,6 +51,7 @@ import { localAppStringTable } from "../../appStrings";
 import { compileCcz } from "../../compiler";
 import { expandDoc } from "../../expander";
 import { localeFileIssue, readLocaleFileAsCore } from "../../localeFile";
+import { projectTranslationsForTarget } from "../../targetOverlay";
 import { runValidation } from "../../validator/runner";
 import { choiceLabelDoc, patients, uuid } from "../caseList/__tests__/fixtures";
 import { holdText, unheldText } from "../heldText";
@@ -1843,6 +1845,89 @@ describe("an app translation over a choice's label", () => {
 		};
 	};
 
+	it.each(["nova_text_0000000000", "flag"])(
+		"keeps each screen's active translation when a calculation remints %s",
+		async (key) => {
+			const body = exportedBody(choiceLabelDoc());
+			const column = (screen: string) => [
+				"modules",
+				0,
+				"case_details",
+				screen,
+				"columns",
+				1,
+			];
+			const source = KEY.replaceAll("stage", "_stage").replaceAll(
+				"nova_text_0000000000",
+				key,
+			);
+			for (const screen of ["short", "long"]) {
+				set(
+					body,
+					[...column(screen), "field"],
+					`if(_stage = 'a', $${key}, _stage)`,
+				);
+				set(body, [...column(screen), "enum", 0, "key"], key);
+			}
+			const translations = body.translations as Record<string, JsonObject>;
+			translations.fr = {
+				...translations.fr,
+				[source]: "Actif",
+				[source.replace("case_short", "case_long")]: "Dossier actif",
+				[`m0.case_short.case_calculated_property_2.enum.k${key}`]: "Unused",
+			};
+			let read = await readOptions(body);
+			for (let publish = 0; publish < 2; publish++) {
+				const { doc } = read;
+				const columns = doc.modules[doc.moduleOrder[0]].caseListConfig?.columns;
+				expect(columns?.[1]).toMatchObject({
+					kind: "calculated",
+					texts: [{ label: "Active" }],
+				});
+				const sent = exportedBody(doc);
+				const french = (sent.translations as Record<string, JsonObject>).fr;
+				const local = localAppStringTable(doc, []).languages.fr;
+				for (const [screen, value] of [
+					["short", "Actif"],
+					["long", "Dossier actif"],
+				] as const) {
+					const path = column(screen);
+					const field = String(get(sent, [...path, "field"]));
+					const name = String(get(sent, [...path, "enum", 0, "key"]));
+					expect(name).toMatch(/^case_text_[a-f0-9]{32}$/);
+					expect(field).toContain(`$${name}`);
+					const target = `m0.case_${screen}.case_${field.replaceAll("=", "")}_2.enum.k${name}`;
+					expect(french[target]).toBe(value);
+					expect(
+						french[source.replace("case_short", `case_${screen}`)],
+					).toBeUndefined();
+					expect(
+						Object.entries(local)
+							.filter(
+								([id]) =>
+									id.startsWith(`m0.case_${screen}.`) &&
+									id.endsWith(`.enum.k${name}`),
+							)
+							.map(([, text]) => text),
+					).toEqual([value]);
+					expect(local[target]).toBeUndefined();
+				}
+				expect(Object.values(french)).not.toContain("Unused");
+				expect(
+					read.facts.sameStateRewrites
+						.filter((row) => row.register === "column-choice-wording-rekeyed")
+						.map((row) => row.path),
+				).toEqual(
+					expect.arrayContaining([
+						pointer([...column("short"), "field"]),
+						pointer([...column("long"), "field"]),
+					]),
+				);
+				if (publish === 0) read = await readOptions(sent);
+			}
+		},
+	);
+
 	it("uses the stored column's spelling until publish and keeps a dormant destination from taking over", async () => {
 		const source = KEY.replace("stage  'a'", "stage'a'");
 		const body = exportedBody(choiceLabelDoc());
@@ -1883,6 +1968,46 @@ describe("an app translation over a choice's label", () => {
 		const canonical = await readOptions(exportedBody(draft.doc));
 		expect(moves(canonical)).toEqual([]);
 		expect(expandDoc(canonical.doc).translations?.fr[KEY]).toBe("Actif");
+	});
+
+	it("reads and republishes a single label from a long choice calculation", async () => {
+		const built = editDoc(choiceLabelDoc(), (draft) => {
+			const stage = draft.caseTypes?.[0].properties.find(
+				({ name }) => name === "stage",
+			);
+			if (!stage?.options) throw new Error("Missing stage choices");
+			for (let i = 1; i < 96; i++)
+				stage.options.push({
+					value: `stage_${i}`,
+					label: proseText(`Stage ${i}`),
+				});
+		});
+		const body = exportedBody(built);
+		const field = String(
+			get(body, ["modules", 0, "case_details", "short", "columns", 1, "field"]),
+		);
+		expect(field).toContain("'stage_95'");
+		const key = `m0.case_short.case_${field.replaceAll("=", "")}_2.enum.knova_text_0000000000`;
+		const translations = body.translations as Record<string, Texts>;
+		translations.fr = { ...translations.fr, [key]: "Actif" };
+		const { doc } = await readOptions(body);
+		const sent = expandDoc(doc);
+		const local =
+			"m0.case_short.case_calculated_property_2.enum.knova_text_0000000000";
+		expect(localAppStringTable(doc, []).languages.fr[local]).toBe("Actif");
+		expect(sent.translations?.fr[key]).toBe("Actif");
+
+		// A column moved to another position drops the old generated
+		// override on update. The project's own catalog stays with HQ.
+		const earlier = key.replace("_2.enum.", "_3.enum.");
+		const current = {
+			langs: sent.langs,
+			translations: { fr: { [earlier]: "Précédent", "home.start": "Accueil" } },
+		};
+		const updated = projectTranslationsForTarget(sent, current, {
+			languageNames: "target",
+		});
+		expect(updated?.fr).toEqual({ [key]: "Actif", "home.start": "Accueil" });
 	});
 
 	it("keeps the exact HQ expression on publish and uses the short key only in the archive", async () => {
