@@ -1,4 +1,3 @@
-import { expressionEditorFixture } from "@/__tests__/helpers/expressionEditorFixture";
 // components/builder/shared/__tests__/ruleNavigation.test.ts
 //
 // The condition workbench opens a summary row by locating its path. Every
@@ -6,8 +5,12 @@ import { expressionEditorFixture } from "@/__tests__/helpers/expressionEditorFix
 // row's click falls back to the parent and the child can never be edited.
 
 import { describe, expect, it } from "vitest";
+import { expressionEditorFixture } from "@/__tests__/helpers/expressionEditorFixture";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
 import type { CaseType } from "@/lib/domain";
 import {
+	ANY_CONSTRAINT,
 	arith,
 	CALL_ROWS,
 	concat,
@@ -16,8 +19,11 @@ import {
 	eq,
 	formatDate,
 	functionCallSeed,
+	input,
 	literal,
+	matchesPattern,
 	prop,
+	sessionContext,
 	term,
 	today,
 	valueList,
@@ -25,7 +31,13 @@ import {
 import { proseText } from "@/lib/domain/prose";
 import { functionArguments } from "../functionCallModel";
 import type { EditorPath } from "../path";
-import { locateRuleNode, type RuleNavigationContext } from "../ruleNavigation";
+import { calculatedPatternSeed } from "../patternSourceModel";
+import {
+	locateRuleNode,
+	nearestRuleLocation,
+	type RuleNavigationContext,
+	replaceRuleNodeAtPath,
+} from "../ruleNavigation";
 
 const CASE_TYPES: CaseType[] = [
 	{
@@ -136,6 +148,48 @@ describe("locateRuleNode inside other cards with child editors", () => {
 		expect(located(root, ["right", "items", 1, "left"])?.node.value).toBe(
 			sum.left,
 		);
+	});
+
+	it("opens and edits a calculated pattern in advanced Search", () => {
+		const prefix = testUuid("prefix");
+		const { context } = expressionEditorFixture("search-predicate", {
+			caseTypes: CASE_TYPES,
+			currentCaseType: "patient",
+			knownInputs: [{ uuid: prefix, name: "prefix", data_type: "text" }],
+		});
+		const subject = sessionContext("username");
+		const written = matchesPattern(subject, "^");
+		expect(locateRuleNode(written, ["pattern"], context)).toBeUndefined();
+
+		const seed = calculatedPatternSeed("^");
+		const rule = matchesPattern(subject, seed);
+		const focus = nearestRuleLocation(rule, ["pattern"], context);
+		expect(focus).toMatchObject({
+			path: ["pattern"],
+			node: { family: "expression", value: seed },
+			presentation: "value",
+			constraint: ANY_CONSTRAINT,
+			canAddPeer: false,
+		});
+		const pattern = concat(term(literal("^")), term(input(prefix)));
+		const edited = replaceRuleNodeAtPath(rule, focus.path, {
+			family: "expression",
+			value: pattern,
+		});
+		expect(edited).toEqual(matchesPattern(subject, pattern));
+		const verdict = expressionEditVerdict(edited, context.expressionContext);
+		expect(verdict.ok).toBe(true);
+		const left = locateRuleNode(edited, ["left"], context);
+		expect(left?.node.value).toBe(rule.left);
+		expect(left?.presentation).toBe("subject");
+		const part = nearestRuleLocation(edited, ["pattern", "parts", 1], context);
+		expect(part.node.value).toBe(pattern.parts[1]);
+		const restored = replaceRuleNodeAtPath(edited, focus.path, {
+			family: "expression",
+			value: term(literal("^")),
+		});
+		expect(restored).toEqual(written);
+		expect(nearestRuleLocation(restored, focus.path, context).path).toEqual([]);
 	});
 
 	it("opens a calculated date style", () => {

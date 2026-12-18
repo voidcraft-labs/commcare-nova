@@ -22,6 +22,7 @@ import { caseMappingComparison } from "@/lib/domain/caseMappingRows";
 import { BASIC_CASE_PROPERTY_NAME_PATTERN } from "@/lib/domain/casePropertyName";
 import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
 import { literal, term } from "@/lib/domain/expression";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { ColumnRecordSource } from "@/lib/domain/modules";
 import {
 	CASE_MAP_LAYER_KINDS,
@@ -568,7 +569,7 @@ export function calculatedAttributeColumnsArePlain(
 	doc: BlueprintDoc,
 ): BlueprintDoc {
 	const holds = doc.moduleOrder.some((uuid) => {
-		const module = doc.modules[uuid];
+		const module = menuWithInheritedCaseSettings(doc, uuid);
 		return (module?.caseListConfig?.columns ?? []).some(
 			(column) =>
 				calculatedAttributeField(column, module?.caseType) !== undefined,
@@ -579,8 +580,9 @@ export function calculatedAttributeColumnsArePlain(
 		for (const module of Object.values(draft.modules)) {
 			const config = module.caseListConfig;
 			if (config === undefined) continue;
+			const owner = menuWithInheritedCaseSettings(doc, module.uuid)?.caseType;
 			config.columns = config.columns.map((column) => {
-				const field = calculatedAttributeField(column, module.caseType);
+				const field = calculatedAttributeField(column, owner);
 				if (field === undefined || column.kind !== "calculated") return column;
 				const { expression: _value, kind: _kind, ...rest } = column;
 				return { ...rest, kind: "plain", field } as Column;

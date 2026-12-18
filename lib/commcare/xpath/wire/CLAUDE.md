@@ -26,6 +26,14 @@ an old unreachable union printer is an invariant failure, never a new tree arm.
 
 ## Printing
 
+An authored `regex` or `replace` uses `w.authoredPattern`. The printer
+reports `usesAuthoredPattern` on any expression containing one, including
+a Search guard that wraps an authored condition. This metadata leaves
+the XPath text unchanged. For these expressions Preview pairs each pattern
+call in wire order with its parsed position. Only generated calls use the
+synchronous shortcut. A written or calculated pattern needs the worker only
+when evaluation reaches that call, even if it has the same text.
+
 Every mode uses canonical comma and binary-operator spacing, shortest finite
 decimal numbers without exponents, and precedence-preserving parentheses. A
 right operand of equal precedence keeps grouping except within the same n-ary
@@ -163,6 +171,11 @@ chosen cases is reachable through a session endpoint (Formplayer splits the
 link's argument on commas), never through the list. A `<data nodeset>` over
 the chosen cases is a `TreeReference` that Core expands
 (`ListQueryData.getValues`), never checked by `XPathPathExpr`, so it stays bare.
+
+In a Search field check, `count` reads the answer's node set directly.
+When that count is itself a clause of `and`, later clauses can read the
+Search answers directly too. Core reaches them only when the count is
+positive. This preserves the saved mixed-quote check.
 
 A session read that can be absent (`window_width`, `applanguage`, the case
 list's search text) prints `if(count(<read>) > 0, <read>, '')` for the same

@@ -218,6 +218,9 @@ export interface ExpressionClaim {
 	/** The index of the registration the claim is for, in `pending`; -1 for a
 	 *  claim of a form's own declaration. */
 	readonly source: number;
+	/** A syntax use specific to one spelling of a joined column. A slot's
+	 * own claim and uses of identical text apply at both occurrences. */
+	readonly occurrence?: "first" | "second";
 	readonly entryId: string;
 	readonly place: HqPlace;
 	readonly key: string;
@@ -1771,7 +1774,6 @@ export function* readExpressionsSteps(
 		}
 		const name = registrationName(checked, registration);
 		// The uses the text makes, before HQ's interpolation, held or not.
-		const source = textSyntax(registration.text);
 		const context = contextOf(checked, registration.ref);
 		const facts =
 			context === undefined
@@ -1783,16 +1785,17 @@ export function* readExpressionsSteps(
 						refused.get(index),
 						outcome,
 					);
-		const uses =
+		const usesOf = (spelling: PendingExpression) =>
 			context === undefined || facts === undefined
 				? []
 				: registrationUses(
-						registration,
-						source,
+						spelling,
+						textSyntax(spelling.text),
 						outcome.kind === "held" ? outcome.tree : undefined,
 						context,
 						facts,
 					);
+		const uses = usesOf(registration);
 		// The keys this registration's claims hold: one claim per key at a node.
 		const claimed = new Set<string>();
 		if (outcome.kind === "held") {
@@ -1932,15 +1935,29 @@ export function* readExpressionsSteps(
 				});
 			}
 		}
-		for (const use of uses)
-			if (!claimed.has(use.key))
-				claims.push({
-					source: index,
-					entryId: use.entryId,
-					place: registration.place,
-					key: use.key,
-					detail: { name },
-				});
+		const claimUses = (
+			list: readonly SurfaceUse[],
+			occurrence?: ExpressionClaim["occurrence"],
+		) => {
+			for (const use of list)
+				if (!claimed.has(use.key))
+					claims.push({
+						source: index,
+						entryId: use.entryId,
+						place: registration.place,
+						key: use.key,
+						detail: { name },
+						...(occurrence && { occurrence }),
+					});
+		};
+		if (registration.alsoText === undefined) claimUses(uses);
+		else {
+			claimUses(uses, "first");
+			claimUses(
+				usesOf({ ...registration, text: registration.alsoText }),
+				"second",
+			);
+		}
 	});
 	claims.push(...declarationClaims(checked, pending, env, held));
 	const userFields = new Set<string>();

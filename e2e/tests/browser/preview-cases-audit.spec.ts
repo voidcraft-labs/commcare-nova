@@ -461,10 +461,8 @@ test("Preview's quick filter finds a case by a column hidden from Results and by
 	}
 });
 
-/* A list whose search has a single field, Region, which Web Apps does not
- * draw and which starts at north; the page hands over each distinct read the
- * list made of a search (a load that fires again for the same search is the
- * same read). */
+/* Web Apps hides the only field, Region. Collect distinct reads so that
+ * reloading the same search counts as one read. */
 async function hiddenFieldSearchPeer(page: Page) {
 	const boundary = resolve("e2e/lib/preview-search-reads-boundary.ts");
 	const peer = await componentPeer(
@@ -516,7 +514,107 @@ test("Web Apps' Search screen with no field drawn still sends a hidden field's s
 	}
 });
 
-test("a skip-to-results menu's default search sends no prompt's starting value", async ({
+test("Clear removes a hidden-only Search error and Search again checks the starting answer afresh", async ({
+	page,
+}) => {
+	const { peer, reads } = await hiddenFieldSearchPeer(page);
+	try {
+		await page.goto(`${peer.origin}/?blocked`);
+		const search = page.getByRole("button", {
+			name: "Search All Cases",
+			exact: true,
+		});
+		const error = page.getByRole("alert").filter({ hasText: "Region" });
+		const clear = page.getByRole("button", {
+			name: "Clear search",
+			exact: true,
+		});
+		const again = page.getByRole("button", {
+			name: "Search again",
+			exact: true,
+		});
+		await expect(search).toBeVisible();
+		await expect(page.getByLabel("Region", { exact: true })).toHaveCount(0);
+		await search.click();
+		await expect(error).toContainText("quotation mark");
+		expect(await reads()).toEqual([]);
+
+		// QueryListView.clearAction empties all prompt views, even hidden ones.
+		await expect(clear).toBeVisible();
+		await clear.click();
+		await expect(error).toHaveCount(0);
+		expect(await reads()).toEqual([]);
+		await search.click();
+		const cleared = [JSON.stringify({ inputValues: {}, defaultSearch: false })];
+		await expect.poll(reads).toEqual(cleared);
+
+		await again.click();
+		await expect(search).toBeFocused();
+		await expect(error).toHaveCount(0);
+		await search.click();
+		await expect(error).toContainText("quotation mark");
+		expect(await reads()).toEqual(cleared);
+	} finally {
+		try {
+			if (!page.isClosed())
+				await page.evaluate(() => window.previewHiddenFieldSearch?.dispose());
+		} finally {
+			await peer.close();
+		}
+	}
+});
+
+test("Home and a parent menu reopen a cleared hidden-only Search with its starting answer", async ({
+	page,
+}) => {
+	const { peer, reads } = await hiddenFieldSearchPeer(page);
+	try {
+		await page.goto(`${peer.origin}/?blocked&navigation`);
+		const button = (name: string) =>
+			page.getByRole("button", { name, exact: true });
+		const search = button("Search All Cases");
+		const clear = button("Clear search");
+		const error = page.getByRole("alert").filter({ hasText: "Region" });
+		const clients = button("Clients");
+		const clinic = button("Clinic");
+		for (const viaHome of [true, false]) {
+			await clear.click();
+			await expect(error).toHaveCount(0);
+			if (viaHome) {
+				await button("Home").click();
+				await expect(search).toBeHidden();
+			}
+			await clinic.click();
+			await clients.click();
+			await search.click();
+			await expect(error).toContainText("quotation mark");
+			expect(await reads()).toEqual([]);
+		}
+
+		// Back onto a submitted list restores that entry's Results.
+		await clear.click();
+		await search.click();
+		const again = button("Search again");
+		await expect(again).toBeVisible();
+		await button("Home").click();
+		await expect(again).toBeHidden();
+		await page.goBack();
+		await expect(again).toBeVisible();
+		await expect(search).toBeHidden();
+		expect(await reads()).toEqual([
+			JSON.stringify({ inputValues: {}, defaultSearch: false }),
+		]);
+	} finally {
+		try {
+			if (!page.isClosed())
+				await page.evaluate(() => window.previewHiddenFieldSearch?.dispose());
+		} finally {
+			await peer.close();
+		}
+	}
+});
+
+test("a skip-to-results menu's default search sends no prompt's starting value and Search again restores the hidden field", async ({
 	page,
 }) => {
 	const { peer, reads } = await hiddenFieldSearchPeer(page);
@@ -527,10 +625,24 @@ test("a skip-to-results menu's default search sends no prompt's starting value",
 		 * instance, and says no prompt is sent. */
 		await page.goto(`${peer.origin}/?skip`);
 		try {
+			const initial = JSON.stringify({
+				inputValues: { region: "north" },
+				defaultSearch: true,
+			});
+			await expect.poll(reads).toEqual([initial]);
+			// The forced manual screen has no posted answers. It initializes
+			// the hidden text prompt, which the worker's next Search sends.
+			await page
+				.getByRole("button", { name: "Search again", exact: true })
+				.click();
+			await page
+				.getByRole("button", { name: "Search All Cases", exact: true })
+				.click();
 			await expect.poll(reads).toEqual([
+				initial,
 				JSON.stringify({
 					inputValues: { region: "north" },
-					defaultSearch: true,
+					defaultSearch: false,
 				}),
 			]);
 		} finally {

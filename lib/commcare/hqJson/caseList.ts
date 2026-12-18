@@ -115,6 +115,7 @@ import {
 } from "@/lib/domain/expression";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import type { DatumRef, Expression } from "@/lib/domain/expression/types";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { CalculatedSort } from "@/lib/domain/modules";
 import { type RewriteControl, rewriteWithheld } from "../emissionRewrites";
 import {
@@ -1508,7 +1509,7 @@ export interface CaseListHqProjection {
 }
 
 export function projectCaseListForHq(
-	mod: Module,
+	stored: Module,
 	doc: BlueprintDoc,
 	assets?: AssetManifest,
 	lookupNaming?: LookupWireNaming,
@@ -1519,7 +1520,10 @@ export function projectCaseListForHq(
 	projectSearchId?: number,
 ): CaseListHqProjection {
 	const localization = commCareLocalization(doc);
-	const caseListConfig = mod.caseListConfig;
+	// A listing's expressions, choice labels and Search compare properties
+	// of the source case type. Keep its own saved settings for the wire.
+	const mod = menuWithInheritedCaseSettings(doc, stored.uuid, stored) ?? stored;
+	const caseListConfig = stored.caseListConfig;
 	const caseSearchConfig = effectiveCaseSearchConfig(mod);
 	const expressions = moduleExpressionContexts(doc, mod.uuid, lookupNaming);
 	const caseTypes = effectiveCaseTypes(doc);
@@ -1823,6 +1827,8 @@ export function projectCaseListForHq(
 		}
 	}
 
+	// HQ stores the listing menu's own Search. Its comparisons use the
+	// source menu's case type (ShadowModule.case_type).
 	const searchConfig = buildSearchConfigDocument(
 		caseSearchConfig,
 		caseListConfig,

@@ -16,6 +16,8 @@ import {
 	MATCH_MODES,
 	type MatchMode,
 	restoredCasePosition,
+	type SearchInputRef,
+	type Term,
 } from "./types";
 import { type ExpressionSlotName, siteFacts } from "./vocabulary/sites";
 import { walkExpression } from "./walk";
@@ -324,6 +326,28 @@ export function isWorkerRestoredCaseSelection(expression: Expression): boolean {
 	);
 }
 
+export type RestoredPropertyFilter = "property" | "link";
+
+/** A property's parent is its case. A link is under the case's index
+ * and carries its own target type and relationship attributes. */
+export function restoredPropertyNode(
+	value: Term,
+): RestoredPropertyFilter | undefined {
+	if (value.kind === "case-index") return "link";
+	if (
+		value.kind === "case-row-type" ||
+		(value.kind === "restored-property" && !value.parentRow) ||
+		(value.kind === "prop" &&
+			value.via === undefined &&
+			!value.listedCase &&
+			!value.searchStoredKey &&
+			!value.searchAncestorCaseId &&
+			!value.searchNameAlias &&
+			!value.searchIndexKey)
+	)
+		return "property";
+}
+
 /** A collection whose count can be computed independently of device order. */
 export function isRestoredCaseCountSource(
 	expression: Expression,
@@ -526,6 +550,19 @@ export function readsSearchConstraintCaseQuery(
 		},
 	});
 	return reads;
+}
+
+/** The query manager keeps one node per submitted field. An explicit
+ * blank still supplies that node, even though its text reads as empty. */
+export function countedSearchAnswer(
+	expression: Expression,
+): SearchInputRef | undefined {
+	return expression.kind === "count" &&
+		expression.where === undefined &&
+		expression.via.kind === "term" &&
+		expression.via.term.kind === "input"
+		? expression.via.term
+		: undefined;
 }
 
 /** Count the ordinary device list’s unfiltered restored cases of its own type. */

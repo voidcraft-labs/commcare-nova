@@ -5,6 +5,7 @@ import { findAll } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
@@ -15,23 +16,38 @@ import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { calculatedColumnTypeCheck } from "@/lib/commcare/validator/rules/case-list/calculatedColumnTypeCheck";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import {
 	parseFormExpressionForSlot,
 	projectFormExpression,
 } from "@/lib/doc/expressionText";
 import { type BlueprintDoc, calculatedColumn, type Module } from "@/lib/domain";
-import { input, term } from "@/lib/domain/expression";
-import { simpleSearchInputDef } from "@/lib/domain/modules";
+import {
+	concat,
+	ifExpr,
+	input,
+	literal,
+	matchNone,
+	term,
+	whenInput,
+} from "@/lib/domain/expression";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { orderedColumns, simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import type { Uuid } from "@/lib/domain/uuid";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import type { AppJson } from "../../caseList/__tests__/listReading";
 import { readHqApp } from "../../index";
 
 type JsonObject = Record<string, unknown>;
 
 const VILLAGE = "00000000-0000-4000-8000-0000000c2a01" as Uuid;
 const COLUMN_UUID = "00000000-0000-4000-8000-0000000c2a02" as Uuid;
+const CLIENT_NAME = "00000000-0000-4000-8000-0000000c2a03" as Uuid;
 const INLINE_OWN_PROPERTY =
 	"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/village";
 const COLUMN =
@@ -107,6 +123,98 @@ async function read(body: JsonObject) {
 	if (outcome.kind !== "account")
 		throw new Error("The column read to a document, with no finding.");
 	return outcome;
+}
+
+const rows = "instance('search-input:results:inline')/input/field";
+const village = `${rows}[@name = 'village']`;
+const guard = (field: string) => `if(count(${rows}) > 0, ${field}, '')`;
+const shortPath = "/modules/0/case_details/short/columns";
+const longPath = "/modules/0/case_details/long/columns";
+
+type AnswerColumns = readonly (readonly [header: string, field: string])[];
+
+/** Each screen has its own saved columns. Only Results carries the sort rules. */
+function sortedBody(
+	written: BlueprintDoc,
+	results: AnswerColumns,
+	details: AnswerColumns,
+) {
+	const body = exportedBody(written, {
+		root: { cloudcare_enabled: true },
+	}) as AppJson;
+	const { short, long } = body.modules[0].case_details;
+	for (const [screen, fields] of [
+		[short, results],
+		[long, details],
+	] as const)
+		for (const [header, field] of fields)
+			screen.columns.push({
+				...screen.columns[0],
+				header: { en: header },
+				useXpathExpression: true,
+				field,
+			});
+	short.sort_elements = results.map((_, i) => ({
+		field: `_cc_calculated_${i + 1}`,
+		type: "plain",
+		direction: "ascending",
+		blanks: "first",
+		display: { en: "" },
+		sort_calculation: "",
+	}));
+	return body;
+}
+
+async function readSortedAnswers(
+	written: BlueprintDoc,
+	results: AnswerColumns,
+	details: AnswerColumns,
+	changes: readonly (readonly [screen: "short" | "long", index: number])[],
+) {
+	const body = sortedBody(written, results, details);
+	const { short } = body.modules[0].case_details;
+	const reading = await inputFor(body, {
+		recordDialect: recordDialectRoundTrip,
+	});
+	const first = readHqApp(reading);
+	expect(first.defects).toEqual([]);
+	if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+	const { doc, facts } = first.draft;
+	const menu = doc.moduleOrder[0];
+	const held = doc.modules[menu].caseListConfig;
+	if (!held) throw new Error("The reading lost the case list.");
+
+	// The review points to every original field that changes on publication.
+	const saved = (reading.source.raw as AppJson).modules[0].case_details;
+	for (const [screen, fields] of [
+		[saved.short, results],
+		[saved.long, details],
+	] as const)
+		expect(screen.columns.slice(1).map(({ field }) => field)).toEqual(
+			fields.map(([, field]) => field),
+		);
+	expect(facts.rewrites).toHaveLength(changes.length);
+	for (const [screen, index] of changes)
+		expect(facts.rewrites).toContainEqual({
+			id: "empty-rows-guard",
+			key: "schema:DetailColumn.field",
+			place: {
+				kind: screen === "short" ? "case-list" : "case-detail",
+				menu: 0,
+				name: "Clients",
+			},
+			pointer: `/modules/0/case_details/${screen}/columns/${index}/field`,
+		});
+	const published = servedExport(doc, { root: { cloudcare_enabled: true } });
+	const pair = (published.body as AppJson).modules[0].case_details;
+	expect(pair.short.sort_elements).toEqual(short.sort_elements);
+	const back = readHqApp(await readBackInput(doc, published));
+	expect(back.defects).toEqual([]);
+	if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+	expect(back.draft.facts.rewrites).toEqual([]);
+	expect(back.draft.facts.detailColumnOwners).toEqual(facts.detailColumnOwners);
+	expect(back.draft.doc.modules[menu].caseListConfig).toEqual(held);
+	return { held, pair, owners: facts.detailColumnOwners };
 }
 
 describe("a list column that reads a search's results", () => {
@@ -250,10 +358,353 @@ describe("a list column that reads a search's results", () => {
 		},
 	);
 
+	function searchByVillageAndName() {
+		const base = app(true);
+		return editDoc(base, (draft) => {
+			const config = draft.modules[base.moduleOrder[0]]?.caseListConfig;
+			if (!config) throw new Error("The menu lost its case list.");
+			config.searchInputs.push(
+				simpleSearchInputDef(
+					CLIENT_NAME,
+					"name",
+					"Client",
+					"text",
+					"case_name",
+				),
+			);
+		});
+	}
+
+	it("keeps sorted Search answers on Results and Details and discloses only missing guards", async () => {
+		const written = searchByVillageAndName();
+		const name = `${rows}[@name = 'name']`;
+		// HQ saved the first calculation bare and guarded one answer in the second.
+		// The count needs the answer nodes themselves, even for a blank answer.
+		const presence = `if(if(count(${village}), false(), true()), 'missing', 'present')`;
+		const partial = `concat(${guard(name)}, ' / ', ${village})`;
+		const placeColumn = ["Village", village] as const;
+		const combined = ["Client and village", partial] as const;
+		const supplied = ["Village supplied", presence] as const;
+		const { held, pair, owners } = await readSortedAnswers(
+			written,
+			[placeColumn, combined, supplied],
+			[supplied, placeColumn, combined],
+			[
+				["short", 1],
+				["short", 2],
+				["long", 2],
+				["long", 3],
+			],
+		);
+		const [title, area, label, status] = held.listColumnOrder;
+		expect(held.detailColumnOrder).toEqual([title, status, area, label]);
+		expect(owners).toEqual([
+			{ uuid: title, short: `${shortPath}/0`, long: `${longPath}/0` },
+			{ uuid: area, short: `${shortPath}/1`, long: `${longPath}/2` },
+			{ uuid: label, short: `${shortPath}/2`, long: `${longPath}/3` },
+			{ uuid: status, short: `${shortPath}/3`, long: `${longPath}/1` },
+		]);
+		const [place, client] = held.searchInputs;
+		expect([place.name, client.name]).toEqual(["village", "name"]);
+		const answer = term(input(place.uuid));
+		expect(orderedColumns(held, "list").slice(1)).toMatchObject([
+			{ expression: answer, sort: { priority: 0 } },
+			{
+				expression: concat(
+					term(input(client.uuid)),
+					term(literal(" / ")),
+					answer,
+				),
+				sort: { priority: 1 },
+			},
+			{
+				expression: ifExpr(
+					whenInput(input(place.uuid), matchNone()),
+					term(literal("missing")),
+					term(literal("present")),
+				),
+				sort: { priority: 2 },
+			},
+		]);
+		const full = `concat(${guard(name)}, ' / ', ${guard(village)})`;
+		expect(pair.short.columns.slice(1).map(({ field }) => field)).toEqual([
+			guard(village),
+			full,
+			presence,
+		]);
+		expect(pair.long.columns.slice(1).map(({ field }) => field)).toEqual([
+			presence,
+			guard(village),
+			full,
+		]);
+	});
+
+	it("keeps the refusal on each screen when both spellings read a missing prompt", async () => {
+		const missing = `${rows}[@name = 'name']`;
+		const body = sortedBody(
+			app(true),
+			[["Location", `concat(${guard(missing)}, ' / ', ${village})`]],
+			[["Location", `concat(${missing}, ' / ', ${guard(village)})`]],
+		);
+		const result = await read(body);
+		expect(result.findings).toMatchObject(
+			["case-list", "case-detail"].map((kind) => ({
+				code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+				place: { kind },
+				detail: { name: "Location", reason: "parse:unknown-search-input" },
+			})),
+		);
+	});
+
+	it.each([1, 2])(
+		"checks the sort on conditional column %i when a session guard joins the fields",
+		async (position) => {
+			const language =
+				"instance('commcaresession')/session/context/applanguage";
+			const args = `(case_name = 'Ada', ${language}, 'unknown')`;
+			const body = sortedBody(
+				app(false),
+				[
+					["First", `if${args}`],
+					["Second", `cond${args}`],
+				],
+				[],
+			);
+			const short = body.modules[0].case_details.short;
+			short.sort_elements = short.sort_elements.slice(position - 1, position);
+			const result = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			);
+			expect(result.defects).toEqual([]);
+			if (position === 2) {
+				expect(result).toMatchObject({
+					kind: "account",
+					findings: [
+						{
+							code: COLUMN,
+							place: { kind: "case-list" },
+							detail: { reason: "calculated-sort-placement" },
+						},
+					],
+				});
+				return;
+			}
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const published = (exportedBody(result.draft.doc) as AppJson).modules[0]
+				.case_details.short;
+			expect(published.columns[1].field).toEqual(published.columns[2].field);
+			expect(published.sort_elements).toMatchObject([
+				{ field: "_cc_calculated_1" },
+			]);
+		},
+	);
+
+	it("claims each screen's own spelling of a joined Search or ordinary calculation", async () => {
+		const body = sortedBody(
+			app(true),
+			[
+				["Village", `cond(case_name = 'Ada', ${village}, 'unknown')`],
+				["Client", "cond(./case_name = 'Ada', 'yes', 'no')"],
+			],
+			[
+				["Village", `if(./case_name = 'Ada', ${village}, 'unknown')`],
+				["Client", "if(case_name = 'Ada', 'yes', 'no')"],
+			],
+		);
+		body.modules[0].case_details.short.sort_elements = [];
+		const result = readHqApp(
+			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			{ claims: "full" },
+		);
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.draft.facts.detailColumnOwners.slice(1)).toMatchObject([
+			{ short: `${shortPath}/1`, long: `${longPath}/1` },
+			{ short: `${shortPath}/2`, long: `${longPath}/2` },
+		]);
+		const claims = [...result.claims.records()];
+		const fields = (key: string) =>
+			claims
+				.filter((claim) => claim.key === key && claim.where.endsWith("/field"))
+				.map((claim) => claim.where)
+				.sort();
+		expect(fields("jr-fn:cond")).toEqual([
+			`${shortPath}/1/field`,
+			`${shortPath}/2/field`,
+		]);
+		expect(fields("jr-fn:if")).toEqual([
+			`${longPath}/1/field`,
+			`${longPath}/2/field`,
+		]);
+		expect(fields("xpath-token:DOT")).toEqual([
+			`${longPath}/1/field`,
+			`${shortPath}/2/field`,
+		]);
+	});
+
 	it.each([false, true])(
-		"keeps the inline result column when the long detail has tabs (%s)",
-		async (tabs) => {
-			const body = withColumn(app(true), INLINE_OWN_PROPERTY);
+		"accounts for both screens when the Search branch and ordinary branch share a field (Details guarded %s)",
+		async (guarded) => {
+			const answer =
+				"instance('search-input:results')/input/field[@name = 'village']";
+			const source = `if(count(current()/../../results) > 0, concat(./case_name, ' / ', ${answer}), ./case_name)`;
+			const columns = [["Location", source]] as const;
+			const body = sortedBody(app(false), columns, columns);
+			body.modules[0].case_details.short.sort_elements = [];
+			if (guarded)
+				body.modules[0].case_details.long.columns[1].field = source.replace(
+					answer,
+					`if(count(instance('search-input:results')/input/field) > 0, ${answer}, '')`,
+				);
+			const result = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+				{ claims: "full" },
+			);
+			expect(result.defects).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const fields = [`${longPath}/1/field`, `${shortPath}/1/field`];
+			for (const key of [
+				"schema:DetailColumn.field",
+				"instance-scheme:search-input",
+			]) {
+				expect(
+					[...result.claims.records()]
+						.filter(
+							(c) =>
+								c.key === key &&
+								fields.includes(c.where) &&
+								c.standing === "held",
+						)
+						.map((c) => c.where)
+						.sort(),
+				).toEqual(fields);
+			}
+			const { doc, facts } = result.draft;
+			expect(
+				facts.rewrites
+					.filter((r) => r.id === "empty-rows-guard")
+					.map((r) => r.pointer)
+					.sort(),
+			).toEqual(guarded ? [fields[1]] : fields);
+			const published = servedExport(doc, {
+				root: { cloudcare_enabled: true },
+			});
+			const { short, long } = (published.body as AppJson).modules[0]
+				.case_details;
+			expect(short.columns[1].field).toEqual(long.columns[1].field);
+			expect(short.columns[1].field).toContain(
+				"if(count(instance('search-input:results')/input/field) > 0",
+			);
+			const back = readHqApp(await readBackInput(doc, published));
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(back.draft.facts.rewrites).toEqual([]);
+			expect(back.draft.doc.modules[doc.moduleOrder[0]].caseListConfig).toEqual(
+				doc.modules[doc.moduleOrder[0]].caseListConfig,
+			);
+		},
+	);
+
+	it.each(["home", "away"])(
+		"checks the rest of a partly guarded calculation before sharing a column (%s)",
+		async (suffix) => {
+			const name = `${rows}[@name = 'name']`;
+			const label = (left: string, right: string, text: string) =>
+				`concat(${left}, ' / ', ${right}, ' ${text}')`;
+			const { held, pair } = await readSortedAnswers(
+				searchByVillageAndName(),
+				[["Location", label(guard(name), village, "home")]],
+				[["Location", label(name, guard(village), suffix)]],
+				[
+					["short", 1],
+					["long", 1],
+				],
+			);
+			const result = orderedColumns(held, "list")[1];
+			const detail = orderedColumns(held, "detail")[1];
+			expect(detail.uuid === result.uuid).toBe(suffix === "home");
+			expect(pair.short.columns[1].field).toBe(
+				label(guard(name), guard(village), "home"),
+			);
+			expect(pair.long.columns[1].field).toBe(
+				label(guard(name), guard(village), suffix),
+			);
+		},
+	);
+
+	it.each([
+		["short", "Village"],
+		["long", "Village"],
+		["long", "Village searched"],
+	] as const)(
+		"keeps the guard change on %s when the Details heading is %s",
+		async (bare, heading) => {
+			const guarded = guard(village);
+			const { held, pair, owners } = await readSortedAnswers(
+				app(true),
+				[["Village", bare === "short" ? village : guarded]],
+				[[heading, bare === "long" ? village : guarded]],
+				[[bare, 1]],
+			);
+			const result = orderedColumns(held, "list")[1];
+			const detail = orderedColumns(held, "detail")[1];
+			expect(result).toMatchObject({
+				header: "Village",
+				expression: term(input(held.searchInputs[0].uuid)),
+				sort: { direction: "asc", priority: 0 },
+			});
+			const short = `${shortPath}/1`;
+			const long = `${longPath}/1`;
+			if (heading === "Village") {
+				expect(detail.uuid).toBe(result.uuid);
+				expect(owners.slice(1)).toEqual([{ uuid: result.uuid, short, long }]);
+			} else {
+				expect(detail.uuid).not.toBe(result.uuid);
+				expect(owners.slice(1)).toEqual([
+					{ uuid: result.uuid, short },
+					{ uuid: detail.uuid, long },
+				]);
+			}
+			expect(pair.short.columns.slice(1)).toMatchObject([
+				{ header: { en: "Village" }, field: guarded },
+			]);
+			expect(pair.long.columns.slice(1)).toMatchObject([
+				{ header: { en: heading }, field: guarded },
+			]);
+		},
+	);
+
+	it.each([
+		{ tabs: false, listed: false },
+		{ tabs: true, listed: false },
+		{ tabs: false, listed: true },
+	])(
+		"keeps the inline result column with tabs $tabs and listed forms $listed",
+		async ({ tabs, listed }) => {
+			const written = app(true);
+			const source = listed
+				? editDoc(written, (draft) => {
+						const owner = draft.modules[draft.moduleOrder[0]];
+						const uuid = testUuid("listing-clients");
+						draft.modules[uuid] = {
+							uuid,
+							id: "clinic",
+							name: "Clinic",
+							formsFromMenu: { menuUuid: owner.uuid },
+							caseListConfig: owner.caseListConfig,
+							caseSearchConfig: { formsReadSearch: true },
+						};
+						draft.formOrder[uuid] = [];
+						draft.moduleOrder.unshift(uuid);
+						delete owner.caseSearchConfig;
+						owner.caseListConfig = caseListConfig([
+							{ field: "case_name", header: "Client" },
+						]);
+					})
+				: written;
+			const body = withColumn(source, INLINE_OWN_PROPERTY);
 			if (tabs) {
 				const module = (body.modules as JsonObject[])[0];
 				const details = module.case_details as { long: JsonObject };
@@ -276,6 +727,10 @@ describe("a list column that reads a search's results", () => {
 			});
 			assertAdmittedDoc(doc);
 			const menu = doc.modules[doc.moduleOrder[0]];
+			if (listed) {
+				expect(menu.caseType).toBeUndefined();
+				expect(menu.formsFromMenu?.menuUuid).toBe(doc.moduleOrder[1]);
+			}
 			if (tabs) expect(menu.caseListConfig?.detailTabs).toHaveLength(1);
 			expect(menu.caseListConfig?.columns[0]).toMatchObject({
 				kind: "calculated",
@@ -354,7 +809,11 @@ describe("a list column that reads a search's results", () => {
 					draft.modules = { ...doc.modules, [menu.uuid]: changed };
 				});
 				expect(
-					calculatedColumnTypeCheck(changed, menu.uuid, candidate),
+					calculatedColumnTypeCheck(
+						menuWithInheritedCaseSettings(candidate, menu.uuid) ?? changed,
+						menu.uuid,
+						candidate,
+					),
 				).toContainEqual(
 					expect.objectContaining({
 						code: "CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",

@@ -46,6 +46,7 @@ import type { Expression } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { ownedFormSelections } from "@/lib/domain/formEntryCases";
 import { openingAssignmentSource } from "@/lib/domain/formOpeningAssignments";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	isDedicatedOwnerFilter,
 	moduleFormsReadSearch,
@@ -404,6 +405,11 @@ export function externalIdentityMap(
 			);
 		const config = module.caseListConfig;
 		if (config !== undefined) {
+			const caseType = menuWithInheritedCaseSettings(
+				doc,
+				module.uuid,
+				module,
+			)?.caseType;
 			const extraOccurrences = new Map<string, number>();
 			for (const extra of config.deviceLookup?.extras ?? []) {
 				const ordinal = nextOrdinal(extraOccurrences, extra.name);
@@ -425,10 +431,10 @@ export function externalIdentityMap(
 			for (const column of orderedColumns(config, "list")) {
 				// A calculated column that reads one attribute alone is read as the
 				// plain column over it (`caseList/attributeColumns.ts`).
-				const attribute = calculatedAttributeField(column, module.caseType);
+				const attribute = calculatedAttributeField(column, caseType);
 				const kind =
 					attribute === undefined
-						? storedColumnKind(column, module.caseType, caseTypes)
+						? storedColumnKind(column, caseType, caseTypes)
 						: "plain";
 				const field =
 					attribute ?? (column.kind === "calculated" ? "" : column.field);

@@ -1855,8 +1855,5 @@
 	],
 	"server-search|case row test, device check|device-datetime-default": [
 		"call:device-datetime-default"
-	],
-	"server-search|record rule|pattern-match-device": [
-		"arm:matches-pattern"
 	]
 }

@@ -13,6 +13,7 @@ import {
 	STANDALONE_SEARCH_INPUT_INSTANCE_ID,
 	searchInputInstance,
 } from "../xpath/wire/instances";
+import { serializeWire } from "../xpath/wire/serialize";
 import type { WireExpr } from "../xpath/wire/tree";
 
 export type RuntimeCsqlNumericConstraint =
@@ -113,6 +114,28 @@ export function invalidNonnegativeWholeNumberXPath(xpath: WireExpr): WireExpr {
 	const number = w.call("number", [xpath]);
 	return w.not(
 		w.and(w.eq(number, w.call("floor", [number])), w.gte(number, w.num(0))),
+	);
+}
+
+/** Preview checks the spelling HQ will receive. Keep the branch tests in
+ * front of the original check. A malformed token matters only if Core's
+ * number() would not replace it with zero (emitter.ts::subcaseCountBound). */
+export function searchCountTokenRejection(
+	condition: WireExpr,
+	name: string,
+): WireExpr | undefined {
+	const input = searchInputXPath(name, undefined);
+	const check = invalidNonnegativeWholeNumberXPath(input);
+	const terms = condition.k === "and" ? condition.items : [condition];
+	const guard = terms[terms.length - 1];
+	if (
+		serializeWire(guard, { target: "suite" }).text !==
+		serializeWire(check, { target: "suite" }).text
+	)
+		return undefined;
+	return w.and(
+		...terms.slice(0, -1),
+		w.or(guard, w.ne(w.call("number", [input]), w.num(0))),
 	);
 }
 

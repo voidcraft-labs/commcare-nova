@@ -15,10 +15,20 @@ import {
 	noMatchesDoc,
 	REGISTER_FORM,
 } from "@/lib/commcare/__tests__/noMatchesWireFixture";
+import { promptLookupRows } from "@/lib/commcare/__tests__/searchPromptFixture";
 import type { BlueprintDoc } from "@/lib/domain";
-import { input, term } from "@/lib/domain/expression/builders";
+import {
+	count,
+	eq,
+	input,
+	literal,
+	term,
+} from "@/lib/domain/expression/builders";
 import { afterEmptySearchRegistrationFormOf } from "@/lib/domain/menuForms";
-import { recordRegisteredCase } from "@/lib/session/previewSearchState";
+import {
+	recordRegisteredCase,
+	searchRunPastItsList,
+} from "@/lib/session/previewSearchState";
 import type { PreviewSearchState } from "@/lib/session/types";
 import {
 	formSearchReads,
@@ -70,6 +80,7 @@ function frames(
 	search: PreviewSearchState,
 	run: RegistrationReturnSearch,
 	direct = false,
+	lookupFailed = false,
 ) {
 	const standingSearches = { [HOST_MODULE]: search };
 	const returnMenu = registrationReturnMenu({
@@ -89,6 +100,7 @@ function frames(
 			standingSearches,
 			returnMenu,
 			startingRun: run,
+			lookupFailed,
 		}),
 	};
 }
@@ -118,6 +130,9 @@ describe("a form opened past a Web Apps registration return", () => {
 			returnMenu: HOST_MODULE,
 			frames: null,
 		});
+		expect(frames(doc, search, { kind: "lookup-failed" }).frames).toBe(
+			"lookup-failed",
+		);
 		expect(frames(doc, search, starting)).toEqual({
 			returnMenu: HOST_MODULE,
 			frames: {
@@ -125,6 +140,35 @@ describe("a form opened past a Web Apps registration return", () => {
 				replays: [],
 				returns: [{ menu: HOST_MODULE, search, run: starting }],
 			},
+		});
+	});
+
+	it("offers a table retry only while history needs new Search values", () => {
+		const replay = searchRunPastItsList(
+			typed,
+			{ patient_name: "Ada" },
+			new Set(["patient_name"]),
+		);
+		if (replay.kind !== "completed") throw new Error("Missing Search replay.");
+		const waiting = (doc: BlueprintDoc, state: PreviewSearchState) =>
+			frames(doc, state, { kind: "none" }, false, true).frames;
+		expect(waiting(doc, replay)).toBeNull();
+		const [tableId] = promptLookupRows.keys();
+		const edited = editDoc(doc, (draft) => {
+			const config = draft.modules[HOST_MODULE].caseListConfig;
+			if (!config) throw new Error("Missing Search configuration.");
+			config.searchCondition = eq(
+				count({ kind: "table-rows", tableId, where: [] }),
+				literal(3),
+			);
+		});
+		expect(waiting(edited, replay)).toBe("lookup-failed");
+		const kept = {
+			...replay,
+			deviceValues: { value: undefined, source: "rows" },
+		};
+		expect(waiting(edited, kept)).toMatchObject({
+			replays: [{ menu: HOST_MODULE, search: kept }],
 		});
 	});
 

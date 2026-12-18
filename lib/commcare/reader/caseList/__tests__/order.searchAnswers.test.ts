@@ -1,0 +1,314 @@
+import { expect, it } from "vitest";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
+import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { simpleSearchInputDef } from "@/lib/domain/modules";
+import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { readHqApp } from "../../index";
+import { uuid } from "./fixtures";
+import type { AppJson } from "./listReading";
+
+const rows = "instance('search-input:results:inline')/input/field";
+const village = `${rows}[@name = 'village']`;
+const guarded = `if(count(${rows}) > 0, ${village}, '')`;
+const withName = (field: string) => `concat(case_name, ' / ', ${field})`;
+const positionalSort = (position: number) => ({
+	field: `_cc_calculated_${position}`,
+	type: "plain",
+	direction: "ascending",
+	blanks: "first",
+	display: { en: "" },
+	sort_calculation: "",
+});
+
+function searchList(listed = false) {
+	// A different property makes the listing menu own a derived Search clause.
+	const property = listed ? "home_village" : "village";
+	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+	list.searchInputs.push(
+		simpleSearchInputDef(uuid(1), "village", "Village", "text", property),
+	);
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "client",
+				properties: [{ name: property, label: "Village", data_type: "text" }],
+			},
+		],
+		modules: [
+			{
+				name: "Clients",
+				caseType: "client",
+				caseListConfig: list,
+				caseSearchConfig: { formsReadSearch: true },
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [{ id: "note", kind: "text" }],
+					},
+				],
+			},
+		],
+	});
+	const app = listed
+		? editDoc(doc, (draft) => {
+				const owner = draft.moduleOrder[0];
+				const route = uuid(2);
+				draft.modules[route] = {
+					uuid: route,
+					id: "clinic",
+					name: "Clinic",
+					formsFromMenu: { menuUuid: owner },
+					caseListConfig: list,
+					caseSearchConfig: { formsReadSearch: true },
+				};
+				draft.formOrder[route] = [];
+				draft.moduleOrder.unshift(route);
+				delete draft.modules[owner].caseSearchConfig;
+				draft.modules[owner].caseListConfig = caseListConfig([
+					{ field: "case_name", header: "Client" },
+				]);
+			})
+		: doc;
+	return exportedBody(app, {
+		root: { cloudcare_enabled: true },
+	}) as AppJson;
+}
+
+async function readAnswers(
+	first: string,
+	second: string,
+	sorts: readonly number[],
+	layout: "ordinary" | "named-tile" | "listed" = "ordinary",
+) {
+	const listed = layout === "listed";
+	const body = searchList(listed);
+	if (listed) body.modules[0].show_case_list_optimization_options = true;
+	const { short } = body.modules[0].case_details;
+	for (const [index, field] of [first, second].entries())
+		short.columns.push({
+			...short.columns[0],
+			field,
+			header: { en: index === 0 ? "Search" : "Selected village" },
+			useXpathExpression: true,
+			// These stay ordinary calculations even without a sort.
+			...(listed && { optimization: "cache" }),
+		});
+	if (layout === "named-tile") {
+		short.case_tile_template = "icon_text_grid";
+		const cells = [
+			"top_left",
+			"top_right",
+			"middle_left",
+			"middle_right",
+			"bottom_left",
+		];
+		short.columns = cells
+			.flatMap((cell) => [`${cell}_image`, `${cell}_text`])
+			.map((slot, index) => ({
+				...(short.columns[index] ?? short.columns[0]),
+				case_tile_field: slot,
+			}));
+	}
+	short.sort_elements = sorts.map(positionalSort);
+	const result = readHqApp(
+		await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+	);
+	expect(result.defects).toEqual([]);
+	return result;
+}
+
+it.each([
+	["the sorted answer", guarded, village, [2]],
+	["the earlier answer", village, guarded, [2]],
+	["an answer with a case name", withName(guarded), withName(village), [2]],
+	["one of two sort rules", guarded, village, [2, 1]],
+] as const)(
+	"stops if guarding %s moves or replaces the sort in Web Apps",
+	async (_, first, second, sorts) => {
+		const result = await readAnswers(first, second, sorts);
+		expect(result).toMatchObject({
+			kind: "account",
+			findings: [
+				{
+					code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+					place: { kind: "case-list" },
+					detail: { reason: "search-answer-sort-placement" },
+				},
+			],
+		});
+	},
+);
+
+it.each([
+	["already share the first header", village, village, 2],
+	["join after the sorted header", village, guarded, 1],
+] as const)("keeps answers that %s", async (_, first, second, position) => {
+	const result = await readAnswers(first, second, [position]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const { short } = (exportedBody(result.draft.doc) as AppJson).modules[0]
+		.case_details;
+	expect(short.columns.slice(1).map(({ field }) => field)).toEqual([
+		guarded,
+		guarded,
+	]);
+	expect(short.sort_elements.map(({ field }) => field)).toEqual([
+		`_cc_calculated_${position}`,
+	]);
+});
+
+it("keeps the default sort on an invisible first answer", async () => {
+	const body = searchList();
+	const { short } = body.modules[0].case_details;
+	short.columns.unshift({
+		...short.columns[0],
+		field: guarded,
+		format: "invisible",
+		header: { en: "Village" },
+		useXpathExpression: true,
+	});
+	short.sort_elements = [];
+	const result = readHqApp(
+		await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+	);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const back = (exportedBody(result.draft.doc) as AppJson).modules[0]
+		.case_details.short;
+	expect(back.columns[0]).toMatchObject({
+		format: "invisible",
+		field: guarded,
+	});
+	expect(back.sort_elements).toMatchObject([
+		{ field: "_cc_calculated_0", direction: "ascending" },
+	]);
+});
+
+it("keeps the sort a named tile already shadows and the order of repeated keys", async () => {
+	const result = await readAnswers(guarded, guarded, [1, 2, 1], "named-tile");
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const { short } = (exportedBody(result.draft.doc) as AppJson).modules[0]
+		.case_details;
+	expect(short.sort_elements.map(({ field }) => field)).toEqual([
+		"_cc_calculated_1",
+		"_cc_calculated_2",
+		"_cc_calculated_1",
+	]);
+});
+
+it("stops a sort moving to an earlier Search header on a menu listing another menu's forms", async () => {
+	const result = await readAnswers(guarded, village, [2], "listed");
+	expect(result).toMatchObject({
+		kind: "account",
+		findings: [
+			{
+				code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+				place: { kind: "case-list", menu: 0, name: "Clinic" },
+				detail: { reason: "search-answer-sort-placement" },
+			},
+		],
+	});
+});
+
+it("keeps a listing menu's sort on the first Search header when the second answer gains a guard", async () => {
+	const result = await readAnswers(guarded, village, [1], "listed");
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const route = doc.modules[doc.moduleOrder[0]];
+	expect(route.caseType).toBeUndefined();
+	expect(route.formsFromMenu?.menuUuid).toBe(doc.moduleOrder[1]);
+	expect(route.caseListConfig?.searchInputs).toMatchObject([
+		{ name: "village", kind: "simple", property: "home_village" },
+	]);
+	const { short } = (exportedBody(doc) as AppJson).modules[0].case_details;
+	expect(short.columns.slice(1)).toMatchObject([
+		{ header: { en: "Search" }, field: guarded, optimization: "cache" },
+		{
+			header: { en: "Selected village" },
+			field: guarded,
+			optimization: "cache",
+		},
+	]);
+	expect(short.sort_elements).toMatchObject([{ field: "_cc_calculated_1" }]);
+});
+
+async function readSortedLength(listed: boolean, type: "plain" | "int") {
+	const body = searchList(listed);
+	const { short, long } = body.modules[0].case_details;
+	for (const [screen, field] of [
+		[short, `string-length(${guarded})`],
+		[long, `string-length(${village})`],
+	] as const)
+		screen.columns.push({
+			...screen.columns[0],
+			field,
+			header: { en: "Search" },
+			useXpathExpression: true,
+		});
+	short.sort_elements = [{ ...positionalSort(1), type }];
+	const result = readHqApp(
+		await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+		{ claims: "full" },
+	);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	return result;
+}
+
+it("derives an integer sort for a numeric Search answer on a menu with its own forms", async () => {
+	const { doc } = (await readSortedLength(false, "int")).draft;
+	const columns = doc.modules[doc.moduleOrder[0]].caseListConfig?.columns;
+	expect(columns?.[1].sort).toMatchObject({ priority: 0 });
+	expect(columns?.[1].sort).not.toHaveProperty("comparator");
+	const { short } = (exportedBody(doc) as AppJson).modules[0].case_details;
+	expect(short.sort_elements).toMatchObject([
+		{ field: "_cc_calculated_1", type: "int" },
+	]);
+});
+
+it("keeps a listing menu's text sort on a numeric Search answer and accounts for each screen's guard", async () => {
+	const result = await readSortedLength(true, "plain");
+	const { doc, facts } = result.draft;
+	const route = doc.modules[doc.moduleOrder[0]];
+	const columns = route.caseListConfig?.columns;
+	expect(columns).toHaveLength(2);
+	expect(columns?.[1]).toMatchObject({
+		expression: {
+			kind: "call",
+			fn: "string-length",
+			args: [{ kind: "term", term: { kind: "input" } }],
+		},
+		sort: { priority: 0, comparator: "text" },
+	});
+	expect(columns?.[1]).not.toHaveProperty("searchResultCalculation");
+	const { short, long } = (exportedBody(doc) as AppJson).modules[0]
+		.case_details;
+	expect(short.sort_elements).toMatchObject([
+		{ field: "_cc_calculated_1", type: "plain" },
+	]);
+	for (const screen of [short, long])
+		expect(screen.columns[1].field).toBe(`string-length(${guarded})`);
+	const paths = ["long", "short"].map(
+		(screen) => `/modules/0/case_details/${screen}/columns/1/field`,
+	);
+	expect(
+		[...result.claims.records()]
+			.filter(
+				(record) =>
+					record.key === "schema:DetailColumn.field" &&
+					paths.includes(record.where) &&
+					record.standing === "held",
+			)
+			.map((record) => record.where)
+			.sort(),
+	).toEqual(paths);
+	expect(
+		facts.rewrites
+			.filter(
+				(entry) =>
+					entry.id === "empty-rows-guard" &&
+					entry.key === "schema:DetailColumn.field",
+			)
+			.map((entry) => entry.pointer),
+	).toEqual([paths[0]]);
+});

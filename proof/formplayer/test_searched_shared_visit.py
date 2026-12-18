@@ -370,6 +370,7 @@ def test_a_child_search_choice_reads_only_parent_answers_loaded_by_the_entry(
     document = formplayer_documents[DOCUMENT]
     parent_storage = "parent_results"
     child_storage = "visit_results"
+    inline = previous_query == "named-inline"
     parent_answers = "search-input:results" if previous_query == "standalone" else f"search-input:results:{parent_storage}"
     itemset = {
         "doc_type": "Itemset",
@@ -379,6 +380,19 @@ def test_a_child_search_choice_reads_only_parent_answers_loaded_by_the_entry(
         "value": ".",
         "sort": ".",
     }
+    # Keep the cohort choice keyed by its value. A second choice lists
+    # submitted prompts by name, so an explicit blank has a selectable key.
+    answer_names = {
+        **itemset, "nodeset": f"instance('{parent_answers}')/input/field",
+        "value": "@name", "sort": "@name",
+    }
+    database = _database(document)
+    if inline:
+        extra = {"household-1": ("visit_code", "Recorded"), "person-2": ("answer_source", "visit_code")}
+        database = replace(database, cases=tuple(
+            replace(case, properties=(*case.properties, extra[case.case_id])) if case.case_id in extra else case
+            for case in database.cases
+        ))
 
     def configure(config):
         return replace(
@@ -399,8 +413,11 @@ def test_a_child_search_choice_reads_only_parent_answers_loaded_by_the_entry(
                 for start in starts:
                     row.defaultValue = row.defaultValue.replace(f"instance('{start}')", f"instance('{parent_answers}')")
             parent_config.instance_name = parent_storage
-            if previous_query == "named-inline":
+            if inline:
                 parent_config.inline_search = True
+                parent_config.properties.append(CaseSearchProperty.wrap({
+                    "name": "visit_code", "label": {"en": "Visit code"}, "allow_blank_value": True,
+                }))
                 parent.get_form(0).post_form_workflow = WORKFLOW_DEFAULT
             child_config = child.search_config
             child_config.properties = [CaseSearchProperty.wrap({
@@ -410,6 +427,11 @@ def test_a_child_search_choice_reads_only_parent_answers_loaded_by_the_entry(
                 "input_": "select1",
                 "itemset": itemset,
             })]
+            if inline:
+                child_config.properties.append(CaseSearchProperty.wrap({
+                    "name": "answer_source", "label": {"en": "Submitted household field"},
+                    "input_": "select1", "itemset": answer_names,
+                }))
             child_config.auto_launch = True
             child_config.default_search = False
             child_config.inline_search = True
@@ -419,27 +441,56 @@ def test_a_child_search_choice_reads_only_parent_answers_loaded_by_the_entry(
             evidence("child-search-invalid-previous-screen", invalid_return)
             child.get_form(0).post_form_workflow = WORKFLOW_DEFAULT
             app.save()
+
+        def save_parent_search():
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, parent.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            config = operations.held_app(unit, app_id).get_module(0).search_config
+            assert config.inline_search and config.instance_name == parent_storage
+            cohort, code = config.properties
+            assert cohort.name == SEARCH_INPUT and code.name == "visit_code" and code.allow_blank_value
+
+        if inline:
+            save_parent_search()
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, child.unique_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
         kept = operations.held_app(unit, app_id).get_module(1)
         assert kept.search_config.properties[0].itemset.to_json() == itemset
+        if inline:
+            assert kept.search_config.properties[1].itemset.to_json() == answer_names
+
         def exercise(stage, child_menu):
-            with apps.served(published, formplayer_runner, database=_database(document), label=stage) as served:
+            def visit(served, stage, *, blank):
                 with served.run(stage):
                     web = apps.web(formplayer_runner, served, locale="en")
                     parent_query = web.navigate(["0"])
                     if screen_kind(parent_query) == "commands":
                         parent_query = web.navigate(_choose(parent_query, "Review household"))
                     assert screen_kind(parent_query) == "query", parent_query
-                    parent_data = {parent_query["queryKey"]: {"inputs": {SEARCH_INPUT: "Pilot"}, "execute": True}}
+                    if inline:
+                        assert [field["id"] for field in parent_query["displays"]] == [SEARCH_INPUT, "visit_code"], parent_query
+                    inputs = {SEARCH_INPUT: "Pilot"}
+                    if blank:
+                        inputs["visit_code"] = ""
+                    parent_data = {parent_query["queryKey"]: {"inputs": inputs, "execute": True}}
+                    before = len(served.hq.searches)
                     results = web.navigate(parent_query["selections"], query_data=parent_data)
                     assert screen_kind(results) == "entities", results
+                    if inline:
+                        [request] = [entry for entry in served.hq.searches[before:]
+                                     if entry.values("case_type") == ("household",)]
+                        evidence(f"{stage}-parent-search", {"inputs": inputs, "sent": request.params, "results": results})
+                        assert request.values(SEARCH_INPUT) == ("Pilot",), request.params
+                        assert request.values("visit_code") == (("",) if blank else ()), request.params
+                        assert [row["id"] for row in results["entities"]] == (
+                            ["household-2"] if blank else ["household-2", "household-1"]
+                        ), results
                     selected = web.navigate([*results["selections"], "household-2"], query_data=parent_data)
                     search = web.navigate(_choose(selected, child_menu), query_data=parent_data)
                     if screen_kind(search) == "commands":
                         search = web.navigate(_choose(search, "Record visit"), query_data=parent_data)
                     evidence(stage, {"parent": parent_query, "results": results, "search": search})
-                    if previous_query.startswith("standalone"):
+                    if not inline:
                         assert screen_kind(search) == "notification", search
                         assert search.get("exception") == (
                             f"Instance referenced by instance({parent_answers})/input/field[@name = '{SEARCH_INPUT}'] "
@@ -450,9 +501,20 @@ def test_a_child_search_choice_reads_only_parent_answers_loaded_by_the_entry(
                     [prompt] = [entry for entry in search["displays"] if entry["id"] == "parent_cohort"]
                     assert prompt["itemsetChoices"] == [SEARCH_INPUT], prompt
                     assert prompt["itemsetChoicesKey"] == ["Pilot"], prompt
-                    worker_data = {**parent_data, search["queryKey"]: {"inputs": {"parent_cohort": "Pilot"}, "execute": True}}
+                    [names] = [entry for entry in search["displays"] if entry["id"] == "answer_source"]
+                    expected = [SEARCH_INPUT, "visit_code"] if blank else [SEARCH_INPUT]
+                    assert names["itemsetChoices"] == names["itemsetChoicesKey"] == expected, names
+                    child_inputs = {"parent_cohort": "Pilot"}
+                    if blank:
+                        child_inputs["answer_source"] = "visit_code"
+                    worker_data = {**parent_data, search["queryKey"]: {"inputs": child_inputs, "execute": True}}
+                    before = len(served.hq.searches)
                     children = web.navigate(search["selections"], query_data=worker_data)
-                    evidence(f"{stage}-results", children)
+                    [sent] = [entry for entry in served.hq.searches[before:]
+                              if entry.values("case_type") == ("person",)]
+                    evidence(f"{stage}-results", {"sent": sent.params, "inputs": child_inputs, "children": children})
+                    assert sent.values("answer_source") == (("visit_code",) if blank else ()), sent.params
+                    assert not sent.values("parent_cohort"), sent.params
                     assert screen_kind(children) == "entities", children
                     assert [row["id"] for row in children["entities"]] == ["person-2"], children
                     form = web.navigate([*children["selections"], "person-2"], query_data=worker_data)
@@ -479,11 +541,18 @@ def test_a_child_search_choice_reads_only_parent_answers_loaded_by_the_entry(
                     evidence(f"{stage}-saved", actual)
                     return etree.QName(form).namespace
 
+            with apps.served(published, formplayer_runner, database=database, label=stage) as served:
+                namespace = visit(served, stage, blank=False)
+                if inline:
+                    assert visit(served, f"{stage}-blank", blank=True) == namespace
+                return namespace
+
         original = exercise("child-search-parent-choice", "Visits")
-        if previous_query == "named-inline":
+        if inline:
             from proof.formplayer.test_restored_case_name_search import _republish_search
 
             renamed = "Household visits by cohort"
             _republish_search(unit, editor_driver, app_id, child, 1, renamed,
                               evidence=evidence, review_prompt="parent_cohort")
+            save_parent_search()
             assert exercise("child-search-after-nova-and-hq-save", renamed) == original

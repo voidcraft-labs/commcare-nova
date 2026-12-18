@@ -34,6 +34,7 @@ import {
 	type ScalarType,
 	scalarDataType,
 } from "@/lib/domain/expression";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { resolveSearchResultDetailRoute } from "@/lib/domain/searchResultDetail";
 import {
 	type ModuleExpressionContexts,
@@ -149,7 +150,14 @@ export function hqExpressionField(
 	resultRewrites?: RewriteControl,
 ): WireExpr {
 	if (column.kind === "calculated") {
-		const inlineProperty = ownInlineResultProperty(column, mod.caseType);
+		// HQ keeps the type on the source menu even when the listing
+		// menu owns the query, the Results detail and its calculation.
+		const inlineProperty = column.inlineResultProperty
+			? ownInlineResultProperty(
+					column,
+					menuWithInheritedCaseSettings(doc, mod.uuid, mod)?.caseType,
+				)
+			: undefined;
 		if (inlineProperty !== undefined)
 			return inlineResultPropertyWire(inlineProperty);
 		if (column.searchResultDetail) {

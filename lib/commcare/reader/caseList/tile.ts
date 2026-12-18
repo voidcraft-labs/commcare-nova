@@ -18,6 +18,7 @@ import {
 } from "@/lib/domain";
 import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	type CaseListConfig,
 	caseTileGroupingIdentifierSchema,
@@ -865,10 +866,11 @@ export function tileColumnsShownNowhereAsRead(doc: BlueprintDoc): BlueprintDoc {
 			];
 			const source = doc.modules[uuid]?.caseListConfig;
 			if (source === undefined) continue;
+			const owner = menuWithInheritedCaseSettings(doc, uuid)?.caseType;
 			const kinds = new Map(
 				source.columns.map((c) => [
 					c.uuid,
-					storedColumnKind(c, doc.modules[uuid]?.caseType, effectiveTypes),
+					storedColumnKind(c, owner, effectiveTypes),
 				]),
 			);
 			const raw = (id: Uuid) => kinds.get(id) !== "choice-label";

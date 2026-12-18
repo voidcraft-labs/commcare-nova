@@ -65,6 +65,7 @@ import {
 	calculatedSortWordingId,
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	editableLanguageEntries,
 	languageEntries,
@@ -1461,11 +1462,15 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 			const emittedTypes = effectiveCaseTypes(doc);
 			return withCandidate(doc, (draft) => {
 				for (const mod of Object.values(draft.modules)) {
+					const caseType = menuWithInheritedCaseSettings(
+						doc,
+						mod.uuid,
+					)?.caseType;
 					for (const column of mod.caseListConfig?.columns ?? []) {
 						if (column.kind !== "plain") continue;
 						const owner = columnPropertyCaseType(
 							column,
-							mod.caseType,
+							caseType,
 							doc.caseTypes ?? [],
 						);
 						const readType = caseTypes

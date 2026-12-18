@@ -133,6 +133,11 @@ or text-unit identity during a simultaneous rename; new source binds against the
 complete proposed declarations. Unknown paths, functions and instance shapes
 refuse with source spans before mutation. No opaque executable text is stored.
 
+The record printer and parser preserve `count(#search/phone)` as a numeric
+operand in a comparison or a test nested under a logical operator or `if`.
+The slot checker decides where it can stand. A Search requirement or check
+needs a boolean result at the root.
+
 `AuthoringScope` holds one call's names and types. Fields and Search answers are
 local to their form or module; lookup columns are local to their table. Data
 definitions and location names must come from the authorized invocation.
@@ -207,6 +212,23 @@ catalog, including before a batch renames a data column. No name becomes a
 stored alias. `#case/property` requires a
 known selected case type and stores the actual type. Unbound bare names reject
 rather than becoming opaque text that renames cannot maintain.
+
+A Search check can filter a worker's restored records and can also
+filter the property it reads from each record. Row filters belong inside
+`cases`, `device-records` or `device-record-at`. Property filters follow
+the second argument of `row-value` in order. Both are node tests, where a
+number selects a position. Keep this extension local to restored cases.
+Table and Search result projections take only the rows and their value.
+Within a property filter `choice-value()` reads the value. A
+`stored-property` or `record-attribute` reads from the owning case and
+keeps `parentRow`. Within a link filter `record-attribute('case_type')`
+and `record-attribute('relationship')` read the link's metadata. Nested
+case queries have their own row scope. Keep an untyped standard property
+as `record-property('case_name')` when no case type owns the reference.
+
+In a record condition, `matches-pattern` prints a written pattern containing
+both kinds of quote as `literal(concat(...))`. A bare `concat(...)` remains
+a calculated pattern even when all its pieces are fixed.
 
 Wording is Markdown. Answer interpolation is parsed at this boundary and printed
 back to the same authoring representation. Literal braces and backslashes must
@@ -305,6 +327,16 @@ supplied test records, admitted through the same derived property schemas. It
 does not combine test records with stored rows or save them. Lookup data stays
 authorized and real. Results identify scenario evaluation and project ordinary
 case values; they do not prove storage, additional case operations or device behavior.
+
+For a form that reads Search answers without Results, a standalone check
+opens the query manager once. On Android, `searchAnswers` edits that manager.
+An omitted prompt retains its starting answer, including a blank that
+`count(#search/district)` counts. Supplying an empty string clears that
+prompt, including a hidden prompt. A range edit replaces both endpoints.
+Changed dropdowns and checkboxes refresh choices in edit order. Text and
+date-range edits update only their answers, as on the Android screen.
+On Web Apps, supplied answers describe the posted widgets and the search
+supplies hidden values. Without supplied answers the form reads the opening.
 
 The fields guide describes live counts: increases add rows; decreases retain
 created rows, answers, and case operations; a count is a whole number. A query

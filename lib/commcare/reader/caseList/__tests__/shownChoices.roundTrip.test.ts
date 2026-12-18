@@ -3,7 +3,12 @@
  * writer-derived choices and keeps its identity across an HQ layout edit. */
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import {
 	type BlueprintDoc,
@@ -173,6 +178,50 @@ async function expectReadsBack(doc: BlueprintDoc): Promise<void> {
 }
 
 describe("a plain column over a property select questions write", () => {
+	it("keeps a listing menu's choice labels and saved values on their own columns", async () => {
+		const doc = editDoc(
+			patients([option("well", "Well"), option("sick", "Sick")], new Map()),
+			(draft) => {
+				const owner = draft.modules[draft.moduleOrder[0]];
+				const uuid = testUuid("listed-patients");
+				const config = owner.caseListConfig;
+				if (!config) throw new Error("Expected the patient list.");
+				const raw = plainColumn(
+					testUuid("listed-raw"),
+					"condition_level",
+					"Code",
+					{ showChoice: "saved-value" },
+				);
+				config.columns.push(raw);
+				config.listColumnOrder.push(raw.uuid);
+				config.detailColumnOrder.push(raw.uuid);
+				draft.modules[uuid] = {
+					uuid,
+					id: "clinic",
+					name: "Clinic",
+					formsFromMenu: { menuUuid: owner.uuid },
+					caseListConfig: config,
+				};
+				draft.formOrder[uuid] = [];
+				draft.moduleOrder.unshift(uuid);
+				owner.caseListConfig = caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]);
+			},
+		);
+		const [listing] = exportedBody(doc).modules as Array<{
+			case_details: { short: { columns: unknown[] } };
+		}>;
+		expect(listing.case_details.short.columns).toMatchObject([
+			{
+				format: "translatable-enum",
+				enum: [{ value: { en: "Well" } }, { value: { en: "Sick" } }],
+			},
+			{ format: "plain", field: "condition_level" },
+		]);
+		await expectReadsBack(doc);
+	});
+
 	it("keeps the label and saved value columns' identities after HQ changes their order", async () => {
 		const raw = plainColumn(
 			testUuid("shown-raw"),

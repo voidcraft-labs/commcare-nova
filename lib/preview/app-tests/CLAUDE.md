@@ -355,7 +355,15 @@ runs as, by the persona's name. The Search screen opens as Preview opens it
 `engine/searchEvaluation.ts::evaluateSearchSnapshot`): a menu that opens on
 its search or its results refuses as it opens, and a list that opens first
 keeps its records, holds no search, observes `search.refusal` and refuses
-the `search` action, as Preview's Search pane shows the refusal. The list's
+the `search` action, as Preview's Search pane shows the refusal. A generated
+prompt check sees the same earlier case choices as the Search request,
+including the form's own selections when choosing a record for a form.
+An invalid answer stays on the prompt and runs no Results query, even if
+the screen still holds a previous submission or the menu opens on Results.
+The worker can correct the answer. The screen remembers whether it showed
+a list. Row selection, checking and unchecking, paging and both Register
+actions require that list, even for a direct action. Android stays on
+Search after zero matches and offers no Register action. The list's
 assigned-case exclusion refuses only where a Results read is made, as the
 list's (`engine/serverSearchRead.ts::serverRecordsRead` over the snapshot's
 `exclusionRefusal`), so a menu on its Search screen opens. A refusal
@@ -532,7 +540,52 @@ observes the named locale over the default locale, including inherited image
 descriptions. Platform-specific actions retain their own labels.
 
 
-The records screen's `clearSearch` action clears every visible search answer and retires the previous result. A desktop Web Apps journey with `caseSearchConfig.searchOnClear` submits the cleared values through prompt validation. Android has no Clear action.
+Version 26 keeps the Search screen's response across actions. A press that
+Web Apps blocks before sending anything leaves the opening checks in place.
+An edit or a posted validation replaces them, even if the worker returns
+every answer to its starting value. The records screen keeps that fact in
+`searchEntry.responseReplaced` independently of the draft. The private draft
+also retains device readings for visible and hidden defaults. A second
+press after midnight still checks the answers that opened this Search.
+Opening the menu again reads the clock afresh.
+
+The form worker runs the selected Search branch for Results and for
+claims. A pattern can choose which cases to request. A skipped branch
+doesn't require its worker assignment. A pattern that can't run stops
+the read. When a calculated value fails a check for the whole Search,
+Web Apps gives the reason and Android matches no cases.
+
+The saved Search keeps the draft keys, including the worker's choice to
+search for blank. The form and earlier Search frames keep the fields Web
+Apps received. A skipped field has no entry. An explicit blank has an entry
+with empty text, so a count still sees it after the next action.
+Android also retains a starting answer of empty text when another field
+changes. The manager removes the entry when the worker clears that prompt.
+
+When a form opens after registration, `appTestStartingSearch` asks for a
+fresh query without a widget post. A form link in Preview rebuilds the
+same query with its extra case IDs. The Search-first workflow checks and
+sends the manager's initialized answers, including empty answers and saved
+addresses when the prompt allows them through. Skip to results keeps those
+answers for calculations and sends no prompt filters. A worker pressing
+Search posts the widget values, which omit a cleared field and the picker.
+
+The Web Apps records screen offers `clearSearch` for an opening answer or a
+nonempty draft or submission. A hidden starting answer counts even with
+empty text, since a check can count that node before Web Apps posts
+anything. Clear empties visible and hidden fields and retires the previous
+result. A desktop Web Apps journey with `caseSearchConfig.searchOnClear`
+submits the cleared values through prompt validation. Android has no Clear
+action.
+
+The records screen keeps which list the worker saw in `visibleList`.
+On Web Apps Results without an open Search pane, `search` first opens
+**Search again**. A fresh Search reads its starting answers again, and
+if a check stops it, the manual screen stays open even on a menu that
+normally skips to Results. A Search beside Results or the worker’s
+browse list keeps the current fields, including any the worker cleared.
+Paging and choosing a result still read the submitted answers and their
+original device readings.
 
 Keep the device clock and random readings for calculated Search prompts in the private continuation for a later claim. A blank answer can still depend on a reading. Omit these readings from displayed answers and from the Search instance a form reads.
 

@@ -28,8 +28,6 @@ import {
 	effectiveCaseSearchConfig,
 	type Module,
 	moduleFormsReadSearch,
-	splitMultiSelectSearchAnswer,
-	takesMultipleSearchChoices,
 } from "@/lib/domain";
 import { isValidCalendarDate } from "@/lib/domain/calendarDate";
 import {
@@ -54,12 +52,14 @@ import {
 	parentPathSearchRequestKey,
 } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
-import { searchesForBlank } from "./runtimeBindings";
-import { searchDraftKey } from "./searchDraftKeys";
+import type { PreviewPlatformRules } from "../platform";
+import { searchInputInstanceValues } from "./runtimeBindings";
 
-/** Core splits even a text prompt in its request and discards trailing
- * empty values. A leading blank is a separate HQ matching argument. */
-function nativeTextSearchValues(answer: string): string[] {
+/** Core's extractMultipleChoices splits every answer, even text. Java's
+ * split keeps one empty value for "" and drops trailing empty parts after
+ * a delimiter. A leading blank is a separate HQ matching argument. */
+function nativePromptValues(answer: string): string[] {
+	if (answer === "") return [""];
 	const parts = answer.split(MULTI_SELECT_SEARCH_ANSWER_DELIMITER);
 	while (parts.at(-1) === "") parts.pop();
 	return parts;
@@ -126,9 +126,13 @@ export function completedSearchRequest(
 	filterValues?: Readonly<Record<string, string>>,
 	configuration: SearchConfigurationSelection = {},
 	world?: { doc: BlueprintDoc; caseType: string; moduleUuid: Uuid },
-	/** The menu's default search ran it, as the list opened: no prompt's
-	 *  answer is sent (`CaseSearchRequest.unsentPrompts`). */
-	defaultSearch = false,
+	/** A registration return can use initialized answers and still send
+	 * them to HQ. Only the menu's default search omits prompt filters. */
+	query: {
+		readonly defaultSearch?: boolean;
+		readonly openingSearch?: boolean;
+		readonly searchAnswerSource?: PreviewPlatformRules["searchAnswerSource"];
+	} = {},
 	endpointCaseIds?: readonly string[],
 	authoredExcludedOwnerIds?: readonly string[],
 ): CaseSearchRequest {
@@ -207,31 +211,30 @@ export function completedSearchRequest(
 	if (search?.requestOrder?.length)
 		orderValues.push(requestOrderText(search.requestOrder));
 	const unsentPrompts: string[] = [];
-	for (const input of module.caseListConfig?.searchInputs ?? []) {
+	const inputs = list?.searchInputs ?? [];
+	const submitted =
+		query.defaultSearch || !answers
+			? undefined
+			: searchInputInstanceValues(inputs, answers, {
+					opening: query.openingSearch,
+					searchAnswerSource: query.searchAnswerSource,
+				});
+	for (const input of inputs) {
+		// Address pickers have their own exclusion setting on the prompt.
+		// A widget post drops their keys before Core builds the request.
 		if (
-			(input.kind !== "simple" &&
-				input.kind !== "hidden" &&
-				input.kind !== "parameter") ||
-			searchInputSuppressesAutoMatch(input)
+			input.kind === "address"
+				? input.excludeFromRequest
+				: searchInputSuppressesAutoMatch(input)
 		)
 			continue;
-		if (defaultSearch) {
+		if (query.defaultSearch) {
 			unsentPrompts.push(input.name);
 			continue;
 		}
+		const answer = submitted?.get(input.name);
+		if (answer === undefined) continue;
 		const type = input.kind === "hidden" ? "text" : input.type;
-		const start = answers?.get(searchDraftKey(input.name, "from"));
-		const end = answers?.get(searchDraftKey(input.name, "to"));
-		const answer =
-			type === "date-range"
-				? start && end && `__range__${start}__${end}`
-				: answers?.get(input.name);
-		// A ticked "search for blank" is a blank value before the answer, which Core
-		// sends as one more value of the key (`query.js::encodeValue`,
-		// `RemoteQuerySessionManager.getRawQueryParams`).
-		const blank =
-			answers !== undefined && searchesForBlank(input, answers) ? [""] : [];
-		if ((answer === undefined || answer === "") && blank.length === 0) continue;
 		const parentKey =
 			parentPathSearchRequestKey(input) ??
 			((input.kind === "parameter" || input.kind === "hidden") &&
@@ -239,19 +242,29 @@ export function completedSearchRequest(
 				? input.name
 				: undefined);
 		const key = parentKey ?? input.name;
-		if (
-			parentKey !== undefined &&
-			type === "date" &&
-			answer &&
-			!isValidCalendarDate(answer)
-		)
+		// Validate the date the worker picked before Web Apps joins the
+		// optional blank to it. The request below still carries both values.
+		const date =
+			parentKey !== undefined && type === "date"
+				? answers?.get(input.name)
+				: undefined;
+		if (date && !isValidCalendarDate(date))
 			throw new CaseSearchUnavailableError({
 				kind: "query-value-invalid",
 				field: input.label,
 			});
+		const existing = parameters.get(key);
+		if (existing?.values.includes(answer)) continue;
+		const values = nativePromptValues(answer);
+		if (values.length === 0) {
+			// Core split a delimiter-only answer into zero parameters. Keep
+			// the local fallback from matching the original delimiter as text.
+			unsentPrompts.push(input.name);
+			continue;
+		}
 		const target =
 			readSearchFilterTarget(key) ??
-			(type === "date-range" && answer && blank.length === 0
+			(type === "date-range" && answer.startsWith("__range__")
 				? literalDateRangeSearchTarget(key)
 				: undefined);
 		if (
@@ -261,7 +274,6 @@ export function completedSearchRequest(
 				target.kind === "related-id-property" ||
 				target.kind === "include-related-records")
 		) {
-			const values = [...blank, ...nativeTextSearchValues(answer ?? "")];
 			switch (target.kind) {
 				case "result-order":
 					orderValues.push(...values);
@@ -283,24 +295,13 @@ export function completedSearchRequest(
 				kind: "indexed-value-unavailable",
 				field: input.label,
 			});
-		const values = [
-			...blank,
-			...(answer === undefined || answer === ""
-				? []
-				: parentKey !== undefined && type === "text"
-					? nativeTextSearchValues(answer)
-					: takesMultipleSearchChoices(type)
-						? splitMultiSelectSearchAnswer(answer)
-						: [answer]),
-		];
-		if (values.length === 0) continue;
 		parameters.set(key, {
 			key,
 			field: input.label || input.name,
 			target,
 			readsAnswers: true,
 			...(parentKey === undefined ? {} : { parentPathPrompt: true as const }),
-			values,
+			values: existing ? [...existing.values, ...values] : values,
 		});
 	}
 	if (endpointCaseIds !== undefined) {

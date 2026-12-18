@@ -2227,7 +2227,7 @@ function slotsWithOrigin(
 			out.push({ value, ...(origin !== undefined && { origin }) });
 	};
 	for (const moduleUuid of doc.moduleOrder) {
-		const origin = doc.modules[moduleUuid]?.caseType;
+		const origin = menuWithInheritedCaseSettings(doc, moduleUuid)?.caseType;
 		owned({ entity: "module", uuid: moduleUuid }, origin);
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			owned({ entity: "form", uuid: formUuid }, origin);
@@ -2407,7 +2407,8 @@ export function catalogAsRead(
 	const linkedWrites: typeof writes = [];
 	const selections: SelectedRelation[] = [];
 	const reads: { caseType: string; property: string }[] = [];
-	for (const uuid of doc.moduleOrder) addType(doc.modules[uuid]?.caseType);
+	for (const uuid of doc.moduleOrder)
+		addType(menuWithInheritedCaseSettings(doc, uuid)?.caseType);
 	// Match collectCatalogFacts. A type offered by another entry's list
 	// may receive a connection even when it has no menu of its own.
 	for (const uuid of doc.moduleOrder)
@@ -2415,10 +2416,13 @@ export function catalogAsRead(
 			[])
 			addType(type);
 	for (const moduleUuid of doc.moduleOrder) {
-		const module = doc.modules[moduleUuid];
+		const module = menuWithInheritedCaseSettings(doc, moduleUuid);
 		const menuType = module?.caseType;
 		if (module?.parentCaseModuleUuid !== undefined && menuType !== undefined) {
-			const parent = doc.modules[module.parentCaseModuleUuid]?.caseType;
+			const parent = menuWithInheritedCaseSettings(
+				doc,
+				module.parentCaseModuleUuid,
+			)?.caseType;
 			if (parent !== undefined)
 				selections.push({
 					child: menuType,
@@ -2577,17 +2581,12 @@ export function catalogAsRead(
 			if (row && write.options) edit.choices(row, write.options);
 		}
 		for (const uuid of doc.moduleOrder) {
-			const module = doc.modules[uuid];
-			const lookup = module?.caseListConfig?.deviceLookup?.resultProperty;
-			if (lookup !== undefined) {
-				const owner = menuWithInheritedCaseSettings(
-					doc,
-					uuid,
-					module,
-				)?.caseType;
-				if (owner !== undefined) edit.property(owner, lookup, true);
-			}
+			// A listing owns its columns, tabs, Search and device lookup.
+			// Only the source still carries the case type once bound.
+			const module = menuWithInheritedCaseSettings(doc, uuid);
 			if (module?.caseType === undefined) continue;
+			const lookup = module.caseListConfig?.deviceLookup?.resultProperty;
+			if (lookup !== undefined) edit.property(module.caseType, lookup, true);
 			for (const one of listProperties(
 				doc,
 				module,
@@ -2648,7 +2647,7 @@ export function catalogAsRead(
 		const effective = effectiveCaseTypes(doc);
 		const stated = new Set<string>();
 		for (const uuid of doc.moduleOrder) {
-			const module = doc.modules[uuid];
+			const module = menuWithInheritedCaseSettings(doc, uuid);
 			const caseType = module?.caseType;
 			if (caseType === undefined) continue;
 			for (const column of module?.caseListConfig?.columns ?? []) {
