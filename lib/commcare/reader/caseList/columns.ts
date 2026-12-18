@@ -130,7 +130,7 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}inline-search-result-own-text-property`,
 		"schema:DetailColumn.field",
 	),
-	inlineResultOwnPropertyUnavailable: refuse(
+	unavailableCalculation: refuse(
 		`${A}usexpathexpression-field-xpath-outside-valueexpression`,
 		"schema:DetailColumn.field",
 	),

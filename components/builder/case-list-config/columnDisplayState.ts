@@ -1,4 +1,7 @@
-import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
+import {
+	columnExpressionOptions,
+	expressionEditVerdict,
+} from "@/lib/doc/hooks/predicateVerdicts";
 import type { Column, ColumnKind } from "@/lib/domain";
 import {
 	calculatedColumn,
@@ -17,6 +20,7 @@ import {
 	workerDistanceColumn,
 } from "@/lib/domain";
 import { literal, term } from "@/lib/domain/expression";
+import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
 import {
 	type ColumnEditContext,
 	columnCardSchemas,
@@ -273,10 +277,30 @@ export function columnAdmittedForContext(
 	ctx: ColumnEditContext,
 ): boolean {
 	if (column.kind === "calculated") {
-		const context = ctx.expressionContextForColumn?.(column);
+		// A sort or a new tile can change which slot the reducer stores.
+		const saved =
+			(ctx.searchPlacement &&
+				canonicalSearchAnswerColumn(ctx.searchPlacement, column)) ??
+			column;
+		const { candidateEditVerdict } = columnExpressionOptions(
+			saved,
+			ctx.searchPlacement,
+		);
+		const local = ctx.expressionContextForColumn?.(saved);
+		if (
+			!local ||
+			!expressionEditVerdict(saved.expression, local, candidateEditVerdict).ok
+		)
+			return false;
+		if (!saved.searchResultCalculation) return true;
+		const results = ctx.expressionContextForColumn?.(saved, "search-result");
 		return (
-			context !== undefined &&
-			expressionEditVerdict(column.expression, context).ok
+			results !== undefined &&
+			expressionEditVerdict(
+				saved.searchResultCalculation.expression,
+				results,
+				candidateEditVerdict,
+			).ok
 		);
 	}
 	const property = resolveColumnProperty(

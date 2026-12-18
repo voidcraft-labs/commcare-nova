@@ -11,6 +11,7 @@ import { findContainingForm } from "@/lib/doc/mutations/helpers";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import {
+	caseListMemberPosition,
 	type LookupDefinitionIndex,
 	slotContext,
 } from "@/lib/domain/expression/context";
@@ -200,26 +201,25 @@ function moduleReadSite(
 		case "excluded_owner_ids":
 			return site(search, ["excludedOwnerIds"]);
 		case "case_list_sort_expression": {
-			const index =
-				list?.calculatedSorts?.findIndex(
-					(rule) => rule.uuid === ref.member.sortUuid,
-				) ?? -1;
-			return index < 0
+			const index = caseListMemberPosition(
+				list?.calculatedSorts,
+				ref.member.sortUuid,
+			);
+			return index === undefined
 				? undefined
 				: site(list, ["calculatedSorts", index, "expression"]);
 		}
 		case "case_list_mapping_condition": {
-			const columnIndex =
-				list?.columns.findIndex(
-					(column) => column.uuid === ref.member.columnUuid,
-				) ?? -1;
+			const columnIndex = caseListMemberPosition(
+				list?.columns,
+				ref.member.columnUuid,
+			);
+			if (columnIndex === undefined) return undefined;
 			const column = list?.columns[columnIndex];
 			if (column?.kind !== "id-mapping" && column?.kind !== "image-map")
 				return undefined;
-			const index = column.mapping.findIndex(
-				(row) => row.uuid === ref.member.rowUuid,
-			);
-			return index < 0
+			const index = caseListMemberPosition(column.mapping, ref.member.rowUuid);
+			return index === undefined
 				? undefined
 				: site(list, ["columns", columnIndex, "mapping", index, "when"]);
 		}
@@ -257,10 +257,11 @@ function moduleReadSite(
 		case "device_lookup_result_key":
 			return site(list, ["deviceLookup", "resultFormula"]);
 		case "case_list_column_expression": {
-			const column = (list?.columns ?? []).findIndex(
-				(candidate) => candidate.uuid === ref.member.columnUuid,
+			const column = caseListMemberPosition(
+				list?.columns,
+				ref.member.columnUuid,
 			);
-			return column < 0
+			return column === undefined
 				? undefined
 				: site(
 						list,
@@ -270,10 +271,11 @@ function moduleReadSite(
 					);
 		}
 	}
-	const input = (list?.searchInputs ?? []).findIndex(
-		(candidate) => candidate.uuid === ref.member.searchInputUuid,
+	const input = caseListMemberPosition(
+		list?.searchInputs,
+		ref.member.searchInputUuid,
 	);
-	if (input < 0) return undefined;
+	if (input === undefined) return undefined;
 	const at = ["searchInputs", input] as const;
 	switch (ref.slot) {
 		case "search_input_default":
@@ -322,6 +324,18 @@ function readSite(
 	};
 }
 
+/** The menu's member path already identifies its exact stored expression.
+ * A proposed tree cannot supply its own comparison hints, and a Results
+ * formula cannot borrow them from the ordinary formula in its column. */
+function savedMenuExpression(site: ReadSite): Expression | undefined {
+	let value = site.source;
+	for (const segment of site.path) {
+		if (value === null || typeof value !== "object") return undefined;
+		value = (value as Record<string | number, unknown>)[segment];
+	}
+	return isExpression(value) ? value : undefined;
+}
+
 /** The slot's own authoring scope: the one a read tool prints it under
  *  (`output.ts::authoringEncoders`, through `authoringValueScope` at the
  *  slot's place in what the read projects), which an edit tool parses it
@@ -338,9 +352,12 @@ export function recordSlotScope(
 		: authoringValueScope(
 				{
 					...site.options,
-					currentRecordExpression: isProseSlotRef(ref)
-						? undefined
-						: expressionSlotValue(doc, ref),
+					currentRecordExpression:
+						ref.entity === "module"
+							? savedMenuExpression(site)
+							: isProseSlotRef(ref)
+								? undefined
+								: expressionSlotValue(doc, ref),
 				},
 				site.source,
 				site.path,

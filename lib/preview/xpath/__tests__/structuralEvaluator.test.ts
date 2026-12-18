@@ -10,8 +10,13 @@ import {
 	xpathNodeAtPath,
 } from "../../engine/xpathInstances";
 import { evaluateAsync } from "../asyncEvaluator";
-import { evaluate, evaluateRuntime } from "../evaluator";
-import { isXPathNodeSet } from "../runtimeValues";
+import {
+	evaluate,
+	evaluateResultTextParts,
+	evaluateRuntime,
+	type XPathTextPart,
+} from "../evaluator";
+import { isXPathNodeSet, XPathInvalidPathError } from "../runtimeValues";
 import type { EvalContext } from "../types";
 
 function repeatedInstance() {
@@ -140,6 +145,117 @@ function context(
 	};
 }
 
+function searchMatch(case_id: string, case_name = case_id) {
+	return {
+		case_id,
+		case_type: "visit",
+		case_name,
+		owner_id: "worker",
+		opened_on: null,
+		modified_on: null,
+		external_id: null,
+		properties: {},
+		indices: [],
+	};
+}
+
+describe("Results text translation", () => {
+	const roster =
+		"join('', instance('results:districts')/results/case[true()]/case_name)";
+	function contexts(names: string[], sharedCall = roster) {
+		const frame = searchResultsXPathInstance(
+			names.map((name, i) => searchMatch(String(i), name)),
+			[],
+			"results:districts",
+		);
+		const calls = new Map([[sharedCall, {}]]);
+		return frame
+			.root()
+			.children("results")[0]
+			.children("case")
+			.map(
+				(contextNode): EvalContext => ({
+					contextNode,
+					contextPath: contextNode.path,
+					position: undefined,
+					getValue: () => undefined,
+					resolveXPathInstance: (id) => (id === frame.id ? frame : undefined),
+					result: {
+						calls,
+						observations: 0,
+						caseVersion: 0,
+						observe() {
+							this.observations++;
+						},
+					},
+				}),
+			);
+	}
+	const text = (part: XPathTextPart) =>
+		typeof part === "string" ? part : part.shared;
+
+	it("translates each shared roster once beside the current case name", () => {
+		const expr = `translate(concat(case_name, ${roster}), 'Z', 'X')`;
+		function retainedUnits(size: number) {
+			const names = Array.from(
+				{ length: size },
+				(_, i) => `Zed Community Volunteer ${String(i).padStart(2, "0")}`,
+			);
+			const expected = names.map((name) => name.replace("Z", "X"));
+			const joined = expected.join("");
+			// Count the actual shared objects by identity. Returning a fresh
+			// translated roster per row costs just as much as flattening it.
+			const retained = new Set<XPathTextPart>();
+			let units = 0;
+			for (const [i, ctx] of contexts(names).entries()) {
+				const parts = evaluateResultTextParts(expr, ctx);
+				expect(parts.map(text).join("")).toBe(expected[i] + joined);
+				for (const part of parts) {
+					if (typeof part !== "string") {
+						if (retained.has(part)) continue;
+						retained.add(part);
+					}
+					units += text(part).length;
+				}
+			}
+			return units;
+		}
+		expect(retainedUnits(32)).toBeLessThanOrEqual(4 * retainedUnits(8));
+	});
+
+	it("maps both halves of a split UTF-16 pair and lets deletion select a fallback", () => {
+		const tail = `substr(${roster}, 1)`;
+		const [ctx] = contexts(["😀", "A"], tail);
+		const input = `concat(substr('😀', 0, 1), ${tail})`;
+		const mapped = `translate(${input}, '😀AA', 'XYZ')`;
+		const expr = `coalesce(translate(${input}, '😀A', ''), ${mapped})`;
+		expect(evaluateResultTextParts(expr, ctx).map(text).join("")).toBe("XY");
+	});
+
+	it("reads calculated maps, fresh values and reached failures per row", () => {
+		const [first, second] = contexts(["A", "B"]);
+		const dynamic = `translate(${roster}, 'A', case_name)`;
+		expect(evaluateResultTextParts(dynamic, first).map(text).join("")).toBe(
+			"AB",
+		);
+		expect(evaluateResultTextParts(dynamic, second).map(text).join("")).toBe(
+			"BB",
+		);
+		let draws = 0;
+		const input =
+			"if(case_name = 'A', random(), instance('search-input')/input/field)";
+		const expr = `translate(concat(${roster}, ${input}), 'A', 'Z')`;
+		first.observeVolatile = () => ++draws / 4;
+		for (const expected of ["ZB0.25", "ZB0.5"])
+			expect(evaluateResultTextParts(expr, first).map(text).join("")).toBe(
+				expected,
+			);
+		expect(() => evaluateResultTextParts(expr, second)).toThrow(
+			XPathInvalidPathError,
+		);
+	});
+});
+
 describe("structural XPath evaluation", () => {
 	it("projects the emitted primary-instance root attributes", () => {
 		const data = new DataInstance(
@@ -252,18 +368,7 @@ describe("structural XPath evaluation", () => {
 
 	it("anchors the named query to the active row unless that step has a predicate", async () => {
 		const name = "results:districts";
-		const match = (case_id: string) => ({
-			case_id,
-			case_type: "visit",
-			case_name: case_id,
-			owner_id: "worker",
-			opened_on: null,
-			modified_on: null,
-			external_id: null,
-			properties: {},
-			indices: [],
-		});
-		const rows = [match("cedar"), match("juniper")];
+		const rows = [searchMatch("cedar"), searchMatch("juniper")];
 		const frame = searchResultsXPathInstance(rows, [], name);
 		const outside = searchResultsXPathInstance(rows, [], "results:other");
 		const node = frame.root().children("results")[0].children("case")[1];

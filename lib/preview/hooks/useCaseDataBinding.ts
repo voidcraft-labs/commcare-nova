@@ -36,6 +36,7 @@ import type {
 	CaseTileConnectionTest,
 } from "@/lib/domain/caseTileConnectionTest";
 import type { Expression } from "@/lib/domain/expression";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import type { CaseListSortChoice } from "@/lib/preview/caseListSortMenu";
 import {
 	loadCaseCountAction,
@@ -59,6 +60,7 @@ import type {
 	LoadCasesResult,
 	LoadParkedValuesResult,
 	ParentCaseSelection,
+	PinnedCaseDisplay,
 	PopulateSampleCasesResult,
 	ReplaceParkedValueResult,
 	RestoreParkedValuesResult,
@@ -365,7 +367,15 @@ export function useCases(args: {
 			previewWorkerCaseListOrderPlan(module, blueprint, caseListConfig)
 		);
 	}, [blueprint, moduleUuid, caseListConfig]);
-	const readsHere = columnsReadHere(caseListConfig, "list", orderPlan);
+	// A keyed return from registration has no completed Search response.
+	const listMenu = moduleUuid ? blueprint?.modules[moduleUuid] : undefined;
+	const readsHere = columnsReadHere(
+		caseListConfig,
+		"list",
+		orderPlan,
+		search && caseIds === undefined,
+		listMenu && moduleFormsReadSearch(listMenu),
+	);
 	const positionMoves = useViewerPositionMoves();
 	const positionKey = readsHere ? positionMoves : "no-position";
 	const ready = Boolean(appId && caseType && accessPhase === "authorized");
@@ -825,6 +835,7 @@ export function useCaseData(args: {
 	 *  detail columns read from the inline query's input instance. */
 	searchAnswers?: Readonly<Record<string, string>>;
 	resultDetail?: import("../engine/caseDataBindingTypes").SearchResultDetailOpening;
+	pinned?: PinnedCaseDisplay;
 	detailPage?: DetailRecordPageRequest;
 }): {
 	state: LoadingState<LoadCaseDataResult>;
@@ -846,6 +857,7 @@ export function useCaseData(args: {
 		scopeKey = "",
 		search = false,
 		positionScreen,
+		pinned,
 		searchAnswers,
 		resultDetail,
 		detailPage,
@@ -854,10 +866,19 @@ export function useCaseData(args: {
 	const journal = useDeviceJournal();
 	const searchAnswersKey =
 		searchAnswers === undefined ? "" : JSON.stringify(searchAnswers);
+	const display = pinned === "tile" ? "list" : (pinned ?? positionScreen);
+	const displayMenu = moduleUuid ? blueprint?.modules[moduleUuid] : undefined;
 	const sendsPosition =
 		deviceScoped === true &&
-		positionScreen !== undefined &&
-		columnsReadHere(caseListConfig, positionScreen);
+		display !== undefined &&
+		columnsReadHere(
+			caseListConfig,
+			display,
+			undefined,
+			resultDetail !== undefined &&
+				(selectionMenuUuid === undefined || selectionMenuUuid === moduleUuid),
+			displayMenu && moduleFormsReadSearch(displayMenu),
+		);
 	const scopeEpoch = useProjectScopeEpoch();
 	const accessPhase = useAccessPhase();
 	const caseDataRevision = useCaseDataRevision(appId, caseType);
@@ -878,7 +899,7 @@ export function useCaseData(args: {
 		? `${scopeEpoch}\u0000${appId}\u0000${caseType}\u0000${caseId}\u0000${parentCaseSelectionKey(parentCase)}\u0000${ancestorDepth}\u0000${includeHeld === true}\u0000${deviceScoped === true}\u0000${scopeKey}\u0000${caseDataRevision}\u0000${search}\u0000${deviceKey}\u0000${searchAnswersKey}\u0000${resultDetail?.submission ?? ""}\u0000${resultDetail?.receipt ?? ""}\u0000${resultDetail?.previewRun ?? ""}\u0000${language ?? ""}\u0000${selectionMenuUuid ?? ""}\u0000${detailPage?.tabId ?? ""}\u0000${detailPage?.offset ?? ""}`
 		: "";
 	const personaRequestKey = ready
-		? `${requestKey}\u0000${personaUuid ?? "me"}`
+		? `${requestKey}\u0000${personaUuid ?? "me"}\u0000${pinned ?? ""}`
 		: "";
 	const reloadToken = useMemo(
 		() => [
@@ -917,16 +938,26 @@ export function useCaseData(args: {
 		resultDetail?: typeof resultDetail,
 		deviceJournal?: DeviceJournal,
 		detailPage?: DetailRecordPageRequest,
+		pinned?: PinnedCaseDisplay,
 	] =
-		detailPage !== undefined
-			? [language, selectionMenuUuid, resultDetail, deviceJournal, detailPage]
-			: deviceJournal !== undefined
-				? [language, selectionMenuUuid, resultDetail, deviceJournal]
-				: resultDetail !== undefined
-					? [language, selectionMenuUuid, resultDetail]
-					: language === undefined && selectionMenuUuid === undefined
-						? []
-						: [language, selectionMenuUuid];
+		pinned !== undefined
+			? [
+					language,
+					selectionMenuUuid,
+					resultDetail,
+					deviceJournal,
+					detailPage,
+					pinned,
+				]
+			: detailPage !== undefined
+				? [language, selectionMenuUuid, resultDetail, deviceJournal, detailPage]
+				: deviceJournal !== undefined
+					? [language, selectionMenuUuid, resultDetail, deviceJournal]
+					: resultDetail !== undefined
+						? [language, selectionMenuUuid, resultDetail]
+						: language === undefined && selectionMenuUuid === undefined
+							? []
+							: [language, selectionMenuUuid];
 	const resource = useReloadableResource<KeyedCaseDataState>({
 		prepare: () =>
 			!ready || !appId || !caseType || !caseId

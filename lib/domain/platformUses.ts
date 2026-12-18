@@ -22,6 +22,7 @@ import {
 	menuEntriesAreAdvanced,
 } from "./advancedEntryDatums";
 import { afterSubmitCanGoHome } from "./afterSubmit";
+import { documentAnswer } from "./answers";
 import type { BlueprintDoc } from "./blueprint";
 import { advancedCaseIndexNeedsAndroid } from "./caseOperationIdentifiers";
 import { advancedCasePropertyNeedsAndroid } from "./casePropertyName";
@@ -93,7 +94,10 @@ import {
 } from "./platforms";
 import { firstMenuCaseRead } from "./postSubmit";
 import { expressionSlotValues } from "./referenceSlots";
-import { searchResultAlwaysReadsAnswer } from "./searchResultDetail";
+import {
+	searchResultAlwaysReadsAnswer,
+	searchResultCalculationNeedsWebApps,
+} from "./searchResultDetail";
 import {
 	answerRequiresAndroid,
 	submittedElementNameNeedsAndroid,
@@ -721,23 +725,41 @@ function searchTitleTranslated(doc: BlueprintDoc, moduleUuid: Uuid): boolean {
 }
 
 /** A Basic entry can use an Advanced menu's list as a Search source. */
-function basicEntryQueriesMenu(doc: BlueprintDoc, supplying: Uuid): boolean {
-	return doc.moduleOrder.some((route) => {
-		const owner = doc.modules[route];
-		if (!owner || menuEntriesAreAdvanced(doc, route)) return false;
-		const showsCases =
-			moduleHasCaseListMenuItem(owner) ||
-			menuFormUuidsOf(doc, route).some((form) => {
-				const entry = doc.forms[form];
-				return entry !== undefined && CASE_LOADING_FORM_TYPES.has(entry.type);
-			});
-		return (
-			showsCases &&
-			basicMenuSelectionPath(doc, route).some(
-				({ detail }) => detail === supplying,
-			)
-		);
-	});
+const basicQuerySources = documentAnswer(
+	"Search sources of Basic entries",
+	(doc) => {
+		const sources = new Set<Uuid>();
+		for (const route of doc.moduleOrder) {
+			const owner = doc.modules[route];
+			if (!owner || menuEntriesAreAdvanced(doc, route)) continue;
+			const showsCases =
+				moduleHasCaseListMenuItem(owner) ||
+				menuFormUuidsOf(doc, route).some((form) => {
+					const entry = doc.forms[form];
+					return entry !== undefined && CASE_LOADING_FORM_TYPES.has(entry.type);
+				});
+			if (showsCases)
+				for (const { detail } of basicMenuSelectionPath(doc, route))
+					sources.add(detail);
+		}
+		return sources;
+	},
+	{ heldWhileDeriving: true },
+);
+
+/** Whether a worker can reach this list through an inline Search. An
+ * Advanced menu can retain the setting while selecting restored cases. */
+export function activeInlineSearch(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+): boolean {
+	const menu = doc.modules[moduleUuid];
+	return (
+		menu !== undefined &&
+		moduleFormsReadSearch(menu) &&
+		(!menuEntriesAreAdvanced(doc, moduleUuid) ||
+			basicQuerySources(doc).has(moduleUuid))
+	);
 }
 
 function moduleUses(
@@ -757,10 +779,7 @@ function moduleUses(
 	// Physical basic entries can use the search. The saved setting also
 	// survives on an advanced menu whose own forms choose from the restore.
 	const formsReadSearch = moduleFormsReadSearch(module);
-	const usesSearch =
-		!formsReadSearch ||
-		!menuEntriesAreAdvanced(doc, moduleUuid) ||
-		basicEntryQueriesMenu(doc, moduleUuid);
+	const usesSearch = !formsReadSearch || activeInlineSearch(doc, moduleUuid);
 	const own: PlatformFeatureUse[] = [];
 	if (list?.deviceLookup !== undefined && wanted("case-list-android-lookup"))
 		own.push(
@@ -969,10 +988,14 @@ function moduleUses(
 			column.kind === "calculated" &&
 			wanted("search-result-detail-text") &&
 			(column.searchResultDetail ||
-				(column.searchResultCalculation &&
-					searchResultAlwaysReadsAnswer(
-						column.searchResultCalculation.expression,
-					)))
+				(column.searchResultCalculation
+					? searchResultCalculationNeedsWebApps(
+							module,
+							column.searchResultCalculation,
+						)
+					: formsReadSearch &&
+						usesSearch &&
+						searchResultAlwaysReadsAnswer(column.expression)))
 		)
 			uses.push(
 				slotUse(
@@ -981,7 +1004,9 @@ function moduleUses(
 					slot(
 						column.searchResultCalculation
 							? "searchResultCalculation"
-							: "searchResultDetail",
+							: column.searchResultDetail
+								? "searchResultDetail"
+								: "expression",
 					),
 				),
 			);

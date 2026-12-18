@@ -213,9 +213,19 @@ type EncodedCalculation = SearchResultDetailCalculation["values"][number] & {
 	readonly date?: true;
 };
 type DetailReceiptPart = { readonly caseId: string; readonly digest: string };
-type EncodedDetailFrame = Omit<SearchResultDetailFrame, "calculations"> & {
+/** A worker can change languages in Details. Only the server supplies the
+ * language under which it kept the original response for this frame. */
+type KeptDetailFrame = SearchResultDetailFrame & {
+	readonly resultLanguage?: string;
+};
+type EncodedDetailFrame = Omit<KeptDetailFrame, "calculations"> & {
 	readonly resultParts?: readonly DetailReceiptPart[];
 };
+const detailResponse = z.object({
+	resultInstanceReceipt: digestKey,
+	resultDocument: digestKey,
+	resultLanguage: z.string().min(1).max(32),
+});
 /** Every key `keepSearchResultDetail` writes. A frame kept in any other
  * shape is no evidence for these Details, so the worker runs Search again. */
 const ENCODED_DETAIL_FRAME_KEYS: ReadonlySet<string> = new Set([
@@ -224,6 +234,7 @@ const ENCODED_DETAIL_FRAME_KEYS: ReadonlySet<string> = new Set([
 	"inputValues",
 	"resultInstanceReceipt",
 	"resultDocument",
+	"resultLanguage",
 	"resultParts",
 ] satisfies (keyof EncodedDetailFrame)[]);
 
@@ -266,6 +277,7 @@ export async function keepSearchResultDetail(
 			...(frame.inputValues && { inputValues: frame.inputValues }),
 			...(frame.resultInstanceReceipt && {
 				resultInstanceReceipt: frame.resultInstanceReceipt,
+				resultLanguage: context.device.appLanguage,
 			}),
 			...(frame.resultDocument !== undefined && {
 				resultDocument: frame.resultDocument,
@@ -356,7 +368,7 @@ export async function readKeptSearchResultDetailFrame(
 	context: Context,
 	receipt: string | undefined,
 	caseId: string,
-): Promise<SearchResultDetailFrame | undefined> {
+): Promise<KeptDetailFrame | undefined> {
 	const key = digestKey.safeParse(receipt);
 	if (!key.success) return;
 	return withCurrentAudience(
@@ -376,6 +388,14 @@ export async function readKeptSearchResultDetailFrame(
 				!frame.visibleCaseIds.includes(caseId)
 			)
 				return;
+			// A partial or older response reference cannot identify its audience.
+			if (
+				(frame.resultInstanceReceipt !== undefined ||
+					frame.resultDocument !== undefined ||
+					frame.resultLanguage !== undefined) &&
+				!detailResponse.safeParse(frame).success
+			)
+				return;
 			const part = frame.resultParts?.find((row) => row.caseId === caseId);
 			const values = part
 				? await decodeKeptValue<readonly EncodedCalculation[]>(
@@ -390,9 +410,8 @@ export async function readKeptSearchResultDetailFrame(
 				...(frame.inputValues && { inputValues: frame.inputValues }),
 				...(frame.resultInstanceReceipt && {
 					resultInstanceReceipt: frame.resultInstanceReceipt,
-				}),
-				...(typeof frame.resultDocument === "string" && {
 					resultDocument: frame.resultDocument,
+					resultLanguage: frame.resultLanguage,
 				}),
 				...(values && {
 					calculations: [

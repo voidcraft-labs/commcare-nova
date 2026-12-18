@@ -300,11 +300,18 @@ const english = {
 	dataRefusalFilterTitle: "Web Apps couldn’t filter these results",
 	dataRefusalListWaitTitle: "A calculation stopped this case list",
 	dataRefusalListReplayLimit:
-		"Nova reached its limit for repeating a calculation with a random wait. You can try fewer nested coalesce() calls around sleep(). This limit applies only in Preview and App Tests.",
+		"Nova reached its limit for repeating a case list calculation. You can try fewer nested coalesce() calls around a wait or a clock reading. This limit applies only in Preview and App Tests.",
 	dataRefusalNegativeListWait:
 		"A case list calculation has a negative wait time. You can check the first value in sleep() in the list filter or Default order.",
 	dataRefusalNegativeSortWait:
 		"A calculation in Default order has a negative wait time. You can change or clear the filter to see the list again.",
+	dataRefusalAndroidFilterTitle: "Android couldn’t filter these results",
+	dataRefusalSearchResultNul:
+		"A Search calculation returned a null character. Preview and App Tests can’t use that character. You can check the data the formula reads.",
+	dataRefusalAndroidResult:
+		"Android couldn’t calculate a value in these Search results. You can check the column’s formula and the values it reads.",
+	dataRefusalFilterCalculation:
+		"Android couldn’t calculate a value used to sort these results. You can change or clear the filter to see the list again.",
 	dataRefusalSubjectForm: "This form reads",
 	dataRefusalSubjectLinks: "This form's links read",
 	dataRefusalSubjectMenu: "This menu reads",
@@ -748,11 +755,18 @@ const spanish: Record<RuntimeMessage, string> = {
 	dataRefusalFilterTitle: "Web Apps no pudo filtrar estos resultados",
 	dataRefusalListWaitTitle: "Un cálculo detuvo esta lista de casos",
 	dataRefusalListReplayLimit:
-		"Nova alcanzó el límite de repeticiones de un cálculo con una espera aleatoria. Puede probar con menos llamadas anidadas a coalesce() alrededor de sleep(). Este límite solo se aplica en la vista previa y las pruebas de la aplicación.",
+		"Nova alcanzó el límite de repeticiones de un cálculo de la lista de casos. Puede probar con menos llamadas anidadas a coalesce() alrededor de una espera o de una consulta de la fecha o la hora. Este límite solo se aplica en la vista previa y las pruebas de la aplicación.",
 	dataRefusalNegativeListWait:
 		"Un cálculo de la lista de casos tiene un tiempo de espera negativo. Puede revisar el primer valor de sleep() en el filtro de la lista o en el orden predeterminado.",
 	dataRefusalNegativeSortWait:
 		"Un cálculo del orden predeterminado tiene un tiempo de espera negativo. Puede cambiar o borrar el filtro para volver a ver la lista.",
+	dataRefusalAndroidFilterTitle: "Android no pudo filtrar estos resultados",
+	dataRefusalSearchResultNul:
+		"Un cálculo de búsqueda devolvió un carácter nulo. La vista previa y las pruebas de la aplicación no pueden usar ese carácter. Puede revisar los datos que lee la fórmula.",
+	dataRefusalAndroidResult:
+		"Android no pudo calcular un valor en estos resultados de búsqueda. Puede revisar la fórmula de la columna y los valores que usa.",
+	dataRefusalFilterCalculation:
+		"Android no pudo calcular un valor para ordenar estos resultados. Puede cambiar o borrar el filtro para volver a ver la lista.",
 	dataRefusalSubjectForm: "Este formulario lee",
 	dataRefusalSubjectLinks: "Los enlaces de este formulario leen",
 	dataRefusalSubjectMenu: "Este menú lee",
@@ -1124,6 +1138,15 @@ export function dataRefusalCopy(
 			return { title, body: body("dataRefusalSearchAnswers") };
 		case "search-answers-not-loaded":
 			return { title, body: body("dataRefusalSearchAnswersNotLoaded") };
+		case "search-result-nul":
+			return { title, body: body("dataRefusalSearchResultNul") };
+		case "android-result-calculation":
+			if (surface === "filter")
+				return {
+					title: body("dataRefusalAndroidFilterTitle"),
+					body: body("dataRefusalFilterCalculation"),
+				};
+			return { title, body: body("dataRefusalAndroidResult") };
 		case "search-opening-check":
 			return {
 				title,

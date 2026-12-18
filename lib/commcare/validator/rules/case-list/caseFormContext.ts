@@ -1,9 +1,11 @@
 import {
 	type BlueprintDoc,
+	type Column,
 	type Module,
 	moduleFormsReadSearch,
 	type Uuid,
 } from "@/lib/domain";
+import { partAnswer } from "@/lib/domain/answers";
 import { moduleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
 import {
 	caseContextLine,
@@ -18,6 +20,7 @@ import {
 	walkExpression,
 } from "@/lib/domain/expression";
 import { datumRefKey } from "@/lib/domain/expression/types";
+import { readsSearchInstance } from "@/lib/domain/searchResultDetail";
 import { detailBindings } from "../../../suite/case-list/detailBindings";
 import { validationError } from "../../errors";
 import {
@@ -51,6 +54,10 @@ export function caseFormContext(
 		return invalid(
 			"A case context above forms needs one selected case. Choose one case at a time or remove the context.",
 		);
+	const expand = source.kind !== "line" && source.expandDetails;
+	const inline = expand
+		? resolveCaseFormContext(doc.modules, uuid)?.inlineModuleUuid
+		: undefined;
 	if (source.kind === "menu-tile") {
 		const target = doc.modules[source.moduleUuid];
 		if (
@@ -62,10 +69,12 @@ export function caseFormContext(
 				"Choose another menu that shows this case type and has a Results tile.",
 			);
 		if (target.uuid !== uuid) {
-			const expanded =
-				resolveCaseFormContext(doc.modules, uuid)?.inlineModuleUuid ===
-				target.uuid;
-			const unavailable = borrowedDetailDependency(doc, mod, target, expanded);
+			const unavailable = borrowedDetailDependency(
+				doc,
+				mod,
+				target,
+				inline === target.uuid,
+			);
 			if (unavailable) return invalid(unavailable);
 		}
 	}
@@ -88,16 +97,40 @@ export function caseFormContext(
 				`The context above the form needs a value this case can show. ${error.message}`,
 			);
 	}
-	if (
-		source.kind !== "line" &&
-		source.expandDetails &&
-		!resolveCaseFormContext(doc.modules, uuid)?.inlineModuleUuid
-	)
-		return invalid(
-			"Expandable case context needs a tile that stays on screen and at least one field shown in Details.",
-		);
+	if (expand) {
+		const owner = inline ? doc.modules[inline] : undefined;
+		if (!owner?.caseListConfig)
+			return invalid(
+				"Expandable case context needs a tile that stays on screen and at least one field shown in Details.",
+			);
+		if (
+			expandedDetailsReadSearch(owner.caseListConfig.columns) &&
+			detailEntrySupplies(doc, uuid).searchResults?.module !== owner.uuid
+		)
+			return invalid(
+				"These Details use Search results or answers that aren’t available above the form. Choose Details that use the selected case or turn off expansion.",
+			);
+	}
 	return [];
 }
+
+/** Expansion keeps the selecting menu's inline query. A separate Search
+ * ends before the form opens, and another menu's query can use the same
+ * instance name for different answers. Core counts the local root too,
+ * so a roster guard still takes the Search branch. Fixed labels and
+ * calculations over just the row need no query. */
+const expandedDetailsReadSearch = partAnswer(
+	"Search reads in expanded Details",
+	(columns: readonly Column[]) =>
+		columns.some((column) => {
+			if (column.kind !== "calculated" || column.visibleInDetail === false)
+				return false;
+			const text = column.searchResultDetail;
+			if (text && !("text" in text)) return true;
+			const result = column.searchResultCalculation;
+			return result !== undefined && readsSearchInstance(result.expression);
+		}),
+);
 
 /** The borrowed tile keeps the owner's wire expressions; the menu that chose
  * the case supplies the worker session. A borrowed calculated field or data

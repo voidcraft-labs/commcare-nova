@@ -57,6 +57,7 @@ import {
 	stateCondition,
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
+import { hasVisibleDetails } from "./caseFormContext";
 import { hasSeveralCaseMapLocations } from "./caseMap";
 import {
 	orderSelectionIndex as chainLoadOfTarget,
@@ -1722,38 +1723,50 @@ function deriveAdvancedLoadTags(
 
 /** HQ's advanced entry confirms the record when its list has a long detail
  * and the last action referring to this choice is not another load. HQ
- * builds the load rows first and the opens next, so an open wins. */
+ * builds the load rows first and the opens next, so an open wins. Resolve
+ * all choices together: an entry can include the same list many times. */
+const confirmedChoices = documentAnswerBy(
+	"Confirmed choices in an Advanced entry",
+	(formUuid: Uuid) => formUuid,
+	(doc, formUuid) => {
+		const rows = formCaseSelections(doc, formUuid);
+		const narrowed = new Set<Uuid>();
+		for (const { source } of rows)
+			if (source.kind === "choose" && source.under)
+				narrowed.add(source.under.selection);
+		const confirmed = new Set<number>();
+		const skipped = new Set<number>();
+		for (const [index, { uuid, source }] of rows.entries()) {
+			if (source.kind !== "choose") continue;
+			const columns = doc.modules[source.module]?.caseListConfig?.columns;
+			if (!columns || !hasVisibleDetails(columns)) continue;
+			if (narrowed.has(uuid)) skipped.add(index);
+			else confirmed.add(index);
+		}
+		if (!skipped.size) return confirmed;
+		const operations = doc.forms[formUuid]?.caseOperations ?? [];
+		if (!operations.some((op) => op.links?.length)) return confirmed;
+		const opens = new Set(
+			advancedEntryActions(doc, formUuid).opens.map((row) => row.operationUuid),
+		);
+		for (const op of operations) {
+			if (!opens.has(op.uuid)) continue;
+			for (const link of op.links ?? []) {
+				const index = chainLoadOfTarget(doc, formUuid, link.target);
+				if (index !== undefined && skipped.has(index)) confirmed.add(index);
+			}
+		}
+		return confirmed;
+	},
+	{ heldWhileDeriving: true },
+);
+
 export function formSelectionShowsConfirm(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	index: number,
 ): boolean {
-	const rows = formCaseSelections(doc, formUuid);
-	const choice = rows[index];
-	if (choice?.source.kind !== "choose") return false;
-	const list = doc.modules[choice.source.module];
-	if (
-		!(list?.caseListConfig?.columns ?? []).some(
-			(row) => row.visibleInDetail !== false,
-		)
-	)
-		return false;
-	const narrowed = rows.some(
-		(row) =>
-			row.source.kind === "choose" &&
-			row.source.under?.selection === choice.uuid,
-	);
-	if (!narrowed) return true;
-	const opens = new Set(
-		advancedEntryActions(doc, formUuid).opens.map((row) => row.operationUuid),
-	);
-	return (doc.forms[formUuid]?.caseOperations ?? []).some(
-		(op) =>
-			opens.has(op.uuid) &&
-			(op.links ?? []).some(
-				(link) => chainLoadOfTarget(doc, formUuid, link.target) === index,
-			),
-	);
+	return confirmedChoices(doc, formUuid).has(index);
 }
 
 /** Ordinary form formulas name the same supply the picker shows. A stable UUID

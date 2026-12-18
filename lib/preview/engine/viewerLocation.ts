@@ -1,9 +1,9 @@
 // lib/preview/engine/viewerLocation.ts
 //
 // The rule a running list follows for `here()` while the viewer's position
-// moves. A calculated column that holds `here()` runs in Postgres with the
-// position as a bound parameter, so the question here is only WHEN the list
-// reads again and when the browser may stop watching. CommCare Android's
+// moves. The display query and Android's Results fields share the same
+// position. This decides when the list reads again and when the browser
+// may stop watching. CommCare Android's
 // handler is the one CommCare rule for a moving position (Formplayer reads
 // whatever the browser sent with each request and watches nothing), so
 // Preview follows it, read at the android pin:
@@ -29,8 +29,10 @@ import {
 	type Column,
 	columnOnList,
 } from "@/lib/domain";
+import { caseContextLine } from "@/lib/domain/caseFormContext";
 import type { Expression } from "@/lib/domain/expression";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { searchResultCaseValue } from "@/lib/domain/searchResultCaseValue";
 import { javaRosaPointDistance } from "@/lib/preview/xpath/javaRosaGeo";
 
 /** The viewer's position as the browser reported it: latitude and longitude
@@ -83,15 +85,22 @@ export function positionSettles(accuracy: number | undefined): boolean {
  * Whether a screen of this case list shows a calculated column whose tree
  * holds `here()`. `"list"` is Results: every column on the list of a list
  * without a tile, and the columns shown in Results for a tile list. `"detail"` is the
- * case's Details. A column the screen never shows asks for no position,
+ * case's Details. A local row also counts as a root in a roster test.
+ * A column the screen never shows asks for no position,
  * as Android turns its location on only when a list evaluates `here()`.
  */
 export function columnsReadHere(
 	config: CaseListConfig | undefined,
-	screen: "list" | "detail",
+	screen: "list" | "detail" | "line",
 	order?: CaseListOrderPlan,
+	completedSearch = false,
+	inlineSearch = false,
 ): boolean {
 	if (config === undefined) return false;
+	if (screen === "line") {
+		const line = caseContextLine(config.contextAboveForm);
+		return line !== undefined && expressionReadsHere(line);
+	}
 	const calculations =
 		order?.calculations.map(({ sort }) => sort) ?? config.calculatedSorts;
 	if (
@@ -117,7 +126,12 @@ export function columnsReadHere(
 					columnSortRuns(column, order))) ||
 			(column.kind === "calculated" &&
 				columnShowsOn(column, config, screen, order) &&
-				expressionReadsHere(column.expression)),
+				expressionReadsHere(
+					completedSearch
+						? (column.searchResultCalculation?.expression ?? column.expression)
+						: (searchResultCaseValue(column, inlineSearch) ??
+								column.expression),
+				)),
 	);
 }
 

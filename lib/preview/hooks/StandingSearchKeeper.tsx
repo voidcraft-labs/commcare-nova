@@ -12,7 +12,8 @@
  */
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { BlueprintAuthoringLanguageContext } from "@/lib/doc/authoringLanguageContext";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { previewPlatformRules } from "@/lib/preview/platform";
@@ -236,6 +237,7 @@ function StandingSearchRunAgainJob({
 	) => void;
 }) {
 	const device = usePreviewDevice();
+	const language = useContext(BlueprintAuthoringLanguageContext);
 	/* The Preview run a Details frame kept beside the new response belongs
 	 * to, as the Results list keeps one. */
 	const previewRun = usePreviewSessionId();
@@ -262,6 +264,7 @@ function StandingSearchRunAgainJob({
 					...(run.automatic && { defaultSearch: true }),
 					...(parentCase !== undefined && { parentCase }),
 					searchSubmission: run.submission,
+					language: language ?? undefined,
 					previewRun,
 					viewerTimeZone: viewerTimeZone(),
 					...(persona !== undefined && { personaUuid: persona }),

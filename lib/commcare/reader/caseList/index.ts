@@ -22,6 +22,7 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
 	columnFieldText,
 	defaultSortBlanks,
+	effectiveCaseSearchConfig,
 	searchInputRequestKey,
 } from "@/lib/domain/modules";
 import { produce } from "@/lib/domain/produce";
@@ -29,7 +30,9 @@ import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import {
 	canonicalSearchAnswerColumn,
 	resolveSearchResultDetailRoute,
+	searchResultCalculationCanRun,
 } from "@/lib/domain/searchResultDetail";
+import { searchResultPlacementCheck } from "@/lib/domain/searchResultPlacements";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { HqPlace } from "@/lib/publish/hqFindings";
 import { moduleExpressionContexts } from "../../expressionContext";
@@ -56,6 +59,7 @@ import { serializeWire } from "../../xpath/wire/serialize";
 import { withCandidate } from "../candidate";
 import type { DraftApp, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
+import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { levelControl, type PrintLevel } from "../expressions/printLevel";
 import { sameSlotText } from "../expressions/readExpression";
 import { detailSourceSpans } from "../fixtureRows";
@@ -68,7 +72,11 @@ import {
 	sameJson,
 } from "../jsonCursor";
 import { handedOff, type PendingExpression } from "../pendingExpressions";
-import { keptMediaPaths, readProjectionInputs } from "../projectionInputs";
+import {
+	keptMediaPaths,
+	type ReadProjectionInputs,
+	readProjectionInputs,
+} from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sameXPathText } from "../syntaxCompare";
@@ -101,8 +109,8 @@ import {
 import { type LookupResultKey, lookupResultKey } from "./lookupResultKey";
 import {
 	CALCULATED_FIELD,
-	implicitRuleColumn,
 	ORDER_CLAIMS,
+	readImplicitRule,
 	refuseMovedCalculationSorts,
 	retainSortComparisons,
 } from "./order";
@@ -874,13 +882,13 @@ function listDifference(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	mod: Module,
+	inputs: ReadProjectionInputs,
 	columns: ReadonlyMap<string, Column>,
 	reading: CaseListReading,
 	movedAnswers: ReadonlySet<Uuid>,
 	separate: { short: ReadonlySet<number>; long: ReadonlySet<number> },
 	ownerRefused: DraftModule | undefined,
 ): string | undefined {
-	const inputs = readProjectionInputs(ctx);
 	const project = (otherScreen: ReadonlySet<number>) =>
 		projectCaseListForHq(
 			mod,
@@ -1300,17 +1308,10 @@ function withoutImplicitRule(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	reading: CaseListReading,
+	inputs: ReadProjectionInputs,
 ): BlueprintDoc {
-	if (reading.sort.defaulted || reading.sort.kept.length !== 1) return doc;
-	const index = reading.sort.kept[0] as number;
-	const type = objects(reading.short.peek("sort_elements"))[index]?.type;
-	if (type === "int" || type === "double" || type === "date") return doc;
 	const moduleUuid = reading.module.uuid;
-	const rule = implicitRuleColumn(
-		doc,
-		moduleUuid,
-		readProjectionInputs(ctx).assets !== undefined,
-	);
+	const rule = readImplicitRule(ctx, doc, moduleUuid, inputs);
 	if (rule === undefined) return doc;
 	return withCandidate(doc, (draft) => {
 		const one = draft.modules[moduleUuid]?.caseListConfig?.columns.find(
@@ -1466,6 +1467,10 @@ export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {
 
 export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 	if (ctx.doc === undefined) return;
+	// Settling individual fields and sorts does not change the selections
+	// that open a layout. Build one route index for the whole read.
+	const placementAvailable = searchResultPlacementCheck(ctx.doc);
+	let inputs: ReadProjectionInputs | undefined;
 	const early = EARLY_SORT_DECLARATIONS.get(ctx) ?? [];
 	// Case Management can withdraw either a sort's own hint or a previous
 	// publish's declaration on a cycle of copies. Keep its comparison on the
@@ -1500,7 +1505,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			continue;
 		ctx.doc = declareNumericSorts(ctx.doc, caseType, reading, withdrawn);
 		refuseTabChildTypesNoFormAdds(ctx, ctx.doc, caseType, reading.long);
-		const inputs = readProjectionInputs(ctx);
+		inputs ??= readProjectionInputs(ctx);
 		ctx.doc = retainSortComparisons(
 			ctx.doc,
 			module.uuid,
@@ -1508,7 +1513,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			inputs.assets !== undefined,
 			inputs.lookupNaming,
 		);
-		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading);
+		ctx.doc = withoutImplicitRule(ctx, ctx.doc, reading, inputs);
 		ctx.doc = lookupValueSpellingsAsPrinted(
 			ctx.doc,
 			module.uuid,
@@ -1524,8 +1529,27 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading, columns);
 		const separate = { short: new Set<number>(), long: new Set<number>() };
-		for (const joined of reading.joined.columns) {
-			if (!joined.resultSources) continue;
+		const route = menuWithInheritedCaseSettings(ctx.doc, module.uuid);
+		for (const [index, joined] of reading.joined.columns.entries()) {
+			const column = columns.get(reading.uuids[index]);
+			const missingQuery =
+				route &&
+				column?.kind === "calculated" &&
+				!placementAvailable(route, column);
+			if (!joined.resultSources) {
+				if (missingQuery) {
+					const site = joined.proposal.json;
+					ctx.accounting.findingAt(
+						EXPRESSION_CLAIMS[
+							"usexpathexpression-field-xpath-outside-valueexpression"
+						],
+						site.place,
+						`${site.pointer}/field`,
+						{ reason: "search-result-calculation-placement" },
+					);
+				}
+				continue;
+			}
 			const { result, detail, ordinary } = joined.resultSources;
 			const tree = ctx.pending.outcome(result).expression;
 			if (
@@ -1534,6 +1558,21 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 					ctx.pending.outcome(ordinary).expression === undefined)
 			)
 				continue;
+			const unavailable =
+				missingQuery ||
+				(route &&
+					column?.kind === "calculated" &&
+					column.searchResultCalculation &&
+					!searchResultCalculationCanRun(route, column));
+			function claim(site: JsonCursor) {
+				if (unavailable)
+					site.refuse("field", COLUMN_CLAIMS.unavailableCalculation, {
+						reason: "search-result-calculation-placement",
+					});
+				else
+					site.take("field", COLUMN_CLAIMS.searchResultCalculation, String)
+						.value;
+			}
 			if (detail !== undefined) {
 				const site = ctx.pending.site(detail).at;
 				if (
@@ -1543,27 +1582,16 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 					continue;
 				separate.short.add(result);
 				separate.long.add(detail);
-				site.json.take("field", COLUMN_CLAIMS.searchResultCalculation, String)
-					.value;
+				claim(site.json);
 			}
-			joined.proposal.json.take(
-				"field",
-				COLUMN_CLAIMS.searchResultCalculation,
-				String,
-			).value;
+			claim(joined.proposal.json);
 			// A search-only calculation shown on both details: the other detail's field.
-			ctx.pending
-				.site(result)
-				.alsoAt?.json.take(
-					"field",
-					COLUMN_CLAIMS.searchResultCalculation,
-					String,
-				).value;
+			const other = ctx.pending.site(result).alsoAt;
+			if (other) claim(other.json);
 		}
 
 		const doc = ctx.doc;
 		const mod = doc.modules[module.uuid];
-		const route = menuWithInheritedCaseSettings(doc, module.uuid);
 		if (mod === undefined || route === undefined) continue;
 		const place = caseListPlace(module);
 		for (const [index, joined] of reading.joined.columns.entries()) {
@@ -1588,6 +1616,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 				ctx,
 				doc,
 				mod,
+				inputs,
 				columns,
 				reading,
 				movedAnswers,
@@ -1644,7 +1673,7 @@ function settleInlineResultPropertyColumns(
 		else
 			joined.proposal.json.refuse(
 				"field",
-				COLUMN_CLAIMS.inlineResultOwnPropertyUnavailable,
+				COLUMN_CLAIMS.unavailableCalculation,
 				{ reason: "inline-result-text-placement" },
 			);
 	}
@@ -1654,8 +1683,8 @@ function settleInlineResultPropertyColumns(
  * A column over the Search's answers alone, on a menu whose forms read its Search, in the one
  * shape an edit stores (`lib/domain/searchResultDetail.ts::canonicalSearchAnswerColumn`): the
  * Short detail reads such a formula as the search-only calculation, which a sort, a tile or a
- * case list menu item keeps from running, so there it is the ordinary calculation that prints
- * the same field.
+ * case list menu item keeps from running. The ordinary slot holds it there and can add a
+ * guard inside string(answer).
  */
 function settleSearchAnswerColumns(
 	ctx: ReadContext,
@@ -1747,9 +1776,18 @@ function settleSearchResultDetailColumns(
 				String,
 			).value;
 			branches.set(column.uuid, branch);
-		} else {
+		} else if (
+			effectiveCaseSearchConfig(module)?.searchButtonDisplayCondition
+		) {
+			joined.proposal.json.refuse(
+				"field",
+				COLUMN_CLAIMS.unavailableCalculation,
+				{
+					reason: "search-result-calculation-placement",
+				},
+			);
+		} else
 			joined.proposal.json.refuse("field", COLUMN_CLAIMS.fieldSearchInstances);
-		}
 	}
 	if (branches.size === 0) return doc;
 	return withCandidate(doc, (draft) => {

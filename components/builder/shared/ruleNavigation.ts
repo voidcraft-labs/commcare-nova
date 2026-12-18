@@ -24,11 +24,13 @@ import {
 	type ExpressionContext,
 	expressionContextAtPath,
 	inSubjectConstraint,
+	isConditionArm,
 	isRelationPath,
 	mapExpressionAst,
 	mapExpressionChildren,
 	matchValueConstraint,
 	numericConstraint,
+	outputSlotConstraint,
 	type SearchInputDecl,
 	type SlotConstraint,
 	scalarDataType,
@@ -408,6 +410,16 @@ function locateExpression(
 	breadcrumb: string,
 	canAddPeer = false,
 ): readonly LocatedRuleNode[] | undefined {
+	if (constraint.columnOutput && isConditionArm(value))
+		return locatePredicate(
+			value,
+			path,
+			remaining,
+			currentCaseType,
+			ctx,
+			trail,
+			breadcrumb,
+		);
 	const current = expressionLocation(
 		value,
 		path,
@@ -420,6 +432,15 @@ function locateExpression(
 	const nextTrail = [...trail, current];
 	if (remaining.length === 0) return nextTrail;
 
+	// A displayed branch accepts its own type. Avoid rechecking sibling
+	// trees as the workbench descends through nested choices.
+	const resultConstraint = (siblings: () => readonly Expression[]) =>
+		constraint.columnOutput
+			? constraint
+			: branchConstraint(
+					constraint,
+					...siblings().map((item) => typeAt(item, path, ctx)),
+				);
 	const [first, second, third, fourth] = remaining;
 	const descendExpression = (
 		child: Expression | undefined,
@@ -561,11 +582,8 @@ function locateExpression(
 						value.values[second],
 						[first, second],
 						remaining.slice(2),
-						branchConstraint(
-							constraint,
-							...value.values
-								.filter((_, index) => index !== second)
-								.map((item) => typeAt(item, path, ctx)),
+						resultConstraint(() =>
+							value.values.filter((_, index) => index !== second),
 						),
 						"Fallback value",
 					)
@@ -586,7 +604,7 @@ function locateExpression(
 					value.then,
 					[first, second],
 					remaining.slice(2),
-					branchConstraint(constraint, typeAt(value.else, path, ctx)),
+					resultConstraint(() => [value.else]),
 					"Use this value",
 				);
 			}
@@ -595,7 +613,7 @@ function locateExpression(
 						value.else,
 						[first, second],
 						remaining.slice(2),
-						branchConstraint(constraint, typeAt(value.then, path, ctx)),
+						resultConstraint(() => [value.then]),
 						"Otherwise",
 					)
 				: undefined;
@@ -615,10 +633,7 @@ function locateExpression(
 					value.fallback,
 					[first, second],
 					remaining.slice(2),
-					branchConstraint(
-						constraint,
-						...value.cases.map((item) => typeAt(item.then, path, ctx)),
-					),
+					resultConstraint(() => value.cases.map((item) => item.then)),
 					"Fallback value",
 				);
 			}
@@ -629,13 +644,12 @@ function locateExpression(
 						value.cases[third]?.then,
 						[first, second, third, fourth],
 						remaining.slice(4),
-						branchConstraint(
-							constraint,
-							typeAt(value.fallback, path, ctx),
+						resultConstraint(() => [
+							value.fallback,
 							...value.cases
 								.filter((_, index) => index !== third)
-								.map((item) => typeAt(item.then, path, ctx)),
-						),
+								.map((item) => item.then),
+						]),
 						"Matching value",
 					)
 				: undefined;
@@ -782,7 +796,7 @@ export function locateRuleNode(
 					ctx.currentCaseType,
 					{ ...ctx, root },
 					[],
-					ANY_CONSTRAINT,
+					outputSlotConstraint(ctx.expressionContext),
 					"value",
 					rootLabel,
 				)

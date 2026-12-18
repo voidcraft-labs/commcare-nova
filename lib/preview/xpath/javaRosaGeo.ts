@@ -11,7 +11,10 @@
 import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
 import { parseJavaDouble } from "./javaDouble";
 import { javaRosaSplitOnSpaces, javaTrim } from "./javaString";
-import { XPathFunctionArgumentError } from "./runtimeValues";
+import {
+	coreXPathException,
+	XPathFunctionArgumentError,
+} from "./runtimeValues";
 
 const EARTH_RADIUS_METERS = 6_371_009;
 const WGS84_A = 6_378_137;
@@ -28,9 +31,21 @@ interface GeodeticCurve {
 	readonly azimuth: number;
 }
 
+class CoordinateNumberError extends XPathFunctionArgumentError {}
+
 export function javaRosaDistance(from: string, to: string): number {
 	if (from === "" || to === "") return -1;
-	return javaRosaPointDistance(parsePoint(from), parsePoint(to));
+	try {
+		return javaRosaPointDistance(parsePoint(from), parsePoint(to));
+	} catch (error) {
+		// XPathDistanceFunc wraps only NumberFormatException. Keep the
+		// coordinates out of the ordinary error message.
+		if (!(error instanceof CoordinateNumberError)) throw error;
+		throw coreXPathException(
+			error,
+			`distance() function requires arguments containing numeric values only, but received arguments: ${from} and ${to}`,
+		);
+	}
 }
 
 /** Core's spherical haversine distance in metres between two points given
@@ -124,6 +139,9 @@ export function parsePoint(value: string): Point {
 		);
 	}
 	if (coordinates.length > 4) {
+		// GeoPointData.cast parses each token before assigning it into
+		// its four-element array. A fifth numeric value overflows it.
+		coordinates.slice(0, 5).forEach(parseCoordinate);
 		throw new XPathFunctionArgumentError(
 			"More than four coordinates provided.",
 		);
@@ -188,11 +206,11 @@ function splitPolygonCoordinates(value: string): string[] {
 /** A coordinate through Java's `Double.parseDouble`, as `GeoPointData.cast` reads it. */
 function parseCoordinate(value: string | undefined): number {
 	if (value === undefined || javaTrim(value) === "") {
-		throw new XPathFunctionArgumentError("Invalid coordinate.");
+		throw new CoordinateNumberError("Invalid coordinate.");
 	}
 	const parsed = parseJavaDouble(value);
 	if (parsed === undefined)
-		throw new XPathFunctionArgumentError("Coordinates must be numeric.");
+		throw new CoordinateNumberError("Coordinates must be numeric.");
 	return parsed;
 }
 

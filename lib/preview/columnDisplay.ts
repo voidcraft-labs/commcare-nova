@@ -1,9 +1,11 @@
 /** Shared worker-facing cell values for Preview and disposable app tests. */
 
-import type { ProseTemplate } from "@/lib/domain";
+import type { BlueprintDoc, ProseTemplate, Uuid } from "@/lib/domain";
 import { workerDistanceValueId } from "@/lib/domain";
 import type { CaseMappingRow } from "@/lib/domain/caseMappingRows";
 import type { LanguageTag } from "@/lib/domain/localization";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import { searchResultCaseValue } from "@/lib/domain/searchResultCaseValue";
 import { isCalendarCaseProperty } from "@/lib/domain/standardCaseProperties";
 
 type ProseProjector = (template: ProseTemplate) => string;
@@ -19,6 +21,10 @@ import {
 } from "@/lib/domain";
 import type { CaseImageOverride } from "@/lib/domain/caseImageFiles";
 import type { ExpressionContext } from "@/lib/domain/expression";
+import {
+	type LookupTypeIndex,
+	slotContext,
+} from "@/lib/domain/expression/context";
 import {
 	type CaseReading,
 	resolveCaseListTemporalType,
@@ -111,14 +117,114 @@ export type ColumnDisplayContext = {
 	readonly linkColumnInList?: PreviewPlatformRules["linkColumnInList"];
 };
 
+/** A record read on its own keeps its case scope even when Core's roster
+ * test selects the same expression as a completed Search. */
+export function calculatedColumnContext(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	column: Extract<Column, { kind: "calculated" }>,
+	lookupTypes: LookupTypeIndex,
+	completedSearch: boolean,
+) {
+	return slotContext(
+		doc,
+		{
+			entity: "module",
+			uuid: moduleUuid,
+			slot: "case_list_column_expression",
+			member: {
+				columnUuid: column.uuid,
+				...(completedSearch &&
+					column.searchResultCalculation && {
+						branch: "search-result" as const,
+					}),
+			},
+		},
+		lookupTypes,
+	);
+}
+
 /** Resolve the authored expression type once per calculated column. */
 export function resolveCalculatedTemporalType(
 	column: Column,
 	context: ExpressionContext,
 	reading: Extract<CaseReading, "casedb" | "results">,
+	localInlineSearch = false,
 ): CalculatedTemporalType | undefined {
 	if (column.kind !== "calculated") return undefined;
-	return resolveCaseListTemporalType(column.expression, context, reading);
+	const expression =
+		context.slot.slot === "case_list_column_expression" &&
+		context.slot.member.branch === "search-result" &&
+		column.searchResultCalculation
+			? column.searchResultCalculation.expression
+			: (searchResultCaseValue(column, localInlineSearch) ?? column.expression);
+	return resolveCaseListTemporalType(expression, context, reading);
+}
+
+/** A direct record can share a page with a Search, and a signed selection
+ * can reopen while the list is restoring its submission. Bind each screen
+ * to the calculation that supplied its values, once per column. */
+export function calculatedColumnTypes({
+	doc,
+	moduleUuid,
+	columns,
+	lookupTypes,
+	reading,
+	completedSearch,
+	selectedSearch,
+}: {
+	doc: BlueprintDoc;
+	moduleUuid: Uuid;
+	columns: readonly Column[];
+	lookupTypes: LookupTypeIndex;
+	reading: Extract<CaseReading, "casedb" | "results">;
+	completedSearch: boolean;
+	selectedSearch: boolean;
+}) {
+	const detailReading = selectedSearch ? "results" : reading;
+	const menu = doc.modules[moduleUuid];
+	const inlineSearch = menu && moduleFormsReadSearch(menu);
+	const list = new Map<Uuid, CalculatedTemporalType>();
+	const detail =
+		completedSearch === selectedSearch
+			? list
+			: new Map<Uuid, CalculatedTemporalType>();
+	const resolve = (
+		column: Extract<Column, { kind: "calculated" }>,
+		result: boolean,
+		source: typeof reading,
+	) => {
+		const context = calculatedColumnContext(
+			doc,
+			moduleUuid,
+			column,
+			lookupTypes,
+			result,
+		);
+		if (!context)
+			throw new Error("The calculated column has no owning expression slot.");
+		return resolveCalculatedTemporalType(
+			column,
+			context,
+			source,
+			!result && inlineSearch,
+		);
+	};
+	for (const column of columns) {
+		if (column.kind !== "calculated") continue;
+		const type = resolve(column, completedSearch, reading);
+		if (type) list.set(column.uuid, type);
+		if (detail === list) continue;
+		const selected =
+			column.searchResultCalculation || detailReading !== reading
+				? resolve(column, selectedSearch, detailReading)
+				: type;
+		if (selected) detail.set(column.uuid, selected);
+	}
+	return {
+		list,
+		detail: { reading: detailReading, calculatedTemporalTypes: detail },
+	};
 }
 
 /**

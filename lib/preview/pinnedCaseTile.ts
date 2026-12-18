@@ -38,6 +38,7 @@
  */
 
 import {
+	type BlueprintDoc,
 	caseSelectionCardinality,
 	type Module,
 	moduleFormsReadSearch,
@@ -49,6 +50,7 @@ import type {
 	PreviewSearchAnswers,
 	PreviewSearchState,
 } from "@/lib/session/types";
+import { androidSearchListColumns } from "./engine/caseListOrder";
 import { searchInputInstanceValues } from "./engine/runtimeBindings";
 import type { PreviewHeldCaseSelection } from "./menuProjection";
 import type { PreviewPlatformRules } from "./platform";
@@ -158,6 +160,42 @@ export interface PinnedTileSearchReading {
 	readonly detailOpening?: {
 		readonly receipt: string;
 		readonly submission: string;
+	};
+}
+
+/** Android builds the pinned tile from the short detail. A field only
+ * shown on Results still needs the selected page's response after the
+ * worker leaves that list. A borrowed layout has its own bindings. */
+export function keepsAndroidSearchTile(
+	doc: BlueprintDoc,
+	menu: Module,
+	plan?: import("@/lib/domain").CaseListOrderPlan,
+) {
+	if (!moduleFormsReadSearch(menu) || !menu.caseListConfig?.tile) return false;
+	const context = resolveCaseFormContext(doc.modules, menu.uuid);
+	return (
+		context?.kind === "tile" &&
+		context.sourceModuleUuid === menu.uuid &&
+		androidSearchListColumns(doc, menu, plan).length > 0
+	);
+}
+
+/** A Details receipt names only the cases offered on one page. Keep the
+ * chosen page on an inline Search before navigating to a tile, even when
+ * the worker skipped Details. The response a form opens on stays the one
+ * the Search settled with. A standalone action has no tile to update. */
+export function chooseSearchResultDetail(
+	search: PreviewSearchState | undefined,
+	receipt: string | undefined,
+) {
+	if (!receipt || (search?.kind !== "completed" && search?.kind !== "action"))
+		return;
+	return {
+		opening: { receipt, submission: search.submission },
+		search:
+			search.kind === "completed" && search.resultDetailReceipt !== receipt
+				? { ...search, resultDetailReceipt: receipt }
+				: search,
 	};
 }
 

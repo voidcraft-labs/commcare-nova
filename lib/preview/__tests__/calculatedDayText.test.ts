@@ -4,7 +4,22 @@
 // other text shows as itself.
 
 import { expect, test } from "vitest";
-import { projectCalculatedValue } from "../columnDisplay";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { calculatedColumn, simpleSearchInputDef } from "@/lib/domain";
+import {
+	dateCoerce,
+	eq,
+	ifExpr,
+	literal,
+	prop,
+	term,
+	today,
+} from "@/lib/domain/expression";
+import {
+	calculatedColumnTypes,
+	projectCalculatedValue,
+} from "../columnDisplay";
 
 test("shows a day's text as the calculated date it names", () => {
 	expect(projectCalculatedValue("2026-03-08", "date")).toEqual(
@@ -26,3 +41,100 @@ test("shows NaN and text that names no day as they are", () => {
 		text: "2026-03-08",
 	});
 });
+
+test.each([
+	{ searchOnly: false, inline: false },
+	{ searchOnly: true, inline: false },
+	{ searchOnly: true, inline: true },
+])(
+	"formats a direct record using the case roster test (Search only $searchOnly, inline $inline)",
+	({ searchOnly, inline }) => {
+		const separateFormula = searchOnly && !inline;
+		const uuid = testUuid("returned-record-column");
+		const column = {
+			...calculatedColumn(uuid, "Appointment", today()),
+			searchResultCalculation: {
+				...(searchOnly && { searchOnly: true as const }),
+				expression: ifExpr(
+					eq(prop("person", "case_name"), literal("Ada")),
+					dateCoerce(term(literal(0))),
+					term(literal("pending")),
+				),
+			},
+		};
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseSearchConfig: inline ? { formsReadSearch: true } : {},
+					caseListConfig: {
+						columns: [column],
+						listColumnOrder: [uuid],
+						detailColumnOrder: [uuid],
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("name"),
+								"name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+					},
+				},
+			],
+			caseTypes: [{ name: "person", properties: [] }],
+		});
+		const owner = {
+			doc,
+			moduleUuid: doc.moduleOrder[0],
+			columns: [column],
+			lookupTypes: new Map(),
+		};
+		const direct = calculatedColumnTypes({
+			...owner,
+			reading: "results",
+			completedSearch: true,
+			selectedSearch: false,
+		});
+		const day = "2026-03-08";
+		const mixed = { kind: "value", text: day };
+		const signed = calculatedColumnTypes({
+			...owner,
+			reading: "results",
+			completedSearch: true,
+			selectedSearch: true,
+		});
+		expect(
+			projectCalculatedValue(
+				day,
+				signed.detail.calculatedTemporalTypes.get(uuid),
+			),
+		).toEqual(mixed);
+		expect(projectCalculatedValue(day, direct.list.get(uuid))).toEqual(mixed);
+		expect(
+			projectCalculatedValue(
+				day,
+				direct.detail.calculatedTemporalTypes.get(uuid),
+			),
+		).toMatchObject(
+			separateFormula ? { dateTime: "2026-03-08T00:00:00.000Z" } : mixed,
+		);
+		// A retained selection can return before its Search has been restored.
+		const selected = calculatedColumnTypes({
+			...owner,
+			reading: "casedb",
+			completedSearch: false,
+			selectedSearch: true,
+		});
+		expect(selected.list.get(uuid)).toBe(separateFormula ? "date" : undefined);
+		expect(selected.detail.reading).toBe("results");
+		expect(
+			projectCalculatedValue(
+				day,
+				selected.detail.calculatedTemporalTypes.get(uuid),
+			),
+		).toEqual(mixed);
+	},
+);

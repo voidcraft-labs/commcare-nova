@@ -3,6 +3,32 @@ import { openJdk17DoubleToString } from "./openJdk17DoubleString";
 const LONG_MIN = BigInt("-9223372036854775808");
 const LONG_MAX = BigInt("9223372036854775807");
 
+/** FunctionUtils.toNumeric tries a date only after a decimal fails.
+ * Leave that text to the caller, which may know the worker’s day number.
+ * Java String.trim removes only code units through U+0020. */
+export function deviceNumberOrDateText(value: string): number | string {
+	let start = 0;
+	let end = value.length;
+	while (start < end && value.charCodeAt(start) <= 0x20) start++;
+	while (end > start && value.charCodeAt(end - 1) <= 0x20) end--;
+	const text = value.slice(start, end);
+	if (text === "" || /[^0-9.-]/.test(text)) return Number.NaN;
+	const number = Number(text);
+	return Number.isNaN(number) ? text : number;
+}
+
+/** FunctionUtils.toString narrows to a signed int before testing whether
+ * the number is whole. Fractional values keep Java's exponent spelling. */
+export function deviceNumberText(value: number): string {
+	if (
+		value >= -2_147_483_648 &&
+		value <= 2_147_483_647 &&
+		Math.abs(value - Math.trunc(value)) < 1e-12
+	)
+		return String(Math.trunc(value));
+	return openJdk17DoubleToString(value);
+}
+
 /** The server's parser distinguishes an integer token from a double token.
  * A string keeps both the distinction and digits that JSON numbers would lose. */
 export function isServerNumberText(value: unknown): value is string {

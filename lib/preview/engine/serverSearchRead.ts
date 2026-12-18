@@ -57,6 +57,7 @@ import {
 import type { SearchEvaluationInput } from "./searchEvaluation";
 import { readSearchResultsSnapshot } from "./searchResultsSnapshot";
 import { SurfacedDataRefusal } from "./surfacedDataRefusal";
+import type { ViewerLocation } from "./viewerLocation";
 import type {
 	CaseDatabaseSnapshot,
 	SearchResultsSnapshot,
@@ -77,6 +78,7 @@ export interface ServerSearchWorld {
 	readonly lookup: FormEvaluationContext["lookup"];
 	readonly caseTypeSchemas: ReadonlyMap<string, CaseType> | undefined;
 	readonly timeZone: string;
+	readonly viewerLocation?: ViewerLocation;
 	readonly restoreScope: RestoreScope;
 	readonly earlierSearchAnswers?: FormEvaluationContext["earlierSearchAnswers"];
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
@@ -389,7 +391,7 @@ export async function serverRecordsRead(
 							mod.caseListConfig?.searchInputs,
 							search.expressionValues,
 							world.timeZone,
-							null,
+							world.viewerLocation,
 							world.doc,
 						),
 						chosenCaseIds: step.chosenCaseIds,

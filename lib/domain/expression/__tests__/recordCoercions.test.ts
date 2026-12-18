@@ -1,8 +1,5 @@
-// The two record-rule widenings CommCare's own evaluation decides, held at
-// the checker over real slots: a read standing as a condition where CommCare
-// holds a yes or no, and the `=` / `!=` / `in` comparisons Core coerces as
-// their author means. Each admission sits beside the nearest shape the rule
-// still refuses, so a widening that grew past its class fails here.
+// Record rules at the checker over real slots. Each admission sits beside the
+// nearest shape the rule still refuses, so a widening past its class fails here.
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -37,6 +34,8 @@ import { proseText } from "@/lib/domain/prose";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import {
 	and,
+	arith,
+	coalesce,
 	concat,
 	dateCoerce,
 	eq,
@@ -50,10 +49,13 @@ import {
 	not,
 	prop,
 	qualifiedLiteral,
+	switchCase,
+	switchExpr,
 	term,
 } from "../builders";
 import { slotContext } from "../context";
-import { checkExpression } from "../typeChecker";
+import { branchConstraint, outputSlotConstraint } from "../slotConstraints";
+import { checkExpression, typeOf } from "../typeChecker";
 import type { Expression, ExpressionSlotRef } from "../types";
 
 const MODULE = testUuid("record-coercions-module");
@@ -243,6 +245,85 @@ function findings(
 }
 
 const read = (uuid: Uuid) => term(formField(uuid));
+
+describe("the value a calculated column displays", () => {
+	const two = term(literal(2));
+	const mixed = ifExpr(ALWAYS, two, PLAIN);
+	const selection = switchExpr(
+		term(prop("site", "note")),
+		[switchCase(literal("x"), dateCoerce(two))],
+		coalesce(term(literal(null)), mixed),
+	);
+
+	it("uses text for the selected scalar across nested alternatives", () => {
+		const expression = ifExpr(ALWAYS, selection, ALWAYS);
+		const doc = fixture(ALWAYS, expression, ALWAYS);
+		const context = slotContext(doc, COLUMN_SLOT, new Map());
+		if (!context) throw new Error("Expected a calculated column.");
+		const result = checkExpression(expression, context);
+		expect(result.errors).toEqual([]);
+		expect(result.type).toMatchObject({ data: "text", held: "string" });
+		expect(typeOf(expression, context)).toEqual(result.type);
+		const output = outputSlotConstraint(context);
+		expect(branchConstraint(output, "int", "boolean")).toBe(output);
+		expect(checkExpression(ifExpr(ALWAYS, two, two), context).type).toEqual({
+			data: "int",
+			held: "number",
+		});
+	});
+
+	it("keeps the rules for operands, tests, missing properties and Search", () => {
+		expect(findings(COLUMN_SLOT, arith("+", mixed, two))).toContain(
+			"branch-values:branch-comparison",
+		);
+		expect(findings(COLUMN_SLOT, ifExpr(PLAIN, two, PLAIN))).toContain(
+			"record-position:condition-expected",
+		);
+		expect(
+			findings(COLUMN_SLOT, ifExpr(ALWAYS, two, term(prop("site", "missing")))),
+		).toContain("unknown-property");
+		expect(findings(SEARCH_SLOT, eq(mixed, two))).toContain(
+			"branch-values:branch-comparison",
+		);
+		for (const operand of [
+			isIn(mixed, literal(2), literal("02")),
+			switchExpr(mixed, [switchCase(literal(2), two)], PLAIN),
+			ifExpr(eq(mixed, two), mixed, PLAIN),
+		])
+			expect(findings(COLUMN_SLOT, operand)).toContain(
+				"branch-values:branch-comparison",
+			);
+		const unavailable: Expression[] = [
+			{ kind: "call", fn: "random", args: [] },
+			{ kind: "call", fn: "cond", args: [ALWAYS, two, PLAIN] },
+		];
+		for (const candidate of unavailable)
+			expect(findings(COLUMN_SLOT, coalesce(PLAIN, candidate))).toContain(
+				"arm-unavailable:call",
+			);
+	});
+
+	it("keeps an independent sort typed when a displayed column can mix values", () => {
+		const sortUuid = testUuid("independent-sort");
+		const doc = editDoc(fixture(ALWAYS, mixed, ALWAYS), (draft) => {
+			const list = draft.modules[MODULE].caseListConfig;
+			if (!list) throw new Error("Missing case list.");
+			list.calculatedSorts = [
+				{ uuid: sortUuid, expression: two, direction: "asc", priority: 0 },
+			];
+		});
+		const context = slotContext(doc, {
+			entity: "module",
+			uuid: MODULE,
+			slot: "case_list_sort_expression",
+			member: { sortUuid },
+		});
+		if (!context) throw new Error("Missing independent sort.");
+		expect(checkExpression(mixed, context).errors).toMatchObject([
+			{ code: "branch-values", reason: "branch-comparison" },
+		]);
+	});
+});
 
 describe("a read standing as a case change's condition", () => {
 	it("stands where its value is a yes or no CommCare holds", () => {

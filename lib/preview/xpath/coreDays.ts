@@ -33,6 +33,7 @@
 // Every function reads the realm's zone at the call: a browser page keeps one
 // zone, and a test that assigns `process.env.TZ` sees the new one.
 
+import { isCoreCalendarDate } from "@/lib/domain/calendarDate";
 import {
 	JAVA_ZONE_HISTORY_START_MS,
 	javaRawOffsetMs,
@@ -185,26 +186,6 @@ export function javaCalendarDays(
 		: gregorianDays(year, month, day);
 }
 
-/** `DateFields.check`'s calendar arm: month 1-12 and a day the proleptic
- * Gregorian month holds (`DateUtils.daysInMonth`, `isLeap`). */
-export function isCoreCalendarDate(
-	year: number,
-	month: number,
-	day: number,
-): boolean {
-	if (month < 1 || month > 12 || day < 1) return false;
-	const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-	const length =
-		month === 2
-			? leap
-				? 29
-				: 28
-			: month === 4 || month === 6 || month === 9 || month === 11
-				? 30
-				: 31;
-	return day <= length;
-}
-
 let evaluationZone: string | undefined;
 
 /** A server rendering a worker's expression uses the worker's calendar for
@@ -281,14 +262,22 @@ export function javaOffsetMsOnDay(calendarDays: number): number {
 	return offsetMsAt(calendarDays * DAY - javaRawOffsetMs(ianaOffsetMs));
 }
 
-/** The instant whose IANA zone name is the one Java gives an instant: the
- * instant itself from 1900 on, and before it an instant in the zone's
- * standard time, since Java reads every earlier instant at its standard
- * offset. */
-export function javaZoneNameInstant(instantMs: number): number {
-	return instantMs < JAVA_ZONE_HISTORY_START_MS
-		? standardOffsetInstant(ianaOffsetMs)
-		: instantMs;
+/** Java names the zone's standard time before 1900. A day beyond Date's
+ * future range takes the name at the edge. The English short name matches
+ * Java's for common abbreviations and spells the rest as an offset. */
+export function javaZoneName(instantMs: number): string {
+	const instant =
+		instantMs < JAVA_ZONE_HISTORY_START_MS
+			? standardOffsetInstant(ianaOffsetMs)
+			: Math.min(DATE_LIMIT_MS, instantMs);
+	return (
+		new Intl.DateTimeFormat("en-US", {
+			timeZone: evaluationZone,
+			timeZoneName: "short",
+		})
+			.formatToParts(new Date(instant))
+			.find((part) => part.type === "timeZoneName")?.value ?? "GMT"
+	);
 }
 
 /** Milliseconds since 1970-01-01 of an instant's wall clock in the realm's

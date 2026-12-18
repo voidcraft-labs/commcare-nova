@@ -50,7 +50,7 @@ import {
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { dateCoerce } from "@/lib/domain/expression/builders";
-import { searchInputOf } from "@/lib/domain/expression/context";
+import { caseListMemberOf } from "@/lib/domain/expression/context";
 import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
 import {
 	hiddenWriterVerdict,
@@ -570,8 +570,8 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 	},
 	{
 		/** A calculated column over the Search's answers alone on a menu whose forms read
-		 *  its Search: its ordinary calculation and its search-only result calculation print
-		 *  one wire there, and the reading holds the one an edit stores
+		 *  its Search: the two slots bind the same answers. The ordinary slot can guard
+		 *  an answer inside string(). The reading holds the one an edit stores
 		 *  (`canonicalSearchAnswerColumn`): search-only where it can run, ordinary where a
 		 *  sort, a tile or a case list menu item keeps it from running. */
 		id: "search-answer-column-shape",
@@ -1977,7 +1977,7 @@ function claimNameChecksAdmittingBothQuotes(
 	doc: BlueprintDoc,
 ): void {
 	for (const read of ctx.searchChecks) {
-		const input = searchInputOf(
+		const input = caseListMemberOf(
 			doc.modules[read.moduleUuid]?.caseListConfig?.searchInputs,
 			read.inputUuid,
 		);

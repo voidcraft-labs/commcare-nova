@@ -385,7 +385,10 @@ by its own labels (the format's order then rules, as on HQ's build); the
 builder and the reader store none equal to the field's own. Distance needs a value
 that can hold a location (`caseListOrder.ts::distanceComparisonAdmits`: a
 location, text, or no known type), since Core's `distance()` throws on
-anything else; `CASE_LIST_DISTANCE_NEEDS_LOCATION` refuses the rest.
+anything else. For calculated columns this applies to every reachable output,
+including the calculation after Search. Display text cannot make a number or
+a Boolean into coordinates. `CASE_LIST_DISTANCE_NEEDS_LOCATION` refuses these
+order rules.
 Distance uses the Android worker's position. A sort-only property's optional `sort.menuPosition` gives workers an earlier choice among extra tile fields. After those choices the remaining properties follow their rule priority. Each independent calculation's place in `calculatedSorts` determines its menu position even when its rule supplies a later tie-breaker.
 
 A sort rule may hold `label`, its name in the list's Sort by menu, on a
@@ -1423,10 +1426,31 @@ A Details-only calculated column in a Web Apps menu that opens a standalone
 Search can carry a second, text-only branch (`searchResultDetail.ts`).
 The branch names one supported Search field by UUID and may wrap its submitted
 value in literal text. A hidden Text field that Search matches by name supplies
-its starting value. The ordinary expression supplies literal text outside
-Search. The Details branch cannot participate in result cells, filters, or
+its starting value. The ordinary expression retains the alternative text
+to restore when the author removes the Search branch. The Details branch cannot participate in result cells, filters, or
 sorting. The result receipt preserves the submitted value, including empty
 text when the request had none, for the selected result and Search that supplied it.
+
+Results calculations can read the returned records on both platforms.
+Web Apps can also supply the submitted answers when the app runs on both
+platforms. Android leaves those answers unloaded. A calculation that
+always reads an answer requires Web Apps alone. Follow fixed guards and
+short-circuiting tests in evaluation order. Even an unused fallback in
+`coalesce` is evaluated. A conditional answer read can stop a plain list
+or appear as an error in an optimized cell. Android opens local cases
+before standalone Search even when Web Apps opens Search automatically.
+For a separate Search, `searchOnly` or any reachable read of its
+returned cases or answers requires Web Apps. The saved roster test
+counts either root. Keeping its other arm does not protect an unavailable
+Search read. A fixed guard within the Results formula can still exclude
+an unreachable read. Use `searchResultCalculationNeedsWebApps` for an
+edit, a platform change and an app brought in from HQ.
+Check which menu actually supplied the query before showing a layout
+above a form. An identically named query on a different menu has its
+own answers and results.
+An inline calculation that reads the answers alone may use the ordinary
+slot when the builder gives it a sort or a tile. Its platform check and
+Android evaluation follow the same formula in either slot.
 
 A project-supplied search has a catalog UUID and display name in app settings.
 Each participating menu holds the UUID and ordered named values. The values

@@ -28,6 +28,14 @@ import { unknownDeviceTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 
 const INDENT = "    ";
 
+export class UnrepresentableSearchResultTextError extends Error {
+	readonly name = "UnrepresentableSearchResultTextError";
+
+	constructor() {
+		super("A Search result calculation returned a null character.");
+	}
+}
+
 /** CommCare expects the selected tile connection to yield one value. */
 export class TileGroupingAmbiguityError extends Error {
 	readonly name = "TileGroupingAmbiguityError";

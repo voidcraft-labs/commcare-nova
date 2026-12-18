@@ -6673,7 +6673,7 @@
 		"item": "Calculated columns read the case row and submitted Search answers",
 		"valueClass": "standalone-search-result-calculation",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a standard Web Apps Results or Details column uses typed expressions for its results and ordinary case values. An unguarded calculation is accepted only when its list has no local route.",
+		"dispositionCell": "**HELD**: Web Apps supplies the returned cases and submitted answers after Search. On Android a separate Search can open local cases first and run the Results formula even with a saved alternative. A column that needs that Search requires Web Apps. An inline Search on Android supplies returned cases. A branch that reaches a submitted answer there encounters a missing instance.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -6685,7 +6685,7 @@
 			}
 		},
 		"emission": {
-			"cell": "One case column with its own Results calculation and a lazy ordinary-case fallback where needed",
+			"cell": "One case column with its Results calculation and any saved alternative",
 			"markers": []
 		}
 	},
@@ -6700,7 +6700,7 @@
 		"item": "Plain Details text displays one Search value in Web Apps",
 		"valueClass": "standalone-search-result-detail-text",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: a plain Details-only field displays one submitted Text, Date, Date range, Barcode, or single-choice value. It can also display a hidden Text field that the search matches by name. It keeps an explicit ordinary-case fallback and shows empty text when the request lacks that value.",
+		"dispositionCell": "**HELD**: a plain Details-only field displays one submitted Text, Date, Date range, Barcode, or single-choice value. It can also display a hidden Text field that the search matches by name. It keeps the saved alternative and shows empty text when the request lacks that value.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",
@@ -6724,10 +6724,10 @@
 		"surfaceKeys": ["schema:DetailColumn.field"],
 		"gates": [],
 		"slotChanges": [],
-		"item": "Plain Details text differs between standalone Search results and ordinary cases",
+		"item": "Plain Details text has a fixed Results value and a saved alternative",
 		"valueClass": "standalone-search-result-detail-fixed-text",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: both branches hold fixed text.",
+		"dispositionCell": "**HELD**: both branches hold fixed text. The worker sees the Results text even for a local case.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / UNAVAILABLE",

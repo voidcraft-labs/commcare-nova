@@ -426,7 +426,8 @@ test with those apps installed to open the app. Web Apps ignores this check.
 A form that requests the device location reads a simulated fix on the Preview
 phone. `start_app_test` takes `locationFix` (`latitude`, `longitude`, `altitude`,
 `accuracy`) as the default for every Android session, and an Android session can
-name its own. Leave it out to test a phone with no fix or with location turned
+name its own. Android Search results and Details also use that fix when
+a calculation reads the worker’s location. Leave it out to test a phone with no fix or with location turned
 off. A Web Apps session sends no location, so a fix it names, or a test fix no
 Android session takes, is refused. A location question keeps its own answer.
 

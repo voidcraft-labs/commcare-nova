@@ -1165,8 +1165,9 @@ const calculatedColumnSchema = columnBase.extend({
 		),
 	expression: valueSchema,
 	searchResultDetail: searchResultDetailTextSchema.optional(),
-	/** Results can read submitted prompts. The ordinary expression runs only
-	 * for a local case. A Results-only calculation has no local route. */
+	/** Results can read submitted prompts. Unless searchOnly is set, retain
+	 * the other arm of HQ's roster test in expression. Core counts even a
+	 * local case's root, so that arm cannot protect an unavailable Search. */
 	searchResultCalculation: z
 		.strictObject({
 			expression: valueSchema,

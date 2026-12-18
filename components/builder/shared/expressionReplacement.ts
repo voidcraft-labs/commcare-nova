@@ -8,9 +8,12 @@ import {
 	type Expression,
 	type ExpressionContext,
 	formatDate,
+	isConditionArm,
 	now,
 	today,
 	valueList,
+	visitAssignmentOutputs,
+	wholeExpressionPosition,
 } from "@/lib/domain/expression";
 
 const UNARY_KINDS = new Set<Expression["kind"]>([
@@ -105,6 +108,21 @@ export function planPreservedExpressionReplacement(
 		(currentValue.kind === "concat" || currentValue.kind === "coalesce") &&
 		(targetKind === "concat" || targetKind === "coalesce")
 	) {
+		// Core can stringify a condition, but a concat part has only a
+		// value editor and a value spelling in the record dialect. A
+		// displayed comparison needs the ordinary replacement confirmation.
+		// Follow result branches only: a condition deciding an if is safe.
+		if (
+			currentValue.kind === "coalesce" &&
+			targetKind === "concat" &&
+			wholeExpressionPosition(typeContext) === "column-output"
+		) {
+			let returnsCondition = false;
+			visitAssignmentOutputs(currentValue, [], (result) => {
+				if (isConditionArm(result)) returnsCondition = true;
+			});
+			if (returnsCondition) return null;
+		}
 		const values =
 			currentValue.kind === "concat" ? currentValue.parts : currentValue.values;
 		const [first, ...rest] = values;

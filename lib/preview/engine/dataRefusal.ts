@@ -55,6 +55,10 @@ export type PreviewDataRefusalReason =
 	| { readonly kind: "negative-list-wait" }
 	/** Preview stopped repeated calculations before the list was ready. */
 	| { readonly kind: "list-replay-limit" }
+	/** Android reached a failed calculation in Search Results or Details. */
+	| { readonly kind: "android-result-calculation" }
+	/** A decoded null character cannot enter a Postgres text or JSONB value. */
+	| { readonly kind: "search-result-nul" }
 	/** Web Apps' quick filter reached an independent order calculation
 	 * whose negative wait the list's comparisons never needed. */
 	| { readonly kind: "negative-sort-wait" }
@@ -138,47 +142,54 @@ export class PreviewDataRefusal extends Error {
 		stage: PreviewDataRefusalStage = "form",
 	) {
 		super(
-			reason.kind === "list-replay-limit"
-				? "Nova reached the limit for repeated case list calculations."
-				: reason.kind === "negative-list-wait"
-					? "A case list calculation has a negative wait time."
-					: reason.kind === "project-search"
-						? "The connected project space runs this search."
-						: reason.kind === "hidden-calculation"
-							? `CommCare cannot hold the calculated answer for “${reason.question}” (${reason.problem}).`
-							: reason.kind === "entry-record"
-								? `This form could not find the record for “${reason.selection}”.`
-								: reason.kind === "invalid-case-location"
-									? "A saved case location cannot be read as coordinates."
-									: reason.kind === "invalid-case-opened-date"
-										? "CommCare cannot read this case’s opening date."
-										: reason.kind === "empty-instance"
-											? `CommCare refuses this read: the instance “${reason.instanceId}” holds nothing on the device.`
-											: reason.kind === "group-count"
-												? "This form needs exactly one case-sharing group for this worker."
-												: reason.kind === "owner-without-place"
-													? "CommCare refuses this case owner: the worker is assigned no place to move the case to."
-													: reason.kind === "search-opening-check"
-														? `Preview couldn’t run the opening check for “${reason.input}”.`
-														: reason.kind === "unreadable-starting-range"
-															? "Web Apps could not open the starting dates for this search."
-															: reason.kind === "unoffered-starting-choice"
-																? `CommCare could not finish refreshing the choices for “${reason.input}”.`
-																: reason.kind === "ambiguous-spinner-answer"
-																	? `Android cannot display several selected choices for “${reason.input}”.`
-																	: reason.kind === "ambiguous-search-choice"
-																		? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
-																		: reason.kind ===
-																				"search-answers-not-loaded"
-																			? "The entry did not load its Search answers."
-																			: reason.kind === "uuid-length-over-limit"
-																				? `Preview makes uuid() identifiers of at most ${PREVIEW_UUID_LENGTH_LIMIT} characters.`
+			reason.kind === "android-result-calculation"
+				? "Android couldn’t calculate a value in these Search results."
+				: reason.kind === "search-result-nul"
+					? "A Search calculation returned a null character."
+					: reason.kind === "list-replay-limit"
+						? "Nova reached the limit for repeated case list calculations."
+						: reason.kind === "negative-list-wait"
+							? "A case list calculation has a negative wait time."
+							: reason.kind === "project-search"
+								? "The connected project space runs this search."
+								: reason.kind === "hidden-calculation"
+									? `CommCare cannot hold the calculated answer for “${reason.question}” (${reason.problem}).`
+									: reason.kind === "entry-record"
+										? `This form could not find the record for “${reason.selection}”.`
+										: reason.kind === "invalid-case-location"
+											? "A saved case location cannot be read as coordinates."
+											: reason.kind === "invalid-case-opened-date"
+												? "CommCare cannot read this case’s opening date."
+												: reason.kind === "empty-instance"
+													? `CommCare refuses this read: the instance “${reason.instanceId}” holds nothing on the device.`
+													: reason.kind === "group-count"
+														? "This form needs exactly one case-sharing group for this worker."
+														: reason.kind === "owner-without-place"
+															? "CommCare refuses this case owner: the worker is assigned no place to move the case to."
+															: reason.kind === "search-opening-check"
+																? `Preview couldn’t run the opening check for “${reason.input}”.`
+																: reason.kind === "unreadable-starting-range"
+																	? "Web Apps could not open the starting dates for this search."
+																	: reason.kind === "unoffered-starting-choice"
+																		? `CommCare could not finish refreshing the choices for “${reason.input}”.`
+																		: reason.kind === "ambiguous-spinner-answer"
+																			? `Android cannot display several selected choices for “${reason.input}”.`
+																			: reason.kind ===
+																					"ambiguous-search-choice"
+																				? `CommCare cannot show choices for “${reason.input}” because one choice calculation reads several values.`
 																				: reason.kind ===
-																						"invalid-distance-center"
-																					? "The center of a distance test cannot be read as coordinates."
-																					: reason.kind === "negative-sort-wait"
-																						? "A list order calculation has a negative wait time."
-																						: "CommCare refuses this choice list: its table has no rows.",
+																						"search-answers-not-loaded"
+																					? "The entry did not load its Search answers."
+																					: reason.kind ===
+																							"uuid-length-over-limit"
+																						? `Preview makes uuid() identifiers of at most ${PREVIEW_UUID_LENGTH_LIMIT} characters.`
+																						: reason.kind ===
+																								"invalid-distance-center"
+																							? "The center of a distance test cannot be read as coordinates."
+																							: reason.kind ===
+																									"negative-sort-wait"
+																								? "A list order calculation has a negative wait time."
+																								: "CommCare refuses this choice list: its table has no rows.",
 		);
 		this.name = "PreviewDataRefusal";
 		this.reason = reason;
@@ -257,6 +268,8 @@ export function workerFailureError(failure: XPathRuntimeFailure): Error {
 export type PreviewDataRefusalSubject =
 	| { readonly kind: "negative-list-wait" }
 	| { readonly kind: "list-replay-limit" }
+	| { readonly kind: "android-result-calculation" }
+	| { readonly kind: "search-result-nul" }
 	| { readonly kind: "invalid-case-location" }
 	| { readonly kind: "negative-sort-wait" }
 	| { readonly kind: "invalid-distance-center" }
@@ -328,6 +341,8 @@ export function previewDataRefusalSubject(
 		reason.kind === "invalid-case-location" ||
 		reason.kind === "negative-list-wait" ||
 		reason.kind === "list-replay-limit" ||
+		reason.kind === "android-result-calculation" ||
+		reason.kind === "search-result-nul" ||
 		reason.kind === "negative-sort-wait" ||
 		reason.kind === "invalid-distance-center" ||
 		reason.kind === "invalid-case-opened-date" ||

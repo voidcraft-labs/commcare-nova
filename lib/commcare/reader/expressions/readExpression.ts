@@ -19,10 +19,10 @@ import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { alwaysUnpacksAbsentCompanionResult } from "@/lib/domain/expression/companionResult";
 import {
 	activeRowScope,
+	caseListMemberOf,
 	type ExpressionContext,
 	type LookupDefinitionIndex,
 	type LookupTypeIndex,
-	searchInputOf,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
@@ -47,6 +47,7 @@ import {
 	moduleFormsReadSearch,
 } from "@/lib/domain/modules";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { canonicalSearchAnswerColumn } from "@/lib/domain/searchResultDetail";
 import { userPropertySlugsByUuid } from "@/lib/domain/users";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
@@ -1261,6 +1262,7 @@ export function printSlot(
 		namingOf(env),
 		env.operationIdPaths,
 		print,
+		env.implicitAnswer,
 	);
 }
 
@@ -1365,6 +1367,7 @@ function printSlotWith(
 	naming: LookupWireNaming,
 	operationIdPaths: ExpressionReadEnv["operationIdPaths"],
 	print: SlotPrintOptions,
+	implicitAnswer?: ExpressionReadEnv["implicitAnswer"],
 ): string {
 	const mode = slotReadMode(doc, ref);
 	const text = (wire: WireExpr | undefined): string => {
@@ -1572,14 +1575,32 @@ function printSlotWith(
 					),
 				);
 			case "case_list_column_expression": {
-				const column = mod.caseListConfig?.columns.find(
-					(candidate) => candidate.uuid === ref.member.columnUuid,
+				const column = caseListMemberOf(
+					mod.caseListConfig?.columns,
+					ref.member.columnUuid,
 				);
 				if (column?.kind !== "calculated")
 					throw new Error(
 						`The column ${ref.member.columnUuid} is no calculated column of its menu.`,
 					);
-				if (ref.member.branch === "search-result") {
+				// A sort usually puts an inline answer in the ordinary slot.
+				// First try the implicit Results field when it already matches
+				// the source. Only the ordinary slot guards string(answer), so
+				// its rewrite positions cannot be replayed on Results.
+				const resultOnly = column.searchResultCalculation;
+				const movesToOrdinary =
+					ref.member.branch === "search-result" &&
+					resultOnly?.searchOnly &&
+					canonicalSearchAnswerColumn(mod, {
+						...column,
+						searchResultCalculation: { ...resultOnly, expression },
+					}) &&
+					!(
+						column.sort?.priority === 0 &&
+						!rewrites &&
+						implicitAnswer?.(doc, mod.uuid) === column.uuid
+					);
+				if (ref.member.branch === "search-result" && !movesToOrdinary) {
 					const result = resultCalculationExpressionWire(expression, {
 						columnUuid: column.uuid,
 						menu: mod,
@@ -1626,7 +1647,7 @@ function printSlotWith(
 			case "search_input_predicate":
 				throw new Error("A search filter row prints as CSQL, never here.");
 			default: {
-				const input = searchInputOf(
+				const input = caseListMemberOf(
 					mod.caseListConfig?.searchInputs,
 					ref.member.searchInputUuid,
 				);

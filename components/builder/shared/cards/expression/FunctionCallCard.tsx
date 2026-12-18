@@ -42,7 +42,10 @@ import {
 	type SlotConstraint,
 } from "@/lib/domain/expression";
 import { platformPickerLine } from "@/lib/domain/platforms";
-import { usePredicateEditContext } from "../../editorContext";
+import {
+	type ExpressionChangeAdmission,
+	usePredicateEditContext,
+} from "../../editorContext";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { argumentName, FUNCTION_COPY } from "../../functionCallCopy";
 import {
@@ -59,13 +62,16 @@ import {
 	removeArgument,
 } from "../../functionCallModel";
 import type { EditorPath } from "../../path";
+import { InlineError } from "../../primitives/CardShell";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
+import { useExpressionEdit } from "../../useExpressionEdit";
 import { PredicateFocusBoundary } from "../ChildPredicateEditor";
 import { ChoicePositionCard } from "./GeneralValueCards";
 
 interface FunctionCallCardProps {
 	readonly value: ExpressionOfKind<"call">;
 	readonly onChange: (next: Expression) => void;
+	readonly admitReplacement?: (next: Expression) => ExpressionChangeAdmission;
 	readonly path: EditorPath;
 	readonly constraint?: SlotConstraint;
 }
@@ -109,9 +115,18 @@ export function functionCallDefault(
 export function FunctionCallCard({
 	value,
 	onChange,
+	admitReplacement,
 	path,
 	constraint = ANY_CONSTRAINT,
 }: FunctionCallCardProps) {
+	const ctx = usePredicateEditContext();
+	const edit = useExpressionEdit(
+		value,
+		admitReplacement ?? ((next) => ctx.admitExpressionChange?.(path, next)),
+	);
+	const changeArguments = (next: Expression) => {
+		if (edit.allows(next)) onChange(next);
+	};
 	if (value.fn === "position")
 		return <ChoicePositionCard value={value} onChange={onChange} path={path} />;
 	const uses = functionArguments(value.fn, value.args.length);
@@ -156,7 +171,9 @@ export function FunctionCallCard({
 			{uses.map((use, index) => {
 				const argument = value.args[index];
 				if (argument === undefined) return null;
-				const removable = canRemoveArgument(value, index);
+				const remove = canRemoveArgument(value, index)
+					? () => changeArguments(removeArgument(value, index))
+					: undefined;
 				return (
 					<div
 						// Arguments are positional: the function reads each by its place.
@@ -173,11 +190,7 @@ export function FunctionCallCard({
 								onChange={(next) => setArgument(index, next)}
 								path={argumentPath(index)}
 								variant="nested"
-								onRemove={
-									removable
-										? () => onChange(removeArgument(value, index))
-										: undefined
-								}
+								onRemove={remove}
 								removeLabel={`Remove ${use.name.toLowerCase()} ${index + 1}`}
 							/>
 						) : (
@@ -187,22 +200,19 @@ export function FunctionCallCard({
 								path={argumentPath(index)}
 								constraint={use.constraint}
 								variant="nested"
-								onRemove={
-									removable
-										? () => onChange(removeArgument(value, index))
-										: undefined
-								}
+								onRemove={remove}
 								removeLabel={`Remove ${use.name.toLowerCase()} ${index + 1}`}
 							/>
 						)}
 					</div>
 				);
 			})}
+			<InlineError errors={edit.errors} />
 			{canAddArgument(value) && (
 				<Button
 					type="button"
 					variant="ghost"
-					onClick={() => onChange(addArgument(value))}
+					onClick={() => changeArguments(addArgument(value))}
 				>
 					<Icon icon={tablerPlus} width="14" height="14" />
 					<span>Add {nextName.toLowerCase()}</span>

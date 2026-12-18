@@ -26,8 +26,8 @@ import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import {
 	evaluateInDeviceZone,
 	javaOffsetMsOnDay,
-	javaZoneNameInstant,
 } from "@/lib/preview/xpath/coreDays";
+import { javaDateString } from "@/lib/preview/xpath/dateFormatting";
 import { parseJavaDouble } from "@/lib/preview/xpath/javaDouble";
 import { normalizeJavaIntegerLexical } from "@/lib/preview/xpath/javaInteger";
 import { javaRosaSplitOnSpaces } from "@/lib/preview/xpath/javaString";
@@ -177,46 +177,6 @@ function coreDateTimeText(value: XPathDate): string {
 					magnitude % 60 === 0 ? "" : `:${pad(magnitude % 60, 2)}`
 				}`;
 	return `${value.toISOString()}T${wallTimeText(value)}${zone}`;
-}
-
-const JAVA_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const JAVA_MONTHS = [
-	"Jan",
-	"Feb",
-	"Mar",
-	"Apr",
-	"May",
-	"Jun",
-	"Jul",
-	"Aug",
-	"Sep",
-	"Oct",
-	"Nov",
-	"Dec",
-];
-
-/**
- * `String.valueOf(java.util.Date)`: `EEE MMM dd HH:mm:ss zzz yyyy` in the
- * device's zone and calendar. The zone's short name comes from the browser's
- * English names, which match Java's for zones with a common abbreviation and
- * spell the rest as an offset.
- */
-function javaDateString(value: XPathDate): string {
-	const local = value.localFields();
-	// Before 1900 Java names the zone's standard time (`javaZoneNameInstant`);
-	// a day beyond `Date`'s future range takes the name at the edge.
-	const instant = javaZoneNameInstant(Math.min(8.64e15, value.instant()));
-	const zone =
-		new Intl.DateTimeFormat("en-US", { timeZoneName: "short" })
-			.formatToParts(new Date(instant))
-			.find((part) => part.type === "timeZoneName")?.value ?? "GMT";
-	return `${JAVA_DAYS[local.dayOfWeek]} ${JAVA_MONTHS[local.month - 1]} ${pad(
-		local.day,
-		2,
-	)} ${pad(local.hour, 2)}:${pad(local.minute, 2)}:${pad(
-		local.second,
-		2,
-	)} ${zone} ${local.year}`;
 }
 
 /**

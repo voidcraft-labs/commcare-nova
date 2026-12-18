@@ -144,6 +144,8 @@ const det = (e: ValidationError, key: string, fallback: string): string =>
  *  person names it. */
 const distanceValueNoun = (type: string): string => {
 	switch (type) {
+		case "invalid-coordinates":
+			return "text that cannot be read as coordinates";
 		case "int":
 			return "whole numbers";
 		case "decimal":
@@ -826,8 +828,8 @@ const PLATFORM_BUILDER_COPY = {
 	},
 	"search-result-detail-text": {
 		lead: (subject) =>
-			`${subject} shows a submitted Search answer, which Android doesn't keep with the results.`,
-		alternative: "remove the Search answer from Details",
+			`${subject} needs Search to open first or uses a submitted answer. Android can open local cases first and doesn't keep answers with the results.`,
+		alternative: "use a property on the selected case instead",
 	},
 	"web-tile-connection-name": {
 		lead: (subject) =>
