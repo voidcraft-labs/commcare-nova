@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "74cd6cd7f0c23d251dfdfbf328063055c0167335"
+          test "$(git write-tree)" = "ddbc85f1582619a083de3f39480643373bb87fdb"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,16 +74,16 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show 948ab3a74d01eb5bd1d0efe01c88adcb487030e0:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "9e62bdf8c3cc359c5b2b1b9c3e0ec5b7357e562d"
+          git show ef4f8bbc93fa217dfab2b402cdd6cd299a364541:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "74cd6cd7f0c23d251dfdfbf328063055c0167335"
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'stable timestamp spellings survive|stable calendar correction leaves|casedb comparisons use viewer midnight' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a case with no draw in the selected arm|a selected Date keeps its instant|stable calendar correction displays|a held clock can display|a blank switch arm preserves' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'An instant without a text spelling reached a device field read' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
       - name: Check clock fields and nested wait limits
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
