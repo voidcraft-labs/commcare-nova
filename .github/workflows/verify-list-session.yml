@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=c9618d08fbe727c6906a36727ae3e681ee751eee
+          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -39,14 +39,14 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=c9618d08fbe727c6906a36727ae3e681ee751eee
+          base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "a23036c4f08ae7a252ebc6e5c617a48e3cfc8444"
+          test "$(git write-tree)" = "e6479b8cfbb6ef8f934cb751d091a97818bfa71e"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Reuse lookup condition results within each instance walk' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Review which worker details a case lookup will send before publishing' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -67,23 +67,57 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Count repeated reads of the same condition on the previous version
+      - name: Check the same lookup lists on main
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
-          path=lib/commcare/xpath/__tests__/formSyntax.test.ts
-          trap 'git restore --source=HEAD --staged --worktree -- "$path" && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git restore --source="$candidate" --staged --worktree -- "$path"
-          failed=0
-          NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=1 "$path" -t "bounds prefix reads" > "$RUNNER_TEMP/previous.log" 2>&1 || failed=$?
-          tail -60 "$RUNNER_TEMP/previous.log" | cut -c1-300
-          test "$failed" -eq 1
-          grep -q 'to be less than or equal to' "$RUNNER_TEMP/previous.log"
-      - name: Check the upload notice and lookup formulas
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          paths=(lib/commcare/reader/caseList/__tests__/lookupSessionApp.ts lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'keeps the lookup and discloses|binds a calculated argument|limits the whole app to Web Apps|keeps the two calculated arguments distinct|offers Web Apps only|tile.*Web Apps' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -Eq ' FAIL .*keeps the lookup and discloses' "$RUNNER_TEMP/earlier.log"
+      - name: Check worker lookup reads and changes to the upload
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
+          app/api/commcare/upload/__tests__/route.test.ts
+          lib/commcare/reader/caseList/__tests__/columns.hqFormats.test.ts
           lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
           lib/commcare/xpath/__tests__/formSyntax.test.ts
+          lib/deployment/__tests__/adoption.test.ts
+          lib/deployment/__tests__/resources.test.ts
+          lib/deployment/reading/__tests__/firstPublishChanges.test.ts
+          lib/deployment/reading/projectData/__tests__/read.test.ts
+          lib/mcp/__tests__/servedSchemas.test.ts
+          lib/publish/__tests__/firstPublishChangeIds.test.ts
+          lib/publish/__tests__/firstPublishCopy.test.ts
+      - name: Verify saved answers in Postgres
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        run: >-
+          NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=2
+          lib/deployment/__tests__/firstPublishBaseline.postgres.test.ts
+          lib/deployment/__tests__/hqChanges.postgres.test.ts
+          lib/deployment/__tests__/publishSequence.postgres.test.ts
+          lib/mcp/__tests__/compatibility.postgres.test.ts
+          -t 'lookup destination and launch|restored case lookup|restored lookup again|HQ removes a case lookup|upload a notice|lookup warning|lookup changes|Android lookup|lookup session|lookup sends|lookup extras'
+      - name: Restore browser cache
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        id: browsers
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Check the notice when a list changes
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          SMOKE_LANE: browser
+        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/publishing.spec.ts e2e/tests/browser/hq-changes.spec.ts -g 'lookup warning|table and place choices visible'
