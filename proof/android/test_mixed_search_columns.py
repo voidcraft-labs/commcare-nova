@@ -81,3 +81,26 @@ def test_android_loads_numeric_results_and_stops_only_when_a_row_reads_the_answe
                 message = failed["alert"]["msg"]
                 assert "instance(search-input:results)" in message and "has not been loaded" in message, failed
                 assert not any(item.get("form", {}).get("loaded") for item in walk["steps"]), walk
+
+@pytest.mark.reader("android")
+def test_android_roster_paths(android_documents, hq, editor_driver, android_evidence):
+    document = android_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        mixed.inspect_roster(project, editor_driver, automatic=True)
+        with project.released(services.formplayer(), database=mixed.database(document), label="roster") as release:
+            archive = observe.release_archive(release)
+            for label, command in [("local", mixed.LOCAL_COMMAND), ("remote", mixed.COMMAND)]:
+                blobs = Blobs()
+                fixtures = []
+                record = observe.app(
+                    release, blobs, label=label, archive=archive, commands=[command], views=True,
+                    search_answers={"results": {"village": "north"}}, search_fixtures=fixtures,
+                )
+                answer = blobs.get_json(record["answer"])
+                android_evidence(f"roster-{label}", {"answer": answer, "requests": blobs.get_json(record["hq"])})
+                walk = answer["walks"][command]
+                step = next(step for step in walk["steps"] if step["screen"] == "EntitySelectActivity")
+                assert not step.get("alert"), step
+                assert step["list"]["rows"]
+                assert bool(answer["completedSearches"]) == (label == "remote"), answer
+

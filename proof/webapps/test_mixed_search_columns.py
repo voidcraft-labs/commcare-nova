@@ -41,3 +41,21 @@ def test_web_apps_displays_the_chosen_answer_or_number_on_the_same_results_list(
                     ("row-north-ada", ["Ada", "north"]),
                     ("row-north-bea", ["Bea", "2"]),
                 ]
+
+@pytest.mark.reader("webapps")
+@pytest.mark.parametrize("automatic", [True, False])
+def test_web_roster_paths(hq, formplayer_runner, editor_driver, webapps_documents, evidence, automatic):
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        mixed.inspect_roster(project, editor_driver, automatic=automatic)
+        with project.released(formplayer_runner, database=mixed.database(document), label="roster") as release:
+            release.hq.capture_search_fixtures = True
+            route = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                     *steps.arrive(any_screen=True), steps.SCREEN]
+            if automatic:
+                route += [*steps.type_prompt(0, "north"), *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN]
+            run = Session(release, editor_driver).run(route, name="roster")
+            evidence(f"roster-web-{automatic}", {"screens": run.screens, "dialogs": run.dialogs, "errors": run.page_errors})
+            assert not run.page_errors and not run.dialogs, run.screens
+            assert run.screens[-1]["list"]["rows"]
+

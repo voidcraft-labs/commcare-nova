@@ -157,3 +157,15 @@ def check_suite(archive):
 def check_hits(response, village):
     assert dict(response["params"])["village"] == (village,), response
     assert sorted(response["returned"]) == list(MATCHES[village]), response
+
+def inspect_roster(project, driver, *, automatic):
+    author = Authoring(project.unit, {}, project.document.id, driver, project.unit.operation)
+    prepare_client_search(author, project.app_id, "roster-check", menu_index=0)
+    search.save_search(author, project.app_id, 0, fields=[search.field("village", "Village")], auto_launch=automatic)
+    text = ("concat('R=',count(current()/../../results),',C=',count(current()/../../casedb),"
+            "',X=',count(current()/../../never),',',if(count(current()/../../results) > 0,'remote','local'))")
+    case_lists.save_list(author, project.app_id, 0, filter="", sort_elements=[], columns=[
+        case_lists._column("name", "Name"),
+        case_lists._column(text, "Route", useXpathExpression=True),
+    ])
+
