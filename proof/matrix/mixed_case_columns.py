@@ -19,11 +19,10 @@ from proof.editors import pages
 from proof.hq import operations, redis as hq_redis
 from proof.hq.conftest import nova_shaped_upload
 from proof.hq.seams import also_granted, api_rate_limits
-from proof.matrix import retain
+from proof.matrix import registry, retain
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
 from proof.matrix.bases.case_lists import _column, _sort, save_list
-from proof.matrix.registry import base
 from proof.matrix.search_worker_pattern import matched_search_read
 from proof.observe import casedata
 from proof.webapps import hq as webapps_hq
@@ -171,7 +170,7 @@ def published_columns(project, author, driver, evidence, *, sections, held, clai
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             answers = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
-        source = retain.reading_input(answers, data, media, base(project.document.id), claims="full")
+        source = retain.reading_input(answers, data, media, registry.base(project.document.id), claims="full")
         source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
         if stage != "source":
             source["appId"] = f"{name}-{stage}"

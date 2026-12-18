@@ -15,10 +15,9 @@ from lxml import etree
 from proof.checks import parity
 from proof.editors import pages
 from proof.hq import operations
-from proof.matrix import ops
+from proof.matrix import mixed_case_columns, ops
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import case_lists, search
-from proof.matrix.mixed_case_columns import published_columns
 from proof.matrix.search_worker_pattern import prepare_client_search
 from proof.observe import casedata
 from proof.observe.manifest import expression_tree
@@ -143,7 +142,7 @@ def stages(project, driver, evidence):
         case_lists._column("name", "Name"),
         case_lists._column(FORMULA, "Status", useXpathExpression=True),
     ])
-    for stage, adopted, fresh in published_columns(
+    for stage, adopted, fresh in mixed_case_columns.published_columns(
         project, author, driver, evidence, sections=[(0, pages.CASE_SEARCH), (0, pages.CASE_LIST)],
         held=_held, claims=_claims, edit=_edit,
     ):

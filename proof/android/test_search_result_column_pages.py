@@ -11,8 +11,6 @@ from proof.android import observe
 from proof.android.test_case_list_moments import _texts
 from proof.hq import operations
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases.case_lists import _column, save_list
-from proof.matrix.bases.search import field, save_search
 from proof.observe import casedata, services
 from proof.observe.record import Blobs
 from proof.observe.search_address import enable_address_search
@@ -114,6 +112,9 @@ def _search_results(
         return replace(config, flags=config.flags | {"CASE_LIST_OPTIMIZATIONS"}) if optimized else config
 
     with webapps_hq.authored_project(document, "A", configure=configure) as project:
+        from proof.matrix.bases.case_lists import _column, save_list
+        from proof.matrix.bases.search import field, save_search
+
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         app = operations.held_app(project.unit, project.app_id)
         app.modules = app.modules[:1]
