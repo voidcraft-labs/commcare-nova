@@ -2785,7 +2785,7 @@ index ea6b335a0..a2b1c745e 100644
  	let current = translatedList();
  	const column = { moduleUuid: current.moduleOrder[0], uuid: area };
 diff --git a/lib/doc/__tests__/casePropertyRenames.test.ts b/lib/doc/__tests__/casePropertyRenames.test.ts
-index 31cabc4f0..d4d6e9b5d 100644
+index 31cabc4f0..a2eb2fd97 100644
 --- a/lib/doc/__tests__/casePropertyRenames.test.ts
 +++ b/lib/doc/__tests__/casePropertyRenames.test.ts
 @@ -9,7 +9,11 @@ import {
@@ -2811,7 +2811,7 @@ index 31cabc4f0..d4d6e9b5d 100644
  	formField,
  	literal,
  	term,
-@@ -270,6 +276,158 @@ describe("explicit app-wide case-property rename", () => {
+@@ -270,6 +276,157 @@ describe("explicit app-wide case-property rename", () => {
  		).toBe(false);
  	});
  
@@ -2841,7 +2841,8 @@ index 31cabc4f0..d4d6e9b5d 100644
 +		if (undo.ok) throw new Error("Undo renamed a write to a read-only name.");
 +		expect(undo.nextDoc).toBe(latest);
 +		expect(undo.findings[0].details?.reason).toBe("incompatible-property-name");
-+		const message = "A setting that uses “current” can’t use the name “first.name”.";
++		const message =
++			"A setting that uses “current” can’t use the name “first.name”.";
 +		expect(describeCommitFindings(undo.findings)).toContain(message);
 +		expect(
 +			reviewCasePropertyRenames(
@@ -2953,14 +2954,12 @@ index 31cabc4f0..d4d6e9b5d 100644
 +		expect(changed.modules[MODULE].caseListConfig?.filter).toEqual(
 +			filter("state"),
 +		);
-+		expect(
-+			referencingSlotsOf(changed, casePropertyTargetKey("household", "state")).get(
-+				MODULE,
-+			),
-+		).toContain("case_list_filter");
-+		expect(casePropertyRenameImpact(start, command.renames).totalOccurrences).toBe(
-+			2,
++		const key = casePropertyTargetKey("household", "state");
++		expect(referencingSlotsOf(changed, key).get(MODULE)).toContain(
++			"case_list_filter",
 +		);
++		const impact = casePropertyRenameImpact(start, command.renames);
++		expect(impact.totalOccurrences).toBe(2);
 +		const inverse = invertCasePropertyRenameMutation(command, start, changed);
 +		expect(toPersistableDoc(apply(changed, [inverse]))).toEqual(
 +			toPersistableDoc(start),
@@ -2970,7 +2969,7 @@ index 31cabc4f0..d4d6e9b5d 100644
  	it("keeps a grouped tile's case property attached when the property is renamed", () => {
  		const start = editDoc(fixture(), (start) => {
  			const config = start.modules[MODULE]?.caseListConfig;
-@@ -1633,6 +1791,40 @@ describe("a related property read across different case types", () => {
+@@ -1633,6 +1790,40 @@ describe("a related property read across different case types", () => {
  			},
  		});
  	});
@@ -3116,7 +3115,7 @@ index 0a0f0eeaf..166ab0024 100644
  	};
  }
 diff --git a/lib/doc/casePropertyRenames.ts b/lib/doc/casePropertyRenames.ts
-index ae888d7e3..358be223b 100644
+index ae888d7e3..b9214f3fe 100644
 --- a/lib/doc/casePropertyRenames.ts
 +++ b/lib/doc/casePropertyRenames.ts
 @@ -19,10 +19,7 @@ import {
@@ -3152,7 +3151,7 @@ index ae888d7e3..358be223b 100644
 +		case "standard-scalar-property":
 +			return "Nova-managed case properties cannot be renamed.";
 +		case "incompatible-property-name":
-+			return `A setting that uses “${issue.from}” can’t use the name “${issue.to}”. You can review where the property is used in Case data before renaming it.`;
++			return `A setting that uses “${issue.from}” can’t use the name “${issue.to}”. You can change that setting first or choose another name.`;
 +		case "source-missing":
 +			return "This property is no longer in the app. Refresh the list.";
 +		case "shared-write-changes-meaning":
@@ -4548,7 +4547,7 @@ index 4cec07ff5..cdd802054 100644
              found.append(build_sites(observed.a.build.files, observed.a.doc))
              if changes.has_search_order_suffix(document):
 diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index f621b617a..466a0b5dc 100644
+index f621b617a..dc74a8ef0 100644
 --- a/proof/checks/test_column_choice_wording.py
 +++ b/proof/checks/test_column_choice_wording.py
 @@ -7,6 +7,8 @@ from types import SimpleNamespace
@@ -4560,7 +4559,7 @@ index f621b617a..466a0b5dc 100644
  
  
  CHANGE = changes.COLUMN_CHOICE_WORDING
-@@ -121,3 +123,198 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
+@@ -121,3 +123,204 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
          assert len(declare(a, b, places)) == 3
          b["modules"][0]["search_config"].update(inline_search=True, auto_launch=True)
          assert not declare(a, b, places)
@@ -4729,11 +4728,17 @@ index f621b617a..466a0b5dc 100644
 +        # Inherited text is legitimate. An explicit assignment of the same
 +        # text in English has no corresponding source shadow.
 +        en = next(path for path in before if path.endswith("en/app_strings.txt"))
-+        assert not held(after, initial={**before, en: before[en] + f"{destination}={shadow}\n"})
++        explicit = {**before, en: before[en] + f"{destination}={shadow}\n"}
++        assert not held(after, initial=explicit)
++        a["translations"]["en"][destination] = shadow
++        both = column_choice_wording.move_sites(a, b)
++        disclosed = (*places, f"/app/translations/en/{destination}")
++        assert not held(after, initial=explicit, source_sites=both)
++        assert held(after, disclosed, initial=explicit, source_sites=both) == rows
 +        # The right dormant text under another language is no witness for French.
-+        a["translations"]["en"][destination] = a["translations"]["fr"].pop(destination)
++        del a["translations"]["fr"][destination]
 +        wrong = column_choice_wording.move_sites(a, b)
-+        assert not held(after, (*places, f"/app/translations/en/{destination}"), source_sites=wrong)
++        assert not held(after, disclosed, source_sites=wrong)
 +    path = next(name for name in after if name.endswith("suite.xml"))
 +    suite = after[path]
 +    first, second = ("k" + key for key in current)
@@ -4872,7 +4877,7 @@ index dd1eef617..4594babe2 100644
 +    without = changes.differences(document, checked, readers=())
 +    assert f"/{CHANGE}/unseen" in {difference.path for difference in without}
 diff --git a/proof/editors/test_worker_column_names.py b/proof/editors/test_worker_column_names.py
-index 81e1517cb..ba1792859 100644
+index 81e1517cb..51a80e99f 100644
 --- a/proof/editors/test_worker_column_names.py
 +++ b/proof/editors/test_worker_column_names.py
 @@ -3,7 +3,9 @@
@@ -5008,6 +5013,7 @@ index 81e1517cb..ba1792859 100644
      return fresh
  
  
+-def _check_wording_move(name, original, published, claims):
 +def _wording_moves(original, published, *, area):
 +    expected, differences = set(), set()
 +    moves = [("short", 5, STAGE_LABELS["case_short"]), ("long", 5, STAGE_LABELS["case_long"])]
@@ -5030,7 +5036,7 @@ index 81e1517cb..ba1792859 100644
 +    return expected, differences
 +
 +
- def _check_wording_move(name, original, published, claims):
++def _check_wording_move(name, original, published, claims, builds):
      """Compare the two actual HQ reads and the independently derived keys."""
 -    label = AREA_LABELS["case_short"]
 -    old, new = (
@@ -5049,7 +5055,7 @@ index 81e1517cb..ba1792859 100644
      held, ids = changes.declared(
          SimpleNamespace(hq_authored=True, first_publish_places=((changes.COLUMN_CHOICE_WORDING, places),)),
          "source", compare_sources(name, original, published),
-@@ -207,10 +242,7 @@ def _check_wording_move(name, original, published, claims):
+@@ -207,10 +242,36 @@ def _check_wording_move(name, original, published, claims):
      )
      write_evidence(f"{name}-wording-move", [item.as_json() for item in held])
      assert ids == {changes.COLUMN_CHOICE_WORDING}
@@ -5058,10 +5064,39 @@ index 81e1517cb..ba1792859 100644
 -        (f"/translations/en/{old}", "removed"), (f"/translations/en/{new}", "added"),
 -    }
 +    assert {(item.at, item.kind) for item in held} == differences
++    if builds is None:
++        return
++    from proof.checks.compare.build_files import compare_parsed_builds, parse_build_files
++    from proof.rules import RULES
++
++    # Compare the actual locale files and both projections of the same
++    # calculation. HQ can print a sort even without a default priority.
++    saved = column_choice_wording.move_sites(original, published)
++    paired = column_choice_wording.build_sites(*builds, saved)
++    parsed = [parse_build_files(files, rules=RULES) for files in builds]
++    rows = compare_parsed_builds(*parsed, check="proof2", document=name)
++    affected = [row for row in rows if (
++        (row.artifact == "suite.xml" and row.at.startswith(tuple(
++            f"/suite/detail[@id=m0_case_{screen}]/field[{i}]/"
++            for screen, i in (("short", 4), ("short", 6), ("long", 6))
++        )) and "/xpath[" in row.at)
++        or (row.artifact.startswith("app_strings:") and ".enum." in row.at)
++    )]
++    judged, ids = changes.declared(
++        SimpleNamespace(hq_authored=True, first_publish_places=((changes.COLUMN_CHOICE_WORDING, places),)),
++        "proof2", affected, sites=changes.merged_sites(saved, paired),
++    )
++    write_evidence(f"{name}-built-wording", [row.as_json() for row in affected])
++    assert ids == {changes.COLUMN_CHOICE_WORDING}
++    assert judged == affected, [row.as_json() for row in affected if row not in judged]
++    paths = [row.at for row in judged]
++    assert any("/sort[" in path and path.endswith("/@id") for path in paths)
++    assert any("/template[" in path and path.endswith("/@name") for path in paths)
++    assert any(".enum." in path for path in paths)
  
  
  def _matched_read(name, stage, source, adopted, target):
-@@ -224,6 +256,12 @@ def _matched_read(name, stage, source, adopted, target):
+@@ -224,6 +285,12 @@ def _matched_read(name, stage, source, adopted, target):
              "sortPatch": {"direction": "desc", "priority": 2},
          }]}
      matched = matched_search_read(f"{name}-matched", source, adopted, publish=publish)
@@ -5074,7 +5109,16 @@ index 81e1517cb..ba1792859 100644
      after = matched["document"]["doc"]
      changes = compare_json(before, after, check="proof6", document=name, artifact="document.json")
      write_evidence(f"{name}-matched", {
-@@ -265,13 +303,13 @@ def _journey(author, reader, observe):
+@@ -236,7 +303,7 @@ def _matched_read(name, stage, source, adopted, target):
+     return matched
+ 
+ 
+-def _journey(author, reader, observe):
++def _journey(author, reader, observe, *, builds=None):
+     from corehq import privileges
+     from proof.hq.seams import also_granted, api_rate_limits
+ 
+@@ -265,13 +332,13 @@ def _journey(author, reader, observe):
                  assert not saved.run["pageErrors"], saved.run["pageErrors"]
          if stage == "source":
              saved_menu = operations.held_app(unit, app_id).get_module(0)
@@ -5090,7 +5134,31 @@ index 81e1517cb..ba1792859 100644
              assert app.translations["en"][key] == label
          rows = observe(app_id, name)
          assert rows == (BY_LABEL[::-1] if stage == "edited" else BY_LABEL)
-@@ -321,9 +359,16 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
+@@ -289,7 +356,7 @@ def _journey(author, reader, observe):
+             original = observations.answer_json(source["source"])
+             claims = fresh["firstPublishPlaces"]
+         elif stage == "published":
+-            _check_wording_move(name, original, observations.answer_json(source["source"]), claims)
++            _check_wording_move(name, original, observations.answer_json(source["source"]), claims, builds)
+         if adopted is None:
+             assert stage == "source"
+             outgoing = fresh
+@@ -311,9 +378,14 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
+     from proof.editors.test_mapping_keys import _listed
+ 
+     with hq_check(BASE.configuration) as (unit, record):
++        builds = []
++
+         def observe(app_id, name):
+             built = compare.build(unit, app_id, record)
+             assert not built.errors, built.errors
++            if len(builds) < 2:
++                builds.append({p: value for p, value in built.files.items()
++                               if p == "suite.xml" or p.endswith("/app_strings.txt")})
+             suite = etree.fromstring(built.files["suite.xml"])
+             strings = compare._parsed("en/app_strings.txt", built.files["en/app_strings.txt"])
+             for view, label in AREA_LABELS.items():
+@@ -321,9 +393,16 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
                      "./detail[@id=$detail]/field[4]/template//variable/locale/@id", detail=f"m0_{view}",
                  )
                  assert sorted(strings[key] for key in keys) == sorted(["West", "Middle", label]), (view, keys)
@@ -5108,7 +5176,16 @@ index 81e1517cb..ba1792859 100644
              ]
              admitted, rows = _listed(core_runner, built, casedata.restore(DATABASE, unit.domain))
              write_evidence(name, {"admitted": admitted, "rows": rows})
-@@ -356,6 +401,7 @@ def test_web_apps_keeps_worker_and_client_columns(hq, editor_driver, formplayer_
+@@ -332,7 +411,7 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
+                 assert row["sortFields"][1:4] == ["a", "team", row["fields"][3]], row
+             return [(row["caseId"], row["fields"]) for row in rows]
+ 
+-        _journey(Authoring(unit, {}, BASE.id, editor_driver, unit.operation), "core", observe)
++        _journey(Authoring(unit, {}, BASE.id, editor_driver, unit.operation), "core", observe, builds=builds)
+ 
+ 
+ @pytest.mark.reader("webapps")
+@@ -356,6 +435,7 @@ def test_web_apps_keeps_worker_and_client_columns(hq, editor_driver, formplayer_
                  assert {"header": "Worker area", "value": "a"} in selected["detail"]["rows"]
                  assert {"header": "Worker visit", "value": "team"} in selected["detail"]["rows"]
                  assert {"header": "Client visit", "value": "blue"} in selected["detail"]["rows"]
@@ -5116,7 +5193,7 @@ index 81e1517cb..ba1792859 100644
                  return [(row["id"].removeprefix("row-"), [cell["text"] for cell in row["cells"]])
                          for row in listed["list"]["rows"]]
  
-@@ -383,6 +429,7 @@ def test_android_keeps_worker_and_client_columns(hq, editor_driver):
+@@ -383,6 +463,7 @@ def test_android_keeps_worker_and_client_columns(hq, editor_driver):
                  assert "team" in tab["fields"][2]["texts"], tab
                  assert area in tab["fields"][3]["texts"], tab
                  assert visit in tab["fields"][4]["texts"], tab
