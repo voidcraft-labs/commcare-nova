@@ -17,6 +17,7 @@ jobs:
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
           base=6f574d294d9880a7ee0a4efb1aa8cd7868205764
+          git show HEAD^:.github/topic-changes.patch > "$RUNNER_TEMP/earlier.patch"
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -41,7 +42,7 @@ jobs:
           set -euo pipefail
           base=6f574d294d9880a7ee0a4efb1aa8cd7868205764
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "a9b64409ffb42afc5428492385a6981bfe8756f1"
+          test "$(git write-tree)" = "a258e01ca840bfa918751b3a83b40b81f6145c14"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -67,6 +68,19 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Check the previous placement handling on first Undo
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^ --worktree -- lib/collab/reconciler.ts
+          trap 'git restore --worktree -- lib/collab/reconciler.ts' EXIT
+          git apply --include=lib/collab/reconciler.ts "$RUNNER_TEMP/earlier.patch"
+          status=0
+          NO_COLOR=1 npm test -- --maxWorkers=1 lib/collab/__tests__/reconciler.test.ts -t 'the first Undo after bring-in' > "$RUNNER_TEMP/earlier.log" 2>&1 || status=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,18p'
+          test "$status" -eq 1
+          grep -Eq ' FAIL .*the first Undo after bring-in' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
       - name: Check Register files, the save queue and Undo
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
@@ -80,6 +94,7 @@ jobs:
           lib/routing/__tests__/openingDayHistory.test.ts
           lib/doc/__tests__/wholeAppDerivationCost.test.ts
           lib/db/__tests__/mediaDeletion.postgres.test.ts
+          lib/routing/__tests__/bringInLocation.test.ts
       - name: Restore browser cache
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         uses: actions/cache/restore@v6
@@ -98,4 +113,4 @@ jobs:
         run: >-
           npm run test:smoke -- --project=authed --workers=1 --fail-on-flaky-tests
           --reporter=list e2e/tests/app/bring-in.spec.ts e2e/tests/app/register-from-list.spec.ts
-          --grep 'tab.s Project lands|Back to a home that was empty|Module settings removes unused Register files'
+          --grep 'tab.s Project lands|another Project loads|a reload while a create|Back to a home that was empty|Module settings removes unused Register files'

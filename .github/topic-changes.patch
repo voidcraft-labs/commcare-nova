@@ -1,3 +1,47 @@
+diff --git a/components/bring-in/useBringIn.ts b/components/bring-in/useBringIn.ts
+index f249c83b4..2523e96dd 100644
+--- a/components/bring-in/useBringIn.ts
++++ b/components/bring-in/useBringIn.ts
+@@ -17,7 +17,7 @@
+  * Two keys live in the tab's session storage, each read once and every access
+  * inside `try`/`catch`: `nova:bring-in-create`, the create to send again
+  * after a reload, and `nova:brought-in`, which carries the landing's toast
+- * across the one landing that loads a page (`BuilderLayout` reads it). A
++ * across a landing that loads a page (`BuilderLayout` reads it). A
+  * browser that refuses storage costs those two conveniences and nothing else.
+  */
+ "use client";
+@@ -67,7 +67,7 @@ import {
+ 	BROUGHT_IN_TOAST_TITLE,
+ 	broughtInToastBody,
+ } from "@/lib/publish/bringInCopy";
+-import { bringInLocation } from "@/lib/routing/bringInLocation";
++import { bringInLocation, bringInNeedsPage } from "@/lib/routing/bringInLocation";
+ import {
+ 	pushBuilderHistory,
+ 	useBuilderSearchFrom,
+@@ -100,7 +100,7 @@ export type LandCreatedAppReceipt = (
+ export const BRING_IN_CREATE_KEY = "nova:bring-in-create";
+ 
+ /**
+- * The landing that loaded another Project's page: `{ appId, domain, name }`,
++ * A landing that loads the app's page: `{ appId, domain, name }`,
+  * written before the page is left and read once by the app's own page.
+  */
+ export const BROUGHT_IN_MARKER_KEY = "nova:brought-in";
+@@ -290,10 +290,9 @@ export function useBringIn(input: {
+ 	const land = useCallback((receipt: AdoptedAppReceipt) => {
+ 		const names = landingNames(receipt);
+ 		/* `landCreatedAppReceipt` assigns the location itself before it answers
+-		 * `leaving`, so the marker is written first, by the rule it follows: a
+-		 * receipt for another Project than the tab's loads that app's page. */
++		 * `leaving`, so write the marker first using the same rule. */
+ 		const leavesTab =
+-			names !== null && receipt.projectId !== tabProjectIdRef.current;
++			names !== null && bringInNeedsPage(receipt, tabProjectIdRef.current);
+ 		if (leavesTab)
+ 			writeSessionKey(BROUGHT_IN_MARKER_KEY, JSON.stringify(names));
+ 		const answer = landRef.current(
 diff --git a/components/builder/CLAUDE.md b/components/builder/CLAUDE.md
 index d8335da87..be96131ac 100644
 --- a/components/builder/CLAUDE.md
@@ -164,9 +208,35 @@ index deea9568e..260fa3b4b 100644
  				>
  					Make the change
 diff --git a/components/chat/ChatContainer.tsx b/components/chat/ChatContainer.tsx
-index a31939529..6209311cf 100644
+index a31939529..7a85ed556 100644
 --- a/components/chat/ChatContainer.tsx
 +++ b/components/chat/ChatContainer.tsx
+@@ -91,7 +91,7 @@ import {
+ 	UNVERIFIED_LANDING_BODY,
+ 	UNVERIFIED_LANDING_TITLE,
+ } from "@/lib/publish/hqReadingCopy";
+-import { bringInHref, bringInLocation } from "@/lib/routing/bringInLocation";
++import { bringInHref, bringInLocation, bringInNeedsPage } from "@/lib/routing/bringInLocation";
+ import {
+ 	pushBuilderHistory,
+ 	useBuilderSearchFrom,
+@@ -2138,11 +2138,11 @@ export function ChatContainer({
+ 				current.scopeEpoch !== scopeEpoch
+ 			)
+ 				return unverified();
+-			if (current.projectId !== activation.projectId) {
+-				if (origin === "blank") return unverified();
+-				/* The one place a creation navigates: there is no run to keep,
+-				 * and the tab's stores belong to a Project the app is not in. The
+-				 * id is one the strict boundary above admitted. */
++			if (origin === "blank" && current.projectId !== activation.projectId)
++				return unverified();
++			if (origin === "brought-in" && bringInNeedsPage(activation, current.projectId)) {
++				/* Load the app's own Project and placement records. A retry
++				 * can reach an app someone has already edited. */
+ 				window.location.assign(`/build/${activation.appId}`);
+ 				return "leaving";
+ 			}
 @@ -2154,6 +2154,9 @@ export function ChatContainer({
  				sessionApi,
  				reconcilerCtxRef.current,
@@ -233,16 +303,19 @@ index fab3873d5..fee0ac71e 100644
    over that keeps HQ's table through the JSON resources cannot change its
    index there, because the JSON resources cannot set one: changing the index
 diff --git a/e2e/tests/app/bring-in.spec.ts b/e2e/tests/app/bring-in.spec.ts
-index 9b8eaf28b..8bd7af45c 100644
+index 9b8eaf28b..4c67b1bbf 100644
 --- a/e2e/tests/app/bring-in.spec.ts
 +++ b/e2e/tests/app/bring-in.spec.ts
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,8 @@
  import type { APIRequestContext, Page, Route } from "@playwright/test";
-+import { parseAppReadSnapshot } from "@/lib/collab/appReadSnapshot";
++import {
++	type AppReadSnapshot,
++	parseAppReadSnapshot,
++} from "@/lib/collab/appReadSnapshot";
  import type {
  	CreateAnswer,
  	HqAppPicker,
-@@ -140,6 +141,62 @@ async function documentIsMarked(page: Page): Promise<boolean> {
+@@ -140,6 +144,65 @@ async function documentIsMarked(page: Page): Promise<boolean> {
  	);
  }
  
@@ -255,7 +328,7 @@ index 9b8eaf28b..8bd7af45c 100644
 +
 +/** Installing a receipt is not an edit. The first rename and its Undo
 + * each have to reach the server while this same Builder stays mounted. */
-+async function checkFirstEdit(page: Page): Promise<void> {
++async function checkFirstEdit(page: Page): Promise<AppReadSnapshot> {
 +	const appId = new URL(page.url()).pathname.split("/").at(-1);
 +	const endpoint = `/api/apps/${appId}`;
 +	const title = page.getByRole("textbox", {
@@ -283,8 +356,10 @@ index 9b8eaf28b..8bd7af45c 100644
 +		expect(response.ok(), await response.text()).toBe(true);
 +		const read = await page.request.get(endpoint);
 +		expect(read.ok()).toBe(true);
-+		expect(parseAppReadSnapshot(await read.json()).blueprint.appName).toBe(name);
++		const saved = parseAppReadSnapshot(await read.json());
++		expect(saved.blueprint.appName).toBe(name);
 +		await expect(title).toHaveValue(name);
++		return saved;
 +	};
 +
 +	await save(renamed, async () => {
@@ -294,34 +369,99 @@ index 9b8eaf28b..8bd7af45c 100644
 +	await expect(undo).toBeEnabled();
 +	/* Keep the persistent import notice open for its action below. It can
 +	 * cover the header, so use the Undo button from the keyboard. */
-+	await save(original, () => undo.press("Enter"));
++	const restored = await save(original, () => undo.press("Enter"));
 +	await expect(undo).toBeDisabled();
 +	await expect(redo).toBeEnabled();
 +	await expect(
 +		page.locator("[data-builder-tree][data-e2e-builder-generation]"),
 +	).toHaveCount(1);
++	return restored;
 +}
 +
  test("each of the three entries reaches the picker, and Back from the new-app page's returns to the composer with no page load", {
  	tag: "@seed:bring-in",
  }, async ({ scenario, page, baseURL }) => {
-@@ -362,6 +419,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
- 			}),
- 		).toBeVisible({ timeout: 20_000 });
- 		await markDocument(page);
-+		await markBuilder(page);
- 		await page
- 			.getByRole("button", { name: BRING_IN_ACTIONS.bringItIn, exact: true })
- 			.click();
-@@ -375,6 +433,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
+@@ -351,23 +414,28 @@ test("an app brought in to the tab's Project lands in the builder with no page l
+ 			};
+ 		});
+ 		await answerReads(routes, app.review);
++		let receipt = app.receipt;
+ 		await routes.route("**/api/commcare/bring-in/create", (route) =>
+-			answer(route, { kind: "created", receipt: app.receipt }),
++			answer(route, { kind: "created", receipt }),
+ 		);
+-		await openBuilder(page, addressOf(app));
+-		await expect(
+-			page.getByRole("heading", {
+-				level: 1,
+-				name: reviewHeading(app.review.review.appName),
+-			}),
+-		).toBeVisible({ timeout: 20_000 });
+-		await markDocument(page);
+-		await page
+-			.getByRole("button", { name: BRING_IN_ACTIONS.bringItIn, exact: true })
+-			.click();
+-		await expect(page).toHaveURL(new RegExp(`/build/${app.appId}$`), {
+-			timeout: 30_000,
+-		});
++		const bringItIn = async () => {
++			await openBuilder(page, addressOf(app));
++			await expect(
++				page.getByRole("heading", {
++					level: 1,
++					name: reviewHeading(app.review.review.appName),
++				}),
++			).toBeVisible({ timeout: 20_000 });
++			await markDocument(page);
++			await markBuilder(page);
++			await page
++				.getByRole("button", { name: BRING_IN_ACTIONS.bringItIn, exact: true })
++				.click();
++			await expect(page).toHaveURL(new RegExp(`/build/${app.appId}$`), {
++				timeout: 30_000,
++			});
++		};
++		await bringItIn();
+ 		expect(await documentIsMarked(page)).toBe(true);
+ 		await expect(
+ 			page.getByText(app.menuName, { exact: true }).first(),
+@@ -375,6 +443,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
  		const toast = page.getByText(BROUGHT_IN_TOAST_TITLE, { exact: true });
  		await expect(toast).toBeVisible();
  		await expect(toast).toHaveCount(1);
-+		await checkFirstEdit(page);
++		const restored = await checkFirstEdit(page);
  		await page
  			.getByRole("button", {
  				name: BRING_IN_ACTIONS.seeWhatCameIn,
-@@ -527,10 +586,12 @@ test("Back to a home that was empty shows the app just created there", {
+@@ -395,6 +464,27 @@ test("an app brought in to the tab's Project lands in the builder with no page l
+ 			() => Reflect.get(window, "__bringInWritten") as string[],
+ 		);
+ 		expect(written).not.toContain("nova:brought-in");
++
++		await test.step("a retry after edits opens the app's own page and shows one notice", async () => {
++			/* Undo restored the original document and its digest. The retry
++			 * returns it at the later sequence the server actually saved. */
++			expect(restored.blueprint).toEqual(app.receipt.blueprint);
++			expect(restored.baseSeq).toBeGreaterThan(app.receipt.seq);
++			receipt = { ...app.receipt, seq: restored.baseSeq };
++			await bringItIn();
++			await expectBuilderDataLoaded(page);
++			expect(await documentIsMarked(page)).toBe(false);
++			await expect(
++				page.getByRole("textbox", { name: "Application name", exact: true }),
++			).toHaveValue(app.appName);
++			await expect(toast).toBeVisible({ timeout: 20_000 });
++			await expect(toast).toHaveCount(1);
++			expect(
++				await page.evaluate(() =>
++					window.sessionStorage.getItem("nova:brought-in"),
++				),
++			).toBeNull();
++		});
+ 	} finally {
+ 		await routes.removeAll();
+ 	}
+@@ -527,10 +617,12 @@ test("Back to a home that was empty shows the app just created there", {
  	await page.getByRole("button", { name: "Get started", exact: true }).click();
  	await expect(page).toHaveURL(new RegExp(`${NEW_APP}$`));
  	await expectBuilderDataLoaded(page);
@@ -417,7 +557,7 @@ index 5df2af393..da080a0b8 100644
   * Registration from the case list, always offered: Results' "Register from
   * this list" setting offers another menu's registration form on the list,
 diff --git a/lib/collab/CLAUDE.md b/lib/collab/CLAUDE.md
-index 05eb19a9b..9d1c79383 100644
+index 05eb19a9b..d0976f962 100644
 --- a/lib/collab/CLAUDE.md
 +++ b/lib/collab/CLAUDE.md
 @@ -76,6 +76,13 @@ cannot establish the result of applying that frame to the display. The
@@ -434,11 +574,30 @@ index 05eb19a9b..9d1c79383 100644
  A peer edit still goes through the confirmed document and the ordered
  pending commands. The completed fold shares unchanged document parts and
  equal members of identity records with the display. This keeps a locally
+@@ -190,7 +197,7 @@ The save-status observer is mutable reconciler state, registered by `useAutoSave
+ 
+ ## Bootstrap (new build) + chat wiring
+ 
+-A brand-new build mounts the reconciler **dormant** (`appId` undefined): no stream and human PUTs disabled. The design build's `data-app-materialized` frame, the blank-app Server Action and the bring-in's create route return the same authoritative receipt (the last with one more key, `adoption`): identity, Project capability, the exact sequence-1 blueprint and canonical digest, and cursor. `parseAppMaterializationReceipt` admits it and `ChatContainer.installCreatedApp` installs it before activating the runtime. A malformed or cross-scope receipt opens no stream and preserves the local doc for reload recovery. A brought-in app's receipt for another Project is the one cross-scope receipt that is expected: the tab loads that app's page and never activates its own reconciler for it. The client never reconstructs a starter or navigates through the Next router to install its new app. During a chat run the `data-mutations` handler **registers each server-minted `batchId` (+ the run's `runId` + committed `seq`) into `sentPending`/`awaitingEcho` before `applyMany`**, so the batch's own echo is recognized and `useAutoSave` sees an empty `humanUncommitted` delta (no spurious re-PUT of the SA's own edit). `data-done` reseeds `confirmedDoc`/`baseSeq` via `onDataDone` (same suppressed reseed a reload runs); `data-run-id` sets `selfActiveRunId` before any frame can arrive.
++A brand-new build mounts the reconciler **dormant** (`appId` undefined): no stream and human PUTs disabled. The design build's `data-app-materialized` frame, the blank-app Server Action and the bring-in's create route return the same authoritative receipt (the last with one more key, `adoption`): identity, Project capability, the blueprint at the creation or retry cursor and its canonical digest. `parseAppMaterializationReceipt` admits it and `ChatContainer.installCreatedApp` installs it before activating the runtime. A malformed or cross-scope receipt opens no stream and preserves the local doc for reload recovery. At sequence 1 the holds in the receipt are the genesis baseline's own recordings. Installing them in the store lets the first Undo restore the original HQ placements. A receipt for an app brought into another Project or returned at a later sequence on retry loads the app's page, which reads the saved recordings alongside the document. Placements after an edit can differ from the last recorded ones. The client never reconstructs a starter or navigates through the Next router to install its new app. During a chat run the `data-mutations` handler **registers each server-minted `batchId` (+ the run's `runId` + committed `seq`) into `sentPending`/`awaitingEcho` before `applyMany`**, so the batch's own echo is recognized and `useAutoSave` sees an empty `humanUncommitted` delta (no spurious re-PUT of the SA's own edit). `data-done` reseeds `confirmedDoc`/`baseSeq` via `onDataDone` (same suppressed reseed a reload runs); `data-run-id` sets `selfActiveRunId` before any frame can arrive.
+ 
+ ## Files
+ 
 diff --git a/lib/collab/__tests__/reconciler.test.ts b/lib/collab/__tests__/reconciler.test.ts
-index 420565f37..bb230c02a 100644
+index 420565f37..83bf313e2 100644
 --- a/lib/collab/__tests__/reconciler.test.ts
 +++ b/lib/collab/__tests__/reconciler.test.ts
-@@ -30,6 +30,7 @@ import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
+@@ -27,9 +27,17 @@ import {
+ 	type SaveSignal,
+ } from "@/lib/collab/reconciler";
+ import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
++import {
++	COMPUTED_REMARK,
++	commitWithMoves,
++	ownHold,
++	publishedDoc,
++	setRemark,
++} from "@/lib/doc/__tests__/heldHistoryFixture";
  import { takeHistoryStep } from "@/lib/doc/__tests__/takeHistoryStep";
  import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
  import { toPersistableDoc } from "@/lib/doc/fieldParent";
@@ -446,7 +605,7 @@ index 420565f37..bb230c02a 100644
  import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
  import {
  	type AdmittedMutationBatch,
-@@ -46,6 +47,7 @@ import {
+@@ -46,6 +54,7 @@ import {
  	createBlueprintDocStore,
  } from "@/lib/doc/store";
  import type { BlueprintDoc, Mutation, Uuid } from "@/lib/doc/types";
@@ -454,7 +613,7 @@ index 420565f37..bb230c02a 100644
  import {
  	type Automation,
  	automationMessageText,
-@@ -54,6 +56,7 @@ import {
+@@ -54,6 +63,7 @@ import {
  	type PersistableDoc,
  	proseTemplateText,
  } from "@/lib/domain";
@@ -462,7 +621,7 @@ index 420565f37..bb230c02a 100644
  import { eq, formField, literal, term } from "@/lib/domain/expression/builders";
  import { proseText } from "@/lib/domain/prose";
  
-@@ -530,7 +533,7 @@ function harness(init: {
+@@ -530,7 +540,7 @@ function harness(init: {
  
  /** Reach the same admitted candidate that a Builder edit commits. These tests
   * control transport outcomes, not document validity or gate answers. */
@@ -471,7 +630,7 @@ index 420565f37..bb230c02a 100644
  	const verdict = mutationCommitVerdict(
  		h.docStore.getState().doc,
  		mutations,
-@@ -804,6 +807,130 @@ describe("reconciler", () => {
+@@ -804,6 +814,130 @@ describe("reconciler", () => {
  			expect(h.puts[0]?.mutations).toEqual([renameProperty("a", "b")]);
  		});
  
@@ -602,8 +761,43 @@ index 420565f37..bb230c02a 100644
  		it("binds an exact watch to the rename between a predecessor and successor and resolves only its PUT 200", async () => {
  			const h = harness({
  				appId: "app-1",
+@@ -3522,7 +3656,33 @@ describe("reconciler", () => {
+ 			expect(h.docStore.getState().recordedHolds).toEqual(expected);
+ 		});
+ 
+-		it("an app made this session starts with no record", () => {
++		it("the first Undo after bring-in restores the change to its original HQ placement", () => {
++			const h = harness({ baseSeq: 0, baseDoc: makeDoc(), userId: "u1" });
++			const store = h.docStore;
++			const doc = publishedDoc();
++			store.getState().beginRemoteApply();
++			try {
++				store.getState().commitDoc(doc);
++			} finally {
++				store.getState().endRemoteApply();
++			}
++			h.reconciler.activate({ appId: doc.appId, baseSeq: 1, baseDoc: store.getState().doc });
++			const published = ownHold(doc);
++			commitWithMoves(store, [setRemark(doc, COMPUTED_REMARK)]);
++			expect(ownHold(store.getState().doc)).not.toEqual(published);
++			store.getState().takeCommandBatches();
++			expect(takeHistoryStep(store, "undo").restoredHold).toBe(true);
++			expect(ownHold(store.getState().doc)).toEqual(published);
++		});
++
++		it("a replay at a later sequence cannot turn the latest edit into a placement recording", () => {
++			const h = harness({ baseSeq: 0, baseDoc: makeDoc(), userId: "u1" });
++			const doc = publishedDoc();
++			h.reconciler.activate({ appId: doc.appId, baseSeq: 2, baseDoc: doc });
++			expect(h.docStore.getState().recordedHolds.size).toBe(0);
++		});
++
++		it("a new blank app starts with no record", () => {
+ 			const h = harness({ baseSeq: 0, baseDoc: makeDoc(), userId: "u1" });
+ 			h.reconciler.activate({
+ 				appId: "app-new",
 diff --git a/lib/collab/reconciler.ts b/lib/collab/reconciler.ts
-index 94ba202ba..504f26ee3 100644
+index 94ba202ba..bd5cc1fd6 100644
 --- a/lib/collab/reconciler.ts
 +++ b/lib/collab/reconciler.ts
 @@ -74,7 +74,11 @@
@@ -675,6 +869,21 @@ index 94ba202ba..504f26ee3 100644
  				if (clearUndo) docStore.getState().clearHistory();
  				return;
  			}
+@@ -1844,9 +1855,11 @@ export function createReconciler(
+ 		appId = args.appId;
+ 		setCanonicalRevision(args.baseSeq);
+ 		confirmedDoc = normalizeConfirmed(args.baseDoc);
+-		// An app made this session has never been published, so nothing
+-		// recorded where HQ keeps any of its changes.
+-		setRecordedHolds(NO_RECORDED_HOLDS);
++		// An import records its HQ placements in the genesis baseline.
++		// A later edit can move them without changing that record.
++		setRecordedHolds(
++			args.baseSeq === 1 ? readPlacementHolds(confirmedDoc) : NO_RECORDED_HOLDS,
++		);
+ 		dormant = false;
+ 	}
+ 
 diff --git a/lib/db/__tests__/mediaDeletion.postgres.test.ts b/lib/db/__tests__/mediaDeletion.postgres.test.ts
 index 4097e5ef4..872248318 100644
 --- a/lib/db/__tests__/mediaDeletion.postgres.test.ts
@@ -2963,6 +3172,26 @@ index 000000000..8f156cdcd
 +	expect(h.files()).toEqual(files);
 +	expect(h.fetcher).not.toHaveBeenCalled();
 +});
+diff --git a/lib/routing/bringInLocation.ts b/lib/routing/bringInLocation.ts
+index 5c31809dd..d87ab0608 100644
+--- a/lib/routing/bringInLocation.ts
++++ b/lib/routing/bringInLocation.ts
+@@ -31,6 +31,15 @@ const SPACE_MAX_LENGTH = 255;
+ const NONE: BringInLocation = Object.freeze({ kind: "none" });
+ const CHOOSE: BringInLocation = Object.freeze({ kind: "choose" });
+ 
++/** A retry can return an edited app. Only at birth do its current placements
++ * also tell us what HQ recorded. The app page reads both in one snapshot. */
++export function bringInNeedsPage(
++	receipt: { readonly projectId: string; readonly seq: number },
++	tabProjectId: string | undefined,
++): boolean {
++	return receipt.projectId !== tabProjectId || receipt.seq !== 1;
++}
++
+ /** Reads the `hq` state of a query string: `choose`, an app's key, or anything else as `none`. */
+ export function bringInLocation(search: string): BringInLocation {
+ 	const params = new URLSearchParams(search);
 diff --git a/lib/routing/builderActions.ts b/lib/routing/builderActions.ts
 index d2d878fc0..042e382df 100644
 --- a/lib/routing/builderActions.ts
