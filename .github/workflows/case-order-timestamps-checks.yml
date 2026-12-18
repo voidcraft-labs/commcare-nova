@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
+          base=e81736ed80c34b1b21cbe6ede147fe21e090c97c
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -39,14 +39,14 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
+          base=e81736ed80c34b1b21cbe6ede147fe21e090c97c
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "bacf66aba4a66b21060566c79199d81ff6bf484e"
+          test "$(git write-tree)" = "4f2a97eef2315963c44fbf1089dc4cb64f73dfd6"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Read each clock field from the value the worker sees' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Share a parsed clock across blank and instant tests and respect argument order' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -74,12 +74,10 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show dfeef4c2108a6159454db178e06491d5fa6944ca:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "c4092e5be020a987b393b2f2500ffe7c2ce39309"
-          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts)
+          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a fresh choice of a Date|a fresh clock fails its first zone parse|a typed date supplies its displayed day|a day number in a fallback supplies|a bare comparison reads the same calendar spelling' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'membership, bounds and switch read a stable|stable datetime conversions|membership with a blank|sleep evaluates its arguments|a selected timestamp and any explicit date call|a branch reads a numeric test|a calculated sort keeps the midnight' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -108,7 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
+          base=e81736ed80c34b1b21cbe6ede147fe21e090c97c
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -135,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "bacf66aba4a66b21060566c79199d81ff6bf484e"
+          test "$(git write-tree)" = "4f2a97eef2315963c44fbf1089dc4cb64f73dfd6"
           node proof/run.mjs --workers 1 proof/native/test_core_runtime.py -k "InstantOrderingRuntimeTest or RestoredCaseDayRuntimeTest"
       - name: Seal the run's output
         if: ${{ !cancelled() }}
