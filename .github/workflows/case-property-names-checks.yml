@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 32
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
         with:
@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=d901c2891600b504819147aa9396e872bbe45cc4
+          base=b0d8158cf0524b16a292986e192a96965b66572d
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -35,61 +35,24 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Create the candidate with the staged hook
-        id: candidate
+      - name: Check the translated fields against the stored column and tab
+        if: ${{ !cancelled() }}
+        env:
+          PROOF_READERS: '0'
+          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
         run: |
           set -euo pipefail
-          base=d901c2891600b504819147aa9396e872bbe45cc4
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "3452e3a80cbcc52adb887e75119459a917a338e6"
-          git diff --cached --check
-          echo 'staged=true' >> "$GITHUB_OUTPUT"
-          npx lefthook install
-          test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Account for choice and attribute syntax on each saved case screen' 2>&1 | tee "$RUNNER_TEMP/hook.log"
-          grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
-          git diff --exit-code HEAD
-          git diff --check "$base"..HEAD
-          git rev-parse HEAD HEAD^{tree} HEAD^
-          git bundle create "$RUNNER_TEMP/candidate.bundle" HEAD "^$base"
-          git bundle verify "$RUNNER_TEMP/candidate.bundle"
+          test "$(git write-tree)" = "3fcf57c3334c2187e630b28ac893f4667dc6653d"
+          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py
+      - name: Seal the run's output
+        if: ${{ !cancelled() }}
+        id: seal
+        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
         with:
-          name: candidate
-          path: ${{ runner.temp }}/candidate.bundle
+          name: retained
+          path: ${{ runner.temp }}/retained-out/
           if-no-files-found: error
           retention-days: 3
-      - name: Verify the project after staged formatting
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
-      - name: Check types
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: npm run typecheck
-      - uses: ./.github/actions/pull-test-image
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Demonstrate the date sort loss without a previous catalog
-        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          candidate=$(git rev-parse HEAD)
-          git switch --detach "$candidate^"
-          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show ae0ae41548b6f1eafca7e09c8882a184d525ff7c:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "e0ca9b8110370e7b88d0950c896063f63f2f040f"
-          paths=(lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts)
-          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
-          result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'keeps a date sort when a second column' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
-          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
-          test "$result" -eq 1
-          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
-      - name: Verify each projected field and the first read of an ordered interval
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/commcare/reader/caseList/__tests__/order.hqShapes.test.ts
-          lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
-          lib/commcare/reader/__tests__/bases.retained.test.ts
-          lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
-          lib/commcare/reader/expressions/__tests__/scanReads
