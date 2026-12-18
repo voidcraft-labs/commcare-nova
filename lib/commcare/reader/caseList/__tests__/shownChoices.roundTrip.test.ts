@@ -10,6 +10,7 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { localAppStringTable } from "@/lib/commcare/appStrings";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { withDetailFieldLayout } from "@/lib/doc/detailFieldVisibility";
@@ -24,6 +25,7 @@ import {
 	type TranslationUnitId,
 	translationUnitsById,
 } from "@/lib/domain";
+import { casePropertyIn } from "@/lib/domain/caseTypes";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import {
 	makeTranslationUnitId,
@@ -34,6 +36,7 @@ import { type ProseTemplate, proseText } from "@/lib/domain/prose";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { canonDocument } from "../../canon";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
 import { readHqApp } from "../../index";
@@ -188,6 +191,7 @@ async function readBack(
 		await inputFor(
 			exportedBody(doc, modules === undefined ? {} : { modules }),
 			{
+				appStrings: (app) => localAppStringTable(app, []),
 				resolver: matchingResolver(
 					"app-1",
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
@@ -274,6 +278,78 @@ describe("a plain column over a property select questions write", () => {
 			"Sano",
 		);
 	}
+
+	it("reads both sets of labels when Patients and the Visits tab share one Status column", async () => {
+		const doc = sharedWithVisits(false);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const result = await readBack(doc, (modules) => {
+			expect(modules[0].case_details).toMatchObject({
+				short: {
+					columns: [
+						{
+							format: "translatable-enum",
+							enum: [
+								{ value: { en: "Well", es: "Sano" } },
+								{ value: { en: "Sick", es: "Sick" } },
+							],
+						},
+					],
+				},
+				long: {
+					columns: [
+						{ field: "name" },
+						{
+							format: "translatable-enum",
+							enum: [{ value: { en: "Complete", es: "Completa" } }],
+						},
+					],
+				},
+			});
+			return modules;
+		});
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		for (const app of [result.draft.doc, canonDocument(doc)]) {
+			const list = app.modules[doc.moduleOrder[0]].caseListConfig;
+			expect(list?.listColumnOrder).toEqual([COLUMN, testUuid("visit-name")]);
+			expect(list?.detailColumnOrder).toEqual([testUuid("visit-name"), COLUMN]);
+			expect(
+				casePropertyIn(app.caseTypes, "patient", "condition_level")?.options,
+			).toEqual([option("well", "Well"), option("sick", "Sick")]);
+			expect(
+				casePropertyIn(app.caseTypes, "visit", "condition_level")?.options,
+			).toEqual([option("well", "Complete")]);
+			expect(resolveTranslationUnitValue(app, "spa", patientResults)).toBe(
+				"Sano",
+			);
+			expect(resolveTranslationUnitValue(app, "spa", visitLabel)).toEqual(
+				proseText("Completa"),
+			);
+			expect(resolveTranslationUnitValue(app, "spa", visitDetails)).toBe(
+				"Visita completa",
+			);
+		}
+	});
+
+	it("stops when two fields on the Visits tab disagree about a visit label", async () => {
+		const result = await readBack(sharedWithVisits(false), (modules) => {
+			const { long } = modules[0].case_details as {
+				long: { columns: { enum: { value: { es: string } }[] }[] };
+			};
+			const other = structuredClone(long.columns[1]);
+			other.enum[0].value.es = "Finalizada";
+			long.columns.push(other);
+			return modules;
+		});
+		expect(result.defects).toEqual([]);
+		expect(result.kind === "account" ? result.findings : []).toContainEqual(
+			expect.objectContaining({
+				code: "unrecognized",
+				detail: { name: "schema:MappingItem.value" },
+			}),
+		);
+	});
 
 	it("keeps visit labels dormant when the field orders the Visits tab", () => {
 		const doc = sharedWithVisits(true);

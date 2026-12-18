@@ -95,7 +95,7 @@ import { searchInputInstance } from "../../xpath/wire/instances";
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import { indexTarget } from "../caseManagement/basicActions";
-import { noteProperty } from "../caseManagement/catalog";
+import { catalogEdit, noteProperty } from "../caseManagement/catalog";
 import {
 	type Claim,
 	defineClaims,
@@ -157,6 +157,7 @@ import {
 	noteRespelled,
 	readDetailColumn,
 	refuseUnheldKey,
+	type SelectChoices,
 	type SelectProperty,
 	shownTexts,
 	sourceCode,
@@ -2476,40 +2477,50 @@ const SHOWN_STATED = new WeakMap<ReadContext, Set<string>>();
  */
 function declareShownChoices(
 	ctx: ReadContext,
-	typesOf: (column: JoinedColumn) => readonly string[],
-	joined: JoinedDetails,
+	listTypes: readonly string[],
+	short: readonly (ColumnProposal | undefined)[],
+	long: readonly (ColumnProposal | undefined)[],
+	childTypeAt: (index: number) => string | undefined,
 ): void {
 	const catalog = ctx.draft.caseTypes;
 	if (catalog == null) return;
-	// Each column states the choices of the type whose property it shows: a column read through a
-	// relation, the related type's.
-	const shown = joined.columns.flatMap((column) => {
-		const body = column.proposal.column;
-		const choices = column.proposal.choices;
-		if (body.kind !== "plain" || choices === undefined) return [];
-		return typesOf(column).flatMap((type) => {
-			const owner = columnPropertyCaseType(body, type, catalog);
-			return owner ? [{ owner, property: body.field, choices }] : [];
-		});
-	});
+	// The join gives a shared column one identity. Each screen still has
+	// its own choices, and a hidden field contributes none.
+	const shown: {
+		owner: string;
+		property: string;
+		choices: SelectChoices;
+	}[] = [];
+	const note = (proposal: ColumnProposal | undefined, child?: string) => {
+		if (!proposal) return;
+		const { column, choices } = proposal;
+		if (column.kind !== "plain" || !choices) return;
+		for (const type of child === undefined ? listTypes : [child]) {
+			const owner = columnPropertyCaseType(column, type, catalog);
+			if (owner) shown.push({ owner, property: column.field, choices });
+		}
+	};
+	for (const proposal of short) note(proposal);
+	for (const [index, proposal] of long.entries())
+		note(proposal, childTypeAt(index));
 	if (shown.length === 0) return;
 	const stated = SHOWN_STATED.get(ctx) ?? new Set<string>();
 	SHOWN_STATED.set(ctx, stated);
 	const declared: typeof shown = [];
 	const next = produce(catalog, (draft) => {
+		const edit = catalogEdit(draft);
 		for (const { owner, property, choices } of shown) {
-			const type = draft.find((one) => one.name === owner);
 			const key = `${owner}\u0000${property}`;
+			if (stated.has(key)) continue;
+			const type = edit.types.get(owner);
+			if (type === undefined) continue;
 			// A standard property the catalog does not list (`noteProperty` lists none) is
 			// declared here: its choices are the label projection's, which Nova prints only
 			// from a catalog entry (`hqJson/caseList.ts::projectColumnToDetail`).
 			const entry =
-				type?.properties.find((one) => one.name === property) ??
-				(type === undefined || stated.has(key)
-					? undefined
-					: declaredStandard(type.properties, property));
+				edit.property(owner, property) ??
+				declaredStandard(type.properties, property);
 			if (
-				stated.has(key) ||
 				entry === undefined ||
 				(entry.data_type !== undefined && entry.data_type !== choices.dataType)
 			)
@@ -2843,12 +2854,12 @@ export function readCaseDetails(
 		]);
 		return [...(types.size > 0 ? types : new Set(listTypes))];
 	};
+	const graph = new CaseRelationCatalog(ctx.draft.caseTypes ?? []);
 	const properties = joined.columns.flatMap((column) => {
 		const body = column.proposal.column;
 		if (body.kind === "calculated" || typeof body.field !== "string") return [];
 		// The worker's own record is no case type of the catalog.
 		if (body.readFrom === "worker-record") return [];
-		const graph = new CaseRelationCatalog(ctx.draft.caseTypes ?? []);
 		return typesOf(column).flatMap((type) =>
 			type === undefined
 				? []
@@ -2876,7 +2887,14 @@ export function readCaseDetails(
 				}
 			});
 		});
-	if (caseType !== undefined) declareShownChoices(ctx, typesOf, joined);
+	if (caseType !== undefined)
+		declareShownChoices(
+			ctx,
+			listTypes,
+			shortProposals,
+			longProposals,
+			childTypeAt,
+		);
 
 	// Each column's identity: by (kind, field, n), n its ordinal among equal pairs in list order.
 	const seen = new Map<string, number>();

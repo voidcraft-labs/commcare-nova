@@ -677,8 +677,13 @@ async function changePropertyPosition(
 
 	// A case count still selects a position. It must keep its editor both
 	// immediately after the switch and when opened again from the property.
-	await source.click();
-	await page.getByRole("option", { name: "patient", exact: true }).click();
+	if (required) {
+		// A closed picker still accepts keyboard selection.
+		await source.press("p");
+	} else {
+		await source.click();
+		await page.getByRole("option", { name: "patient", exact: true }).click();
+	}
 	await expect(source).toContainText("patient");
 	property.where[position] = {
 		kind: "count",

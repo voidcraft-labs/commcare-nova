@@ -372,14 +372,35 @@ describe("a search's runtime values in Preview", () => {
 					caseDatabase: null,
 				});
 				expect(wire).toEqual({ segments: {}, choices: rejected });
+				if (!wire) throw new Error("Expected the submitted Search checks.");
 				expect(visited).toBeGreaterThanOrEqual(size);
-				return visited;
+				// Results processes the same request. Count the submitted
+				// pieces it visits as well as the fields the phone visited.
+				let pieces = 0;
+				const choices = new Proxy(wire.choices, {
+					get(target, key) {
+						pieces++;
+						return Reflect.get(target, key);
+					},
+				});
+				const folded = foldSearchCsql(doc, doc.moduleOrder[0], config, {
+					...wire,
+					choices,
+				});
+				expect(folded.query).toEqual({
+					kind: "and",
+					clauses: Object.keys(rejected).map(() => ({ kind: "match-none" })),
+				});
+				expect(pieces).toBeGreaterThanOrEqual(size / 2);
+				return { visited, pieces };
 			} finally {
 				read.mockRestore();
 			}
 		}
 		const small = await visits(8);
-		expect(await visits(32)).toBeLessThanOrEqual(4 * small);
+		const large = await visits(32);
+		expect(large.visited).toBeLessThanOrEqual(4 * small.visited);
+		expect(large.pieces).toBeLessThanOrEqual(4 * small.pieces);
 	});
 
 	it("reuses settled prompt checks without skipping a datum dependency probe", () => {

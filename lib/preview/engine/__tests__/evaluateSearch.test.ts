@@ -47,6 +47,7 @@ import {
 } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
+import { XPathRuntime } from "../../xpath/workerClient";
 import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe, previewSessionValues } from "../identity";
 import { searchInputInstanceValues } from "../runtimeBindings";
@@ -367,6 +368,90 @@ it("counts a saved address at opening and checks the posted values after the wor
 	);
 	expect(restored.expressionValues.get("village")).toBe("Old address");
 });
+
+it.each([
+	{ pattern: "^A", outcome: "matches" },
+	{ pattern: "^B", outcome: "fails" },
+	{ pattern: "[a", outcome: "cannot run" },
+])(
+	"checks a Search-first replay once when the starting pattern $outcome",
+	async ({ pattern, outcome }) => {
+		const id = testUuid("replay-pattern");
+		const field = simpleSearchInputDef(
+			id,
+			"query",
+			"Name",
+			"text",
+			"case_name",
+			{
+				default: term(literal(pattern)),
+				validation: {
+					rule: matchesPattern(sessionContext("username"), term(input(id))),
+					message: "Choose another name.",
+				},
+			},
+		);
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [field],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+			],
+		});
+		const identity = previewAsMe({ id: "worker", name: "Ada" }, doc);
+		if (!identity) throw new Error("Missing worker.");
+		const requests = vi.spyOn(XPathRuntime.prototype, "request");
+		try {
+			const replay = evaluateSearchSnapshot(
+				doc,
+				{ moduleUuid: doc.moduleOrder[0], replayQuery: true },
+				{
+					identity,
+					device: webAppsDevice(),
+					cases: { rows: [], indices: [] },
+					lookup: {
+						projectRevision: "0",
+						definitions: [],
+						rowsByTable: new Map(),
+					},
+				},
+			);
+			if (outcome === "cannot run") {
+				await expect(replay).rejects.toMatchObject({
+					surface: "search",
+					refusal: { reason: { kind: "search-opening-check", input: "Name" } },
+				});
+			} else if (outcome === "matches") {
+				await expect(replay).resolves.toMatchObject({
+					openingSearch: true,
+					defaultSearch: false,
+					submitted: [{ name: "query", value: pattern }],
+				});
+			} else {
+				await expect(replay).resolves.toMatchObject({
+					errors: { query: "Choose another name." },
+					hasSubmitted: false,
+				});
+			}
+			expect(requests).toHaveBeenCalledTimes(1);
+		} finally {
+			requests.mockRestore();
+		}
+	},
+);
 
 it("keeps the search draft and validation between bounded calls, and submits hidden values only after correction", async () => {
 	const name = testUuid("11111111-1111-4111-8111-111111111111");

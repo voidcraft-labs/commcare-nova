@@ -390,8 +390,12 @@ multiple operands, `not` and the test of `if` convert a numeric count to
 boolean. A one-clause group prints its child alone and performs no conversion.
 When removing the other operand in the builder, keep a surviving answer
 count boolean with `> 0`. In a restored-case or property filter a bare
-count is valid and selects a position. Losing the conversion changes which
-cases or values reach the check.
+count is valid and selects a position. Each filter on the case, its
+property or a link in a Search requirement or check must yield a condition
+or a number. Core's `EvaluationContext.expandReferenceAccumulator` unpacks
+each test before checking its type. A text or date read alone drops the
+node, as does `literal(true())`, which prints as text. A comparison or
+`true()` supplies a boolean.
 
 HQ interpolates the dots in a Search requirement before it can supply
 a case. A property filter there can select by position, but cannot use

@@ -90,6 +90,7 @@ import {
 	buildSearchRunState,
 	changeSearchRunDraft,
 	drawnSearchInputs,
+	initializeSearchRunState,
 	openSearchRunState,
 	refreshChoiceAnswers,
 	refreshSearchChoices,
@@ -633,8 +634,13 @@ async function searchSnapshot(
 			heldRanges.set(field.uuid, answer);
 		}
 	}
+	// With no widget post, the submission check below is the manager's
+	// only validation. Default Search still opens and ignores field errors.
+	const startRun: typeof openSearchRunState = replayFromStart
+		? initializeSearchRunState
+		: openSearchRunState;
 	let opened = readPreviewScreen(() =>
-		openSearchRunState(
+		startRun(
 			input.moduleUuid,
 			inputs,
 			session,

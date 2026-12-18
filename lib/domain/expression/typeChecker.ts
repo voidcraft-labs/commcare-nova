@@ -800,6 +800,32 @@ function inferCondition(
 	inferAt(expression, ctx, errors, path, "condition");
 }
 
+/** EvaluationContext.expandReferenceAccumulator unpacks each filter.
+ * A Boolean tests the node and a Double selects a position. Text,
+ * including a literal boolean printed as text, never selects a node. */
+function checkRestoredNodeTest(
+	type: NodeType | undefined,
+	errors: CheckError[],
+	path: CheckPath,
+	target: "case" | "property",
+): void {
+	if (
+		type &&
+		type.held !== "boolean" &&
+		type.held !== "number" &&
+		!holdsOneYesNo(type)
+	)
+		errors.push({
+			...refusal(
+				"expected-value",
+				target === "case"
+					? "Use a condition or a numeric position to select these restored cases."
+					: "A filter on a restored value needs a condition or a numeric position.",
+			),
+			path,
+		});
+}
+
 /** Core's logical operators and if() convert their tests to booleans.
  * QueryPrompt casts the final result, so a numeric field count may
  * stand as a test only where the enclosing operator converts it. */
@@ -4279,20 +4305,8 @@ function inferNode(
 							? "condition"
 							: undefined,
 				);
-				if (
-					workerCasePredicates &&
-					type &&
-					type.held !== "boolean" &&
-					type.held !== "number" &&
-					!holdsOneYesNo(type)
-				)
-					errors.push({
-						...refusal(
-							"expected-value",
-							"Use a condition or a numeric position to select these restored cases.",
-						),
-						path,
-					});
+				if (workerCasePredicates)
+					checkRestoredNodeTest(type, errors, path, "case");
 				return type;
 			});
 			if (
@@ -4352,8 +4366,15 @@ function inferNode(
 				return undefined;
 			}
 			const scoped = withProjectedNode(ctx, expression.of);
-			for (const [index, predicate] of expression.where.entries())
-				inferAt(predicate, scoped, errors, ["filtered-nodes", "where", index]);
+			const restoredProperty =
+				isSearchPromptConstraint(ctx.slot.slot) &&
+				isWorkerRestoredCaseSelection(expression.of);
+			for (const [index, predicate] of expression.where.entries()) {
+				const path = ["filtered-nodes", "where", index] as const;
+				const type = inferAt(predicate, scoped, errors, path);
+				if (restoredProperty)
+					checkRestoredNodeTest(type, errors, path, "property");
+			}
 			return base;
 		}
 		case "project": {

@@ -1742,8 +1742,11 @@ forms the same rules apply, using the source menu's case type and the
 listing menu's own Results fields and Search. Compare the source rule's
 original position even when the reading already put the rule on the first
 matching column. In a Details tab showing related records, use the row's
-case type for a column shown only there. Its property can have the same
-name as one on Results and different choice labels.
+case type even when the column also appears on Results. A shared column
+can show different choices for the same property name on each screen.
+Read the values, labels and translations from each screen's own field.
+Hidden and ordering fields supply no labels. Two fields showing labels for
+the same case type and property must still agree when printed back.
 A qualified read of the result's own property keeps the query instance
 in both exports.
 So a sorted column over the answers reads back ordinary and an unsorted one search-only, and the

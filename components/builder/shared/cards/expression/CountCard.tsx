@@ -26,7 +26,7 @@
 
 "use client";
 
-import { useId, useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 import { Button } from "@/components/shadcn/button";
 import {
 	FieldDescription,
@@ -173,11 +173,12 @@ function countableAnswers(
 	knownInputs: readonly EditorSearchInputDecl[],
 	declarations: readonly SearchInputDecl[],
 ) {
-	const eligible = new Set<SearchInputDecl["uuid"]>();
-	for (const field of declarations)
-		if (!field.matchingOnly && field.supplier === undefined)
-			eligible.add(field.uuid);
-	return knownInputs.filter(({ uuid }) => eligible.has(uuid));
+	// The checker resolves the first declaration for an identity.
+	const eligible = new Map<SearchInputDecl["uuid"], boolean>();
+	for (const { uuid, matchingOnly, supplier } of declarations)
+		if (!eligible.has(uuid))
+			eligible.set(uuid, !matchingOnly && supplier === undefined);
+	return knownInputs.filter(({ uuid }) => eligible.get(uuid));
 }
 
 export function searchAnswerCountOptions(
@@ -269,6 +270,69 @@ interface CountCardProps {
 	readonly path: EditorPath;
 }
 
+interface CountSource {
+	readonly id: string;
+	readonly label: string;
+	readonly rows: ExpressionOfKind<
+		"cases" | "table-rows" | "locations" | "term"
+	>;
+}
+
+function CountSourceSelect({
+	groups,
+	sourceId,
+	available,
+	onSelect,
+}: {
+	readonly groups: readonly CountSource[][];
+	readonly sourceId: string;
+	readonly available?: (option: CountSource) => boolean;
+	readonly onSelect: (option: CountSource) => void;
+}) {
+	const [open, setOpen] = useState(false);
+	const [focused, setFocused] = useState(false);
+	// Select also matches typing on the focused trigger. Its hidden items
+	// can stay mounted after blur, when they no longer need a verdict.
+	const active = open || focused;
+	const options = groups.flat();
+	const chosen = options.find((option) => option.id === sourceId);
+	const items = useMemo(
+		() =>
+			groups.flatMap((group) => {
+				// A prompt can accept an answer count as a logical test while
+				// refusing a case count. Within each group the source is already
+				// in scope and the containing rule sees the same count shape.
+				const disabled =
+					active && group.length > 0 && available?.(group[0]) === false;
+				return group.map(({ id, label }) => (
+					<SelectItem key={id} value={id} disabled={disabled}>
+						{label}
+					</SelectItem>
+				));
+			}),
+		[active, available, groups],
+	);
+	return (
+		<Select
+			value={chosen?.id ?? ""}
+			onOpenChange={setOpen}
+			onValueChange={(id) => {
+				const next = options.find((option) => option.id === id);
+				if (next && available?.(next) !== false) onSelect(next);
+			}}
+		>
+			<SelectTrigger
+				aria-label={available ? "What to count" : "Records to count"}
+				onFocus={() => setFocused(true)}
+				onBlur={() => setFocused(false)}
+			>
+				<SelectValue>{chosen?.label ?? "Choose records"}</SelectValue>
+			</SelectTrigger>
+			<SelectContent>{items}</SelectContent>
+		</Select>
+	);
+}
+
 /** The worker can count all restored cases, one case type, or a data table.
  * A Search can also count places the worker has. Conditions stay with the source that binds them. */
 function DeviceCountCard({
@@ -327,9 +391,9 @@ function DeviceCountCard({
 		if (!searchCheck) return [];
 		return searchAnswerCountOptions(knownInputs, declarations);
 	}, [searchCheck, knownInputs, declarations]);
-	const options = [
-		...answers,
-		...(allCases && !singleCaseType
+	const groups: CountSource[][] = [
+		answers,
+		allCases && !singleCaseType
 			? [
 					{
 						id: "all",
@@ -341,15 +405,15 @@ function DeviceCountCard({
 						},
 					},
 				]
-			: []),
-		...(allCases || singleCaseType
+			: [],
+		allCases || singleCaseType
 			? kinds.map((type) => ({
 					id: `case:${type.name}`,
 					label: type.name,
 					rows: typeRows(type.name),
 				}))
-			: []),
-		...(searchSource
+			: [],
+		searchSource
 			? [
 					{
 						id: "places",
@@ -357,9 +421,9 @@ function DeviceCountCard({
 						rows: { kind: "locations" as const, where: [] },
 					},
 				]
-			: []),
+			: [],
 
-		...tables.map((table) => ({
+		tables.map((table) => ({
 			id: `table:${table.id}`,
 			label: table.name,
 			rows: { kind: "table-rows" as const, tableId: table.id, where: [] },
@@ -377,10 +441,6 @@ function DeviceCountCard({
 				: scope?.kind === "case" && scope.caseType
 					? `case:${scope.caseType}`
 					: "all";
-	const chosen = options.find((option) => option.id === sourceId);
-	const available = (option: (typeof options)[number]) =>
-		!searchCheck ||
-		ctx.admitExpressionChange?.(path, count(option.rows))?.admitted !== false;
 	const requiredCaseType =
 		singleCaseType && scope?.kind === "case" ? scope.caseType : undefined;
 	const propertyMatch = singleCaseType
@@ -434,12 +494,19 @@ function DeviceCountCard({
 	};
 	return (
 		<div className="space-y-2">
-			<Select
-				value={chosen?.id ?? ""}
-				onValueChange={(id) => {
-					if (slot === "search_input_required_when" && id === sourceId) return;
-					const next = options.find((option) => option.id === id);
-					if (!next || !available(next)) return;
+			<CountSourceSelect
+				groups={groups}
+				sourceId={sourceId}
+				available={
+					searchCheck
+						? (option) =>
+								ctx.admitExpressionChange?.(path, count(option.rows))
+									?.admitted !== false
+						: undefined
+				}
+				onSelect={(next) => {
+					if (slot === "search_input_required_when" && next.id === sourceId)
+						return;
 					// Changing the source starts a new filter list. An answer has
 					// no rows, while a case type starts with its type condition.
 					conditionIdentity.stage(
@@ -448,24 +515,7 @@ function DeviceCountCard({
 					);
 					onChange({ ...value, via: next.rows });
 				}}
-			>
-				<SelectTrigger
-					aria-label={searchCheck ? "What to count" : "Records to count"}
-				>
-					<SelectValue>{chosen?.label ?? "Choose records"}</SelectValue>
-				</SelectTrigger>
-				<SelectContent>
-					{options.map((option) => (
-						<SelectItem
-							key={option.id}
-							value={option.id}
-							disabled={!available(option)}
-						>
-							{option.label}
-						</SelectItem>
-					))}
-				</SelectContent>
-			</Select>
+			/>
 			{answer && (
 				<FieldDescription>
 					An answer counts as 1, including Search for blank. A skipped field
