@@ -1071,6 +1071,9 @@ def _android_worker_lookup(state, app_id, label, *, loaded, generated):
     assert reply["action"] == ACTION
     assert reply["sent"] == {
         "worker": database.username, "greeting": f"Hi {database.username}", "shout": "HELLO",
+        "badge": database.username.translate(str.maketrans("aeiou", "AEIOU")),
+        "length": str(len(database.username.encode("utf-16-le")) // 2),
+        "nearest": "2",
     }, reply
     if generated:
         assert reply["before"] == reply["after"] == ["Juniper"], reply

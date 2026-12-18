@@ -9183,54 +9183,53 @@ def _evaluated_lookup_arguments(use, extras):
 _LOOKUP_COMPARISONS = {"=", "!=", "<", "<=", ">", ">="}
 
 
-def _checked_lookup_condition(tree):
-    """Conditions over the same global values. A predicate cannot introduce a case or another session path."""
-    if tree[0] == "binary":
-        if tree[1] == ">" and tree[2][:2] == ["call", "count"] and tree[3][0] == "number":
-            # The published spelling protects an absent app language.
-            args = tree[2][2]
-            return len(args) == 1 and _lookup_context_field(args[0]) == "applanguage" and float(tree[3][1]) == 0
-        if tree[1] in {"and", "or"}:
-            return all(_checked_lookup_condition(side) for side in tree[2:])
-        return tree[1] in _LOOKUP_COMPARISONS and all(_checked_global_lookup_argument(side) for side in tree[2:])
-    if tree[0] != "call":
+# The surface records the argument counts Core actually parses, through
+# twelve. Only these variadic functions can go past the end of that probe
+# (ASTNodeFunctionCall and the individual functions' validateArgCount).
+_LOOKUP_VARIADIC = {
+    "checklist", "coalesce", "concat", "depend", "join", "join-chunked", "max", "min",
+}
+
+
+def _lookup_call_arity(manifest, name, count):
+    item = manifest.items.get(f"jr-fn:{name}")
+    if not item:
         return False
-    _, name, args = tree
-    return ((name in {"true", "false"} and not args)
-            or (name == "not" and len(args) == 1 and _checked_lookup_condition(args[0])))
+    if count <= 12:
+        return count in item["acceptedArgCounts"]
+    return (name in _LOOKUP_VARIADIC or (name == "cond" and count % 2 == 1)
+            or (name == "weighted-checklist" and count % 2 == 0))
 
 
-def _checked_global_lookup_argument(tree):
+def _checked_global_lookup_argument(tree, manifest):
+    """Check the callout's preselection scope separately from expression typing.
+
+    A valid Core call never grants an argument access to a case or to a new
+    instance. Check every operand, even those a lazy function may skip.
+    """
     if not tree:
         return False
-    if tree[0] in ("text", "number") or _lookup_context_field(tree) is not None:
+    kind = tree[0]
+    if kind in ("text", "number") or _lookup_context_field(tree) is not None:
         return True
-    if tree[0] == "negative":
-        return _checked_global_lookup_argument(tree[1])
-    if tree[0] == "binary":
-        return tree[1] in {"+", "-", "*", "div", "mod"} and all(
-            _checked_global_lookup_argument(value) for value in tree[2:]
+    if kind == "negative":
+        return _checked_global_lookup_argument(tree[1], manifest)
+    if kind == "binary":
+        return (tree[1] in _LOOKUP_COMPARISONS or tree[1] in {"+", "-", "*", "div", "mod", "and", "or"}) and all(
+            _checked_global_lookup_argument(value, manifest) for value in tree[2:]
         )
-    if tree[0] != "call":
+    if kind != "call":
         return False
     _, name, args = tree
-    if name in {"if", "cond"}:
-        # XPathIfFunc and XPathCondFunc choose lazily. The reader still binds every
-        # branch, including one skipped by a literal condition.
-        return ((len(args) == 3 if name == "if" else len(args) >= 3 and len(args) % 2 == 1)
-                and all(_checked_lookup_condition(test) for test in args[:-1:2])
-                and all(_checked_global_lookup_argument(value) for value in args[1:-1:2])
-                and _checked_global_lookup_argument(args[-1]))
-    return ((name == "concat" and len(args) >= 2)
-            or (name in {"substring-before", "substring-after"} and len(args) == 2)
-            or (name == "replace" and len(args) == 3)
-            or (name == "substr" and len(args) in {2, 3})
-            or (name in {"string", "number", "upper-case", "lower-case"} and len(args) == 1)) and all(
-                _checked_global_lookup_argument(arg) for arg in args
-            )
+    if not _lookup_call_arity(manifest, name, len(args)):
+        return False
+    if name in {"count", "sum", "position"}:
+        # These need a node-set. No current row supplies a position here.
+        return len(args) == 1 and _lookup_context_field(args[0]) is not None
+    return all(_checked_global_lookup_argument(arg, manifest) for arg in args)
 
 
-def _recognized_lookup_argument(value):
+def _recognized_lookup_argument(value, manifest):
     parsed = expression_tree(value)
     # Core's Callout.evaluate omits an extra when XPath parsing rejects its saved text.
     # Require both grammars to reject it before treating it as a retained protocol value.
@@ -9240,7 +9239,7 @@ def _recognized_lookup_argument(value):
         return True
     # Even a dormant branch has to bind. Whether the opener supplies that
     # binding depends on all effective extras, independently of this grammar.
-    return _checked_global_lookup_argument(parsed)
+    return _checked_global_lookup_argument(parsed, manifest)
 
 
 def lookup_with_nonliteral_arguments(use, manifest):
@@ -9249,7 +9248,7 @@ def lookup_with_nonliteral_arguments(use, manifest):
     if detail is None or _missing_lookup_arguments(detail) or _bare_relative_lookup_extra(use, detail):
         return False
     values = _evaluated_lookup_arguments(use, detail["lookup_extras"])
-    return any(not _recognized_lookup_argument(value) for value in values)
+    return any(not _recognized_lookup_argument(value, manifest) for value in values)
 
 
 def lookup_session_conflict(use, manifest):
@@ -9367,7 +9366,7 @@ def lookup_extra_reads_unloaded_session(use, manifest):
             or lookup_result_mapping_without_expression(use, manifest)):
         return False
     values = _evaluated_lookup_arguments(use, detail["lookup_extras"])
-    if not all(_recognized_lookup_argument(value) for value in values):
+    if not all(_recognized_lookup_argument(value, manifest) for value in values):
         return False
     observed = _lookup_worker_session(use, manifest, values)
     return None if observed is None else observed == "missing"
@@ -9674,7 +9673,7 @@ def lookup_with_ordered_protocol_rows(use, manifest):
         return False
     extras = detail["lookup_extras"]
     return _lookup_has_ordered_protocol_rows(extras) and all(
-        _recognized_lookup_argument(value) for value in _evaluated_lookup_arguments(use, extras)
+        _recognized_lookup_argument(value, manifest) for value in _evaluated_lookup_arguments(use, extras)
     )
 
 
@@ -9685,7 +9684,7 @@ def lookup_with_generic_calculations(use, manifest):
     extras = detail["lookup_extras"]
     values = _evaluated_lookup_arguments(use, extras)
     return (not _lookup_has_ordered_protocol_rows(extras)
-            and all(_recognized_lookup_argument(value) for value in values)
+            and all(_recognized_lookup_argument(value, manifest) for value in values)
             and any(not (_supported_lookup_value(value) or _native_lookup_integer_sum(value)) for value in values))
 
 

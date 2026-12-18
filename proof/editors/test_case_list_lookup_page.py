@@ -23,6 +23,9 @@ WORKER_EXTRAS = [
     {"key": "worker", "value": WORKER},
     {"key": "greeting", "value": f"concat('Hi ', {WORKER})"},
     {"key": "shout", "value": "upper-case('hello')"},
+    {"key": "badge", "value": f"translate({WORKER}, 'aeiou', 'AEIOU')"},
+    {"key": "length", "value": f"string-length({WORKER})"},
+    {"key": "nearest", "value": "round(1.5)"},
 ]
 WORKER_LOOKUP = Configuration(privileges={"CLOUDCARE"}, flags={"CASE_LIST_LOOKUP", TILE, CUSTOM_TILE})
 NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
@@ -187,6 +190,9 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
     target = {"appId": app_id, "domain": state.domain, "keepDocument": True}
 
     def read(source, stage, *, repair=False, worker_column=supplied):
+        def literal(value):
+            return {"kind": "term", "term": {"kind": "literal", "value": value}}
+
         request = {
             "id": f"{label}-{stage}", "mode": "first-read", "input": source, "emitApplication": target,
             "holds": [{"key": "app", "pointer": "", "value": None}],
@@ -218,16 +224,27 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
         assert lookup["action"] == ACTION and not lookup.get("automatic"), lookup
         assert (lookup["label"], lookup["resultHeading"]) == ("Find a visit", "Match"), lookup
         assert lookup["responses"] == ["first", "second"], lookup
-        worker, greeting, shout = lookup["extras"]
+        worker, greeting, shout, badge, length, nearest = lookup["extras"]
         username = {"kind": "term", "term": {"kind": "session-context", "field": "username"}}
         assert worker["name"] == "worker" and worker["expression"] == username, worker
         assert greeting["name"] == "greeting" and greeting["formula"] == {
-            "kind": "concat", "parts": [{"kind": "term", "term": {"kind": "literal", "value": "Hi "}}, username],
+            "kind": "concat", "parts": [literal("Hi "), username],
         }, greeting
         assert shout["name"] == "shout" and shout["formula"] == {
-            "kind": "call", "fn": "upper-case", "args": [{"kind": "term", "term": {"kind": "literal", "value": "hello"}}],
+            "kind": "call", "fn": "upper-case", "args": [literal("hello")],
         }, shout
-        assert greeting["uuid"] and shout["uuid"] and greeting["uuid"] != shout["uuid"], lookup
+        assert badge["name"] == "badge" and badge["formula"] == {
+            "kind": "call", "fn": "translate",
+            "args": [username, literal("aeiou"), literal("AEIOU")],
+        }, badge
+        assert length["name"] == "length" and length["formula"] == {
+            "kind": "call", "fn": "string-length", "args": [username],
+        }, length
+        assert nearest["name"] == "nearest" and nearest["formula"] == {
+            "kind": "call", "fn": "round", "args": [literal(1.5)],
+        }, nearest
+        ids = [extra["uuid"] for extra in lookup["extras"][1:]]
+        assert all(ids) and len(set(ids)) == len(ids), lookup
         if not worker_column:
             assert not [column for column in config["columns"] if column["kind"] == "calculated"], config
             listed = [column for column in config["columns"] if not column.get("notOnList")]
