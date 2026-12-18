@@ -41,12 +41,12 @@ jobs:
           set -euo pipefail
           base=e81736ed80c34b1b21cbe6ede147fe21e090c97c
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "4f2a97eef2315963c44fbf1089dc4cb64f73dfd6"
+          test "$(git write-tree)" = "68d0be36553d8282fe6729487cd744cb50145caf"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Share a parsed clock across blank and instant tests and respect argument order' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Keep the chosen case value through date, membership and wait checks' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -77,7 +77,7 @@ jobs:
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'membership, bounds and switch read a stable|stable datetime conversions|membership with a blank|sleep evaluates its arguments|a selected timestamp and any explicit date call|a branch reads a numeric test|a calculated sort keeps the midnight' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'membership, bounds and switch read a stable|stable datetime conversions|membership with a blank|sleep evaluates its arguments|a selected timestamp and any explicit date call|a branch reads a numeric test|a calculated sort keeps the midnight|a nested midnight reads|an integer and a decimal keep|a comparison reads the chosen' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -88,6 +88,9 @@ jobs:
           NO_COLOR=1 npm test -- --maxWorkers=2
           lib/commcare/__tests__/temporalPrintPaths.test.ts
           lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
+          lib/case-store/__tests__/followupTouch.postgres.test.ts
+          lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
+          lib/domain/expression/__tests__/typeChecker.test.ts
           lib/case-store/sql/__tests__/readings.postgres.test.ts
           lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts
           lib/case-store/sql/__tests__/coreDayNumber.postgres.test.ts
@@ -133,7 +136,7 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "4f2a97eef2315963c44fbf1089dc4cb64f73dfd6"
+          test "$(git write-tree)" = "68d0be36553d8282fe6729487cd744cb50145caf"
           node proof/run.mjs --workers 1 proof/native/test_core_runtime.py -k "InstantOrderingRuntimeTest or RestoredCaseDayRuntimeTest"
       - name: Seal the run's output
         if: ${{ !cancelled() }}
