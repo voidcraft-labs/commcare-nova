@@ -15,7 +15,7 @@ import type {
 	TranslationUnit,
 	TranslationUnitId,
 } from "@/lib/domain";
-import { searchInputPositions } from "@/lib/domain/expression/context";
+import { caseListMemberPosition } from "@/lib/domain/expression/context";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import {
 	editableLanguageEntries,
@@ -215,8 +215,7 @@ export function joinedGuardsSplitAsRead(doc: BlueprintDoc): BlueprintDoc {
 				// original list before writing to the draft at that position.
 				const before =
 					doc.modules[owner.moduleUuid]?.caseListConfig?.searchInputs;
-				const position =
-					before && searchInputPositions(before).get(owner.searchInputUuid);
+				const position = caseListMemberPosition(before, owner.searchInputUuid);
 				if (position === undefined) continue;
 				const input =
 					draft.modules[owner.moduleUuid]?.caseListConfig?.searchInputs[

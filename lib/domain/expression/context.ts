@@ -203,26 +203,53 @@ export interface SearchInputDecl {
 	readonly data_type?: CasePropertyDataType;
 }
 
-/** Slot addresses name fields by identity. Keep the first occurrence,
- * including while the reader is still judging a menu's declarations. */
-export const searchInputPositions = partAnswer(
-	"Search field positions",
-	(inputs: readonly SearchInputDef[]) => {
+type CaseListMember = { readonly uuid?: Uuid };
+
+/** Slot addresses name the member by identity. Keep the first occurrence,
+ * including while the reader is still judging a menu's declarations.
+ * Ask only about the collection the slot actually reads. */
+const memberPositions = partAnswer(
+	"case list member positions",
+	(members: readonly CaseListMember[]) => {
 		const positions = new Map<Uuid, number>();
-		for (const [index, input] of inputs.entries())
-			if (!positions.has(input.uuid)) positions.set(input.uuid, index);
+		for (const [index, { uuid }] of members.entries())
+			if (uuid !== undefined && !positions.has(uuid))
+				positions.set(uuid, index);
 		return positions;
 	},
+	{ heldWhileDeriving: true },
 );
 
-export function searchInputOf(
-	inputs: readonly SearchInputDef[] | undefined,
+export function caseListMemberPosition(
+	members: readonly CaseListMember[] | undefined,
 	uuid: Uuid,
 ) {
-	if (!inputs) return undefined;
-	const index = searchInputPositions(inputs).get(uuid);
-	return index === undefined ? undefined : inputs[index];
+	if (!members?.length) return undefined;
+	if (members.length === 1) return members[0].uuid === uuid ? 0 : undefined;
+	return memberPositions(members).get(uuid);
 }
+
+export function caseListMemberOf<T extends CaseListMember>(
+	members: readonly T[] | undefined,
+	uuid: Uuid,
+) {
+	const index = caseListMemberPosition(members, uuid);
+	return index === undefined ? undefined : members?.[index];
+}
+
+/** Search Results and companion lookups address a submitted prompt by
+ * its request key. Ordinary Search expressions have their own catalog. */
+const submittedSearchInputs = partAnswer(
+	"submitted Search fields",
+	(inputs: readonly SearchInputDef[]) =>
+		inputs.map((input) => ({
+			uuid: input.uuid,
+			name: input.name,
+			wireName: searchInputRequestKey(input),
+			data_type: searchInputRuntimeValueType(input),
+		})),
+	{ heldWhileDeriving: true },
+);
 
 /** Whether the question can evaluate any of its three projection paths.
  * A row ruled out by a predicate never supplies a label, code or sort key. */
@@ -2240,7 +2267,7 @@ function resolveSlotContext(
 				: undefined;
 		const input =
 			searchInputUuid !== undefined
-				? searchInputOf(module.caseListConfig?.searchInputs, searchInputUuid)
+				? caseListMemberOf(module.caseListConfig?.searchInputs, searchInputUuid)
 				: undefined;
 		if (
 			"member" in slot &&
@@ -2249,12 +2276,14 @@ function resolveSlotContext(
 		)
 			return undefined;
 		if (slot.slot === "case_list_mapping_condition") {
-			const column = module.caseListConfig?.columns.find(
-				(entry) => entry.uuid === slot.member.columnUuid,
+			const column = caseListMemberOf(
+				module.caseListConfig?.columns,
+				slot.member.columnUuid,
 			);
 			if (
 				(column?.kind !== "id-mapping" && column?.kind !== "image-map") ||
-				!column.mapping.some((row) => row.uuid === slot.member.rowUuid)
+				caseListMemberPosition(column.mapping, slot.member.rowUuid) ===
+					undefined
 			)
 				return undefined;
 		}
@@ -2274,17 +2303,19 @@ function resolveSlotContext(
 		)
 			return undefined;
 		if (slot.slot === "case_list_column_expression") {
-			const column = module.caseListConfig?.columns.find(
-				(entry) => entry.uuid === slot.member.columnUuid,
+			const column = caseListMemberOf(
+				module.caseListConfig?.columns,
+				slot.member.columnUuid,
 			);
 			if (column?.kind !== "calculated") return undefined;
 			caseTexts = column.texts;
 		}
 		if (
 			slot.slot === "case_list_sort_expression" &&
-			!module.caseListConfig?.calculatedSorts?.some(
-				(rule) => rule.uuid === slot.member.sortUuid,
-			)
+			caseListMemberPosition(
+				module.caseListConfig?.calculatedSorts,
+				slot.member.sortUuid,
+			) === undefined
 		)
 			return undefined;
 		const searchResultCalculation =
@@ -2396,12 +2427,7 @@ function resolveSlotContext(
 					slot.slot === "case_list_sort_expression",
 				searchInputs:
 					companionSearchStorage !== undefined
-						? (module.caseListConfig?.searchInputs ?? []).map((input) => ({
-								uuid: input.uuid,
-								name: input.name,
-								wireName: searchInputRequestKey(input),
-								data_type: searchInputRuntimeValueType(input),
-							}))
+						? submittedSearchInputs(module.caseListConfig?.searchInputs ?? [])
 						: admitsInputs
 							? searchInputs
 							: [],

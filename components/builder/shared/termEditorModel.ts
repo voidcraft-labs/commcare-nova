@@ -822,6 +822,21 @@ export const LITERAL_SHAPE_TYPE: Record<LiteralShape, ScalarType> = {
 	time: "time",
 };
 
+/** In a column ordered by distance even a text-shaped value, such as
+ * "Yes or no", can be unusable as coordinates. Check its actual seed
+ * when the source menu opens. */
+export function literalShapeAdmission(
+	shape: LiteralShape,
+	constraint: SlotConstraint,
+	admit: (next: Expression) => ExpressionChangeAdmission | undefined,
+): ExpressionChangeAdmission {
+	if (!constraintAdmitsType(constraint, LITERAL_SHAPE_TYPE[shape]))
+		return { admitted: false, reason: reasonFor(constraint) };
+	if (constraint.columnOutput && constraint.accepts !== "any")
+		return admit(wrapTerm(buildLiteralForShape(shape))) ?? { admitted: true };
+	return { admitted: true };
+}
+
 /** Initial draft for a shape the mounted editor has not visited yet.
  *  Typed builders carry the intended temporal qualifier; returning to
  *  a visited shape restores its cached draft instead. */

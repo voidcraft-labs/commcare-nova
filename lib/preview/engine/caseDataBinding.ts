@@ -61,6 +61,7 @@ import {
 	entrySelectionDatumSources,
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
+import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -163,6 +164,7 @@ import {
 } from "./androidListLookup";
 import {
 	androidSearchResultColumns,
+	prepareAuthorizedAndroidSearchResultPage,
 	projectAuthorizedAndroidSearchResultColumns,
 } from "./androidSearchResultColumns";
 import { validateCaptureSubmissionProjection } from "./captureSubmissionValidation";
@@ -182,6 +184,7 @@ import {
 	loadLookupDefinitionsFor,
 	loadLookupTableSchemas,
 	normalizeCaseListPage,
+	projectedSearchColumns,
 	readCaseData,
 	readCaseDatabaseSnapshot,
 	readCases,
@@ -680,14 +683,47 @@ type AuthorizedPreviewRead = Extract<
 	{ kind: "ready" }
 >;
 
+/** Search reads the server population. Its prompt checks, Android columns
+ * and companion formulas can also read the worker's device, including
+ * writes awaiting Sync. Share one such snapshot within this action only. */
+function runningDeviceCases(
+	appId: string,
+	context: AuthorizedPreviewRead,
+	journal: DeviceJournal | undefined,
+) {
+	let pending: ReturnType<typeof submittedDeviceCaseRead> | undefined;
+	let snapshot: Promise<CaseDatabaseSnapshot> | undefined;
+	function patch() {
+		pending ??= submittedDeviceCaseRead(appId, context, journal);
+		return pending;
+	}
+	async function read() {
+		const changes = await patch();
+		const restored = await context.store.readDeviceCaseDatabase({
+			appId,
+			restoreScope: context.restoreScope,
+		});
+		return changes ? overlayCaseDatabasePatch(restored, changes) : restored;
+	}
+	return {
+		patch,
+		load() {
+			snapshot ??= read();
+			return snapshot;
+		},
+	};
+}
+
 type PreparedRunningCaseRead =
 	| {
 			readonly kind: "read";
 			readonly store: CaseStore;
 			readonly read: Parameters<typeof readCases>[1];
-			readonly expressionInputValues?: SearchInputValues;
+			readonly expressionInputValues: SearchInputValues;
+			readonly resultColumns: ReturnType<typeof searchResultDetailColumns>;
+			readonly templateNaming?: LookupWireNaming;
 			readonly environment: PreviewSearchEnvironment | undefined;
-			readonly deviceCasePatch?: CaseDatabaseSnapshot;
+			readonly loadDeviceCases: () => Promise<CaseDatabaseSnapshot>;
 			readonly context: AuthorizedPreviewRead;
 	  }
 	| {
@@ -695,7 +731,7 @@ type PreparedRunningCaseRead =
 			readonly answer: Extract<LoadCasesResult, { kind: "empty" }>;
 			readonly context: AuthorizedPreviewRead;
 			readonly environment: PreviewSearchEnvironment;
-			readonly expressionInputValues?: SearchInputValues;
+			readonly expressionInputValues: SearchInputValues;
 	  }
 	| Exclude<LoadCasesResult, { kind: "rows" | "empty" }>;
 
@@ -817,10 +853,12 @@ async function prepareRunningCaseRead(
 		args.caseListConfig !== undefined &&
 		rules.searchFieldChecks &&
 		searchConstraintsReadRestoredCases(args.caseListConfig.searchInputs);
-	const deviceCasePatch =
-		!searched || checksReadCases || args.androidLookupReceipt !== undefined
-			? await submittedDeviceCaseRead(args.appId, context, args.deviceJournal)
-			: undefined;
+	const deviceCases = runningDeviceCases(
+		args.appId,
+		context,
+		args.deviceJournal,
+	);
+	const deviceCasePatch = searched ? undefined : await deviceCases.patch();
 	if (args.caseListConfig !== undefined && !keyedSearch) {
 		/* A runtime value of the search read data the worker's device lacks:
 		 * Core refuses the request as it sends it, so the search stops on a
@@ -872,21 +910,9 @@ async function prepareRunningCaseRead(
 		 * Pattern engine, so Preview's Search screen enforces those in its
 		 * XPath worker, the way it alone enforces lookup-bearing ones. */
 		const validationEnvironment = requireEnvironment();
-		const searchCases = checksReadCases
-			? await store.readDeviceCaseDatabase({
-					appId: args.appId,
-					restoreScope: context.restoreScope,
-				})
-			: undefined;
-		const environment =
-			searchCases === undefined
-				? validationEnvironment
-				: {
-						...validationEnvironment,
-						caseDatabase: deviceCasePatch
-							? overlayCaseDatabasePatch(searchCases, deviceCasePatch)
-							: searchCases,
-					};
+		const environment = checksReadCases
+			? { ...validationEnvironment, caseDatabase: await deviceCases.load() }
+			: validationEnvironment;
 		/* The menu's default search sends no prompt's answer and runs past a
 		 * prompt's error (Formplayer's `doQuery` with `isDefaultSearch`); a
 		 * hidden value's own rejection of what it reads still stops it. */
@@ -929,9 +955,11 @@ async function prepareRunningCaseRead(
 	const chosenCaseIds = parseChosenCaseIds(args.chosenCaseIds);
 	// The signed response keeps the same instance that supplied Results,
 	// including when the request wrapper short-circuits to no matches.
+	// A completed Search with no posted answers still runs its Results
+	// calculations. Keep its empty instance separate from request filters.
 	const expressionInputValues =
 		inputValues === undefined || args.caseListConfig === undefined
-			? inputValues
+			? (inputValues ?? new Map<string, string>())
 			: searchInputInstanceValues(
 					args.caseListConfig.searchInputs,
 					inputValues,
@@ -1089,14 +1117,39 @@ async function prepareRunningCaseRead(
 			message: SEARCH_CSQL_UNEVALUATED_MESSAGE,
 			repair: "settings",
 		};
+	// Results, including a selection of the whole population, order the
+	// same fields they display. The submitted instance distinguishes an
+	// absent answer from a present empty one.
+	const resultMenu =
+		searched && !keyedSearch && environment
+			? environment.doc.modules[environment.moduleUuid]
+			: undefined;
+	const resultColumns =
+		environment &&
+		resultMenu &&
+		(rules.searchResultCalculations === "returned-records" ||
+			rules.searchResultDetailText)
+			? searchResultDetailColumns(environment.doc, resultMenu, device.platform)
+			: [];
+	const resultSearchAnswers =
+		rules.searchResultCalculations === "case-read" && resultColumns.length > 0
+			? submittedSearchResultDetailAnswers(
+					resultColumns,
+					expressionInputValues,
+					resultMenu?.caseListConfig?.searchInputs,
+				)
+			: undefined;
 	return {
 		kind: "read",
 		store,
 		context,
 		environment,
 		expressionInputValues,
-		deviceCasePatch,
+		resultColumns,
+		templateNaming: lookupDefinitions?.naming,
+		loadDeviceCases: deviceCases.load,
 		read: {
+			...(resultSearchAnswers && { resultSearchAnswers }),
 			...(deviceCasePatch && !searched && { deviceCasePatch }),
 			appId: args.appId,
 			caseType: args.caseType,
@@ -1506,14 +1559,8 @@ async function keepAndroidCalloutFormulaPage(args: {
 		prepared.context.identity,
 		prepared.context.device,
 	);
-	const cases = await prepared.store.readDeviceCaseDatabase({
-		appId: read.appId,
-		restoreScope: prepared.context.restoreScope,
-	});
 	const snapshot = {
-		...(prepared.deviceCasePatch
-			? overlayCaseDatabasePatch(cases, prepared.deviceCasePatch)
-			: cases),
+		...(await prepared.loadDeviceCases()),
 		workerGroups: prepared.context.restoreScope.groups,
 		...(lookup.resultFormula && expressionReadsPlaces(lookup.resultFormula)
 			? {
@@ -1647,12 +1694,7 @@ function searchResponseRetention(
 			readonly kind: "retained";
 			readonly retain: NonNullable<Parameters<typeof readCases>[2]>;
 			readonly keptFor: (result: LoadCasesResult) => LoadCasesResult;
-			readonly androidResults: boolean;
-			readonly resultColumns: ReturnType<typeof searchResultDetailColumns>;
 			readonly listColumns: ReturnType<typeof searchResultDetailColumns>;
-			readonly submittedAnswers:
-				| ReturnType<typeof submittedSearchResultDetailAnswers>
-				| undefined;
 			/** The response's rows, once the read has run, for a lookup that
 			 *  ranks them. */
 			readonly lookupSearchResults: () => SearchResultsSnapshot | undefined;
@@ -1664,50 +1706,47 @@ function searchResponseRetention(
 	const androidResults =
 		previewPlatformRules(prepared.context.device.platform)
 			.searchResultCalculations === "returned-records";
-	const resultColumns =
-		doc &&
-		module &&
-		(androidResults ||
-			previewPlatformRules(prepared.context.device.platform)
-				.searchResultDetailText)
-			? searchResultDetailColumns(doc, module, prepared.context.device.platform)
-			: [];
+	const { resultColumns } = prepared;
 	const detailColumns = resultColumns.filter(showsSearchResultOnDetail);
+	// Calculations already came from the case query. Only an earlier text
+	// template needs the same submitted string added to every row.
 	const listColumns = resultColumns.filter(
-		(column) => "onList" in column && column.onList,
+		(column) =>
+			"onList" in column && column.onList && !("inputUuids" in column),
 	);
 	const scope =
 		submission !== undefined && moduleUuid !== undefined
 			? { appId, moduleUuid, caseType, submission }
 			: undefined;
 	const answers = prepared.read.inputValues;
-	const submittedAnswers =
-		prepared.expressionInputValues === undefined
-			? undefined
-			: submittedSearchResultDetailAnswers(
-					resultColumns,
-					prepared.expressionInputValues,
-					module?.caseListConfig?.searchInputs,
-				);
+	const submittedAnswers = prepared.read.resultSearchAnswers;
 	const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
-	if (androidResults && doc && module && scope && args.caseIds === undefined) {
+	// A Results-only column needs the response for this read, even when
+	// nothing on Details or in a form needs a receipt to reopen it.
+	if (
+		androidResults &&
+		doc &&
+		module &&
+		resultColumns.length > 0 &&
+		prepared.read.searchPopulation?.request &&
+		args.caseIds === undefined
+	) {
 		const columns = androidSearchResultColumns(module, "list");
+		retain.projectedSearchColumns = projectedSearchColumns(module);
 		if (columns.length > 0)
-			retain.projectRows = (rows, instance) =>
-				projectAuthorizedAndroidSearchResultColumns({
+			retain.preparePage = (sorted) =>
+				prepareAuthorizedAndroidSearchResultPage({
 					appId,
 					doc,
 					menu: module,
+					bindings: prepared.read.bindings,
+					templateNaming: prepared.templateNaming,
 					columns,
-					rows,
-					results: searchResultsSnapshotFromInstance(
-						instance,
-						false,
+					sorted,
+					indexed:
 						prepared.read.searchResultStorage === "indexed" ? true : undefined,
-					),
-					store: prepared.store,
 					context: prepared.context,
-					deviceCasePatch: prepared.deviceCasePatch,
+					loadDeviceCases: prepared.loadDeviceCases,
 					locale: prepared.read.order?.locale,
 					timeZone: args.viewerTimeZone,
 				});
@@ -1728,7 +1767,7 @@ function searchResponseRetention(
 	const keptOn =
 		scope && doc && keepSearchInstance ? searchDocumentDigest(doc) : undefined;
 	if (
-		keepSearchInstance ||
+		keptOn !== undefined ||
 		(keepsLookupResults && prepared.read.reading === SEARCH_READING)
 	)
 		retain.keepInstance = (instance) => {
@@ -1741,7 +1780,7 @@ function searchResponseRetention(
 			return scope && module && keptOn !== undefined
 				? keepSearchResult({ ...scope, document: keptOn }, prepared.context, {
 						...snapshot,
-						formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
+						formSearchAnswers: [...prepared.expressionInputValues],
 					})
 				: undefined;
 		};
@@ -1807,10 +1846,7 @@ function searchResponseRetention(
 		kind: "retained",
 		retain,
 		keptFor,
-		androidResults,
-		resultColumns,
 		listColumns,
-		submittedAnswers,
 		lookupSearchResults: () => lookupSearchResults,
 	};
 }
@@ -1844,7 +1880,7 @@ export async function loadCasesAction(
 					primaryIds: [],
 					rows: [],
 					totalMatches: 0,
-					formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
+					formSearchAnswers: [...prepared.expressionInputValues],
 				},
 			);
 			return {
@@ -1987,24 +2023,15 @@ export async function loadCasesAction(
 			formulaResult !== undefined,
 		);
 		if (retention.kind === "error") return retention;
-		const { retain, keptFor, submittedAnswers, listColumns } = retention;
-		const androidResults = retention.androidResults;
-		const resultColumns = retention.resultColumns;
+		const { retain, keptFor, listColumns } = retention;
 		if (!args.automaticSelection) {
-			const projectedAnswers =
-				!androidResults &&
-				prepared.read.reading === SEARCH_READING &&
-				args.caseIds === undefined &&
-				resultColumns.length > 0
-					? submittedAnswers
-					: undefined;
+			const projectedAnswers = prepared.read.resultSearchAnswers;
 			const result = keptFor(
 				await readCases(
 					prepared.store,
 					{
 						...prepared.read,
 						...(formulaResult && { page: undefined }),
-						resultSearchAnswers: projectedAnswers,
 					},
 					retain,
 				),
@@ -2356,7 +2383,7 @@ export async function loadSearchResultsSnapshotAction(
 			...snapshot,
 			...(confirmedSelectionIds && { confirmedSelectionIds }),
 			...(starting !== undefined && { fromStart: true }),
-			formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
+			formSearchAnswers: [...prepared.expressionInputValues],
 		};
 		const fresh = uuidv4();
 		const resultReceipt = await keepSearchResult(
@@ -2526,10 +2553,6 @@ export async function keepStandingSearchAction(
 						{
 							...prepared.read,
 							page: undefined,
-							resultSearchAnswers:
-								!retention.androidResults && retention.resultColumns.length > 0
-									? retention.submittedAnswers
-									: undefined,
 						},
 						retention.retain,
 					),
@@ -2562,7 +2585,7 @@ export async function keepStandingSearchAction(
 			prepared.context,
 			{
 				...snapshot,
-				formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
+				formSearchAnswers: [...prepared.expressionInputValues],
 			},
 		);
 		return {
@@ -3352,10 +3375,15 @@ export async function loadCaseDataAction(
 			selectionOwner ?? moduleUuid,
 			search === true || resultProjection !== undefined,
 		);
+		const deviceCases = runningDeviceCases(
+			appId,
+			context,
+			deviceScoped === true ? deviceJournal : undefined,
+		);
 		const deviceCasePatch =
 			deviceScoped === true &&
-			(!searchRecord || resultDetailRead?.resultSnapshot)
-				? await submittedDeviceCaseRead(appId, context, deviceJournal)
+			(!searchRecord || (detailPage && resultDetailRead?.resultSnapshot))
+				? await deviceCases.patch()
 				: undefined;
 		const readOptions: Parameters<typeof readCaseData>[1] = {
 			...(!searchRecord && deviceCasePatch && { deviceCasePatch }),
@@ -3404,9 +3432,17 @@ export async function loadCaseDataAction(
 				scope.projectId,
 				context.restoreScope,
 			);
+		const resultMenu =
+			environment && selectionOwner === environment.moduleUuid
+				? environment.doc.modules[environment.moduleUuid]
+				: undefined;
 		const result = await readCaseData(store, {
 			...readOptions,
 			detailResultSnapshot,
+			...(resultMenu &&
+				resultDetailRead && {
+					projectedSearchColumns: projectedSearchColumns(resultMenu),
+				}),
 		});
 		if (result.kind !== "row") return result;
 		let row =
@@ -3416,10 +3452,6 @@ export async function loadCaseDataAction(
 						...result.row,
 						calculated: { ...result.row.calculated, ...resultProjection },
 					};
-		const resultMenu =
-			environment && selectionOwner !== undefined
-				? environment.doc.modules[selectionOwner]
-				: undefined;
 		if (
 			androidResults &&
 			environment &&
@@ -3431,12 +3463,12 @@ export async function loadCaseDataAction(
 				appId,
 				doc: environment.doc,
 				menu: resultMenu,
+				bindings: readOptions.bindings,
 				columns,
 				rows: [row],
 				results: resultDetailRead.resultSnapshot,
-				store,
 				context,
-				deviceCasePatch,
+				loadDeviceCases: deviceCases.load,
 				locale: readOptions.locale,
 				timeZone: zone,
 			});

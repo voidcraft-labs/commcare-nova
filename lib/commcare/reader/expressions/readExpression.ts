@@ -19,10 +19,10 @@ import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { alwaysUnpacksAbsentCompanionResult } from "@/lib/domain/expression/companionResult";
 import {
 	activeRowScope,
+	caseListMemberOf,
 	type ExpressionContext,
 	type LookupDefinitionIndex,
 	type LookupTypeIndex,
-	searchInputOf,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
@@ -1572,8 +1572,9 @@ function printSlotWith(
 					),
 				);
 			case "case_list_column_expression": {
-				const column = mod.caseListConfig?.columns.find(
-					(candidate) => candidate.uuid === ref.member.columnUuid,
+				const column = caseListMemberOf(
+					mod.caseListConfig?.columns,
+					ref.member.columnUuid,
 				);
 				if (column?.kind !== "calculated")
 					throw new Error(
@@ -1626,7 +1627,7 @@ function printSlotWith(
 			case "search_input_predicate":
 				throw new Error("A search filter row prints as CSQL, never here.");
 			default: {
-				const input = searchInputOf(
+				const input = caseListMemberOf(
 					mod.caseListConfig?.searchInputs,
 					ref.member.searchInputUuid,
 				);

@@ -241,6 +241,9 @@ export type StructuralSource =
 export interface NodeType {
 	readonly data: ExpressionType;
 	readonly held: Held;
+	/** A detail template prints the selected scalar as text. The alternatives
+	 * have no shared type in which the selection itself could be stored. */
+	readonly mixedColumnOutput?: true;
 	readonly caseIdOf?: string;
 	/** The case that owns a projected link, when its row establishes that
 	 * identity. A stored ID comparison may still be bound to this owner. */
@@ -862,8 +865,7 @@ function inferRestoredNodeTest(
 		});
 	};
 	if ("profile" in ctx && isSearchPromptConstraint(ctx.slot.slot)) {
-		if (errors.length === before)
-			visitOutputs(test, path, check, "restored-test");
+		if (errors.length === before) visitOutputs(test, path, check, "selected");
 	} else check(test, path);
 	return type;
 }
@@ -1062,6 +1064,7 @@ function settle(
 	return {
 		data,
 		held: result.held,
+		...(result.mixedColumnOutput && { mixedColumnOutput: true as const }),
 		...(result.caseIdOf === undefined ? {} : { caseIdOf: result.caseIdOf }),
 		...(result.indexOwner === undefined
 			? {}
@@ -1088,7 +1091,11 @@ export function typeOf(
 	expression: Expression,
 	ctx: TypingContext,
 ): NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined {
-	const type = infer(expression, ctx, undefined, true).type;
+	const position =
+		"slot" in ctx && ctx.slot.slot === "case_list_column_expression"
+			? "column-output"
+			: undefined;
+	const type = infer(expression, ctx, position, true).type;
 	return type === undefined || !("kind" in ctx)
 		? type
 		: {
@@ -1234,12 +1241,12 @@ export function heldTypeOf(
 	return infer(expression, ctx, undefined, true).type?.held;
 }
 
-/** Where a slot's whole expression stands in a record rule: a test of each
- * device case row for a case list filter the device evaluates, otherwise the
- * slot's condition or value. */
+/** A case list tests each row with the filter's native value. A calculated
+ * column's template instead asks Core for the text of its chosen value. */
 export function wholeExpressionPosition(
 	ctx: ExpressionContext,
 ): RecordPosition {
+	if (ctx.slot.slot === "case_list_column_expression") return "column-output";
 	return ctx.slot.slot === "case_list_filter" && !ctx.profile.targets.has("CS")
 		? "case-node-test"
 		: ctx.profile.expectation.kind === "condition"
@@ -1252,9 +1259,11 @@ type OutputPaths = Map<CheckPath[number], OutputPaths>;
 /** Only the expression determines its result paths. Index every prefix
  * once across inference passes. An `if` disagreement sits at ["if"], above
  * its results, while a disagreement in an operand sits below a result.
- * Results are leaves, so even a wide coalesce needs only one end node. */
-const assignmentOutputPaths = partAnswer(
-	"case assignment output paths",
+ * Results are leaves, so even a wide coalesce needs only one end node.
+ * Use paths rather than expression identity: an operand and a result
+ * can share the same subtree. */
+export const resultPathIndex = partAnswer(
+	"expression result paths",
 	(expression: Expression) => {
 		const root: OutputPaths = new Map();
 		const end: OutputPaths = new Map();
@@ -1271,7 +1280,13 @@ const assignmentOutputPaths = partAnswer(
 				node = next;
 			}
 		});
-		return { root: found ? root : undefined };
+		return {
+			includes(path: CheckPath) {
+				let node = found ? root : undefined;
+				for (const step of path) node = node?.get(step);
+				return node !== undefined;
+			},
+		};
 	},
 	{ heldWhileDeriving: true },
 );
@@ -1286,13 +1301,23 @@ export function caseAssignmentErrors(
 ): readonly CheckError[] {
 	if (!errors.some(({ reason }) => reason === "branch-comparison"))
 		return errors;
-	const { root } = assignmentOutputPaths(expression);
-	return errors.filter((error) => {
-		if (error.reason !== "branch-comparison") return true;
-		let node = root;
-		for (const step of error.path) node = node?.get(step);
-		return node === undefined;
-	});
+	const outputs = resultPathIndex(expression);
+	return errors.filter(
+		(error) =>
+			error.reason !== "branch-comparison" || !outputs.includes(error.path),
+	);
+}
+
+/** Use the same result rule when compiling a column or its sort key without
+ * the authoring slot. A normal text result needs no special projection. */
+export function hasMixedColumnOutput(
+	expression: Expression,
+	ctx: RecordQueryContext,
+): boolean {
+	return (
+		infer(expression, ctx, "column-output", true).type?.mixedColumnOutput ===
+		true
+	);
 }
 
 export function checkExpression(
@@ -4093,7 +4118,9 @@ function inferNode(
 						readBranch(
 							value,
 							["values", index],
-							position === "case-node-test" ? position : undefined,
+							position === "case-node-test" || position === "column-output"
+								? position
+								: undefined,
 						),
 					],
 					ctx,
@@ -4813,6 +4840,19 @@ function branchResult(
 		const a = scalarDataType(result.data),
 			b = scalarDataType(type.data);
 		if (position === "case-node-test" && a !== b) return scalar(ANY_TYPE);
+		// Only positions that return their value directly to the template
+		// inherit this rule. Operands and guards retain their own requirements.
+		if (
+			position === "column-output" &&
+			a !== undefined &&
+			b !== undefined &&
+			(result.mixedColumnOutput ||
+				type.mixedColumnOutput ||
+				!typesCompatible(a, b))
+		) {
+			result = { ...scalar("text"), mixedColumnOutput: true };
+			continue;
+		}
 		if (ctx.ruleSet === "record" && a !== undefined && b !== undefined)
 			accumulateBranchType(a, b, errors, path, message);
 		if (ctx.ruleSet !== "form") continue;
@@ -8662,7 +8702,21 @@ export function visitAssignmentOutputs(
 	visitOutputs(expression, path, visit, reachability);
 }
 
-/** For a restored Search filter, each nonfinal coalesce argument needs
+/** Visit possible column results in a single pass. The caller can rule
+ * out later fallbacks when every result of this argument is nonblank. */
+export function visitColumnOutputs(
+	expression: Expression,
+	visit: (output: Expression, possiblyBlank?: () => void) => void,
+) {
+	visitOutputs(
+		expression,
+		[],
+		(output, _, blank) => visit(output, blank),
+		"selected",
+	);
+}
+
+/** For a restored Search filter or a column, each nonfinal coalesce argument needs
  * to know if any reachable result can be blank. Report that during the
  * output walk so nested conditionals and fallbacks are visited once. */
 function visitOutputs(
@@ -8673,14 +8727,14 @@ function visitOutputs(
 		path: CheckPath,
 		onPossibleBlank?: () => void,
 	) => void,
-	reachability: "all" | "reachable" | "clock" | "restored-test",
+	reachability: "all" | "reachable" | "clock" | "selected",
 	onPossibleBlank?: () => void,
 ): void {
 	const descend = (node: Expression, at: CheckPath, blank = onPossibleBlank) =>
 		visitOutputs(node, [...path, ...at], visit, reachability, blank);
 	const truth = (guard: Expression) => {
 		if (reachability === "all") return;
-		if (reachability === "clock" || reachability === "restored-test")
+		if (reachability === "clock" || reachability === "selected")
 			return calculationTruth(guard);
 		if (guard.kind === "match-all") return true;
 		if (guard.kind === "match-none") return false;
@@ -8696,7 +8750,7 @@ function visitOutputs(
 			for (let index = 0; index < expression.cases.length; index += 1) {
 				const branch = expression.cases[index];
 				const chosen =
-					reachability === "restored-test"
+					reachability === "selected"
 						? calculationTruth({
 								kind: "eq",
 								left: expression.on,
@@ -8712,7 +8766,7 @@ function visitOutputs(
 		case "coalesce":
 			for (let index = 0; index < expression.values.length; index += 1) {
 				const value = expression.values[index];
-				if (reachability === "restored-test") {
+				if (reachability === "selected") {
 					// The last argument supplies the result to the enclosing
 					// expression, including any outer coalesce.
 					if (index === expression.values.length - 1) {

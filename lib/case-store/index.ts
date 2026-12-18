@@ -51,6 +51,7 @@ export {
 	ParkedValueNotFoundError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
+	UnrepresentableSearchResultTextError,
 	ViewerTimeZoneUnreadableError,
 } from "./errors";
 export { withProjectContext, withSchemaContext } from "./projectContext";
@@ -73,6 +74,7 @@ export type {
 export {
 	isListReplayLimitError,
 	isNegativeListWaitError,
+	MAX_LIST_REPLAYS,
 } from "./sql/sleepWait";
 export { isUuidLengthOverLimitError } from "./sql/uuidLength";
 export type {
@@ -118,6 +120,7 @@ export {
 	buildCaseTypeMap,
 	CASEDB_READING,
 	CasePropertyRenameStorageConflictError,
+	presentSearchResultText,
 	removalRetiresCaseProperty,
 	SEARCH_READING,
 } from "./store";

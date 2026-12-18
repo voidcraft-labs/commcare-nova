@@ -63,6 +63,7 @@ export { lookupTypeIndex } from "@/lib/commcare/validator/lookupTypeContext";
 
 import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
+import { mixedDistanceResult } from "@/lib/commcare/validator/rules/case-list/sortPropertyOwnership";
 import { implicitSharedLookupChange } from "@/lib/commcare/validator/rules/caseOperations";
 import {
 	CASE_LIST_ORDER_RULES,
@@ -117,6 +118,7 @@ import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
 	type Column,
+	distanceComparisonAdmits,
 	MODULE_REFERENCE_SLOTS,
 	orderedColumns,
 	type Uuid,
@@ -124,9 +126,21 @@ import {
 } from "@/lib/domain";
 import { documentAnswerBy } from "@/lib/domain/answers";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
-import { checkExpression } from "@/lib/domain/expression/typeChecker";
+import {
+	ALL_RESOLVED_TYPES,
+	checkExpression,
+	type NodeType,
+	scalarDataType,
+	typeOf,
+} from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
-import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
+import {
+	type Platform,
+	type PlatformFeatureId,
+	platformPickerLine,
+	unavailablePlatform,
+} from "@/lib/domain/platforms";
+import { searchResultAlwaysReadsAnswer } from "@/lib/domain/searchResultDetail";
 
 /** Where a refused edit names a platform the app runs on: the checker's
  * `CheckError.platform`, which a picker turns into its picker line. */
@@ -178,10 +192,88 @@ function caseSearchDateAddIssue(
 	return issue;
 }
 
+export type CandidateEditVerdict = (
+	candidate: Expression,
+	context: ExpressionContext,
+	type: NodeType | undefined,
+) => PredicateEditVerdict;
+
+const distanceColumnReason =
+	"This list orders cases by distance. You can return a location, coordinates or a blank.";
+
+/** A distance rule consumes the result before the column displays it as
+ * text. Narrow the pickers' seeds and let the order rule check the actual
+ * alternatives of a mixed result, without rebuilding the list's order plan. */
+const distanceColumnVerdict: CandidateEditVerdict = (
+	candidate,
+	context,
+	type,
+) =>
+	distanceComparisonAdmits(scalarDataType(type?.data)) &&
+	(!type?.mixedColumnOutput ||
+		mixedDistanceResult(candidate, context).failure === undefined)
+		? { ok: true }
+		: { ok: false, reason: distanceColumnReason };
+
+const distanceColumnOptions = {
+	constraint: {
+		accepts: new Set(ALL_RESOLVED_TYPES.filter(distanceComparisonAdmits)),
+		reason: distanceColumnReason,
+	},
+	candidateEditVerdict: distanceColumnVerdict,
+};
+
+/** An individual branch may read an answer. Judge the complete Results
+ * calculation after the edit, including changes to the test that picks it. */
+const resultColumnVerdict: CandidateEditVerdict = (candidate, context) => {
+	if (
+		context.slot.slot !== "case_list_column_expression" ||
+		context.slot.member.branch !== "search-result"
+	)
+		return { ok: true };
+	const feature = "search-result-detail-text";
+	const platform = unavailablePlatform(feature, context.platforms);
+	if (platform === undefined || !searchResultAlwaysReadsAnswer(candidate))
+		return { ok: true };
+	const refusal = { feature, platform } as const;
+	return {
+		ok: false,
+		reason: platformPickerLine(refusal),
+		platform: refusal,
+	};
+};
+
+export function columnExpressionOptions(
+	column: Column,
+): Partial<typeof distanceColumnOptions> {
+	if (column.sort?.comparator === "distance") return distanceColumnOptions;
+	return column.kind === "calculated" && column.searchResultCalculation
+		? { candidateEditVerdict: resultColumnVerdict }
+		: {};
+}
+
+/** Offer a new distance comparison only for a location. A mixed column
+ * prints as text, so ask the same rule which values it can actually return.
+ * A shown translated formula would compare its labels instead. */
+export function calculatedDistanceOffered(
+	column: Extract<Column, { kind: "calculated" }>,
+	context: ExpressionContext | undefined,
+): boolean {
+	if (context === undefined) return false;
+	const type = typeOf(column.expression, context);
+	if (!type?.mixedColumnOutput)
+		return scalarDataType(type?.data) === "geopoint";
+	if (column.texts !== undefined && column.visibleInList !== false)
+		return false;
+	const result = mixedDistanceResult(column.expression, context);
+	return result.hasLocation && result.failure === undefined;
+}
+
 /** One actual-slot verdict for every expression editor. */
 export function expressionEditVerdict(
 	candidate: Expression,
 	context: ExpressionContext,
+	candidateEditVerdict?: CandidateEditVerdict,
 ): PredicateEditVerdict {
 	const checked = checkExpression(candidate, context);
 	if (checked.errors.length > 0) {
@@ -228,9 +320,11 @@ export function expressionEditVerdict(
 		: remote
 			? caseSearchDateAddIssue(candidate, context)
 			: undefined;
-	return dateIssue === undefined
-		? { ok: true }
-		: { ok: false, reason: dateAddEditIssueReason(dateIssue) };
+	if (dateIssue !== undefined)
+		return { ok: false, reason: dateAddEditIssueReason(dateIssue) };
+	return (
+		candidateEditVerdict?.(candidate, context, checked.type) ?? { ok: true }
+	);
 }
 
 /**

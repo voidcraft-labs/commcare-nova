@@ -365,7 +365,13 @@ export function useCases(args: {
 			previewWorkerCaseListOrderPlan(module, blueprint, caseListConfig)
 		);
 	}, [blueprint, moduleUuid, caseListConfig]);
-	const readsHere = columnsReadHere(caseListConfig, "list", orderPlan);
+	// A keyed return from registration has no completed Search response.
+	const readsHere = columnsReadHere(
+		caseListConfig,
+		"list",
+		orderPlan,
+		search && caseIds === undefined,
+	);
 	const positionMoves = useViewerPositionMoves();
 	const positionKey = readsHere ? positionMoves : "no-position";
 	const ready = Boolean(appId && caseType && accessPhase === "authorized");
@@ -857,7 +863,13 @@ export function useCaseData(args: {
 	const sendsPosition =
 		deviceScoped === true &&
 		positionScreen !== undefined &&
-		columnsReadHere(caseListConfig, positionScreen);
+		columnsReadHere(
+			caseListConfig,
+			positionScreen,
+			undefined,
+			resultDetail !== undefined &&
+				(selectionMenuUuid === undefined || selectionMenuUuid === moduleUuid),
+		);
 	const scopeEpoch = useProjectScopeEpoch();
 	const accessPhase = useAccessPhase();
 	const caseDataRevision = useCaseDataRevision(appId, caseType);

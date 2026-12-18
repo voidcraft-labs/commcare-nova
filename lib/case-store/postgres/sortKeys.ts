@@ -21,6 +21,7 @@ import {
 	compileDeviceTextExpression,
 	compileIntervalText,
 	compilePredicate,
+	compileRecordColumnValue,
 } from "../sql";
 import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
@@ -28,6 +29,7 @@ import { coreSortNumber } from "../sql/coreSortNumber";
 import type { Database } from "../sql/database";
 import { LIST_REPLAY_LIMIT, SLEEP_NEGATIVE } from "../sql/sleepWait";
 import type { SortKey } from "../store";
+import type { SearchSortProjection } from "./searchSort";
 
 /** Quick Filter reads the same text as the comparator, including a
  * calendar day. Return it as text before the driver can turn a SQL date
@@ -184,6 +186,7 @@ function compileSortKey(
 	caseType: string,
 	alias: string,
 	whole?: RawBuilder<unknown>,
+	result?: { value: AliasableExpression<unknown>; failureAlias?: string },
 ): {
 	/** The value, as a column of the filtered read. */
 	readonly column: AliasedRawBuilder<unknown, string>;
@@ -201,6 +204,12 @@ function compileSortKey(
 		const rule = `${calculation.load}:${calculation.uuid}`;
 		context = { ...context, nextSortDraw: () => `${rule}:${call++}:` };
 	}
+	if (key.kind === "expression" && key.resultSearchAnswers)
+		context = {
+			...context,
+			bindings: { ...context.bindings, searchInputs: key.resultSearchAnswers },
+			deviceCaseCalculation: true,
+		};
 	const rawValue =
 		key.kind === "case-mapping"
 			? compileCaseMapping(key, exprCtx)
@@ -222,7 +231,8 @@ function compileSortKey(
 					? filteredComparison(key, context, whole)
 					: calculation
 						? compileOrderCalculation(key.expression, context)
-						: compileDeviceTextExpression(key.expression, context);
+						: (result?.value ??
+							compileRecordColumnValue(key.expression, context, "text"));
 	const computed =
 		key.kind === "distance"
 			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation, key.mode)
@@ -240,9 +250,15 @@ function compileSortKey(
 		// with the quick filter and its projection retains the original text.
 		const projected = sql.ref(`${rows}.${alias}`);
 		const raw = whole ? sql`(${projected})[1]` : projected;
-		const value = key.normalizeSort
+		const normalized = key.normalizeSort
 			? sql<string>`regexp_replace(normalize((${raw})::text, NFD) collate "C", '[\u0300-\u036f]+', '', 'g')`
 			: raw;
+		// AsyncEntity stores a caught error directly. A successful value
+		// may have exactly the same text, so keep the failure separate.
+		const value = result?.failureAlias
+			? sql`case when ${sql.ref(`${rows}.${result.failureAlias}`)}
+				then ${raw} else ${normalized} end`
+			: normalized;
 		const blanks = {
 			expression: sql<unknown>`(nullif((${value})::text, '') is null)`,
 			direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
@@ -306,6 +322,8 @@ export function sortedBy(
 		readonly trailing?: readonly AliasableExpression<unknown>[];
 		/** A window over the complete read, before sorting or paging. */
 		readonly filterWholeList?: RawBuilder<boolean>;
+		readonly projected?: SearchSortProjection;
+		readonly resultSorts?: ReadonlyMap<string, AliasableExpression<unknown>>;
 	} = {},
 ): {
 	readonly columns: AliasedRawBuilder<unknown, string>[];
@@ -353,15 +371,39 @@ export function sortedBy(
 				? sql.ref(`${exprCtx.anchorAlias}.${FILTER_WHOLE_LIST}`)
 				: undefined;
 		const peerAlias = `${alias}_peer`;
-		if (key.kind === "expression" && key.orderCalculation) {
-			const { uuid } = key.orderCalculation;
-			// Android can pick the same key as an earlier tie-break. Once
-			// that key ties it cannot break a later tie with itself.
-			if (projected.has(uuid)) return;
+		const resultField = key.kind === "expression" && key.resultColumnUuid;
+		const calculation = key.kind === "expression" && key.orderCalculation;
+		const uuid = calculation ? calculation.uuid : resultField;
+		// Android can pick the same key as an earlier tie-break. Once
+		// that key ties it cannot break a later tie with itself.
+		if (uuid && projected.has(uuid)) return;
+		let resultValue: AliasableExpression<unknown> | undefined;
+		let failureAlias: string | undefined;
+		if (resultField) {
+			if (order.projected) {
+				const column = order.projected.get(resultField);
+				if (!column)
+					throw new Error("A Search sort field has no projected values.");
+				resultValue = column.value;
+				if (key.normalizeSort && column.failed) {
+					failureAlias = `${alias}_failed`;
+					columns.push(column.failed.as(failureAlias));
+					aliases.push(failureAlias);
+				}
+			} else resultValue = order.resultSorts?.get(resultField);
+		}
+		if (uuid && (resultValue || calculation)) {
 			projected.add(uuid);
 			projectedAliases.push({ uuid, alias, ...(whole && { peerAlias }) });
 		}
-		const compiled = compileSortKey(key, exprCtx, caseType, alias, whole);
+		const compiled = compileSortKey(
+			key,
+			exprCtx,
+			caseType,
+			alias,
+			whole,
+			resultValue ? { value: resultValue, failureAlias } : undefined,
+		);
 		if (deferred) {
 			// EntitySorter.compare stops at the first difference. On Web Apps
 			// AsyncNodeEntityFactory has no cache to prime, so even the first

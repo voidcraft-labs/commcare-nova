@@ -567,11 +567,25 @@ guard. Compare both reads from their respective type leaves, keeping
 predicate-local paths and any steps out of a repeat distinct. An independent
 guard calculation stays a separate expression.
 
+Calculated case columns and device list filters bind HQ's `cond` through the
+nested `if` syntax they publish. This gives repeated equality tests against
+one subject the same `switch` on the first reading and on the re-read.
+Save to Case keeps its own `cond` call.
+
+When several slots address the same list, `expressions/index.ts::sitesOf`
+resolves the member positions on its settled collections. A Results
+calculation and the ordinary calculation in the same column share that
+column position and keep separate paths. Binding replaces expressions
+in place and rechecks the identity before writing into the draft.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in
 (`coalesce(seen, now()) > now()` compares `seen` with `now()`), and the known type of a branch
-beside it, since record branches agree on one type. A type one comparison gives a property
+beside it where record branches must agree on one type. A calculated case column can
+display alternatives of different types. A property passed directly to that display
+keeps its own type even beside a numeric fallback. The tests that choose an alternative
+still give their operands types. A type one comparison gives a property
 reaches every node that reads it: `if(c, age, 3) = weight` types `age` by the `3`, then
 `weight` by the branch node `age` and `3` then type (`comparedTypes.ts::comparedTypes` scans
 again over what it found until it finds nothing new). A property of the case a menu above chose
@@ -591,8 +605,10 @@ that position admits under which every slot reading it binds, passes its checker
 source (`comparedTypes.ts::requiredTypes`, `expressions/index.ts::withRequiredTypes`), every
 position that reads the property deciding the order together (`comparedTypes.ts::mergedCandidates`:
 the type a list's numeric sort tells first, then each position's own order, of the types every
-position admits); two
-untyped properties ordered against each other take one type in the same try, since the checker
+position admits). A numeric sort on a calculated column can type a bare property.
+Where a column selects among alternatives, the comparator applies to the result
+and gives no storage type to properties supplied as individual alternatives.
+Two untyped properties ordered against each other take one type in the same try, since the checker
 admits neither alone, and so do the properties of an ordering whose two sides, a branch node among
 them, give only untyped properties (`comparedTypes.ts::orderedProperties`, a date tried before a
 number, `seen >= coalesce(seen)` among them), two untyped properties compared, each side itself or
@@ -671,8 +687,9 @@ For an unwritten property, a device test against a number literal alone
 suggests a number. Leave it as Text if another test needs its exact text
 and no ordering, writer or other position requires a number.
 Keep the links between unwritten properties compared for equality or
-returned by different branches until all record slots have contributed
-their evidence. For example, a list filter can compare `code = 1` and
+returned by branches that need one type until all record slots have
+contributed their evidence. Directly displayed alternatives supply no
+such link. A list filter can compare `code = 1` and
 `code = backup` while a column tests `code = 'waiting'`. Both properties
 stay Text. An inferred number must not become a requirement on another
 property before the reader has seen the column.

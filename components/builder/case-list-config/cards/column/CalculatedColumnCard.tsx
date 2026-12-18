@@ -36,6 +36,7 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { deepEqual } from "@/lib/doc/deepEqual";
+import { columnExpressionOptions } from "@/lib/doc/hooks/predicateVerdicts";
 import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
 import { useModule } from "@/lib/doc/hooks/useEntity";
 import type { Column } from "@/lib/domain";
@@ -48,6 +49,7 @@ import {
 import {
 	resolveSearchResultDetailText,
 	searchResultCalculationCanRun,
+	searchResultCalculationNeedsWebApps,
 } from "@/lib/domain/searchResultDetail";
 import { asUuid } from "@/lib/domain/uuid";
 import type { ColumnEditContext } from "../../columnEditorSchemas";
@@ -93,6 +95,8 @@ export function CalculatedColumnCard({
 	const canLimitToSearch =
 		module &&
 		searchOnlyCalculation &&
+		(appSettings.runsOnlyOn === "web-apps" ||
+			!searchResultCalculationNeedsWebApps(module, searchOnlyCalculation)) &&
 		searchResultCalculationCanRun(module, {
 			...value,
 			searchResultCalculation: searchOnlyCalculation,
@@ -368,6 +372,7 @@ export function CalculatedColumnCard({
 						<p role="status">This field is no longer available.</p>
 					) : (
 						<ExpressionSlotEditor
+							{...columnExpressionOptions(value)}
 							slot={{
 								entity: "module",
 								uuid: ctx.moduleUuid,
@@ -399,6 +404,7 @@ export function CalculatedColumnCard({
 						Calculation on Search results
 					</div>
 					<ExpressionSlotEditor
+						{...columnExpressionOptions(value)}
 						slot={{
 							entity: "module",
 							uuid: ctx.moduleUuid,

@@ -1,9 +1,9 @@
 // lib/preview/engine/viewerLocation.ts
 //
 // The rule a running list follows for `here()` while the viewer's position
-// moves. A calculated column that holds `here()` runs in Postgres with the
-// position as a bound parameter, so the question here is only WHEN the list
-// reads again and when the browser may stop watching. CommCare Android's
+// moves. The display query and Android's Results fields share the same
+// position. This decides when the list reads again and when the browser
+// may stop watching. CommCare Android's
 // handler is the one CommCare rule for a moving position (Formplayer reads
 // whatever the browser sent with each request and watches nothing), so
 // Preview follows it, read at the android pin:
@@ -83,13 +83,15 @@ export function positionSettles(accuracy: number | undefined): boolean {
  * Whether a screen of this case list shows a calculated column whose tree
  * holds `here()`. `"list"` is Results: every column on the list of a list
  * without a tile, and the columns shown in Results for a tile list. `"detail"` is the
- * case's Details. A column the screen never shows asks for no position,
+ * case's Details. Only a completed Search runs its Results expression.
+ * A column the screen never shows asks for no position,
  * as Android turns its location on only when a list evaluates `here()`.
  */
 export function columnsReadHere(
 	config: CaseListConfig | undefined,
 	screen: "list" | "detail",
 	order?: CaseListOrderPlan,
+	completedSearch = false,
 ): boolean {
 	if (config === undefined) return false;
 	const calculations =
@@ -117,7 +119,11 @@ export function columnsReadHere(
 					columnSortRuns(column, order))) ||
 			(column.kind === "calculated" &&
 				columnShowsOn(column, config, screen, order) &&
-				expressionReadsHere(column.expression)),
+				expressionReadsHere(
+					completedSearch && column.searchResultCalculation
+						? column.searchResultCalculation.expression
+						: column.expression,
+				)),
 	);
 }
 

@@ -93,7 +93,7 @@ import {
 } from "./platforms";
 import { firstMenuCaseRead } from "./postSubmit";
 import { expressionSlotValues } from "./referenceSlots";
-import { searchResultAlwaysReadsAnswer } from "./searchResultDetail";
+import { searchResultCalculationNeedsWebApps } from "./searchResultDetail";
 import {
 	answerRequiresAndroid,
 	submittedElementNameNeedsAndroid,
@@ -970,8 +970,9 @@ function moduleUses(
 			wanted("search-result-detail-text") &&
 			(column.searchResultDetail ||
 				(column.searchResultCalculation &&
-					searchResultAlwaysReadsAnswer(
-						column.searchResultCalculation.expression,
+					searchResultCalculationNeedsWebApps(
+						module,
+						column.searchResultCalculation,
 					)))
 		)
 			uses.push(

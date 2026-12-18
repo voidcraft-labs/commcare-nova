@@ -99,7 +99,6 @@ import {
 	input,
 	type Literal,
 	literal,
-	reasonFor,
 	SESSION_USER_FIELD_PATTERN,
 	type SessionContextField,
 	type SlotConstraint,
@@ -155,13 +154,12 @@ import {
 	chosenCaseValueChoices,
 	classifyLiteralShape,
 	computeModeAdmission,
-	constraintAdmitsType,
 	describeLiteralShapeReplacement,
 	describeTermModeReplacement,
 	LITERAL_SHAPE_LABELS,
-	LITERAL_SHAPE_TYPE,
 	type LiteralShape,
 	literalHasMeaningfulContent,
+	literalShapeAdmission,
 	literalsMatch,
 	type ModeAdmission,
 	propertyFilterFor,
@@ -736,7 +734,15 @@ function EditableTermCard({
 						setTriggerRef={setSourceTriggerRef}
 						literalShape={literalValue === null ? undefined : literalShape}
 						onLiteralShapeChange={requestLiteralShape}
-						literalConstraint={constraint}
+						admitLiteralShape={(shape) =>
+							literalShapeAdmission(
+								shape,
+								constraint,
+								(next) =>
+									admitReplacement?.(next) ??
+									ctx.admitExpressionChange?.(path, next),
+							)
+						}
 					/>
 					<TermBodyInput
 						term={term}
@@ -932,7 +938,9 @@ interface ModeMenuProps {
 	readonly setTriggerRef: (target: HTMLButtonElement | null) => void;
 	readonly literalShape?: LiteralShape;
 	readonly onLiteralShapeChange: (shape: LiteralShape) => void;
-	readonly literalConstraint: SlotConstraint;
+	readonly admitLiteralShape: (
+		shape: LiteralShape,
+	) => ExpressionChangeAdmission;
 }
 
 function ModeMenu({
@@ -949,7 +957,7 @@ function ModeMenu({
 	setTriggerRef,
 	literalShape,
 	onLiteralShapeChange,
-	literalConstraint,
+	admitLiteralShape,
 }: ModeMenuProps) {
 	const triggerId = useId();
 	const ctx = usePredicateEditContext();
@@ -1171,7 +1179,7 @@ function ModeMenu({
 							<LiteralShapeSubmenu
 								shape={literalShape}
 								onSelect={onLiteralShapeChange}
-								constraint={literalConstraint}
+								admit={admitLiteralShape}
 							/>
 						)}
 						{computedItems !== undefined && (
@@ -1933,11 +1941,11 @@ interface PendingLiteralShapeChange {
 function LiteralShapeSubmenu({
 	shape,
 	onSelect,
-	constraint,
+	admit,
 }: {
 	readonly shape: LiteralShape;
 	readonly onSelect: (shape: LiteralShape) => void;
-	readonly constraint: SlotConstraint;
+	readonly admit: (shape: LiteralShape) => ExpressionChangeAdmission;
 }) {
 	const items: readonly LiteralShape[] = [
 		"text",
@@ -1948,7 +1956,6 @@ function LiteralShapeSubmenu({
 		"datetime",
 		"time",
 	];
-	const reason = reasonFor(constraint);
 	return (
 		<>
 			<div
@@ -1969,14 +1976,11 @@ function LiteralShapeSubmenu({
 				<DropdownMenuSubContent>
 					{items.map((s) => {
 						const isActive = s === shape;
-						const admitted = constraintAdmitsType(
-							constraint,
-							LITERAL_SHAPE_TYPE[s],
-						);
+						const verdict = admit(s);
 						return (
 							<DropdownMenuItem
 								key={s}
-								disabled={!admitted}
+								disabled={!verdict.admitted}
 								onClick={() => onSelect(s)}
 								className={
 									isActive
@@ -1986,9 +1990,9 @@ function LiteralShapeSubmenu({
 							>
 								<span className="flex-1 text-left min-w-0">
 									<div className="break-words">{LITERAL_SHAPE_LABELS[s]}</div>
-									{!admitted && (
+									{!verdict.admitted && (
 										<div className="break-words text-xs text-nova-text-muted">
-											{reason}
+											{verdict.reason}
 										</div>
 									)}
 								</span>

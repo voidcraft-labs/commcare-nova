@@ -44,18 +44,188 @@ import {
 	type Module,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	type Expression,
+	type ExpressionContext,
+	type ScalarType,
+	scalarDataType,
+	slotContext,
+	typeOf,
+	visitColumnOutputs,
+} from "@/lib/domain/expression";
+import { distanceTextAdmits } from "@/lib/domain/expression/coordinateText";
+import {
+	compareEqual,
+	toNumber,
+	xpathToString,
+} from "@/lib/preview/xpath/coerce";
+import { UnknownDayNumberEpochError } from "@/lib/preview/xpath/coreDays";
+import { CoreUnroundableDateError } from "@/lib/preview/xpath/types";
 import { caseListOrderOptions } from "../../../suite/case-list/orderPlanOptions";
 import { type ValidationError, validationError } from "../../errors";
+import type { LookupTypeIndex } from "../../lookupTypeContext";
 import {
 	caseListColumnLabel,
 	describeColumn,
 	validationContextFor,
 } from "./shared";
 
+/** Keep fixed arithmetic numeric until Core's string or concat converts it.
+ * A case read, a date needing the worker's zone or any other calculation
+ * leaves the text unknown. */
+function fixedDistanceText(expression: Expression): string | undefined {
+	function text(node: Expression): string | undefined {
+		const value = fixed(node);
+		return value === undefined ? undefined : xpathToString(value);
+	}
+
+	function numeric(node: Expression): number | undefined {
+		const value = fixed(node);
+		if (value === undefined) return;
+		try {
+			return toNumber(value, "unknown");
+		} catch (error) {
+			if (
+				error instanceof UnknownDayNumberEpochError ||
+				error instanceof CoreUnroundableDateError
+			)
+				return;
+			throw error;
+		}
+	}
+
+	function fixed(node: Expression): string | number | boolean | undefined {
+		switch (node.kind) {
+			case "term": {
+				if (node.term.kind !== "literal") return;
+				// wireLiteral quotes even Boolean literals. true() and false()
+				// below supply actual Booleans to a numeric conversion.
+				const value = node.term.value;
+				return typeof value === "number" ? value : String(value ?? "");
+			}
+			case "match-all":
+			case "match-none":
+				return node.kind === "match-all";
+			case "concat": {
+				const parts: string[] = [];
+				for (const part of node.parts) {
+					const result = text(part);
+					if (result === undefined) return;
+					parts.push(result);
+				}
+				return parts.join("");
+			}
+			case "call": {
+				if (node.args.length !== 1) return;
+				if (node.fn === "string") return text(node.args[0]);
+				if (node.fn === "number") return numeric(node.args[0]);
+				if (node.fn !== "int") return;
+				const value = numeric(node.args[0]);
+				return value === undefined ? undefined : Math.trunc(value);
+			}
+			case "double":
+				return numeric(node.value);
+			case "negate": {
+				const value = numeric(node.value);
+				return value === undefined ? undefined : -value;
+			}
+			case "arith": {
+				const left = numeric(node.left);
+				const right = numeric(node.right);
+				if (left === undefined || right === undefined) return;
+				switch (node.op) {
+					case "+":
+						return left + right;
+					case "-":
+						return left - right;
+					case "*":
+						return left * right;
+					case "div":
+						return left / right;
+					case "mod":
+						return left % right;
+					case "quotient":
+						// fromExpression emits a zero check and a signed remainder.
+						return compareEqual(right, 0, "unknown")
+							? left / right
+							: (left - (left % right)) / right;
+				}
+			}
+		}
+	}
+
+	return text(expression);
+}
+
+export function invalidMixedDistanceResult(
+	expression: Expression,
+	ctx: ExpressionContext,
+): ScalarType | "invalid-coordinates" | undefined {
+	if (!typeOf(expression, ctx)?.mixedColumnOutput) return;
+	return mixedDistanceResult(expression, ctx).failure;
+}
+
+/** Core compares the selected value, before any conversion to display text.
+ * A text property may hold coordinates. A number or a Boolean on another
+ * branch cannot. The picker also needs to know whether a location is among
+ * the possible results. Check the outputs, never the guard or switch subject. */
+export function mixedDistanceResult(
+	expression: Expression,
+	ctx: ExpressionContext,
+): {
+	readonly hasLocation: boolean;
+	readonly failure: ScalarType | "invalid-coordinates" | undefined;
+} {
+	let hasLocation = false;
+	let failure: ScalarType | "invalid-coordinates" | undefined;
+	visitColumnOutputs(expression, (output, possiblyBlank) => {
+		if (failure !== undefined) return;
+		const text = fixedDistanceText(output);
+		if (!text) possiblyBlank?.();
+		if (text === "") return;
+		const type = scalarDataType(typeOf(output, ctx)?.data);
+		if (type === "geopoint") hasLocation = true;
+		if (!distanceComparisonAdmits(type)) {
+			failure = type;
+			return;
+		}
+		if (text !== undefined && !distanceTextAdmits(text))
+			failure = "invalid-coordinates";
+	});
+	return { hasLocation, failure };
+}
+
+function invalidDistanceResult(
+	doc: BlueprintDoc,
+	uuid: Uuid,
+	column: Extract<Column, { kind: "calculated" }>,
+	lookupTables?: LookupTypeIndex,
+): ScalarType | "invalid-coordinates" | undefined {
+	function invalid(expression: Expression, branch?: "search-result") {
+		const ctx = slotContext(
+			doc,
+			{
+				entity: "module",
+				uuid,
+				slot: "case_list_column_expression",
+				member: { columnUuid: column.uuid, ...(branch && { branch }) },
+			},
+			lookupTables,
+		);
+		return ctx && invalidMixedDistanceResult(expression, ctx);
+	}
+	const result = column.searchResultCalculation;
+	return (
+		(result?.searchOnly ? undefined : invalid(column.expression)) ??
+		(result && invalid(result.expression, "search-result"))
+	);
+}
+
 export function sortPropertyOwnership(
 	mod: Module,
 	moduleUuid: Uuid,
 	doc: BlueprintDoc,
+	lookupTables?: LookupTypeIndex,
 ): ValidationError[] {
 	const config = mod.caseListConfig;
 	if (config === undefined) return [];
@@ -88,10 +258,19 @@ export function sortPropertyOwnership(
 		const landing = landingField(plan, rule.landsOn);
 		const translated =
 			landing?.key?.kind === "distance-calculated" && landing.key.unbound;
+		const invalid =
+			!translated && column.kind === "calculated"
+				? invalidDistanceResult(doc, moduleUuid, column, lookupTables)
+				: undefined;
 		const valueType = translated
 			? undefined
-			: caseListColumnValueType(column, caseProperties, options);
-		if (!translated && distanceComparisonAdmits(valueType)) continue;
+			: (invalid ?? caseListColumnValueType(column, caseProperties, options));
+		if (
+			!translated &&
+			valueType !== "invalid-coordinates" &&
+			distanceComparisonAdmits(valueType)
+		)
+			continue;
 		const columnIndex = indexByUuid.get(column.uuid) ?? -1;
 		errors.push(
 			validationError(
@@ -99,7 +278,9 @@ export function sortPropertyOwnership(
 				"module",
 				translated
 					? `The order rule on ${describeColumn(column, columnIndex)} in module "${mod.name}" orders by distance, but that column shows translated labels. Choose a column that holds a location to put nearby cases first.`
-					: `The order rule on ${describeColumn(column, columnIndex)} in module "${mod.name}" orders by distance, but that column holds ${valueType} values, which are never a location. Choose a column that holds a location to put nearby cases first.`,
+					: valueType === "invalid-coordinates"
+						? `The calculation for ${describeColumn(column, columnIndex)} in module "${mod.name}" can return text that distance ordering cannot read as coordinates. You can return a location or a blank instead.`
+						: `The order rule on ${describeColumn(column, columnIndex)} in module "${mod.name}" orders by distance, but that column can hold ${valueType} values. Choose a column that holds a location to put nearby cases first.`,
 				location,
 				{
 					...columnDetails(column, columnIndex),

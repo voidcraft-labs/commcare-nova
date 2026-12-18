@@ -136,6 +136,9 @@ export function PersistentCaseTile(props: PersistentCaseTileProps) {
 			doc: blueprint,
 			moduleUuid,
 			reading: searchReading === undefined ? "casedb" : "results",
+			completedSearch:
+				resultDetail !== undefined &&
+				(selectionMenuUuid === undefined || selectionMenuUuid === moduleUuid),
 		},
 	);
 	/* A tile reads a link column as the platform's list draws it. */
@@ -314,6 +317,9 @@ function InlineCaseDetails({
 			doc: blueprint,
 			moduleUuid,
 			reading: searchReading ? "results" : "casedb",
+			completedSearch:
+				resultDetail !== undefined &&
+				(selectionMenuUuid === undefined || selectionMenuUuid === moduleUuid),
 		},
 	);
 	if (state.kind === "idle" || state.kind === "loading")

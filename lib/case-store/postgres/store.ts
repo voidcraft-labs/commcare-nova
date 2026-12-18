@@ -70,6 +70,7 @@ import { isDeepStrictEqual } from "node:util";
 import type Ajv2020 from "ajv/dist/2020";
 import type { ValidateFunction } from "ajv/dist/2020";
 import {
+	type AliasableExpression,
 	type AliasedExpression,
 	type Insertable,
 	type InsertObject,
@@ -108,6 +109,7 @@ import {
 	schemaForDataType,
 } from "@/lib/domain/expression/jsonSchema";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	caseDatetimeValue,
 	paddedTimeOfDay,
@@ -156,7 +158,10 @@ import {
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { compileDetailCaseCollection } from "../sql/compileDetailCaseCollection";
 import { compileDetailPlaceCollection } from "../sql/compileDetailPlaceCollection";
-import { rowEffects } from "../sql/compileExpression";
+import {
+	compileMixedRecordColumnValue,
+	rowEffects,
+} from "../sql/compileExpression";
 import { compileLookupCollection } from "../sql/compileLookup";
 import type {
 	CaseIndicesTable,
@@ -204,6 +209,7 @@ import type {
 	MigrationReport,
 	ParkedValueEntry,
 	PrivateCaseColumn,
+	ProjectSearchSort,
 	QueryArgs,
 	RelatedRead,
 	ResetSampleDataArgs,
@@ -239,6 +245,7 @@ import {
 	indexedSearchCondition,
 	searchPopulationIds,
 } from "./searchPopulation";
+import { prepareSearchSort, type SearchSortProjection } from "./searchSort";
 import {
 	compileOrderCalculation,
 	displayedRows,
@@ -684,9 +691,10 @@ function detailRecordsHaveValues(
 	context: ExpressionCompileContext,
 ) {
 	const values = reads.map(({ expression, showOwner, display }) => {
-		const raw = compileDeviceTextExpression(
+		const raw = compileRecordColumnValue(
 			expression,
 			showOwner ? { ...context, showColumnOwnerName: true } : context,
+			"text",
 		);
 		const shown =
 			display === "distance"
@@ -1052,9 +1060,6 @@ export class PostgresCaseStore implements CaseStore {
 					: [],
 			),
 		);
-		const calculated = (args.calculated ?? []).filter(
-			(column) => !ordered.has(column.uuid) && !isDeferredWait(column),
-		);
 		const distances = new Map(
 			(args.sort ?? []).flatMap((key) =>
 				key.kind === "distance" && key.mode !== "display"
@@ -1154,6 +1159,35 @@ export class PostgresCaseStore implements CaseStore {
 					),
 				}),
 		};
+
+		// Web Apps reads the submitted prompts in the Results template.
+		// A mixed field is already the text its sort compares. Share it with
+		// the display, retaining native display types for other calculations.
+		const resultSorts = new Map<string, AliasableExpression<unknown>>();
+		for (const key of args.sort ?? []) {
+			if (
+				key.kind !== "expression" ||
+				!key.resultColumnUuid ||
+				!key.resultSearchAnswers ||
+				resultSorts.has(key.resultColumnUuid)
+			)
+				continue;
+			const value = compileMixedRecordColumnValue(key.expression, {
+				...exprCtx,
+				bindings: {
+					...exprCtx.bindings,
+					searchInputs: key.resultSearchAnswers,
+				},
+				deviceCaseCalculation: true,
+			});
+			if (value) resultSorts.set(key.resultColumnUuid, value);
+		}
+		const calculated = (args.calculated ?? []).filter(
+			(column) =>
+				!ordered.has(column.uuid) &&
+				!resultSorts.has(column.uuid) &&
+				!isDeferredWait(column),
+		);
 
 		// Calculated-column aliases are EMITTED with a fixed prefix so
 		// they cannot collide with any `cases` column the
@@ -1454,6 +1488,7 @@ export class PostgresCaseStore implements CaseStore {
 			creator,
 			display,
 			eagerSortValues,
+			resultSorts,
 		};
 	}
 
@@ -1600,20 +1635,7 @@ export class PostgresCaseStore implements CaseStore {
 				ids,
 				supporting,
 			);
-			return read(
-				{
-					...device,
-					...(args.datumOrder && {
-						leadingOrder: sql<number>`array_position(${ids}::text[], c.case_id)`,
-					}),
-				},
-				tx,
-				{
-					tx,
-					primary: ids,
-					supporting,
-				},
-			);
+			return read(device, tx, { tx, primary: ids, supporting });
 		};
 		return transaction === undefined
 			? this.dataTransaction(resolve, true)
@@ -1626,8 +1648,12 @@ export class PostgresCaseStore implements CaseStore {
 		request: CaseSearchRequest,
 		ids: readonly string[],
 		supporting: SearchSupportingCases,
+		eligibleIds?: readonly string[],
 	) {
-		const test = request.resultCondition;
+		// The datum has already tested these IDs. Narrow only the listed
+		// rows, keeping the original response for positions and calculations.
+		const test =
+			eligibleIds === undefined ? request.resultCondition : undefined;
 		const nodeTest = test !== undefined && needsCaseDatumNodeTest(test);
 		const device = this.buildCaseSelect(
 			{
@@ -1649,11 +1675,17 @@ export class PostgresCaseStore implements CaseStore {
 		// A primary hit can itself carry an author-written property of
 		// that name. Core unpacks its text and converts it to boolean.
 		const qb = device.qb
-			.where(sql<boolean>`c.case_id = any(${ids}::text[])`)
+			.where(sql<boolean>`c.case_id = any(${eligibleIds ?? ids}::text[])`)
 			.where(
 				sql<boolean>`coalesce(c.properties ->> 'commcare_is_related_case', '') = ''`,
 			);
-		return { ...device, qb };
+		return {
+			...device,
+			qb,
+			...(args.datumOrder && {
+				leadingOrder: sql<number>`array_position(${ids}::text[], c.case_id)`,
+			}),
+		};
 	}
 
 	/** Resolve the exact primary hits, including the order returned to the
@@ -1746,6 +1778,7 @@ export class PostgresCaseStore implements CaseStore {
 			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
+		projectSort?: ProjectSearchSort,
 	): Promise<SearchResultsPage> {
 		if (grouping !== undefined && args.datumOrder)
 			throw new Error(
@@ -1758,11 +1791,14 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 			);
 		return this.withCaseSelect(args, async (built, tx, response) => {
-			if (response === undefined)
+			const request = args.searchPopulation?.request;
+			if (response === undefined || request === undefined)
 				throw new Error("A search result page requires a completed request.");
 			const primaryCount = response.primary.length;
 			const instance =
-				capture === true || capture === "instance-and-offered-primary-ids"
+				projectSort !== undefined ||
+				capture === true ||
+				capture === "instance-and-offered-primary-ids"
 					? await this.readSearchInstanceByIds(
 							response.tx,
 							args.appId,
@@ -1789,6 +1825,28 @@ export class PostgresCaseStore implements CaseStore {
 				limit === undefined || total === 0
 					? 0
 					: Math.min(offset, Math.floor((total - 1) / limit) * limit);
+			// Android projects sort values for the whole eligible list. A
+			// condition that draws also needs one set across the count, the
+			// page and any grouped page adjustment, even without a device sort.
+			const eligible = built.qb.clearSelect();
+			const condition = request.resultCondition;
+			const caseIds =
+				projectSort || (condition && drawsPerCaseRowCheck(condition))
+					? (await eligible.select("c.case_id").execute()).map(
+							(row) => row.case_id,
+						)
+					: undefined;
+			const selection =
+				caseIds && condition
+					? this.buildSearchResultCaseSelect(
+							response.tx,
+							args,
+							request,
+							response.primary,
+							response.supporting,
+							caseIds,
+						)
+					: built;
 			if (grouping && limit !== undefined) {
 				const pageAt = (groupOffset: number) =>
 					this.readCaseGroups(
@@ -1798,7 +1856,7 @@ export class PostgresCaseStore implements CaseStore {
 							groupLimit: limit,
 							groupOffset,
 						},
-						built,
+						selection,
 						tx,
 					);
 				let page = await pageAt(offset);
@@ -1815,14 +1873,26 @@ export class PostgresCaseStore implements CaseStore {
 					grouped: page,
 				};
 			}
-			const counted = await built.qb
-				.clearSelect()
-				.select((eb) => eb.fn.countAll<string>().as("total"))
-				.executeTakeFirstOrThrow();
-			const totalRows = Number(counted.total);
+			const totalRows =
+				caseIds?.length ??
+				Number(
+					(
+						await eligible
+							.select((eb) => eb.fn.countAll<string>().as("total"))
+							.executeTakeFirstOrThrow()
+					).total,
+				);
+			const projected =
+				projectSort && instance && caseIds?.length
+					? await prepareSearchSort(response.tx, projectSort(instance, caseIds))
+					: undefined;
 			const position = clamp(totalRows);
 			const rows = totalRows
-				? await this.readCasePage({ ...args, offset: position }, built)
+				? await this.readCasePage(
+						{ ...args, offset: position },
+						selection,
+						projected,
+					)
 				: [];
 			return {
 				primaryCount,
@@ -2232,7 +2302,7 @@ export class PostgresCaseStore implements CaseStore {
 				const display = calculated.map((column) =>
 					("deviceText" in column
 						? compileDeviceTextExpression(column.expression, rowContext)
-						: compileExpression(column.expression, rowContext)
+						: compileRecordColumnValue(column.expression, rowContext, "fixture")
 					).as(`__nova_calc__${column.uuid}`),
 				);
 				if (args.visibleWhenAny)
@@ -2586,7 +2656,9 @@ export class PostgresCaseStore implements CaseStore {
 			creator,
 			display,
 			eagerSortValues,
+			resultSorts,
 		}: CaseSelect,
+		projected?: SearchSortProjection,
 	): Promise<CaseRowWithCalculated[]> {
 		// Each sort value is a hidden column of the filtered read, so it is
 		// computed only for the rows the list holds; the query around it
@@ -2605,6 +2677,8 @@ export class PostgresCaseStore implements CaseStore {
 							args.limit !== undefined && {
 								filterWholeList: sql<boolean>`count(*) over () <= ${args.limit}`,
 							}),
+						projected,
+						resultSorts,
 						// Creation time and then the case ID end the order, so it
 						// is total and every page of one list is a window of one
 						// order: no row shows on two pages or on none.
@@ -3490,6 +3564,7 @@ export class PostgresCaseStore implements CaseStore {
 			calcAliases,
 			display,
 			eagerSortValues,
+			resultSorts,
 			creator,
 		}: CaseSelect,
 		db: Kysely<Database>,
@@ -3537,6 +3612,7 @@ export class PostgresCaseStore implements CaseStore {
 			.select(selectedKeys.as(GROUP_CONNECTIONS_ALIAS));
 		const sorted = args.sort?.length
 			? sortedBy(args.sort, exprCtx, args.caseType, {
+					resultSorts,
 					// Ascending and descending dense ranks add to the number
 					// of groups plus one, whatever the number of cases in each.
 					...(args.filterBeforeSort && {

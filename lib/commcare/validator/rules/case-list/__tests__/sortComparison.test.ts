@@ -15,9 +15,23 @@ import {
 	type CalculatedSort,
 	type CaseProperty,
 	type Column,
+	calculatedColumn,
 	plainColumn,
 } from "@/lib/domain";
-import { prop, term } from "@/lib/domain/expression";
+import {
+	arith,
+	coalesce,
+	concat,
+	double,
+	type Expression,
+	eq,
+	ifExpr,
+	literal,
+	matchNone,
+	prop,
+	qualifiedLiteral,
+	term,
+} from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { runHistoryStep } from "@/lib/routing/historyStep";
 import { findings } from "./caseListRuleFixture";
@@ -271,6 +285,142 @@ describe("blank values in an order calculation", () => {
 });
 
 describe("distance", () => {
+	const guard = eq(prop("patient", "case_name"), literal("Ada"));
+	const point = term(prop("patient", "score"));
+	const distance = (fallback: Expression, selected: Expression = point) =>
+		listDoc({
+			property: score("geopoint"),
+			columns: [
+				calculatedColumn(
+					testUuid("where"),
+					"Where",
+					ifExpr(guard, selected, fallback),
+					{ sort: { direction: "asc", priority: 0, comparator: "distance" } },
+				),
+			],
+		});
+
+	it("checks each calculated result while letting a guard choose between location values", () => {
+		for (const valid of ["", "1 2", "1.0  -2 3 4 ", "0x1p2 9e3"])
+			expect(findings(distance(term(literal(valid))))).toEqual([]);
+		expect(findings(distance(guard, term(literal(2))))).toMatchObject([
+			{
+				code: "CASE_LIST_DISTANCE_NEEDS_LOCATION",
+				details: {
+					columnUuid: testUuid("where"),
+					shape: "not-a-location",
+					valueType: "int",
+				},
+			},
+		]);
+	});
+
+	it("reads fixed distance text with Core's number and blank spellings and leaves case values open", () => {
+		for (const valid of [
+			concat(term(literal(1)), term(literal(" ")), term(literal(-2.5))),
+			// Core writes a number within 1e-12 of zero as "0".
+			concat(term(literal(1e-13)), term(literal(".5 2"))),
+			concat(term(literal(null)), term(qualifiedLiteral("1 2", "text"))),
+			coalesce(
+				ifExpr(
+					guard,
+					concat(term(literal(1)), term(literal(" 2"))),
+					term(literal("3 4")),
+				),
+				term(literal("never a location")),
+			),
+			concat(term(prop("patient", "case_name")), term(literal(" 2"))),
+			ifExpr(matchNone(), concat(term(literal(1)), term(literal(2))), point),
+		])
+			expect(findings(distance(valid)), JSON.stringify(valid)).toEqual([]);
+	});
+
+	function expectInvalidCoordinates(value: Expression) {
+		expect(findings(distance(value)), JSON.stringify(value)).toMatchObject([
+			{
+				code: "CASE_LIST_DISTANCE_NEEDS_LOCATION",
+				details: {
+					columnUuid: testUuid("where"),
+					valueType: "invalid-coordinates",
+				},
+			},
+		]);
+	}
+
+	it("checks fixed numeric conversions and arithmetic in distance text", () => {
+		const one = term(literal(1));
+		const two = term(literal(2));
+		const numeric = (value: Expression): Expression => ({
+			kind: "call",
+			fn: "number",
+			args: [value],
+		});
+		const joined = concat(one, numeric(two));
+		const sum = arith("+", two, term(literal(0)));
+		const suffix = term(literal(".5 2"));
+		const negative = term(literal(-5));
+		const fraction = arith("div", negative, two);
+		for (const valid of [
+			concat(one, term(literal(" ")), numeric(two)),
+			concat(arith("quotient", negative, two), suffix),
+			concat({ kind: "call", fn: "int", args: [fraction] }, suffix),
+			concat(numeric(term(prop("patient", "case_name"))), suffix),
+			concat(numeric(term(literal("1970-01-01"))), suffix),
+			ifExpr(matchNone(), joined, point),
+			coalesce(concat(numeric(one), term(literal(" 2"))), joined),
+		])
+			expect(findings(distance(valid)), JSON.stringify(valid)).toEqual([]);
+
+		for (const invalid of [
+			joined,
+			concat(one, sum),
+			concat(one, double(term(qualifiedLiteral("2", "text")))),
+			// Real division produces "-2.5.5 2". Whole division gives "-2.5 2".
+			concat(fraction, suffix),
+			// A tiny operand would round to "0" if formatted before multiplication.
+			concat(arith("*", term(literal(1e-13)), term(literal(5e12))), suffix),
+			// Core reads exponent text as NaN, so this produces "1NaN 3".
+			concat(one, numeric(term(literal("1e2"))), term(literal(" 3"))),
+		])
+			expectInvalidCoordinates(invalid);
+		expect(findings(distance(sum))).toMatchObject([
+			{
+				code: "CASE_LIST_DISTANCE_NEEDS_LOCATION",
+				details: { valueType: "int" },
+			},
+		]);
+	});
+
+	it("refuses invalid fixed distance text even inside a nested concatenation", () => {
+		for (const invalid of [
+			...["Pending", "1,2", "1 2 3 4 5", "1 pending", true].map((value) =>
+				term(literal(value)),
+			),
+			concat(term(literal(1)), term(literal(2))),
+			coalesce(
+				ifExpr(
+					guard,
+					concat(term(literal(1)), term(literal(" 2"))),
+					term(literal("")),
+				),
+				term(literal("missing location")),
+			),
+			concat(term(literal("1 ")), concat(term(literal(2)), term(literal("x")))),
+			concat(term(literal("1 ")), term(qualifiedLiteral("pending", "text"))),
+			concat(term(literal("1 ")), term(literal(null))),
+			concat(term(literal("1 ")), term(literal(false))),
+			concat(term(literal("1 ")), matchNone()),
+			concat(term(literal(1)), {
+				kind: "call",
+				fn: "string",
+				args: [{ kind: "negate", value: term(literal(0)) }],
+			}),
+			// Core produces "2.0E-4e2 3". JavaScript would accept "0.0002e2 3".
+			concat(term(literal(0.0002)), term(literal("e2 3"))),
+		])
+			expectInvalidCoordinates(invalid);
+	});
+
 	const distanceOn = (property: CaseProperty) =>
 		listDoc({
 			property,

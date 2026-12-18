@@ -43,15 +43,13 @@
 import { useCallback, useMemo } from "react";
 import { useBuilderLookupCatalog } from "@/components/builder/lookup/catalogContext";
 import { useValidityPropagator } from "@/components/builder/shared/useInnerValidityShadow";
-import {
-	expressionEditVerdict,
-	type PredicateEditVerdict,
-} from "@/lib/doc/hooks/predicateVerdicts";
+import type { CandidateEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
 import type { CaseType, UserProperty } from "@/lib/domain";
 import {
 	ANY_CONSTRAINT,
 	type Expression,
 	type ExpressionContext,
+	outputSlotConstraint,
 	type SlotConstraint,
 } from "@/lib/domain/expression";
 import { buildValidityIndex, PredicateEditProvider } from "./editorContext";
@@ -61,8 +59,8 @@ import type { EditorFormFieldDecl } from "./formFieldPresentation";
 import type { EditorLookupTableDecl } from "./lookupTablePresentation";
 import { ROOT_PATH } from "./path";
 import { ExpressionPicker } from "./primitives/ExpressionPicker";
-import { replaceExpressionNodeAtPath } from "./ruleNavigation";
 import type { EditorSearchInputDecl } from "./searchInputPresentation";
+import { workbenchExpressionAdmission } from "./workbenchAdmission";
 
 interface ExpressionCardEditorProps {
 	readonly expressionContext: ExpressionContext;
@@ -104,10 +102,7 @@ interface ExpressionCardEditorProps {
 	 */
 	readonly constraint?: SlotConstraint;
 	/** Optional whole-candidate admission owned by the mounting surface. */
-	readonly candidateEditVerdict?: (
-		candidate: Expression,
-		context: ExpressionContext,
-	) => PredicateEditVerdict;
+	readonly candidateEditVerdict?: CandidateEditVerdict;
 	/**
 	 * Surfaces the boolean validity verdict to the parent on every
 	 * onChange. The editor authors valid by construction: no sequence
@@ -158,26 +153,14 @@ export function ExpressionCardEditor({
 
 	const validityIndex = useMemo(() => buildValidityIndex(errors), [errors]);
 	const admitRuntimeExpression = useCallback(
-		(path: readonly (string | number)[], next: Expression) => {
-			const candidate = replaceExpressionNodeAtPath(value, path, {
-				family: "expression",
-				value: next,
-			});
-			const verdict = expressionEditVerdict(candidate, expressionContext);
-			const surfaceVerdict = verdict.ok
-				? candidateEditVerdict?.(candidate, expressionContext)
-				: undefined;
-			const finalVerdict = verdict.ok ? surfaceVerdict : verdict;
-			return finalVerdict === undefined || finalVerdict.ok
-				? ({ admitted: true } as const)
-				: ({
-						admitted: false,
-						reason: finalVerdict.reason,
-						...(finalVerdict.platform !== undefined && {
-							platform: finalVerdict.platform,
-						}),
-					} as const);
-		},
+		(path: readonly (string | number)[], next: Expression) =>
+			workbenchExpressionAdmission(
+				value,
+				path,
+				next,
+				expressionContext,
+				candidateEditVerdict,
+			),
 		[value, expressionContext, candidateEditVerdict],
 	);
 
@@ -206,7 +189,7 @@ export function ExpressionCardEditor({
 				value={value}
 				onChange={onChange}
 				path={ROOT_PATH}
-				constraint={constraint}
+				constraint={outputSlotConstraint(expressionContext, constraint)}
 			/>
 		</PredicateEditProvider>
 	);

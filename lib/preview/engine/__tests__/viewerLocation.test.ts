@@ -128,6 +128,36 @@ describe("columnsReadHere", () => {
 		expect(columnsReadHere(config([nested]), "list")).toBe(true);
 	});
 
+	it("watches only the visible branch of Android Search bindings", () => {
+		const results = config([
+			{
+				...calculatedColumn(uuid(), "Where I am", term(literal(""))),
+				searchResultCalculation: {
+					expression: {
+						kind: "concat",
+						parts: [{ kind: "here" }, term(literal("!"))],
+					},
+				},
+			},
+		]);
+		const browse = config([
+			{
+				...hereColumn(),
+				searchResultCalculation: { expression: term(literal("Match")) },
+			},
+		]);
+		for (const screen of ["list", "detail"] as const) {
+			expect(columnsReadHere(results, screen)).toBe(false);
+			expect(columnsReadHere(results, screen, undefined, true)).toBe(true);
+			expect(columnsReadHere(browse, screen)).toBe(true);
+			expect(columnsReadHere(browse, screen, undefined, true)).toBe(false);
+		}
+		results.columns[0].notOnList = true;
+		results.columns[0].visibleInList = false;
+		expect(columnsReadHere(results, "list", undefined, true)).toBe(false);
+		expect(columnsReadHere(results, "detail", undefined, true)).toBe(true);
+	});
+
 	it("requests position only if the named tile keeps the location calculation", () => {
 		const columns = NAMED_TILE_SLOTS.map((_, index) =>
 			plainColumn(uuid(), "case_name", `Name ${index}`),

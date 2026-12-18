@@ -213,6 +213,7 @@ async function contextFor(
 			androidDeviceId: state.androidDeviceId,
 		}),
 		rules: previewPlatformRules(state.platform),
+		...(state.locationFix && { viewerLocation: state.locationFix }),
 		// FormEngine workers inherit this process's local timezone. SQL must
 		// use it too, independently of the database connection's timezone.
 		clock: {
@@ -262,6 +263,7 @@ export type AppTestContext = Awaited<ReturnType<typeof contextFor>>;
 export function appTestSearchResultWorld(
 	context: AppTestContext,
 	state: Pick<AppTestSessionState, "deviceCases" | "personaUuid">,
+	taskCases?: AppTestSessionState["deviceCases"],
 ) {
 	const persona =
 		state.personaUuid && context.doc.personas?.[state.personaUuid];
@@ -269,7 +271,7 @@ export function appTestSearchResultWorld(
 		session: previewSessionValues(context.identity, context.device),
 		lookup: context.lookup,
 		caseDatabase: {
-			...state.deviceCases,
+			...(taskCases ?? state.deviceCases),
 			workerGroups: context.workerGroups,
 			locations: persona
 				? locationFixtureRows(context.doc, persona, context.locations)

@@ -21,6 +21,7 @@ import {
 	isListReplayLimitError,
 	isNegativeListWaitError,
 	isUuidLengthOverLimitError,
+	UnrepresentableSearchResultTextError,
 } from "@/lib/case-store";
 import {
 	PreviewDataRefusal,
@@ -37,6 +38,8 @@ export function serverPreviewDataRefusalOf(
 	if (error instanceof SurfacedDataRefusal) return error.refusal;
 	if (error instanceof AbsentWorkerFieldError)
 		return new PreviewDataRefusal(WORKER_INFORMATION_REFUSAL);
+	if (error instanceof UnrepresentableSearchResultTextError)
+		return new PreviewDataRefusal({ kind: "search-result-nul" });
 	if (isInvalidCaseLocationError(error))
 		return new PreviewDataRefusal({ kind: "invalid-case-location" });
 	if (isInvalidDistanceCenterError(error))
