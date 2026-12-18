@@ -1128,10 +1128,10 @@ index fbfbe9871..8977d050a 100644
          document = SimpleNamespace(hq_authored=True, first_publish_places=((CHANGE, disclosed),))
 diff --git a/proof/checks/test_mapping_choice_wording.py b/proof/checks/test_mapping_choice_wording.py
 new file mode 100644
-index 000000000..5d17ccdba
+index 000000000..a56d46a42
 --- /dev/null
 +++ b/proof/checks/test_mapping_choice_wording.py
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,217 @@
 +"""A moved ID mapping must still bind the right rule to its own wording in each HQ build."""
 +
 +import json
@@ -1273,9 +1273,13 @@ index 000000000..5d17ccdba
 +        (row.artifact.startswith("app_strings:") and ".enum." in row.at)
 +        or (row.artifact == "suite.xml" and row.at.startswith("/suite/detail[") and "/xpath[" in row.at)
 +    )]
-+    [sort] = [row for row in built_rows if row.at.endswith("/sort[1]/text[1]/xpath[1]/@function")]
-+    assert any(row.at.endswith("/locale[1]/@id") and row.before == OLD and row.after == NEW for row in built_rows)
-+    assert any(row.kind == "changed" and row.before == DORMANT and row.after == ACTIVE for row in built_rows)
++    sorts = [row for row in built_rows if row.at.endswith("/sort[1]/text[1]/xpath[1]/@function")]
++    assert len(sorts) == 1, [row.as_json() for row in built_rows]
++    for _, old, new, text in moves:
++        assert any(row.at.endswith("/locale[1]/@id") and row.before == old and row.after == new
++                   for row in built_rows), [row.as_json() for row in built_rows]
++        assert any(row.artifact == "app_strings:en" and row.at == f"/{pointer_token(new)}" and row.after == text
++                   and row.before == (DORMANT if new == NEW else None) for row in built_rows), built_rows
 +    unheld = []
 +    for check, rows in (("source", source_rows), ("proof2", built_rows)):
 +        accepted = _held(rows, check, sites, places)
@@ -1288,7 +1292,7 @@ index 000000000..5d17ccdba
 +    comparison.set("function", "if(stage = 'z', $ka, $kz)")
 +    wrong = {**after, "suite.xml": etree.tostring(suite)}
 +    damaged = changes.merged_sites(saved, wording.build_sites(before, wrong, saved))
-+    assert not _held([sort], "proof2", damaged, places)
++    assert not _held(sorts, "proof2", damaged, places)
 +    # The same property with a different comparison value cannot justify reminting a key.
 +    b["modules"][0]["case_details"]["short"]["columns"][1]["enum"][0]["key"] = "b"
 +    old = "m0.case_short.case_stage_2.enum.ka"

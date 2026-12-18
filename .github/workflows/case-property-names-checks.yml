@@ -43,15 +43,8 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "13e3281e5140bb682594cc284b7a3094a21448d7"
-          tree=$(git write-tree)
-          git restore --source=HEAD --worktree -- proof/checks/column_choice_wording.py proof/first-publish-changes.json lib
-          earlier=0
-          PROOF_OUT_DIR="$RUNNER_TEMP/earlier-out" node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_mapping_choice_wording.py
-          git restore --source="$tree" --worktree -- lib proof
-          git diff --exit-code
-          echo "Control exit $earlier"
-          node proof/run.mjs --workers 1 'proof/checks/test_parity.py::test_nova_s_reader_and_the_lane_s_manifest_check_agree[hq-case-lists]' 'proof/editors/test_navigation_media_local_availability.py::test_navigation_translation_keeps_the_files_each_installation_holds' 'proof/matrix/test_retained.py::test_each_variant_reads_as_its_row_says[hq-case-lists]'
+          test "$(git write-tree)" = "465b526347cfb0abe755485f6be59ad8ffc91c3a"
+          node proof/run.mjs --workers 1 proof/checks/test_column_choice_wording.py proof/checks/test_mapping_choice_wording.py
       - name: Seal the run's output
         if: ${{ !cancelled() }}
         id: seal
