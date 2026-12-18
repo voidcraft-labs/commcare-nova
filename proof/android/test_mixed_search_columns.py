@@ -1,4 +1,4 @@
-"""Android shows names locally and reads only the selected branch of each Search result."""
+"""Android can reach the Search calculation before loading the results."""
 
 import pytest
 

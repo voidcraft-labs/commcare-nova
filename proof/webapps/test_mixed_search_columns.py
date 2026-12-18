@@ -10,26 +10,28 @@ from proof.webapps.session import Session
 
 
 @pytest.mark.reader("webapps")
-@pytest.mark.parametrize("automatic", [True, False])
+@pytest.mark.parametrize("automatic,hidden", [(True, False), (False, False), (True, True)],
+                         ids=["automatic", "list-first", "hidden-automatic"])
 def test_web_apps_counts_the_same_root_before_and_after_search(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, automatic,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, automatic, hidden,
 ):
     document = webapps_documents["hq-search"]
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
-        mixed.roster_control(project, editor_driver, automatic=automatic)
+        mixed.roster_control(project, editor_driver, automatic=automatic, hidden=hidden)
+        searched = automatic and not hidden
         with project.released(formplayer_runner, database=mixed.database(document), label="roster") as release:
             release.hq.capture_search_fixtures = True
             route = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
                      *steps.arrive(any_screen=True), steps.SCREEN]
-            if automatic:
+            if searched:
                 route += [*steps.type_prompt(0, "north"), *steps.run_search(), *steps.arrive(any_screen=True), steps.SCREEN]
             run = Session(release, editor_driver).run(route, name="roster")
             evidence("roster", {"screens": run.screens, "dialogs": run.dialogs, "errors": run.page_errors})
             assert not run.page_errors and not run.dialogs, run.screens
             assert not any(step.get("missed") for step in run.outcomes), run.outcomes
-            assert bool(release.hq.searches) == automatic
+            assert bool(release.hq.searches) == searched
             rows = run.screens[-1]["list"]["rows"]
-            ids = mixed.MATCHES["north"] + (() if automatic else mixed.MATCHES["south"])
+            ids = mixed.MATCHES["north"] + (() if searched else mixed.MATCHES["south"])
             assert [(row["id"], row["cells"][1]["text"]) for row in rows] == [
                 (f"row-{key}", mixed.ROSTER_VALUE) for key in ids
             ]

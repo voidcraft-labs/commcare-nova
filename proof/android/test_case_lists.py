@@ -1788,9 +1788,6 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
         doc = reading["held"][0]["found"]
         module_uuid = doc["moduleOrder"][0]
         if sorted_inline:
-            field = "/menu/0/case_details/short/columns/0/field"
-            changes = [change["id"] for change in reading["firstPublishPlaces"] if field in change["places"]]
-            assert changes == (["empty-rows-guard"] if prompt_read == "sorted-string" else []), changes
             [ordered] = [item for item in doc["modules"][module_uuid]["caseListConfig"]["columns"]
                          if item["header"] == "Returned matches"]
             assert ordered["expression"]["kind"] == "if" and ordered["sort"]["priority"] == 0, ordered
@@ -1805,6 +1802,12 @@ def test_android_result_columns_read_the_returned_cases_without_search_answers(
             }],
         }}])
         application = edited["application"]
+        if sorted_inline:
+            field = "/menu/0/case_details/short/columns/0/field"
+            changes = [change["id"] for change in edited["firstPublishPlaces"] if field in change["places"]]
+            assert changes == (["empty-rows-guard"] if prompt_read == "sorted-string" else []), changes
+            observations["changes"] = edited["firstPublishPlaces"]
+            android_walk_evidence(observations)
         before = operations.held_app(unit, project.app_id)
         identities = [(menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]) for menu in before.modules]
         with author.step("publish-android-search-roster"):

@@ -15,6 +15,7 @@ from lxml import etree
 from proof.checks import parity
 from proof.editors import pages
 from proof.hq import operations
+from proof.matrix import ops
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import case_lists, search
 from proof.matrix.mixed_case_columns import published_columns
@@ -33,7 +34,7 @@ EDITED = "Visit status"
 ROSTER_VALUE = "R=1,C=1,X=1,remote"
 
 
-def roster_control(project, driver, *, automatic):
+def roster_control(project, driver, *, automatic, hidden=False):
     """Core expands a one-step absolute path from the current root at depth one.
 
     CaseDataInstance.hasTemplatePath starts at the first child and
@@ -49,6 +50,10 @@ def roster_control(project, driver, *, automatic):
         case_lists._column("name", "Name"),
         case_lists._column(text, "Route", useXpathExpression=True),
     ])
+    if hidden:
+        ops.set_json(author, project.app_id, "/modules/0/search_config/search_button_display_condition", "1 = 0")
+        search_config = operations.held_app(project.unit, project.app_id).modules[0].search_config
+        assert search_config.auto_launch and search_config.search_button_display_condition == "1 = 0"
 
 
 def database(document):
