@@ -41,12 +41,12 @@ jobs:
           set -euo pipefail
           base=c9618d08fbe727c6906a36727ae3e681ee751eee
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "c53b72f0f4e7444ad539dd78744e1ddfbc6370b0"
+          test "$(git write-tree)" = "a23036c4f08ae7a252ebc6e5c617a48e3cfc8444"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Recheck the reviewed lookup before each browser upload' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Reuse lookup condition results within each instance walk' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -67,30 +67,23 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Reproduce the stale browser confirmation with the previous request
+      - name: Count repeated reads of the same condition on the previous version
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
-          path=lib/deployment/__tests__/publishSequence.postgres.test.ts
+          path=lib/commcare/xpath/__tests__/formSyntax.test.ts
           trap 'git restore --source=HEAD --staged --worktree -- "$path" && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
           git restore --source="$candidate" --staged --worktree -- "$path"
-          sed -i 's/const stale = await publishHead({ lookupSessionNotice: shown });/serveUpload(peer, (await reloadHead()).doc); const stale = await publishHead({ lookupSessionNoticeShown: true }); expect(stale.landed).toBe(false);/' "$path"
-          grep -q 'lookupSessionNoticeShown: true' "$path"
           failed=0
-          NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=1 "$path" -t "lookup destination and launch setting" > "$RUNNER_TEMP/previous.log" 2>&1 || failed=$?
+          NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=1 "$path" -t "bounds prefix reads" > "$RUNNER_TEMP/previous.log" 2>&1 || failed=$?
           tail -60 "$RUNNER_TEMP/previous.log" | cut -c1-300
           test "$failed" -eq 1
-          grep -q 'expected true to be false' "$RUNNER_TEMP/previous.log"
+          grep -q 'to be less than or equal to' "$RUNNER_TEMP/previous.log"
       - name: Check the upload notice and lookup formulas
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
           lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
-      - name: Verify saved answers in Postgres
-        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: >-
-          NO_COLOR=1 node_modules/.bin/vitest run --maxWorkers=2
-          lib/deployment/__tests__/publishSequence.postgres.test.ts
-          -t 'lookup destination and launch'
+          lib/commcare/xpath/__tests__/formSyntax.test.ts

@@ -404,6 +404,215 @@ index f1e71eddc..bed4096a1 100644
  		{
  			list: "plain",
  			values: [`${CONTEXT}/appversion`],
+diff --git a/lib/commcare/xpath/__tests__/formSyntax.test.ts b/lib/commcare/xpath/__tests__/formSyntax.test.ts
+index fba509260..61ee0f7bf 100644
+--- a/lib/commcare/xpath/__tests__/formSyntax.test.ts
++++ b/lib/commcare/xpath/__tests__/formSyntax.test.ts
+@@ -1,9 +1,12 @@
+ import { describe, expect, it } from "vitest";
+ import {
++	alwaysReadLookupInstances,
++	evaluableInstances,
+ 	type FormSyntax,
+ 	formSyntaxKey,
+ 	matchFormSyntax,
+ 	readFormSyntax,
++	visitSyntax,
+ } from "../formSyntax";
+ 
+ function syntax(source: string): FormSyntax {
+@@ -25,6 +28,75 @@ function matchingNames(before: string, after: string): number {
+ 	return count;
+ }
+ 
++describe("lookup instance walks", () => {
++	for (const [route, walk] of [
++		["required", alwaysReadLookupInstances],
++		["possible", evaluableInstances],
++	] as const) {
++		it.each(["and", "or"])(`bounds prefix reads for %s on the ${route} route`, (op) => {
++			const pass = op === "and" ? "true()" : "false()";
++			for (const size of [10, 100]) {
++				for (const first of [pass, "flag"]) {
++					const chain = syntax(
++						[first, ...Array(size - 1).fill(pass), "instance('last')"].join(` ${op} `),
++					);
++					// Count visits to the left edges of the parser's own tree.
++					// Rechecking every prefix would read n(n-1)/2 extra edges.
++					let reads = 0;
++					visitSyntax(chain, (part) => {
++						if (part.kind !== "binary") return;
++						const left = part.left;
++						Object.defineProperty(part, "left", {
++							get() {
++								reads++;
++								return left;
++							},
++						});
++					});
++					reads = 0;
++					const reachesLast = first === pass || route === "possible";
++					expect(walk(chain)).toEqual(new Set(reachesLast ? ["last"] : []));
++					expect(reads).toBeGreaterThanOrEqual(size);
++					expect(reads).toBeLessThanOrEqual(4 * size);
++				}
++			}
++		});
++	}
++
++	it("keeps eager arguments and distinguishes possible branches and predicates", () => {
++		const expression = syntax(
++			`concat(
++				instance('eager') = 1,
++				false() and instance('skipped-and'),
++				true() or instance('skipped-or'),
++				if(not((1 = 2)), instance('rows')/item[instance('check')], instance('skipped-if')),
++				cond(false(), instance('skipped-cond'), flag,
++					concat(instance('shared'), instance('chosen')),
++					concat(instance('shared'), instance('fallback')))
++			)`,
++		);
++		expect(alwaysReadLookupInstances(expression)).toEqual(
++			new Set(["eager", "rows", "shared"]),
++		);
++		expect(evaluableInstances(expression)).toEqual(
++			new Set(["eager", "rows", "check", "shared", "chosen", "fallback"]),
++		);
++	});
++
++	it("reads a condition afresh on each walk", () => {
++		const expression = syntax("if(1, instance('yes'), instance('no'))");
++		if (expression.kind !== "call") throw new Error("Expected an if call.");
++		let value = 1;
++		Object.defineProperty(expression.args[0], "value", { get: () => value });
++		for (const walk of [alwaysReadLookupInstances, evaluableInstances]) {
++			value = 1;
++			expect(walk(expression)).toEqual(new Set(["yes"]));
++			value = 0;
++			expect(walk(expression)).toEqual(new Set(["no"]));
++		}
++	});
++});
++
+ describe("production XPath structural reading", () => {
+ 	it("tokenizes a single worker-readable name, including qualified names, separators and variables", () => {
+ 		for (const name of ["_é", "ζωνες", "a.b", "part.١", "Ა"]) {
+diff --git a/lib/commcare/xpath/formSyntax.ts b/lib/commcare/xpath/formSyntax.ts
+index 4b94bb404..9558b52f0 100644
+--- a/lib/commcare/xpath/formSyntax.ts
++++ b/lib/commcare/xpath/formSyntax.ts
+@@ -93,7 +93,14 @@ function literalNumber(node: FormSyntax): number | undefined {
+ 
+ /** Decide literal conditions that JavaRosa evaluates the same way for every worker. */
+ export function staticBoolean(node: FormSyntax): boolean | undefined {
+-	if (node.kind === "group") return staticBoolean(node.value);
++	return booleanValue(node, staticBoolean);
++}
++
++function booleanValue(
++	node: FormSyntax,
++	read: (child: FormSyntax) => boolean | undefined,
++): boolean | undefined {
++	if (node.kind === "group") return read(node.value);
+ 	if (node.kind === "string") return node.value.length > 0;
+ 	const number = literalNumber(node);
+ 	if (number !== undefined) return Math.abs(number) > 1e-12;
+@@ -101,15 +108,15 @@ export function staticBoolean(node: FormSyntax): boolean | undefined {
+ 		if (node.args.length === 0 && node.name === "true") return true;
+ 		if (node.args.length === 0 && node.name === "false") return false;
+ 		if (node.args.length === 1 && node.name === "not") {
+-			const value = staticBoolean(node.args[0]);
++			const value = read(node.args[0]);
+ 			return value === undefined ? undefined : !value;
+ 		}
+ 	}
+ 	if (node.kind !== "binary") return undefined;
+ 	if (node.op === "and" || node.op === "or") {
+-		const left = staticBoolean(node.left);
++		const left = read(node.left);
+ 		if (left === undefined || left === (node.op === "or")) return left;
+-		return staticBoolean(node.right);
++		return read(node.right);
+ 	}
+ 	const left = literalNumber(node.left);
+ 	const right = literalNumber(node.right);
+@@ -132,12 +139,24 @@ export function staticBoolean(node: FormSyntax): boolean | undefined {
+ 	}
+ }
+ 
++/** An and/or chain asks about each left prefix in turn. Keep even an
++ * unknown answer for this walk so the next prefix reads it in one step. */
++function conditionReader() {
++	const known = new Map<FormSyntax, boolean | undefined>();
++	function read(node: FormSyntax): boolean | undefined {
++		if (!known.has(node)) known.set(node, booleanValue(node, read));
++		return known.get(node);
++	}
++	return read;
++}
++
+ /** Every instance a companion expression has to read, before worker values
+  * can choose a branch or a collection can supply a row for a predicate. */
+ export function alwaysReadLookupInstances(
+ 	node: FormSyntax,
+ ): ReadonlySet<string> {
+ 	const found = new Set<string>();
++	const conditionValue = conditionReader();
+ 	const visitBranches = (
+ 		args: readonly FormSyntax[],
+ 		index: number,
+@@ -149,7 +168,7 @@ export function alwaysReadLookupInstances(
+ 			return;
+ 		}
+ 		visit(condition, into);
+-		const known = staticBoolean(condition);
++		const known = conditionValue(condition);
+ 		if (known === true) visit(args[index + 1], into);
+ 		else if (known === false) visitBranches(args, index + 2, into);
+ 		else {
+@@ -180,12 +199,11 @@ export function alwaysReadLookupInstances(
+ 				break;
+ 			case "binary": {
+ 				visit(part.left, into);
+-				const known = staticBoolean(part.left);
+ 				if (
+ 					part.op === "and"
+-						? known === true
++						? conditionValue(part.left) === true
+ 						: part.op === "or"
+-							? known === false
++							? conditionValue(part.left) === false
+ 							: true
+ 				)
+ 					visit(part.right, into);
+@@ -217,11 +235,12 @@ export function alwaysReadLookupInstances(
+  * that never chooses it is never made. */
+ export function evaluableInstances(node: FormSyntax): ReadonlySet<string> {
+ 	const found = new Set<string>();
++	const conditionValue = conditionReader();
+ 	const visitBranches = (args: readonly FormSyntax[], index: number): void => {
+ 		const condition = args[index];
+ 		visit(condition);
+ 		if (index === args.length - 1) return;
+-		const known = staticBoolean(condition);
++		const known = conditionValue(condition);
+ 		if (known !== false) visit(args[index + 1]);
+ 		if (known !== true) visitBranches(args, index + 2);
+ 	};
+@@ -247,11 +266,10 @@ export function evaluableInstances(node: FormSyntax): ReadonlySet<string> {
+ 				break;
+ 			case "binary": {
+ 				visit(part.left);
+-				const known = staticBoolean(part.left);
+ 				if (
+ 					!(
+-						(part.op === "and" && known === false) ||
+-						(part.op === "or" && known === true)
++						(part.op === "and" && conditionValue(part.left) === false) ||
++						(part.op === "or" && conditionValue(part.left) === true)
+ 					)
+ 				)
+ 					visit(part.right);
 diff --git a/lib/deployment/CLAUDE.md b/lib/deployment/CLAUDE.md
 index e8f71494b..17df27169 100644
 --- a/lib/deployment/CLAUDE.md
