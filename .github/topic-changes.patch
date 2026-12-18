@@ -167,7 +167,7 @@ index d6ff610a5..35d5559c5 100644
  `BuilderLocalizationProvider`. Named entity hooks project app/module/form/field
  display text through that context, and `useBlueprintMutations` lowers edits of
 diff --git a/lib/doc/__tests__/caseColumnOptionHistory.test.ts b/lib/doc/__tests__/caseColumnOptionHistory.test.ts
-index 3edcbb706..4b6849f3b 100644
+index 3edcbb706..c29c87a86 100644
 --- a/lib/doc/__tests__/caseColumnOptionHistory.test.ts
 +++ b/lib/doc/__tests__/caseColumnOptionHistory.test.ts
 @@ -5,6 +5,9 @@ import { expandDoc } from "@/lib/commcare/expander";
@@ -188,11 +188,15 @@ index 3edcbb706..4b6849f3b 100644
  
  const area = testUuid("parent-area");
  const household = casePropertyOptionTranslationUnitId("household", "area", "n");
-@@ -135,6 +139,76 @@ function translatedList() {
+@@ -135,6 +139,140 @@ function translatedList() {
  	]);
  }
  
-+it.each([false, true])("preserves ordinary labels through rename and reveal history, first field %s", (first) => {
++it.each(["Results", "Details", "first Details field"] as const)("preserves ordinary labels through rename and reveal history on %s", (screen) => {
++	const first = screen === "first Details field";
++	const listOnly = screen === "Results";
++	const type = listOnly ? "household" : "patient";
++	const label = listOnly ? household : patient;
 +	const initial = editDoc(translatedList(), (draft) => {
 +		const list = draft.modules[draft.moduleOrder[0]].caseListConfig;
 +		const entries = draft.localization?.translations.spa;
@@ -222,13 +226,22 @@ index 3edcbb706..4b6849f3b 100644
 +		return apply(withDetailFieldLayout(
 +			moduleUuid,
 +			doc.modules[moduleUuid].caseListConfig,
-+			[{ kind: "updateColumn", moduleUuid, uuid: area, visibilityPatch: { surface: "detail", visible } }],
++			[{ kind: "updateColumn", moduleUuid, uuid: area, visibilityPatch: listOnly ? { surface: "list", visible, ...(!visible && { notOnList: true }) } : { surface: "detail", visible } }],
 +			detailChoiceGuards(doc, moduleUuid),
 +		));
 +	}
 +	const hidden = show(false);
-+	const entry = hidden.localization?.translations.spa[patient];
-+	expect(entry?.value).toEqual(proseText("Clínica norte"));
++	const entry = hidden.localization?.translations.spa[label];
++	expect(entry?.value).toEqual(proseText(listOnly ? "Distrito norte" : "Clínica norte"));
++	if (first) {
++		const withoutLabels = mutationCommitVerdict(hidden, [
++			{ kind: "removeLanguage", code: "spa" },
++		], LOOKUP_CONTEXT_UNAVAILABLE);
++		expect(withoutLabels.ok ? [] : withoutLabels.findings).toContainEqual(
++			expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
++		);
++		expect(withoutLabels.nextDoc).toBe(hidden);
++	}
 +	const renames = ["patient", "household"].map((caseType) => ({
 +		caseType, from: "area", to: "district",
 +	}));
@@ -242,8 +255,8 @@ index 3edcbb706..4b6849f3b 100644
 +		expect(result.nextDoc).toBe(hidden);
 +	}
 +	const renamed = apply([{ kind: "renameCaseProperties", renames }]);
-+	const moved = casePropertyOptionTranslationUnitId("patient", "district", "n");
-+	expect(renamed.localization?.translations.spa[patient]).toBeUndefined();
++	const moved = casePropertyOptionTranslationUnitId(type, "district", "n");
++	expect(renamed.localization?.translations.spa[label]).toBeUndefined();
 +	expect(renamed.localization?.translations.spa[moved]).toEqual(entry);
 +	expect(translationUnitsById(renamed).get(moved)?.dormant).toBe(true);
 +	const shown = show(true);
@@ -262,19 +275,73 @@ index 3edcbb706..4b6849f3b 100644
 +	}
 +});
 +
++it("shares the saved option inventory across menus", () => {
++	const size = 40;
++	const base = translatedList();
++	const doc = buildDoc({
++		caseTypes: [
++			{ name: "patient", properties: [areaProperty("North clinic")] },
++			{ name: "visit", properties: [] },
++		],
++		modules: Array.from({length: size}, (_, i) => {
++			const name = plainColumn(testUuid(`name-${i}`), "case_name", "Name");
++			const owner = plainColumn(testUuid(`patient-${i}`), "case_name", "Patient", {
++				visibleInList: false, notOnList: true,
++			});
++			return {
++				name: `Visits ${i}`,
++				caseType: "visit",
++				caseListMenuItem: {},
++				caseListConfig: {
++					searchInputs: [],
++					columns: [name, owner, plainColumn(testUuid(`area-${i}`), "area", "Area", {
++						visibleInDetail: false, visibleInList: false, notOnList: true, showChoice: "saved-value",
++					})],
++					detailTabs: [
++						{ uuid: testUuid(`summary-${i}`), title: "Summary", startColumnUuid: name.uuid },
++						{ uuid: testUuid(`patients-${i}`), title: "Patients", startColumnUuid: owner.uuid, rowSource: {
++							kind: "records" as const,
++							rows: {kind: "cases" as const, source: "casedb" as const, where: [eq({kind: "case-row-type"}, {kind: "case-type", caseType: "patient"})]},
++						} },
++					],
++				},
++			};
++		}),
++	});
++	let reads = 0;
++	const counted = editDoc(doc, (draft) => {
++		const property = draft.caseTypes?.[0].properties[0];
++		const entry = base.localization?.translations.spa[patient];
++		if (!property || !entry || !base.localization) throw new Error("Missing labels");
++		draft.localization = structuredClone({...base.localization, translations: { spa: { [patient]: entry } }});
++		property.options = Array.from({ length: size }, (_, i) => ({
++			get value() { reads++; return i ? `other_${i}` : "n"; },
++			label: proseText(i ? `Other ${i}` : "North clinic"),
++		}));
++	});
++	reads = 0;
++	for (const [i, uuid] of counted.moduleOrder.entries())
++		expect(detailChoiceGuards(counted, uuid).get(testUuid(`area-${i}`))).toBe("saved");
++	expect(reads).toBeGreaterThanOrEqual(size);
++	expect(reads).toBeLessThan(10 * size);
++});
++
  it("keeps each parent’s labels when hiding and restoring a shared field", () => {
  	let current = translatedList();
  	const column = { moduleUuid: current.moduleOrder[0], uuid: area };
 diff --git a/lib/doc/__tests__/casePropertyRenames.test.ts b/lib/doc/__tests__/casePropertyRenames.test.ts
-index 65e321a2a..dcd8a467e 100644
+index 65e321a2a..a642c6758 100644
 --- a/lib/doc/__tests__/casePropertyRenames.test.ts
 +++ b/lib/doc/__tests__/casePropertyRenames.test.ts
-@@ -1608,6 +1608,18 @@ describe("a related property read across different case types", () => {
+@@ -1608,6 +1608,21 @@ describe("a related property read across different case types", () => {
  			});
  		},
  	);
 +	it("protects an open link when only the patient's writers declare its property", () => {
 +		const doc = editDoc(relatedDoc(true), (draft) => {
++			// The update of another case requires a declared property.
++			// The own case keeps the writer inferred from its question.
++			draft.forms[FORM].caseOperations?.splice(1, 1);
 +			const patient = draft.caseTypes?.[0];
 +			if (!patient) throw new Error("Missing patient");
 +			patient.properties = patient.properties.filter(({ name }) => name !== "a");
@@ -835,10 +902,10 @@ index 1e794bcb1..bea313f43 100644
  	for (const form of Object.values(doc.forms)) {
 diff --git a/lib/doc/detailChoiceGuards.ts b/lib/doc/detailChoiceGuards.ts
 new file mode 100644
-index 000000000..9ba99cc8b
+index 000000000..c96b2315c
 --- /dev/null
 +++ b/lib/doc/detailChoiceGuards.ts
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,263 @@
 +import {
 +	type AppLocalization,
 +	type BlueprintDoc,
@@ -943,6 +1010,30 @@ index 000000000..9ba99cc8b
 +	deriveMenuChoiceGuards,
 +);
 +
++// Menus often read the same property. Its saved options need one
++// inventory regardless of the number of places where they are shown.
++const labelsForProperty = documentAnswerBy(
++	"saved labels by case type and property",
++	(type: string, field: string) => makeTranslationUnitId(type, field),
++	(doc, type, field) => {
++		if (!doc.localization) return;
++		const saved = savedDetailLabels(doc.localization);
++		if (!saved.ordinary.size && !saved.overrides.size) return;
++		const options = casePropertyIn(effectiveCaseTypes(doc), type, field)?.options;
++		if (!options?.length) return;
++		let ordinary = false;
++		const overrides = new Set<string>();
++		const occurrences = casePropertyOptionOccurrences(options);
++		for (const [index, option] of options.entries()) {
++			const base = casePropertyOptionTranslationUnitId(type, field, option.value, occurrences[index]);
++			ordinary ||= saved.ordinary.has(base);
++			for (const uuid of saved.overrides.get(base) ?? [])
++				overrides.add(uuid);
++		}
++		return { ordinary, overrides };
++	},
++);
++
 +function deriveMenuChoiceGuards(doc: BlueprintDoc, moduleUuid: Uuid) {
 +	const guards = new Map<Uuid, DetailChoiceGuard>();
 +	const retained = new Map<Uuid, readonly string[]>();
@@ -953,49 +1044,22 @@ index 000000000..9ba99cc8b
 +	if (!optionNames.size) return { guards, retained };
 +	let types: ReturnType<typeof effectiveCaseTypes> | undefined;
 +	const owners = columnOptionOwners(doc);
-+	let saved: ReturnType<typeof savedDetailLabels> | undefined;
 +	const previousTab = new Map<Uuid, Uuid>();
 +	const tabs = config.detailTabs ?? [];
 +	for (let i = 1; i < tabs.length; i++)
 +		previousTab.set(tabs[i].startColumnUuid, tabs[i - 1].startColumnUuid);
 +	let sole: ReturnType<typeof soleOptionColumn> | undefined;
-+	const byProperty = new Map<
-+		string,
-+		{ ordinary: boolean; overrides: Set<string> }
-+	>();
 +	function hasLabels(
 +		type: string,
 +		column: Extract<Column, { kind: "plain" }>,
 +		former: boolean,
 +	) {
-+		if (!doc.localization) return false;
-+		saved ??= savedDetailLabels(doc.localization);
-+		if (!saved.ordinary.size && !saved.overrides.size) return false;
-+		const key = makeTranslationUnitId(type, column.field);
-+		let labels = byProperty.get(key);
-+		if (!labels) {
-+			types ??= effectiveCaseTypes(doc);
-+			const options = casePropertyIn(types, type, column.field)?.options;
-+			if (!options?.length) return false;
-+			labels = { ordinary: false, overrides: new Set<string>() };
-+			const occurrences = casePropertyOptionOccurrences(options);
-+			for (const [index, option] of options.entries()) {
-+				const base = casePropertyOptionTranslationUnitId(
-+					type,
-+					column.field,
-+					option.value,
-+					occurrences[index],
-+				);
-+				labels.ordinary ||= saved.ordinary.has(base);
-+				for (const uuid of saved.overrides.get(base) ?? [])
-+					labels.overrides.add(uuid);
-+			}
-+			byProperty.set(key, labels);
-+		}
++		const labels = labelsForProperty(doc, type, column.field);
++		if (!labels) return false;
 +		if (labels.overrides.has(column.uuid)) return true;
 +		if (!labels.ordinary || !former) return labels.ordinary;
 +		sole ??= soleOptionColumn(doc);
-+		return sole.get(key) === column.uuid;
++		return sole.get(makeTranslationUnitId(type, column.field)) === column.uuid;
 +	}
 +	for (const column of config.columns) {
 +		// A worker field never changes source with the tab.
@@ -1007,12 +1071,23 @@ index 000000000..9ba99cc8b
 +			continue;
 +		const hidden = column.visibleInDetail === false;
 +		const above = !hidden && !column.notOnList && previousTab.get(column.uuid);
-+		if (column.via && (!doc.localization || (!hidden && !above))) continue;
++		if (column.via && !doc.localization) continue;
 +		const { details, results, former } = owners(
 +			mod,
 +			column,
 +			hidden && !!doc.localization,
 +		);
++		// Ordinary choice labels on a screen removed from the list
++		// still need their old property name when the field comes back.
++		const dormant: string[] = [];
++		if (results && results !== details && hasLabels(results, column, false))
++			dormant.push(results);
++		if (hidden && details && details !== results && hasLabels(details, column, false))
++			dormant.push(details);
++		if (former && former !== results && former !== details && hasLabels(former, column, true))
++			dormant.push(former);
++		if (dormant.length) retained.set(column.uuid, dormant);
++		if (column.via && !hidden && !above) continue;
 +		// Hide can leave the field just before its own tab. Offer that
 +		// move only when the saved labels can identify the way back.
 +		if (above && details && details !== results && hasLabels(details, column, true)) {
@@ -1035,7 +1110,6 @@ index 000000000..9ba99cc8b
 +			const both =
 +				details && details !== results && hasLabels(details, column, true);
 +			guards.set(column.uuid, both ? "both" : "former");
-+			retained.set(column.uuid, both && details ? [details, former] : [former]);
 +			continue;
 +		}
 +		if (!details || (column.via && details === results)) continue;
@@ -1055,7 +1129,6 @@ index 000000000..9ba99cc8b
 +		// hidden field to a different owner would still lose those labels.
 +		if (details !== results && hasLabels(details, column, false)) {
 +			guards.set(column.uuid, hidden ? "saved" : "choice");
-+			if (hidden) retained.set(column.uuid, [details]);
 +		}
 +	}
 +	return { guards, retained };
@@ -1064,7 +1137,19 @@ index 000000000..9ba99cc8b
 +/** An ordinary translation can be the last evidence of a hidden field's
 + * original tab. Adding a second column anywhere can make that ambiguous. */
 +export function includeSharedChoiceMenus(before: BlueprintDoc, after: BlueprintDoc, layouts: Set<Uuid>) {
-+	if (!layouts.size || !before.localization || before.moduleOrder.length < 2) return;
++	if (!before.localization) return;
++	// A translation can be the only evidence that a hidden field was
++	// first on its tab. Dropping its language must not change the row.
++	if (before.localization !== after.localization || before.caseTypes !== after.caseTypes) {
++		for (const mod of Object.values(before.modules)) {
++			const list = mod.caseListConfig;
++			if (!list?.detailTabs?.[1] || layouts.has(mod.uuid)) continue;
++			if (list.columns.some((column) => column.kind === "plain" && column.visibleInDetail === false))
++				layouts.add(mod.uuid);
++		}
++		return;
++	}
++	if (!layouts.size || before.moduleOrder.length < 2) return;
 +	const names = savedDetailLabels(before.localization).ordinaryNames;
 +	if (!names.size) return;
 +	const touched = new Set<string>();
