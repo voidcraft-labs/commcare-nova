@@ -47,7 +47,7 @@ index 70e4f1288..f78ed55eb 100644
  	const setArrangement = useCallback(
  		(next: CaseListArrangement) => {
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-index 4788fe1fb..f049c03d3 100644
+index 4788fe1fb..5a5b428ba 100644
 --- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 @@ -61,11 +61,13 @@ import {
@@ -113,7 +113,7 @@ index 4788fe1fb..f049c03d3 100644
  				{ ...child, properties: [site, { ...site, name: "home_site" }] },
  			],
  			resolveCaseListConfig({
-@@ -1460,6 +1467,77 @@ describe("property fields and Default order", () => {
+@@ -1460,6 +1467,104 @@ describe("property fields and Default order", () => {
  		return { doc, moduleUuid, config, field };
  	}
  
@@ -188,10 +188,37 @@ index 4788fe1fb..f049c03d3 100644
 +		expect(expandDoc(rows).modules[0].case_details.short.columns.some((column) => column.field === "site")).toBe(true);
 +	});
 +
++	it.each(["builder", "shared tool"])("protects the first Summary tile field when a reveal would inherit Visits in the %s", (surface) => {
++		const field = plainColumn(id, "site", "Patient site", { visibleInList: false });
++		const site = { name: "site", label: proseText("Site") };
++		const { doc, moduleUuid, config } = admittedWorkspace(
++			[{ ...parent, properties: [site] }, { ...child, properties: [site] }],
++			resolveCaseListConfig({
++				columns: [{ ...summaryName, tile: tileCell(0, 0, 12, 1) }, visitName, field],
++				detailColumnOrder: [visitName.uuid, field.uuid, summaryName.uuid],
++				tile: {},
++				searchInputs: [],
++				detailTabs: [visits(visitName), { ...summary, startColumnUuid: field.uuid }],
++			}),
++		);
++		if (surface === "builder") {
++			const plan = planColumnHide(moduleUuid, config, field, "detail");
++			expect(plan.disabledReason).toEqual(expect.stringMatching(/selected case/));
++			expect(plan.mutations).toEqual([]);
++			return;
++		}
++		const update = updateColumnMutation(doc.modules[moduleUuid], id, { ...field, visibleInDetail: false });
++		if ("error" in update) throw new Error(update.error);
++		const verdict = mutationCommitVerdict(doc, update.mutations, LOOKUP_CONTEXT_UNAVAILABLE);
++		expect(verdict.ok).toBe(false);
++		expect(verdict.nextDoc).toBe(doc);
++		expect(detailTabForColumn(config, id)?.title).toBe("Summary");
++	});
++
  	it("keeps an unsorted tile field on Visits through hide, Patient rename and reveal", () => {
  		const { doc, moduleUuid, config, field } = visitTileField();
  		const plan = planColumnHide(moduleUuid, config, field, "detail");
-@@ -1483,6 +1561,7 @@ describe("property fields and Default order", () => {
+@@ -1483,6 +1588,7 @@ describe("property fields and Default order", () => {
  		const renamed = commitWorkspace(hidden, [
  			{
  				kind: "renameCaseProperties",
@@ -199,7 +226,7 @@ index 4788fe1fb..f049c03d3 100644
  				renames: [{ caseType: parent.name, from: "site", to: "home_site" }],
  			},
  		]);
-@@ -1503,6 +1582,34 @@ describe("property fields and Default order", () => {
+@@ -1503,6 +1609,34 @@ describe("property fields and Default order", () => {
  		expect(list?.columns[2]).toMatchObject({ field: "site" });
  	});
  
@@ -234,7 +261,7 @@ index 4788fe1fb..f049c03d3 100644
  	it("refuses a stale Details hide and protects either owner of an older hide", () => {
  		const { doc, moduleUuid } = visitTileField();
  		const stale: Mutation[] = [
-@@ -1532,7 +1639,7 @@ describe("property fields and Default order", () => {
+@@ -1532,7 +1666,7 @@ describe("property fields and Default order", () => {
  		for (const rename of renames) {
  			const result = mutationCommitVerdict(
  				old,
@@ -243,7 +270,7 @@ index 4788fe1fb..f049c03d3 100644
  				LOOKUP_CONTEXT_UNAVAILABLE,
  			);
  			if (result.ok) throw new Error("Guessed the owner of Site");
-@@ -1541,20 +1648,25 @@ describe("property fields and Default order", () => {
+@@ -1541,20 +1675,25 @@ describe("property fields and Default order", () => {
  				/Visit site.*Clients.*Results or Details/,
  			);
  		}
@@ -275,7 +302,7 @@ index 4788fe1fb..f049c03d3 100644
  		});
  		const sorted = commitWorkspace(old, [
  			{
-@@ -1564,7 +1676,10 @@ describe("property fields and Default order", () => {
+@@ -1564,7 +1703,10 @@ describe("property fields and Default order", () => {
  				sortPatch: columnSort("asc", 0),
  			},
  		]);
@@ -287,7 +314,7 @@ index 4788fe1fb..f049c03d3 100644
  		const list = expandDoc(sortedRename).modules[0].case_details.short;
  		expect(list.sort_elements[0].field).toBe("location");
  	});
-@@ -1738,6 +1853,7 @@ describe("property fields and Default order", () => {
+@@ -1738,6 +1880,7 @@ describe("property fields and Default order", () => {
  		const renamed = commitWorkspace(next, [
  			{
  				kind: "renameCaseProperties",
@@ -295,7 +322,7 @@ index 4788fe1fb..f049c03d3 100644
  				renames: [
  					{ caseType: child.name, from: "site", to: "visit_site" },
  					{ caseType: parent.name, from: "site", to: "patient_site" },
-@@ -2151,6 +2267,7 @@ describe("property fields and Default order", () => {
+@@ -2151,6 +2294,7 @@ describe("property fields and Default order", () => {
  			const renamed = commitWorkspace(next, [
  				{
  					kind: "renameCaseProperties",
@@ -2791,10 +2818,39 @@ index f23842b81..09186c58c 100644
  			},
  		],
 diff --git a/lib/doc/caseDetailTabMutations.ts b/lib/doc/caseDetailTabMutations.ts
-index 592b92a1b..3e38f07de 100644
+index 592b92a1b..bb863535c 100644
 --- a/lib/doc/caseDetailTabMutations.ts
 +++ b/lib/doc/caseDetailTabMutations.ts
-@@ -479,7 +479,9 @@ export function implicitTabMembershipChange(
+@@ -269,19 +269,23 @@ export function changedStoredWalk(
+ 	if (!before.detailTabs && !after.detailTabs) return;
+ 	const formerOwner = (guard?: DetailChoiceGuard) =>
+ 		guard === "former" || guard === "both";
++	const unmarkedHide = (column: Column) =>
++		column.visibleInDetail === false &&
++		!column.notOnList &&
++		unsortedTilePropertyHiddenFromResults(after.tile, column);
++	// A hidden tile field can still belong to the list. Its saved
++	// Details position must also keep supplying the same case on reveal,
++	// including when it starts an ordinary tab after a records tab.
+ 	const held = (column: Column) =>
+ 		hiddenDetailWalk(column, choices) ||
++		unmarkedHide(column) ||
+ 		(column.kind === "plain" &&
+ 			column.visibleInDetail === false &&
+ 			formerOwner(finalChoice?.(column.uuid)));
+-	const unmarkedHide = (column: Column) =>
+-		column.visibleInDetail === false &&
+-		!column.notOnList &&
+-		unsortedTilePropertyHiddenFromResults(after.tile, column);
+ 	if (
+ 		!(replacement && held(replacement)) &&
+ 		!before.columns.some(held) &&
+-		!after.columns.some((column) => held(column) || unmarkedHide(column))
++		!after.columns.some(held)
+ 	)
+ 		return;
+ 	const previous = new Map(
+@@ -479,7 +483,9 @@ export function implicitTabMembershipChange(
  		if (m.kind === "removeModule") layouts.add(m.uuid);
  		if (
  			m.kind === "updateModule" &&

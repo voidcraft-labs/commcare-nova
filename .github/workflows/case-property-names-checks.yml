@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=b0d8158cf0524b16a292986e192a96965b66572d
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "a35396e90c147c5c1d025e91758ea817ad8f5fc2"
+          test "$(git write-tree)" = "341e72c0d13cb6b2d03d8b403962eab70dbd83cc"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -59,6 +59,24 @@ jobs:
           path: ${{ runner.temp }}/candidate.bundle
           if-no-files-found: error
           retention-days: 3
+      - name: Reproduce case ownership and search changes on the previous candidate
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD)
+          git switch --detach "$candidate^"
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          git fetch --no-tags --depth=1 origin 36b1695f7be3d3f4d26350214560b774d39b168f
+          git show 36b1695f7be3d3f4d26350214560b774d39b168f:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "a35396e90c147c5c1d025e91758ea817ad8f5fc2"
+          paths=(components/builder/case-list-config/__tests__/columnPropertyNames.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'protects the first Summary tile field when a reveal' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
       - name: Verify the project after staged formatting
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: npm run lint -- --diagnostic-level=warn --max-diagnostics=none --colors=off
@@ -69,4 +87,4 @@ jobs:
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
       - name: Verify current and historical renames
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-        run: NO_COLOR=1 npm test -- --maxWorkers=2 lib/commcare/reader/__tests__/heldTexts.test.ts
+        run: NO_COLOR=1 npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/doc/__tests__/casePropertyRenames.test.ts lib/agent/tools/case-list-config/__tests__/updateCaseListColumn.test.ts components/builder/case-list-config/__tests__/tileBornValid.test.ts components/builder/case-list-config/__tests__/tileMutationPlan.test.ts components/builder/case-list-config/__tests__/workspaceProjection.test.ts lib/agent/tools/case-list-config/__tests__/setCaseListTile.test.ts lib/doc/__tests__/casePropertyRenameBatch.test.ts lib/doc/__tests__/caseChoices.test.ts lib/doc/__tests__/wholeAppDerivationCost.test.ts lib/doc/__tests__/tileGroupingAfterBatch.test.ts lib/doc/__tests__/sharedMenuEdits.test.ts lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts lib/doc/__tests__/diffDocsToMutations.provenance.test.ts lib/doc/__tests__/caseOperationMutations.test.ts lib/doc/__tests__/translationsThroughBatches.test.ts lib/collab/__tests__/reconciler.test.ts
