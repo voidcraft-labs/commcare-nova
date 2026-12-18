@@ -13,7 +13,7 @@ from proof.editors import pages
 from proof.hq import operations
 from proof.hq.conftest import nova_shaped_upload
 from proof.matrix import retain
-from proof.matrix.bases.hq_advanced import BASE
+from proof.matrix.registry import base
 from proof.matrix.search_address_publication import saved_receiver_source
 from proof.matrix.search_worker_pattern import matched_search_read
 from proof.observe import casedata
@@ -83,6 +83,8 @@ def _check_labels(source, reading):
 
 
 def exercise_child_labels(document, driver, runner, worker):
+    original_app = base(document.id)
+
     def enable_web_apps(config):
         return replace(config, privileges=config.privileges | {"CLOUDCARE"})
 
@@ -108,7 +110,7 @@ def exercise_child_labels(document, driver, runner, worker):
             for stage in ("source", "published", "edited"):
                 header = "Current status" if stage == "edited" else "Status"
                 source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
-                source["appId"] = f"{BASE.id}-labels-{stage}"
+                source["appId"] = f"{document.id}-labels-{stage}"
                 [read] = retain.run_bundle([{
                     "id": f"child-labels-{stage}", "mode": "first-read", "input": source, "emitApplication": target,
                 }])
@@ -145,4 +147,4 @@ def exercise_child_labels(document, driver, runner, worker):
                 save()
                 answers = retain.app_reads(author, app_id, credential)
                 data, media = retain.project_data_reads(author, app_id, credential)
-                source = retain.reading_input(answers, data, media, BASE, claims="full")
+                source = retain.reading_input(answers, data, media, original_app, claims="full")
