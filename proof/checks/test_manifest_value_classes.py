@@ -10937,10 +10937,13 @@ def _case_list_lookup_shapes():
                 use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),
                 standing=manifest_usage.HELD,
             ),
+            # The flag cannot supply a case before selection. An unsupported
+            # global argument, by contrast, has no such relative-path refusal.
+            use(accepted, "lookup_extras", lookup_extras=[*dynamic, force],
+                standing=manifest_usage.REFUSED),
             use(accepted, "lookup_extras", lookup_extras=[
-                {"key": "mode", "value": "properties/mode"},
-                {"key": "force_xpath_parsing", "value": "yes"},
-            ]),
+                {"key": "mode", "value": "substring('hello', 1, 3)"}, force,
+            ], standing=manifest_usage.HELD_NEW),
         ),
         "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": (
             use(refused, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1 + 2"}]),

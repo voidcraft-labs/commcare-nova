@@ -19,14 +19,14 @@ each failing by base with what is missing:
    catalog, and every property it writes is one the catalog gives the type
    (what the app's forms write) or one a form of the app loads into a
    question for it (a ``case_preload`` or an advanced load's ``preload``), so
-   a hand restore cannot drift from its app; an expectation that opens a case
-   list runs on the local archive alone, the only installed one;
+   a hand restore cannot drift from its app. A list runs on the local archive
+   alone or as a first-publish pair on the installed HQ builds and local archive;
 2. every form of the base has at least one expectation;
 3. every HELD entry the base exhibits whose claim sits in a form
    (``form:<m>.<f>``) has an expectation naming it on that form;
 4. every HELD entry the base exhibits whose claim sits in the app's JSON under
    a case list or a case detail has a ``caseList`` expectation naming it, run
-   on the local archive alone, and the base is read under a declaration that
+   on the local archive, and the base is read under a declaration that
    includes Android. Two Web Apps-only shapes use their own native list
    observations: the unstated Visits filter and the 101-case flat close;
 5. every first-publish id of the base whose entry holds a ``proof3`` row in
@@ -37,7 +37,7 @@ each failing by base with what is missing:
    title, a menu's entry, a Web Apps home tile or a question's renamed image
    URL, a case list's headers and offered sorts, or an Android install and its
    missing-resource request.
-   Core's evaluate cannot observe those on A (``_shows_a_value``);
+   Proof 3 compares those screen and request differences directly (``_shows_a_value``);
 6. a multi-select question an expression tests has an expectation answering
    it with two choices;
 7. a base whose app holds more than one language is read under a declaration
@@ -97,10 +97,8 @@ SEARCH_ANSWER = ("requests", "*", "answered")
 # The last steps of a trace path that names a form step's title as Core read it from the form
 # (``FormDef.getTitle``): the comparison keys a step's title by its screen, and a form's is ``title/form``.
 FORM_TITLE = ("title", "form")
-# A trace step's own key that names a screen no expectation opens on A: a menu's entries (``choices``,
-# ``SessionOp.java``'s menu step), which Core's evaluate never shows, and a case list's headers (``headers``,
-# ``SessionOp.java::describeList``), which it shows only where an expectation opens a case list, on the local
-# archive alone (``proof/observe/intent.py``).
+# A trace step's own screen text. A header-only difference is checked by the
+# trace. A changed row still needs the list's value pair on all three builds.
 SCREEN_ONLY = frozenset({"choices", "headers"})
 
 # Core's form evaluation cannot see a missing Android install resource, a rendered menu icon, or the
@@ -163,8 +161,8 @@ def _shows_a_value(row):
     ``search-restates-list-filter``), the cases HQ's search answers it with (``search-restates-list-filter``, whose
     restated filter narrows HQ's answer to the cases the list keeps) or a form's title (``form-titles-written``), is
     shown before and after by proof 3's own comparison of A's trace with B's and the archive's, each side's
-    reference, request, answer or title. Nor does it show a menu's entries, or a case list's headers on A
-    (``SCREEN_ONLY``), so a change whose behavior is the text of a menu's entry (``text-spaces-dropped``) or of a
+    reference, request, answer or title. A change to screen text alone (``SCREEN_ONLY``), the text
+    of a menu's entry (``text-spaces-dropped``) or of a
     list's header (``sort-by-entry-with-a-blank-name-dropped``) is shown so too, each side's text."""
     if _native_screen_only(row):
         return False
@@ -342,6 +340,9 @@ def _pair_problems(expectations, changes):
             problems.append(f"{change}:before runs on A alone and {change}:after on B and the archive")
         if before.get("expect") == after.get("expect"):
             problems.append(f"{change}:before and {change}:after expect the same values")
+        if any("caseList" in side.get("request", {}) for side in (before, after)):
+            if any(before.get(key) != after.get(key) for key in ("entry", "form", "restore", "request")):
+                problems.append(f"{change} must open the same list over the same cases before and after")
     return problems
 
 
@@ -428,6 +429,8 @@ def _problems(base, claim_log, held, proof3):
     if problems:
         return problems
     expectations = json.loads((hand / "expectations.json").read_text(encoding="utf-8"))
+    changes = set(expected.get("firstPublish") or []) & proof3
+    paired = {f"{change}:{side}" for change in changes for side in ("before", "after")}
 
     # 1. Each restore against the expectations that use it and the shared seed.
     catalog = {entry["name"]: {prop["name"] for prop in entry["properties"]} for entry in seed["catalog"]}
@@ -515,9 +518,8 @@ def _problems(base, claim_log, held, proof3):
         exports = expectation.get("exports", list(EXPORTS))
         if not set(exports) <= set(EXPORTS):
             problems.append(f"{expectation.get('id')} runs at {exports}, and an expectation runs at {list(EXPORTS)}")
-        elif "caseList" in (expectation.get("request") or {}) and exports != ["local"]:
-            # A case list needs an installed archive (``proof/observe/intent.py`` refuses one on A or B).
-            problems.append(f"{expectation.get('id')} opens a case list at {exports}, and a case list runs on local")
+        elif opens_list and exports != ["local"] and expectation.get("id") not in paired:
+            problems.append(f"{expectation.get('id')} opens a list outside local without a first-publish pair")
 
     # 2. An expectation for every form.
     on = {}
@@ -554,7 +556,7 @@ def _problems(base, claim_log, held, proof3):
                 for expectation in expectations
                 if expectation.get("entry") == entry
                 and "caseList" in (expectation.get("request") or {})
-                and expectation.get("exports") == ["local"]
+                and "local" in (expectation.get("exports") or [])
             ]
             if not case_lists:
                 problems.append(f"the held entry {entry}, claimed on a case list, has no caseList expectation on local")
@@ -564,7 +566,7 @@ def _problems(base, claim_log, held, proof3):
                 )
 
     # 5. Every change a value can show, on all three exports.
-    problems.extend(_pair_problems(expectations, set(expected.get("firstPublish") or []) & proof3))
+    problems.extend(_pair_problems(expectations, changes))
 
     # 6. A multi-select an expression tests, answered with two choices.
     for m, f, path in _multi_selects_tested(app):
@@ -623,12 +625,8 @@ def test_a_change_shown_only_by_what_a_trace_read_or_a_search_sent_needs_no_valu
 
 
 def test_a_change_shown_only_on_a_menu_or_a_lists_headers_needs_no_value_pair():
-    """Rule 5 asks no value pair of a ``proof3`` row of a menu's entries or a case list's headers, which no
-    expectation shows on A: Core's evaluate opens no menu, and opens a case list only on the local archive
-    (``proof/observe/intent.py``). A question's own choices, inside a form's events, and a case detail's headers,
-    inside the step's case detail, still ask one. The plausible failure: ``text-spaces-dropped`` asking hq-languages
-    and ``sort-by-entry-with-a-blank-name-dropped`` asking hq-case-lists for a ``:before`` on A that no expectation can
-    hold, or the exemption reaching a question's choice text."""
+    """Proof 3 compares the menu and list header text directly. Rule 5 still requires the value pair
+    for a question's choices, a case detail's headers and the fields of a list row."""
 
     def row(path):
         return {"check": "proof3", "artifact": "trace@B", "path": path}
@@ -705,3 +703,13 @@ def test_a_before_and_after_pair_requires_the_republish_and_the_local_archive(mi
     after = next(expectation for expectation in pair if expectation["id"] == f"{change}:after")
     after["exports"].remove(missing)
     assert _pair_problems(pair, [change]) == [f"{change}:before runs on A alone and {change}:after on B and the archive"]
+
+
+def test_a_list_pair_cannot_get_its_changed_row_from_a_different_list():
+    change = "lookup-session-column-added"
+    assert change in _proof3_changes()
+    pair = json.loads((HAND / "hq-legacy-related-case-text" / "expectations.json").read_text(encoding="utf-8"))
+    assert not _pair_problems(pair, [change])
+    after = next(expectation for expectation in pair if expectation["id"] == f"{change}:after")
+    after["request"]["session"]["command"] = "m1-f0"
+    assert _pair_problems(pair, [change]) == [f"{change} must open the same list over the same cases before and after"]

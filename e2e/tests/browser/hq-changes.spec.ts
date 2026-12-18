@@ -24,6 +24,7 @@ import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	DRIFT_STOP_EDITOR_LINE,
 	DRIFT_STOP_LEAVE_HEADING,
+	STOP_PUBLISHING_UNANSWERED,
 } from "@/lib/publish/bringInCopy";
 import { madeByLine } from "@/lib/publish/documentChangeCopy";
 import type { FirstPublishView } from "@/lib/publish/firstPublishChangeIds";
@@ -68,6 +69,7 @@ import {
 } from "@/lib/publish/projectSpaceCompatibility";
 import {
 	STOP_PUBLISHING_ACTION,
+	STOP_PUBLISHING_CONFIRM,
 	STOP_PUBLISHING_HELPER,
 } from "@/lib/publish/stopPublishing";
 import { componentPeer } from "../../lib/componentPeer";
@@ -408,6 +410,85 @@ function panel(page: Page) {
 function hqList(page: Page) {
 	return page.getByRole("list", { name: HQ_CHANGES_HEADING, exact: true });
 }
+
+test("an unanswered Stop in the changes panel stays on the reviewed HQ app while the mapping changes", async ({
+	page,
+}) => {
+	const routes = removableRoutes(page);
+	const finishReading = Promise.withResolvers<void>();
+	try {
+		await answerNova(page, () => [recordView()]);
+		await recorded(routes, "/api/commcare/upload", (route) =>
+			route.fulfill({ json: CHANGED_IN_HQ }),
+		);
+		await recorded(routes, "/api/commcare/changes/review", (route) =>
+			fulfillStream(
+				route,
+				stream(changes({ novaChanges: ["The name of the app"] })),
+			),
+		);
+		const stops = await recorded(routes, "/publishing/stop", (route) =>
+			route.abort("failed"),
+		);
+		await publish(page);
+		await page
+			.getByRole("button", { name: STOP_PUBLISHING_ACTION, exact: true })
+			.click();
+		const replacement = recordView({
+			ids: ["lookup-session-column-added"],
+			lookupSessionNotice: "2".repeat(64),
+			touchesWorkers: true,
+			of: "next-publish",
+		});
+		let reading = false;
+		await routes.route("**/publishing/read", async (route) => {
+			reading = true;
+			await finishReading.promise;
+			await route.fulfill({
+				json: {
+					success: true,
+					data: [
+						{
+							...replacement,
+							deployment: {
+								...replacement.deployment,
+								active: [{ ...appMapping(), remoteId: "replacement-app" }],
+							},
+						},
+					],
+				},
+			});
+		});
+		const confirm = page.getByRole("alertdialog");
+		const stop = confirm.getByRole("button", {
+			name: STOP_PUBLISHING_CONFIRM,
+			exact: true,
+		});
+		await stop.click();
+		await expect.poll(() => reading).toBe(true);
+		await expect(confirm.getByRole("alert")).toHaveText(
+			STOP_PUBLISHING_UNANSWERED,
+		);
+		finishReading.resolve();
+		await expect(
+			page.getByText(FIRST_PUBLISH_SENTENCES["lookup-session-column-added"]),
+		).toBeAttached();
+		await expect(confirm.getByRole("alert")).toHaveText(
+			STOP_PUBLISHING_UNANSWERED,
+		);
+		await stop.click();
+		await expect
+			.poll(() => stops)
+			.toEqual([
+				expect.objectContaining({ hqAppId: APP_CHANGE.identity }),
+				expect.objectContaining({ hqAppId: APP_CHANGE.identity }),
+			]);
+		await expect(stop).toBeEnabled();
+	} finally {
+		finishReading.resolve();
+		await routes.removeAll();
+	}
+});
 
 test("a change Nova can bring in with nothing removed asks no question, and one press brings it in", async ({
 	page,

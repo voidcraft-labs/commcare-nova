@@ -130,7 +130,7 @@ import {
 	type StoppedPublishingView,
 } from "@/lib/deployment/actions";
 import type { ProjectSpaceConfirmationChecks } from "@/lib/deployment/confirmations";
-import { activeRemoteApp, nextPublishAction } from "@/lib/deployment/resources";
+import { nextPublishAction } from "@/lib/deployment/resources";
 import {
 	NEEDS_PUBLISHED_PROJECT_SPACE,
 	projectSpaceLabel,
@@ -346,6 +346,8 @@ type PublishStatus =
 			resourceConflicts: readonly DeploymentResourceConflict[];
 			/** What changed in CommCare HQ since Nova last published there. */
 			remoteChanges: readonly DeploymentRemoteChange[];
+			/** The review belongs to the deployment this upload answered. */
+			deploymentId: string | null;
 			/** The Web Apps question, for `hq_web_apps_change`; null otherwise. */
 			webAppsChange: WebAppsChange | null;
 			/** The case changes Nova offers to move; null where it offers none. */
@@ -744,6 +746,7 @@ export function PublishDialogBody({
 		noRevision,
 	);
 	const recordsGeneration = useRef(0);
+	const noteDeploymentRecordsChanged = useNoteDeploymentRecordsChanged();
 	const reviewedCommands = useRef(0);
 	/* A peer edit can supersede the read that followed Stop. The first
 	 * successful, current read still owes that Stop its answer. */
@@ -758,11 +761,13 @@ export function PublishDialogBody({
 			const readRevision = reconciler?.reconciler.canonicalRevision();
 			const generation = ++recordsGeneration.current;
 			const { scopeEpoch } = session.getState();
+			const authorized = () =>
+				session.getState().scopeEpoch === scopeEpoch &&
+				session.getState().accessPhase === "authorized";
 			const current = () =>
 				generation === recordsGeneration.current &&
 				readRevision === reconciler?.reconciler.canonicalRevision() &&
-				session.getState().scopeEpoch === scopeEpoch &&
-				session.getState().accessPhase === "authorized";
+				authorized();
 			const commands = docApi.getState().commandQueueRevision;
 			/* A publish that lands during the read still needs the held
 			 * records for other targets and for lists its reply left unread. */
@@ -801,9 +806,15 @@ export function PublishDialogBody({
 					message:
 						"Nova couldn't load where this app has been published. Close and reopen to try again.",
 				});
+			} finally {
+				// Closing Publish invalidates its read, even if Stop landed.
+				// The mounted Publishing card still needs its own fresh records
+				// unless a current read has already delivered the answer.
+				if (afterStop && pendingStopRead.current === afterStop && authorized())
+					noteDeploymentRecordsChanged();
 			}
 		},
-		[docApi, getAppId, reconciler, session],
+		[docApi, getAppId, noteDeploymentRecordsChanged, reconciler, session],
 	);
 	useLayoutEffect(() => {
 		if (!open || !canUploadToHq) return;
@@ -858,7 +869,6 @@ export function PublishDialogBody({
 	 * section applies, so the two surfaces cannot disagree about identity.
 	 * Each write also bumps the session's records revision, which is what
 	 * tells a mounted Publishing section to reload. */
-	const noteDeploymentRecordsChanged = useNoteDeploymentRecordsChanged();
 	const upsertView = useCallback(
 		(next: PublishedDeploymentView) => {
 			noteDeploymentRecordsChanged();
@@ -1460,6 +1470,9 @@ export function PublishDialogBody({
 					confirmationsNeeded: outcome.confirmationsNeeded,
 					resourceConflicts: outcome.resourceConflicts,
 					remoteChanges: outcome.remoteChanges,
+					deploymentId:
+						(outcome.deployment ?? selectedView)?.deployment.deployment.id ??
+						null,
 					webAppsChange: outcome.webAppsChange,
 					placementMoves: outcome.placementMoves,
 					installationProfileChoices: outcome.installationProfileChoices,
@@ -2280,14 +2293,7 @@ export function PublishDialogBody({
 																	server: connectionServer,
 																	domain: selectedDomain,
 																},
-																deploymentId:
-																	selectedView?.deployment.deployment.id ??
-																	null,
-																remoteAppId:
-																	selectedView === null
-																		? null
-																		: (activeRemoteApp(selectedView.deployment)
-																				?.remoteId ?? null),
+																deploymentId: status.deploymentId,
 																canStop,
 																onSettled: handleHqChangesSettled,
 																onPublishOver: handleHqChangesPublishOver,
@@ -3556,7 +3562,10 @@ function RemoteChangeChoice({
 	/** The project space the publish was refused on. */
 	domain: string;
 	/** What the panel reads and answers into; null with no connection to name the target. */
-	panel: Omit<HqChangesPanelProps, "home" | "item" | "since"> | null;
+	panel: Omit<
+		HqChangesPanelProps,
+		"home" | "item" | "since" | "remoteAppId"
+	> | null;
 	/**
 	 * The way to leave CommCare HQ's version as it is; null with no connection
 	 * to name the target. The HQ app it stops is the one the refusal's app
@@ -3665,6 +3674,7 @@ function RemoteChangeChoice({
 							<HqChangesPanel
 								key={change.observedDigest}
 								{...panel}
+								remoteAppId={change.identity}
 								home="publish"
 								since={change.since}
 								item={item}

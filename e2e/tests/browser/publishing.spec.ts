@@ -2651,90 +2651,105 @@ test("an unanswered Stop settles when a peer edit replaces its recovery read", a
 	});
 });
 
-test("an unanswered Stop updates the Publishing card after the dialog moves to another project space", async ({
-	page,
-}) => {
-	let view = broughtInView();
-	await openSection(page, "admin", () => [view], "multi=true");
-	const stop = page.getByRole("button", {
-		name: STOP_PUBLISHING_ACTION,
-		exact: true,
-	});
-	await expect(stop).toBeVisible();
-	await page.route("**/publishing/download-targets", (route) =>
-		route.fulfill({
-			json: {
-				success: true,
-				data: { targets: [], heldFromHq: [], webAppsOnly: false },
-			},
-		}),
-	);
-	await page.route("**/publishing/compatibility?*", (route) => {
-		const domain = new URL(route.request().url()).searchParams.get("domain");
-		return route.fulfill({ json: { ok: true, report: report(domain ?? "") } });
-	});
-	await page.route("**/api/commcare/upload", (route) =>
-		route.fulfill({ json: appChanged }),
-	);
-	await page.route("**/publishing/stop", (route) => route.abort("failed"));
-	await page.getByRole("button", { name: "Open publish", exact: true }).click();
-	await choose(page, "Project space", "Alpha");
-	const upload = page.getByRole("button", { name: "Upload", exact: true });
-	await upload.click();
-	const dialog = page.getByRole("dialog", { name: "Publish app" });
-	await dialog.getByRole("button", { name: STOP_PUBLISHING_ACTION }).click();
-
-	let recovery: import("@playwright/test").Route | undefined;
-	await page.route(
-		"**/publishing/read",
-		(route) => {
-			recovery = route;
-		},
-		{ times: 1 },
-	);
-	try {
-		const confirm = page.getByRole("alertdialog");
-		await confirm
-			.getByRole("button", { name: STOP_PUBLISHING_CONFIRM, exact: true })
-			.click();
-		await expect(confirm.getByRole("alert")).toHaveText(
-			STOP_PUBLISHING_UNANSWERED,
+for (const closes of [false, true]) {
+	test(`an unanswered Stop updates the Publishing card after the dialog ${closes ? "closes" : "moves to another project space"}`, async ({
+		page,
+	}) => {
+		let view = broughtInView();
+		await openSection(page, "admin", () => [view], "multi=true");
+		const stop = page.getByRole("button", {
+			name: STOP_PUBLISHING_ACTION,
+			exact: true,
+		});
+		await expect(stop).toBeVisible();
+		await page.route("**/publishing/download-targets", (route) =>
+			route.fulfill({
+				json: {
+					success: true,
+					data: { targets: [], heldFromHq: [], webAppsOnly: false },
+				},
+			}),
 		);
-		await expect.poll(() => Boolean(recovery)).toBe(true);
-		await confirm.getByRole("button", { name: STOP_PUBLISHING_CANCEL }).click();
-		await expect(confirm).toHaveCount(0);
-		await dialog.getByRole("button", { name: "Back", exact: true }).click();
-		await choose(page, "Project space", "Beta", false);
-		await reviewDestination(page);
-		await expect(upload).toBeDisabled();
+		await page.route("**/publishing/compatibility?*", (route) => {
+			const domain = new URL(route.request().url()).searchParams.get("domain");
+			return route.fulfill({
+				json: { ok: true, report: report(domain ?? "") },
+			});
+		});
+		await page.route("**/api/commcare/upload", (route) =>
+			route.fulfill({ json: appChanged }),
+		);
+		await page.route("**/publishing/stop", (route) => route.abort("failed"));
+		await page
+			.getByRole("button", { name: "Open publish", exact: true })
+			.click();
+		await choose(page, "Project space", "Alpha");
+		const upload = page.getByRole("button", { name: "Upload", exact: true });
+		await upload.click();
+		const dialog = page.getByRole("dialog", { name: "Publish app" });
+		await dialog.getByRole("button", { name: STOP_PUBLISHING_ACTION }).click();
 
-		view = stoppedView();
-		const read = recovery;
-		recovery = undefined;
-		await read?.fulfill({ json: { success: true, data: [view] } });
-		await expect(upload).toBeEnabled();
-		await expect(dialog.getByText(/^Beta · /)).toBeVisible();
-		await page.keyboard.press("Escape");
-		await expect(dialog).toHaveCount(0);
-		const stopped = await cardDate(page, STOPPED_AT);
-		await expect(
-			page.getByRole("article").getByText(
-				endedLine(
-					{
-						byName: "Ada Lovelace",
-						reason: "stopped",
-						heldByAnotherApp: false,
-					},
-					stopped,
+		let recovery: import("@playwright/test").Route | undefined;
+		await page.route(
+			"**/publishing/read",
+			(route) => {
+				recovery = route;
+			},
+			{ times: 1 },
+		);
+		try {
+			const confirm = page.getByRole("alertdialog");
+			await confirm
+				.getByRole("button", { name: STOP_PUBLISHING_CONFIRM, exact: true })
+				.click();
+			await expect(confirm.getByRole("alert")).toHaveText(
+				STOP_PUBLISHING_UNANSWERED,
+			);
+			await expect.poll(() => Boolean(recovery)).toBe(true);
+			await confirm
+				.getByRole("button", { name: STOP_PUBLISHING_CANCEL })
+				.click();
+			await expect(confirm).toHaveCount(0);
+			if (closes) {
+				await page.keyboard.press("Escape");
+				await expect(dialog).toHaveCount(0);
+			} else {
+				await dialog.getByRole("button", { name: "Back", exact: true }).click();
+				await choose(page, "Project space", "Beta", false);
+				await reviewDestination(page);
+				await expect(upload).toBeDisabled();
+			}
+
+			view = stoppedView();
+			const read = recovery;
+			recovery = undefined;
+			await read?.fulfill({ json: { success: true, data: [view] } });
+			if (!closes) {
+				await expect(upload).toBeEnabled();
+				await expect(dialog.getByText(/^Beta · /)).toBeVisible();
+				await page.keyboard.press("Escape");
+				await expect(dialog).toHaveCount(0);
+			}
+			const stopped = await cardDate(page, STOPPED_AT);
+			await expect(
+				page.getByRole("article").getByText(
+					endedLine(
+						{
+							byName: "Ada Lovelace",
+							reason: "stopped",
+							heldByAnotherApp: false,
+						},
+						stopped,
+					),
+					{ exact: true },
 				),
-				{ exact: true },
-			),
-		).toBeVisible();
-		await expect(stop).toHaveCount(0);
-	} finally {
-		await recovery?.abort();
-	}
-});
+			).toBeVisible();
+			await expect(stop).toHaveCount(0);
+		} finally {
+			await recovery?.abort();
+		}
+	});
+}
 
 test("a fresh review exposes compatibility failures while preserving refusal choices", async ({
 	page,

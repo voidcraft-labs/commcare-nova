@@ -1259,7 +1259,7 @@ describe("the hq-authored source", () => {
 		expect(at("restore.xml").toString("utf8")).toBe(CONTROLLED_RESTORE);
 	});
 
-	it("refuses a hand-written expectation that opens a case list on A or B, which the lane's evaluate opens only on the local archive", async () => {
+	it("opens a case list on the named HQ builds and archive only, keeping the two sides of a publish separate", async () => {
 		const path = join(scratch, "hand", CONTROLLED_BASE, "expectations.json");
 		const kept = await readFile(path, "utf8");
 		const listed = {
@@ -1273,18 +1273,20 @@ describe("the hq-authored source", () => {
 			await expect(
 				emit(join(scratch, "case-list-on-a"), [document], []),
 			).rejects.toThrow(
-				/registration-list of navigation-base opens a case list on A and B/,
+				/registration-list of navigation-base opens a case list without naming its exports/,
 			);
 			await writeFile(
 				path,
-				JSON.stringify([{ ...listed, exports: ["B", "local"] }]),
-			);
-			await expect(
-				emit(join(scratch, "case-list-on-b"), [document], []),
-			).rejects.toThrow(/opens a case list on B, and/);
-			await writeFile(
-				path,
-				JSON.stringify([{ ...listed, exports: ["local"] }]),
+				JSON.stringify([
+					{ ...listed, id: "column:before", exports: ["A"] },
+					{
+						...listed,
+						id: "column:after",
+						exports: ["B", "local"],
+						expect: [{ pointer: "/caseList/headers/0", value: "Full name" }],
+					},
+					{ ...listed, exports: ["local"] },
+				]),
 			);
 			await emit(join(scratch, "case-list-local"), [document], []);
 			const written = JSON.parse(
@@ -1294,12 +1296,22 @@ describe("the hq-authored source", () => {
 				),
 			);
 			expect(
-				written.intent.map((one: { readonly id: string }) => one.id),
-			).toEqual(
-				document.hqAuthored?.declaration.runsOnlyOn === "web-apps"
+				written.intent.map(
+					(one: {
+						readonly id: string;
+						readonly expect: { value: string }[];
+					}) => [one.id, one.expect[0]?.value],
+				),
+			).toEqual([
+				["column:before@A", "Name"],
+				["column:after@B", "Full name"],
+				...(document.hqAuthored?.declaration.runsOnlyOn === "web-apps"
 					? []
-					: ["registration-list@local"],
-			);
+					: [
+							["column:after@local", "Full name"],
+							["registration-list@local", "Name"],
+						]),
+			]);
 		} finally {
 			await writeFile(path, kept);
 		}

@@ -326,6 +326,9 @@ export const PLATFORM_CELLS: Readonly<
 	"menus-and-case-lists/lookup-extras-global-calculations@web-apps": stated(
 		"case-list-android-lookup",
 	),
+	"menus-and-case-lists/lookup-extra-reads-unloaded-session@web-apps": stated(
+		"case-list-android-lookup",
+	),
 	"menus-and-case-lists/lookup-case-row-result-expression@web-apps": stated(
 		"case-list-android-lookup",
 	),

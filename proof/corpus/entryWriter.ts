@@ -930,13 +930,12 @@ async function handExpected(
 		}
 		const form = formAt(documentId, facts, expectation.form);
 		const states = expectation.exports ?? EXPECTATION_STATES;
-		/* Core's evaluate opens a case list only on an installed archive, and
-		 * the local export is the one the lane installs
-		 * (`proof/observe/intent.py::expectations`). */
-		const listed = states.filter((state) => state !== "local");
-		if ("caseList" in expectation.request && listed.length > 0) {
+		// Core installs a list's archive for each named state, including HQ's
+		// builds for a before/after pair (proof/observe/intent.py). Require
+		// explicit states so an archive-only check cannot silently expand.
+		if ("caseList" in expectation.request && !expectation.exports) {
 			throw new Error(
-				`The value expectation ${expectation.id} of ${documentId} opens a case list on ${listed.join(" and ")}, and a case list opens only on the local archive. Give it "exports": ["local"] in proof/matrix/hand/${documentId}/expectations.json.`,
+				`The value expectation ${expectation.id} of ${documentId} opens a case list without naming its exports in proof/matrix/hand/${documentId}/expectations.json.`,
 			);
 		}
 		for (const state of states) {
