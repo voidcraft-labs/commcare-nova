@@ -9,8 +9,11 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { localAppStringTable } from "@/lib/commcare/appStrings";
+import { expandDoc } from "@/lib/commcare/expander";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, Column } from "@/lib/domain";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import {
 	columnSort,
@@ -21,6 +24,7 @@ import {
 	orderedColumns,
 	phoneColumn,
 	plainColumn,
+	simpleSearchInputDef,
 } from "@/lib/domain/modules";
 import type { MediaAssetId } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
@@ -68,23 +72,56 @@ it("moves a translated Sort by name to the first hidden field and leaves both De
 	});
 	const source = makeTranslationUnitId("column", later.uuid, "sort-label");
 	const target = makeTranslationUnitId("column", first.uuid, "sort-label");
-	const app = patients([
-		plainColumn(uuid(1), "case_name", "Name"),
-		first,
-		later,
-	]);
-	const doc = inSpanish(
+	const cases = generatedWordingId(later.uuid, "caseRows", source);
+	const results = generatedWordingId(later.uuid, "searchRows", source);
+	const app = patients(
+		[plainColumn(uuid(1), "case_name", "Name"), first, later],
+		{
+			searchInputs: [
+				simpleSearchInputDef(uuid(4), "phone", "Phone", "text", "phone"),
+			],
+			search: {},
+		},
+	);
+	const translated = inSpanish(
 		produce(app, (draft) => {
 			// The declared type gets case_name by default and phone from Register.
 			draft.caseTypes = [{ name: "patient", properties: [] }];
 		}),
 		new Map([
 			[source, "Ordenar por teléfono"],
+			[cases, "Teléfono de la lista"],
+			[results, "Teléfono de los resultados"],
 			[makeTranslationUnitId("column", first.uuid, "header"), "Teléfono fijo"],
 			[makeTranslationUnitId("column", later.uuid, "header"), "Otro teléfono"],
 		]),
 	);
+	const doc = produce(translated, (draft) => {
+		if (!draft.localization) throw new Error("Expected two languages.");
+		const { sourceFingerprint } = draft.localization.translations.spa[source];
+		const wording = (value: string) => ({
+			value,
+			sourceFingerprint,
+			origin: "human" as const,
+			review: "reviewed" as const,
+			translatedFrom: "eng",
+		});
+		draft.localization.generatedSourceWording = {
+			[cases]: wording("List phone"),
+			[results]: wording("Result phone"),
+		};
+	});
 	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const table = localAppStringTable(doc, []);
+	expect(Object.values(table.languages.en)).toEqual(
+		expect.arrayContaining(["List phone", "Result phone"]),
+	);
+	expect(Object.values(table.languages.es)).toEqual(
+		expect.arrayContaining([
+			"Teléfono de la lista",
+			"Teléfono de los resultados",
+		]),
+	);
 	const moved = rulesOnTheColumnsTheyLandOn(doc);
 	expect(docList(moved).columns[1].sort).toEqual(later.sort);
 	expect(docList(moved).columns[2].sort).toBeUndefined();
@@ -92,7 +129,26 @@ it("moves a translated Sort by name to the first hidden field and leaves both De
 		doc.localization?.translations.spa[source],
 	);
 	expect(moved.localization?.translations.spa[source]).toBeUndefined();
+	for (const role of ["caseRows", "searchRows"] as const) {
+		const from = generatedWordingId(later.uuid, role, source);
+		const to = generatedWordingId(first.uuid, role, target);
+		for (const [before, after] of [
+			[
+				doc.localization?.generatedSourceWording,
+				moved.localization?.generatedSourceWording,
+			],
+			[
+				doc.localization?.translations.spa,
+				moved.localization?.translations.spa,
+			],
+		]) {
+			expect(after?.[to]).toEqual(before?.[from]);
+			expect(after?.[from]).toBeUndefined();
+		}
+	}
 	expect(runValidation(moved, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	expect(expandDoc(moved).translations).toEqual(expandDoc(doc).translations);
+	expect(localAppStringTable(moved, []).languages).toEqual(table.languages);
 	const written = (await emittedApp(moved)).modules[0].case_details;
 	expect(written.short.columns[1].header).toMatchObject({
 		es: "Ordenar por teléfono",

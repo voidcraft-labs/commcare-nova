@@ -101,6 +101,7 @@ import {
 	projectSearchOf,
 	requestedRecordTypes,
 	SEARCH_INPUT_TYPE_DEFAULT_EXPECTED_TYPES,
+	type SearchInputDef,
 	searchInputRequestKey,
 	searchInputRuntimeValueType,
 } from "../modules";
@@ -201,6 +202,28 @@ export interface SearchInputDecl {
 	readonly wireName?: string;
 	readonly data_type?: CasePropertyDataType;
 }
+
+/** Slot addresses name fields by identity. Keep the first occurrence,
+ * including while the reader is still judging a menu's declarations. */
+export const searchInputPositions = partAnswer(
+	"Search field positions",
+	(inputs: readonly SearchInputDef[]) => {
+		const positions = new Map<Uuid, number>();
+		for (const [index, input] of inputs.entries())
+			if (!positions.has(input.uuid)) positions.set(input.uuid, index);
+		return positions;
+	},
+);
+
+export function searchInputOf(
+	inputs: readonly SearchInputDef[] | undefined,
+	uuid: Uuid,
+) {
+	if (!inputs) return undefined;
+	const index = searchInputPositions(inputs).get(uuid);
+	return index === undefined ? undefined : inputs[index];
+}
+
 /** Whether the question can evaluate any of its three projection paths.
  * A row ruled out by a predicate never supplies a label, code or sort key. */
 export function choiceRowsAlwaysEmpty(ctx: ExpressionContext): boolean {
@@ -1694,16 +1717,9 @@ function resolveSlotContext(
 			? undefined
 			: menuWithInheritedCaseSettings(doc, moduleUuid);
 	if (module === undefined || moduleUuid === undefined) return undefined;
-	const searchInputs = (module.caseListConfig?.searchInputs ?? []).map(
-		(input) => ({
-			uuid: input.uuid,
-			name: input.name,
-			...(parentPathSearchRequestKey(input) !== undefined && {
-				matchingOnly: true as const,
-			}),
-			data_type: searchInputRuntimeValueType(input),
-		}),
-	);
+	// Even a menu that lists another menu's forms owns its Search fields.
+	// All its ordinary slots share the declarations already in the catalog.
+	const searchInputs = facts.moduleSearchInputs.get(moduleUuid) ?? [];
 	let profile: SlotProfile;
 	let companionSearchStorage: ExpressionContext["companionSearchStorage"];
 	let searchChoiceSuppliers: ExpressionContext["searchChoiceSuppliers"];
@@ -2220,9 +2236,7 @@ function resolveSlotContext(
 				: undefined;
 		const input =
 			searchInputUuid !== undefined
-				? module.caseListConfig?.searchInputs.find(
-						(entry) => entry.uuid === searchInputUuid,
-					)
+				? searchInputOf(module.caseListConfig?.searchInputs, searchInputUuid)
 				: undefined;
 		if (
 			"member" in slot &&

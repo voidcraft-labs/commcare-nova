@@ -169,4 +169,21 @@ describe("a guard's text in a language other than the source", () => {
 		);
 		expect(readGuardText("Remove it", undefined, ["a x y"])).toBe("x y");
 	});
+
+	it("keeps the field's own words before a common ending with repeated spaces", () => {
+		const repeated = "a ".repeat(80);
+		expect(
+			readGuardText("Remove it", undefined, [
+				`${repeated}one  north south`,
+				`${repeated}two  north south`,
+			]),
+		).toBe("south");
+		// With no clean split, the longest shared ending still wins.
+		expect(
+			readGuardText("Remove it", undefined, ["a  north", "b  north"]),
+		).toBe(" north");
+		expect(
+			readGuardText("Remove it", undefined, ["a north", "north"]),
+		).toBeUndefined();
+	});
 });

@@ -69,6 +69,7 @@ import {
 	literalInstanceId,
 	readFormSyntax,
 } from "./formSyntax";
+import { searchAnswerNames } from "./searchAnswerNames";
 
 export interface FormPathBinder {
 	readonly scope: FormParseScope;
@@ -1054,12 +1055,10 @@ function instancePath(
 		const external =
 			earlierSearch ??
 			(supplier?.module === form?.moduleUuid ? undefined : supplier?.module);
-		const input = fields?.find(
-			(input) =>
-				("wireName" in input ? (input.wireName ?? input.name) : input.name) ===
-					keyed.value && input.supplier === external,
-		);
-		if (input === undefined)
+		const searchInputUuid =
+			fields &&
+			searchAnswerNames(fields).suppliers.get(external)?.get(keyed.value);
+		if (searchInputUuid === undefined)
 			refuse(
 				"unknown-search-input",
 				whole,
@@ -1068,7 +1067,7 @@ function instancePath(
 		return binder.term(
 			{
 				kind: "input",
-				searchInputUuid: input.uuid,
+				searchInputUuid,
 				...(id === "search-input" && { legacySearchInstance: true as const }),
 				...(external !== undefined && { supplier: external }),
 			},

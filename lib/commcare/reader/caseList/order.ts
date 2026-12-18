@@ -55,6 +55,7 @@ import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
 import type { ReadProjectionInputs } from "../projectionInputs";
 import { recordSyntaxKey, sameXPathText } from "../syntaxCompare";
+import { joinedColumnTexts } from "./columnJoin";
 import {
 	appCodes,
 	type ColumnOptions,
@@ -1582,8 +1583,9 @@ export function rulesOnTheColumnsTheyLandOn(doc: BlueprintDoc): BlueprintDoc {
 		}
 	}
 	if (moves.length === 0) return doc;
-	const languages = Object.keys(doc.localization?.translations ?? {});
+	const { moveSortLabels } = joinedColumnTexts(doc);
 	return withCandidate(doc, (draft) => {
+		const labels = new Map<Uuid, Uuid>();
 		for (const move of moves) {
 			const columns = draft.modules[move.module].caseListConfig?.columns;
 			if (!columns) continue;
@@ -1591,18 +1593,9 @@ export function rulesOnTheColumnsTheyLandOn(doc: BlueprintDoc): BlueprintDoc {
 			const to = columns[move.to];
 			to.sort = from.sort;
 			delete from.sort;
-			if (to.sort?.label === undefined || !languages.length) continue;
-			const source = makeTranslationUnitId("column", from.uuid, "sort-label");
-			const target = makeTranslationUnitId("column", to.uuid, "sort-label");
-			for (const language of languages) {
-				chargeWork("visit", 1);
-				const entry = doc.localization?.translations[language]?.[source];
-				const entries = draft.localization?.translations[language];
-				if (!entry || !entries) continue;
-				entries[target] = structuredClone(entry);
-				delete entries[source];
-			}
+			if (to.sort?.label !== undefined) labels.set(from.uuid, to.uuid);
 		}
+		moveSortLabels(draft, labels);
 	});
 }
 

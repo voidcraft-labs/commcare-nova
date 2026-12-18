@@ -918,7 +918,12 @@ waits for the search settle (`PendingExpression.deferRefusal`), and a test endin
 projection joins to the field (`search/settings.ts::runtimeGuardEndings`) is `unrecognized` at its
 message, which keeps it out, rather than refused for the guard's reads, and the rule before the
 guard is read on its own, its refusal standing beside the message's where Nova cannot hold it
-either (`search/index.ts::untoldRuleRefusal`). Where a message does name a guard's sentence, alone
+either. `search/index.ts::readChecks` binds independent checks together. A
+failed prefix gets a separate pass over just the full checks that need it.
+A rejected message gets a diagnostic reading that commits no declarations.
+Neither pass reopens a removed validation permanently unless its rule binds.
+Claims, levels and rewrites follow each registration back to its own source.
+Where a message does name a guard's sentence, alone
 or after the field's own, the split holds only where it is the guard Nova's publish joins to that
 field (`search/settings.ts::projectedRuntimeGuards`): the stored test ends with that guard's
 clauses and the sentence is that guard's, or the guard read alone holds part of its clauses, which

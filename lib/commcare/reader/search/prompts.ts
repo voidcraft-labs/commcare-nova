@@ -3566,7 +3566,9 @@ function guardTexts(
 			} else {
 				const byCode = joined.get(key) ?? new Map<string, string[]>();
 				joined.set(key, byCode);
-				byCode.set(code, [...(byCode.get(code) ?? []), one]);
+				const messages = byCode.get(code);
+				if (messages) messages.push(one);
+				else byCode.set(code, [one]);
 			}
 		}
 	}

@@ -84,6 +84,7 @@ import {
 	type FormNodeProjection,
 	formBindCoordinate,
 } from "../formNodeProjection";
+import { searchAnswerNames } from "../searchAnswerNames";
 import { w } from "./builders";
 import {
 	emptiableRows,
@@ -344,12 +345,9 @@ function prepareWire(
 				bindings.userPropertySlugs ?? ctx.types.facts.userPropertySlugs,
 			searchInputNames:
 				bindings.searchInputNames ??
-				new Map(
-					ctx.types.profile.searchInputs.map((input) => [
-						input.uuid,
-						input.name,
-					]),
-				),
+				(ctx.types.profile.searchInputs.length
+					? searchAnswerNames(ctx.types.profile.searchInputs).names
+					: undefined),
 			organizationLevels:
 				bindings.organizationLevels ?? ctx.types.facts.organizationLevels,
 			locationPropertySlugs:
@@ -856,8 +854,8 @@ function term(input: Term, ctx: Context): WireExpr {
 			)
 				return w.context();
 			if (
-				ctx.types.profile.searchInputs.some(
-					(field) => field.uuid === input.searchInputUuid && field.matchingOnly,
+				searchAnswerNames(ctx.types.profile.searchInputs).matchingOnly.has(
+					input.searchInputUuid,
 				)
 			)
 				throw new Error(

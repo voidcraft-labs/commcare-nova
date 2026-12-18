@@ -16,7 +16,8 @@
  * `schema:Assertion.text` where the stored text kept a space the split dropped): an app that runs
  * in CommCare could not be brought in, with nothing said about why.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import {
@@ -40,6 +41,7 @@ import { runValidation } from "../../../validator/runner";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import { closedCodes, readLists } from "../../caseList/__tests__/listReading";
+import * as expressions from "../../expressions";
 import { readHqApp } from "../../index";
 import type { ReadRewrite } from "../../types";
 
@@ -398,6 +400,116 @@ it("visits provisional rewrites once and keeps replacements at the same pointers
 			index === 0,
 		]),
 	);
+});
+
+it("keeps each custom Search check while binding their prefixes in a bounded number of passes", async () => {
+	// Each alias makes the request quote the answer. A pattern is a valid
+	// check alone. A sibling count is only a condition in the conjunction.
+	// Both checks have their own wording, with no guard sentence to split.
+	async function passes(size: number) {
+		const fields = Array.from({ length: size }, (_, i) => ({
+			name: `code_${i}`,
+			property: `reference_${i}`,
+			message: `Check reference ${i}.`,
+		}));
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: {
+						columns: [plainColumn(uuid(1), "case_name", "Name")],
+						searchInputs: fields.map(({ name, property }, i) =>
+							simpleSearchInputDef(uuid(2 + i), name, name, "text", property),
+						),
+					},
+					caseSearchConfig: {},
+					forms: [
+						{
+							name: "Register",
+							type: "registration",
+							fields: [
+								"case_name",
+								...fields.map(({ property }) => property),
+							].map((property) =>
+								f({
+									kind: "text",
+									id: property,
+									caseWrite: { caseType: "patient", property },
+								}),
+							),
+						},
+					],
+				},
+			],
+		});
+		const stored = exportedBody(doc);
+		const checks = fields.map(({ name, message }, i) => {
+			const prefix =
+				i % 2 === 0 ? pattern(name) : `count(${field(fields[i - 1].name)})`;
+			const test = `${prefix} and ${quoteGuard(name)}`;
+			const text = { en: message };
+			checked(stored, i, test, text);
+			return [{ test, text }];
+		});
+		// The heading occupies an HQ row but is not an input.
+		const prompts = promptsOf(stored);
+		for (const prompt of prompts) prompt.group_key = "codes";
+		prompts.unshift({
+			name: "codes",
+			label: { en: "Codes" },
+			is_group: true,
+			group_key: "codes",
+		});
+		// A pass builds the full property index even when asked to read
+		// just one check. Count those passes without replacing the binder.
+		const binder = vi.spyOn(expressions, "readExpressions");
+		try {
+			const outcome = await read(stored);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const readDoc = outcome.draft.doc;
+			const inputs =
+				readDoc.modules[readDoc.moduleOrder[0]].caseListConfig?.searchInputs;
+			expect(inputs).toMatchObject(
+				fields.map(({ name, message }, i) => ({
+					name,
+					validation: {
+						message,
+						keepMessage: true,
+						rule:
+							i % 2 === 0
+								? { kind: "matches-pattern" }
+								: {
+										kind: "and",
+										clauses: [{ kind: "count" }, { kind: "not" }],
+									},
+					},
+				})),
+			);
+			const [heading, ...publishedInputs] = promptsOf(published(readDoc));
+			expect(heading).toMatchObject({ is_group: true, label: { en: "Codes" } });
+			expect(publishedInputs.map((prompt) => prompt.validations)).toEqual(
+				checks,
+			);
+			const passes = binder.mock.calls.length;
+			if (size === 4) {
+				// The heading precedes the fields. Replace one middle rule
+				// with an unsupported one. Its finding belongs to that field
+				// alone, even when its neighbors bind on different passes.
+				const bad = fields[2];
+				const test = `join(' ', 'a', 'b') = 'a b' and ${quoteGuard(bad.name)}`;
+				expect(
+					await findingsOf(checked(stored, 3, test, { en: bad.message })),
+				).toEqual([[OUTSIDE, bad.name, "call:join"]]);
+			}
+			return passes;
+		} finally {
+			binder.mockRestore();
+		}
+	}
+	const small = await passes(4);
+	expect(await passes(8)).toBeLessThanOrEqual(small);
 });
 
 // Prompt 2, `status`, on the menu's own Search: its condition quotes the answer, so Nova's publish

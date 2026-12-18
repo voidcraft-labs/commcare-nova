@@ -178,7 +178,11 @@ gives the itext block.
 A Search answer read, `instance('search-input:…')/input/field[@name = '…']`,
 binds to a field of the form's menu's search, and, only under
 `FormParseScope.reading`, in a menu's own slot (its case list filter, a Search
-field's condition) to a field the slot's profile holds.
+field's condition) to a field the slot's profile holds. The declaration
+list owns the index for all those checks (`searchAnswerNames.ts`). A read
+uses the first matching request name under that supplier. A print uses
+the current name by identity and checks whether the answer is available
+only for matching.
 
 Native or lowered functions need proof against the pinned owning runtime before
 admission. `normalize-space` and `is-blank` lower through the wire tree.

@@ -27,6 +27,9 @@ import { describe, expect, it } from "vitest";
 import { buildDoc, editDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
+import { localAppStringTable } from "@/lib/commcare/appStrings";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type BlueprintDoc,
 	type BlueprintDocShape,
@@ -36,7 +39,11 @@ import {
 	type TranslationUnitId,
 	translationUnitsById,
 } from "@/lib/domain";
-import { makeTranslationUnitId } from "@/lib/domain/localization";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
+import {
+	makeTranslationUnitId,
+	translationSourceFingerprint,
+} from "@/lib/domain/localization";
 import {
 	columnSort,
 	dateColumn,
@@ -295,6 +302,52 @@ describe("a tile list's sorted column shown nowhere that is not plain", () => {
 			for (const property of draft.caseTypes?.[0]?.properties ?? [])
 				if (property.name === "rank") delete property.data_type;
 		});
+
+	it("keeps the source wording of a named tile order when the hidden field becomes plain", () => {
+		const key = (column: Column) =>
+			generatedWordingId(
+				column.uuid,
+				"caseRows",
+				makeTranslationUnitId("column", column.uuid, "sort-label"),
+			);
+		const doc = editDoc(tile("phone"), (draft) => {
+			const field = firstList(draft).columns[3];
+			field.sort = columnSort("asc", 0, undefined, "Visit order");
+			draft.localization = {
+				sourceLanguage: "eng",
+				defaultLanguage: "eng",
+				languageOrder: ["eng"],
+				wireCodes: { eng: "en" },
+				translations: {},
+				generatedSourceWording: {
+					[key(field)]: {
+						value: "Visit priority",
+						sourceFingerprint: translationSourceFingerprint(
+							"text",
+							"Visit order",
+						),
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
+				},
+			};
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const table = localAppStringTable(doc, []);
+		expect(Object.values(table.languages.en)).toContain("Visit priority");
+		const chosen = tileColumnsShownNowhereAsRead(doc);
+		const before = key(firstList(doc).columns[3]);
+		const after = key(firstList(chosen).columns[3]);
+		expect(after).not.toBe(before);
+		expect(chosen.localization?.generatedSourceWording).toEqual({
+			[after]: doc.localization?.generatedSourceWording?.[before],
+		});
+		expect(runValidation(chosen, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		expect(exported(chosen)).toBe(exported(doc));
+		expect(localAppStringTable(chosen, []).languages).toEqual(table.languages);
+		expect(tileColumnsShownNowhereAsRead(chosen)).toEqual(chosen);
+	});
 
 	for (const kind of ["date", "phone", "id-mapping"] as const) {
 		it(`prints what the plain column a re-read mints prints, for a ${kind} column`, () => {

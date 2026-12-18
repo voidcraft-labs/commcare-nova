@@ -233,7 +233,7 @@ export function joinedColumnTexts(doc: BlueprintDoc) {
 	}
 	function remap(
 		draft: Draft<BlueprintDocShape>,
-		before: readonly Column[],
+		before: readonly Pick<Column, "uuid">[],
 		owners: ReadonlyMap<Uuid, ColumnTextOwners>,
 	) {
 		if (!draft.localization || !before.length) return;
@@ -303,7 +303,32 @@ export function joinedColumnTexts(doc: BlueprintDoc) {
 			}
 		}
 	}
-	return { printKey, remap };
+	/** A property rule can land on a different column, or a tile can
+	 * acquire a plain column for the rule. Move its ordinary Sort by name
+	 * and the separate case and Search names, leaving other wording alone. */
+	function moveSortLabels(
+		draft: Draft<BlueprintDocShape>,
+		moves: ReadonlyMap<Uuid, Uuid>,
+	) {
+		if (!draft.localization || !moves.size) return;
+		const owners = new Map<Uuid, ColumnTextOwners>();
+		for (const [from, to] of moves) {
+			if (!owners.has(from))
+				owners.set(from, {
+					content: from,
+					rows: from,
+					detail: from,
+					sort: undefined,
+				});
+			owners.set(to, { content: to, rows: to, detail: to, sort: from });
+		}
+		remap(
+			draft,
+			Array.from(owners.keys(), (uuid) => ({ uuid })),
+			owners,
+		);
+	}
+	return { printKey, remap, moveSortLabels };
 }
 
 /** The header a column prints in each app language: on Details its header's text map (a

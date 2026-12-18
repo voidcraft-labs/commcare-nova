@@ -81,6 +81,52 @@ describe("joinDetailColumns", () => {
 		expect(work(80)).toBeLessThanOrEqual(small * 10);
 	});
 
+	it.each(["fallback", "condition"] as const)(
+		"keeps work linear when a Search answer is nested in each %s",
+		(position) => {
+			const work = (depth: number) => {
+				const nested = (inner: string) => {
+					let formula = inner;
+					for (let i = 0; i < depth; i++)
+						formula =
+							position === "fallback"
+								? `if(true(), ${village}, ${formula})`
+								: `if(${formula}, ${village}, '')`;
+					return resultColumn(formula);
+				};
+				const short = [nested(guarded)];
+				const long = [nested(village)];
+				const meter = new WorkMeter({ limit: 1_000_000 });
+				const joined = underMeter(meter, () =>
+					joinDetailColumns(short, long, undefined, undefined, instance),
+				);
+				// Only the innermost call guards the answer. Missing it or
+				// stripping an enclosing call would leave the columns apart.
+				expect(joined.columns.map((column) => column.long)).toEqual([0]);
+				return meter.units;
+			};
+			const small = work(24);
+			expect(work(48)).toBeLessThanOrEqual(small * 2.5);
+		},
+	);
+
+	it("keeps a changed row count or fallback beside a genuine Search answer guard", () => {
+		const long = [
+			`if(count(${answers}) >= 0, ${village}, '')`,
+			`if(count(${village}) > 0, ${village}, '')`,
+			`if(count(${answers}) > 0, ${village}, 'missing')`,
+			`if((count(${answers}) > 0), (${village}), "")`,
+		].map((formula) => resultColumn(`concat(${guarded}, ${formula})`));
+		const joined = joinDetailColumns(
+			[resultColumn(`concat(${village}, ${village})`)],
+			long,
+			undefined,
+			undefined,
+			instance,
+		);
+		expect(joined.columns[0].long).toBe(3);
+	});
+
 	it("keeps work linear for repeated candidates shared by visible and hidden columns", () => {
 		const work = (size: number) => {
 			const short: ColumnProposal[] = [];

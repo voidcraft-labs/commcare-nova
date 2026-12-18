@@ -131,6 +131,7 @@ import { sourceFactories } from "../sourceFactories";
 import {
 	recordComparison,
 	recordSyntaxKey,
+	sameSyntax,
 	sameXPathText,
 } from "../syntaxCompare";
 import { sharedFormSyntax } from "../syntaxRead";
@@ -1134,28 +1135,44 @@ function withoutAnswerGuards(
 	inputInstance: `search-input:${string}`,
 	syntax: FormSyntax,
 ): string {
-	let result = "";
-	let from = 0;
+	// A generated guard contains no other if. In pre-order the next
+	// nested if therefore rules out its enclosing candidate. The spans
+	// left to compare are disjoint even in a long chain of fallbacks.
+	const candidates: Extract<FormSyntax, { kind: "call" }>[] = [];
+	let visited = 0;
 	visitSyntax(syntax, (node) => {
+		visited++;
 		if (node.kind !== "call" || node.name !== "if" || node.args.length !== 3)
 			return;
+		const previous = candidates.at(-1);
+		if (previous && node.from < previous.to) candidates.pop();
+		candidates.push(node);
+	});
+	chargeWork("visit", visited);
+	const parts: string[] = [];
+	let from = 0;
+	for (const node of candidates) {
 		const answer = node.args[1];
-		const test = flat(answer)?.steps[1]?.where[0];
-		if (!test) return;
-		const condition = core(test);
-		if (condition.kind !== "binary") return;
+		const selected = core(answer);
+		if (selected.kind !== "filter") continue;
+		const condition = core(selected.where);
+		if (condition.kind !== "binary" || condition.op !== "=") continue;
 		const name = literalText(condition.right, true);
-		if (name === undefined) return;
+		if (name === undefined) continue;
 		const read = w.instance(searchInputInstance(inputInstance), [
 			w.step("input"),
 			w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
 		]);
-		const guarded = hqXPathText(hqXPath(guardValue(read)));
-		if (!sameXPathText(text.slice(node.from, node.to), guarded)) return;
-		result += text.slice(from, node.from) + text.slice(answer.from, answer.to);
+		const guard = sharedFormSyntax(hqXPathText(hqXPath(guardValue(read))));
+		if (!guard.ok || !guard.node || !sameSyntax(node, guard.node)) continue;
+		// Keep the plain-path restriction. Flatten only after the comparison
+		// has established the two steps of a named answer.
+		if (!flat(answer)) continue;
+		parts.push(text.slice(from, node.from), text.slice(answer.from, answer.to));
 		from = node.to;
-	});
-	return result + text.slice(from);
+	}
+	parts.push(text.slice(from));
+	return parts.join("");
 }
 
 /** HQ can store different image paths to the same Project bytes on each
