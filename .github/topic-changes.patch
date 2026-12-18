@@ -1,8 +1,20 @@
 diff --git a/components/builder/CLAUDE.md b/components/builder/CLAUDE.md
-index d8335da87..8105c5ddd 100644
+index d8335da87..be96131ac 100644
 --- a/components/builder/CLAUDE.md
 +++ b/components/builder/CLAUDE.md
-@@ -1243,6 +1243,7 @@ Rules that aren't enforced by tooling:
+@@ -96,6 +96,11 @@ place. The flow that brings an app in is a state of `/build/new`
+ (`components/bring-in`), inside `ChatContainer`'s tree, so its app lands
+ through the same installer.
+ 
++When a blank or brought-in app lands in this tab, the receipt is installed
++outside history. `landCreatedAppReceipt` then starts tracking immediately.
++The first edit has Undo even if the builder never opens chat or reloads.
++A design build starts tracking when its run ends.
++
+ That is also why `createStarterApp` does NOT `revalidatePath("/")` the way the
+ app-list actions do. Those run FROM the app list and revalidating it IS their
+ refresh; this one runs from `/build/new`, and the router re-render carrying the
+@@ -1243,6 +1248,7 @@ Rules that aren't enforced by tooling:
    Authored information labels stay primary in property pickers (readable-name qualifiers appear only for collisions), while the search input's internal reference name and niche action condition stay behind **More settings** disclosures that open automatically when an active setting needs attention. Pickers and seeds consume the exact effective catalog: `case_name`, `external_id`, and `date_opened` are the only Nova spellings for those standard values, and rejected CCHQ detail names never enter a live Builder state. Every predicate/expression leaf stores the search input's UUID; renaming changes only its projected saved name, so no reference rewrite occurs and a peer may safely reuse the old name. Removing a referenced input never cascades: `searchInputRemovalDependencies` groups every exact AST occurrence by its friendly owning surface, and the review dialog routes to the first occurrence in Cases available, a sibling search field's condition or starting value, a calculated column's formula, Assigned cases, or the Search button's display condition. Returning recomputes the live dependency set; zero uses closes review and restores focus to **Remove search field**. The always-on rule and a search field may narrow the same property: they intersect at runtime, an empty input leaves the base rule alone, and a disagreeing value legitimately returns zero cases.
  - **What the menu opens on is one choice in the Search panel's rail.** `SearchWorkflowSetting` offers Search first, Results first and Case list first, and under Case list first a Request default search results switch (the saved preference leaves Android waiting for the worker to submit), and under the first two Forms read the search, each offered by declaration with `platformPickerLine` and disabled with the gate's reason, writing `caseSearchConfig.workflow` and `formsReadSearch`. The choices are the `detail/appSettings/AppPlatformsSection.tsx` pattern under the legend **When this menu opens** (`data-search-workflow-setting`, each choice `data-search-workflow-choice`), the switch a `ToggleRow` inside `data-forms-read-search`; the patches, the reasons and the canvas sentences live in the pure `searchWorkflowModel.ts`, and the gate's reason is the first finding of the choice's exact batch, reviewed through `lib/doc/hooks/useOfferedBatchRefusals.ts`. Case list first clears Forms read the search in the same patch and keeps it as `inactiveFormsReadSearch`, which Search first and Results first turn back on through `offerSearchNameMutations` (a fresh results name where a related menu holds this one's, as the switch does); while it is kept, Case list first shows the switch inside `data-forms-read-search="kept"`, whose only edit lets it go (`keptFormsReadSearchOffMutations`), so a choice the kept setting stops (forms in the menu above, say) can always be freed. Enabling Search, adding a hidden value, or removing or hiding the last visible Search field goes through `withWorkflowAfterInputChange`, so a menu with nothing to fill in opens on Results first and the choice shows it. While Forms read the search is on and no button condition is saved, the **When Search is available** slot gives way to "This menu's forms read the search, so there is no Search button to show or hide."; a saved condition keeps its editor so the finding stays repairable. The Search canvas's panel carries `data-search-workflow` (its value the workflow) and states the choice's line under its heading, the Search screen that holds only its button under Search first, the menu opening on its cases under Results first, and what a saved Search button condition does while the forms don't read the search.
  - **Search on a menu that shows its forms above** stays editable. The inspector explains why workers won't see a Search or Register button there. “Forms read the search” remains gated. “Search again after clearing” applies to a desktop Web Apps screen at least 992 pixels wide.
@@ -151,6 +163,20 @@ index deea9568e..260fa3b4b 100644
  					}}
  				>
  					Make the change
+diff --git a/components/chat/ChatContainer.tsx b/components/chat/ChatContainer.tsx
+index a31939529..6209311cf 100644
+--- a/components/chat/ChatContainer.tsx
++++ b/components/chat/ChatContainer.tsx
+@@ -2154,6 +2154,9 @@ export function ChatContainer({
+ 				sessionApi,
+ 				reconcilerCtxRef.current,
+ 			);
++			// A blank app and a same-Project bring-in stay in the new-app
++			// provider. Neither has a chat run whose end would enable Undo.
++			docApi.getState().startTracking();
+ 			verifyActivationDigest(activation, projectToast);
+ 			return "landed";
+ 		},
 diff --git a/content/docs/case-workspace.mdx b/content/docs/case-workspace.mdx
 index 6134cbc0f..6bca46ad0 100644
 --- a/content/docs/case-workspace.mdx
@@ -206,6 +232,106 @@ index fab3873d5..fee0ac71e 100644
  - **The index of a table that keeps CommCare HQ's table.** A table Nova took
    over that keeps HQ's table through the JSON resources cannot change its
    index there, because the JSON resources cannot set one: changing the index
+diff --git a/e2e/tests/app/bring-in.spec.ts b/e2e/tests/app/bring-in.spec.ts
+index 9b8eaf28b..b09b90d2b 100644
+--- a/e2e/tests/app/bring-in.spec.ts
++++ b/e2e/tests/app/bring-in.spec.ts
+@@ -1,4 +1,5 @@
+ import type { APIRequestContext, Page, Route } from "@playwright/test";
++import { parseAppReadSnapshot } from "@/lib/collab/appReadSnapshot";
+ import type {
+ 	CreateAnswer,
+ 	HqAppPicker,
+@@ -140,6 +141,60 @@ async function documentIsMarked(page: Page): Promise<boolean> {
+ 	);
+ }
+ 
++/** A new Builder tree would start tracking on load and hide a missed handoff. */
++async function markBuilder(page: Page): Promise<void> {
++	await page.locator("[data-builder-tree]").evaluate((root) => {
++		root.dataset.e2eBuilderGeneration = "before-create";
++	});
++}
++
++/** Installing a receipt is not an edit. The first rename and its Undo
++ * each have to reach the server while this same Builder stays mounted. */
++async function checkFirstEdit(page: Page): Promise<void> {
++	const appId = new URL(page.url()).pathname.split("/").at(-1);
++	const endpoint = `/api/apps/${appId}`;
++	const title = page.getByRole("textbox", {
++		name: "Application name",
++		exact: true,
++	});
++	const undo = page.getByRole("button", { name: "Undo", exact: true });
++	const redo = page.getByRole("button", { name: "Redo", exact: true });
++	await expect(title).toBeEditable({ timeout: 20_000 });
++	await expect(undo).toBeDisabled();
++	await expect(redo).toBeDisabled();
++	const original = await title.inputValue();
++	const renamed = "Household visits";
++	expect(original).not.toBe(renamed);
++
++	const save = async (name: string, action: () => Promise<void>) => {
++		const [response] = await Promise.all([
++			page.waitForResponse(
++				(response) =>
++					response.request().method() === "PUT" &&
++					new URL(response.url()).pathname === endpoint,
++			),
++			action(),
++		]);
++		expect(response.ok(), await response.text()).toBe(true);
++		const read = await page.request.get(endpoint);
++		expect(read.ok()).toBe(true);
++		expect(parseAppReadSnapshot(await read.json()).blueprint.appName).toBe(name);
++		await expect(title).toHaveValue(name);
++	};
++
++	await save(renamed, async () => {
++		await title.fill(renamed);
++		await title.press("Enter");
++	});
++	await expect(undo).toBeEnabled();
++	await save(original, () => undo.click());
++	await expect(undo).toBeDisabled();
++	await expect(redo).toBeEnabled();
++	await expect(
++		page.locator("[data-builder-tree][data-e2e-builder-generation]"),
++	).toHaveCount(1);
++}
++
+ test("each of the three entries reaches the picker, and Back from the new-app page's returns to the composer with no page load", {
+ 	tag: "@seed:bring-in",
+ }, async ({ scenario, page, baseURL }) => {
+@@ -362,6 +417,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
+ 			}),
+ 		).toBeVisible({ timeout: 20_000 });
+ 		await markDocument(page);
++		await markBuilder(page);
+ 		await page
+ 			.getByRole("button", { name: BRING_IN_ACTIONS.bringItIn, exact: true })
+ 			.click();
+@@ -375,6 +431,7 @@ test("an app brought in to the tab's Project lands in the builder with no page l
+ 		const toast = page.getByText(BROUGHT_IN_TOAST_TITLE, { exact: true });
+ 		await expect(toast).toBeVisible();
+ 		await expect(toast).toHaveCount(1);
++		await checkFirstEdit(page);
+ 		await page
+ 			.getByRole("button", {
+ 				name: BRING_IN_ACTIONS.seeWhatCameIn,
+@@ -527,10 +584,12 @@ test("Back to a home that was empty shows the app just created there", {
+ 	await page.getByRole("button", { name: "Get started", exact: true }).click();
+ 	await expect(page).toHaveURL(new RegExp(`${NEW_APP}$`));
+ 	await expectBuilderDataLoaded(page);
++	await markBuilder(page);
+ 	await page
+ 		.getByRole("button", { name: "Start with a blank app", exact: true })
+ 		.click();
+ 	await page.waitForURL(/\/build\/(?!new)[\w-]+$/, { timeout: 30_000 });
++	await checkFirstEdit(page);
+ 	await page.goBack();
+ 	await expect(page).toHaveURL(/\/$/);
+ 	await expect(
 diff --git a/e2e/tests/app/register-from-list.spec.ts b/e2e/tests/app/register-from-list.spec.ts
 index 5df2af393..da080a0b8 100644
 --- a/e2e/tests/app/register-from-list.spec.ts
@@ -697,7 +823,7 @@ index 4097e5ef4..872248318 100644
  		const { appId } = await seedApp();
  		const assetId = await seedReadyAsset();
 diff --git a/lib/doc/CLAUDE.md b/lib/doc/CLAUDE.md
-index 7c798734c..accb1fa17 100644
+index 7c798734c..cd95348ea 100644
 --- a/lib/doc/CLAUDE.md
 +++ b/lib/doc/CLAUDE.md
 @@ -103,7 +103,16 @@ conflict rather than a reducer no-op. The reducer remains total for historical
@@ -718,7 +844,7 @@ index 7c798734c..accb1fa17 100644
  
  For a single new question or form link, the store records its removal directly when the addition succeeded and no dependent state changed. A stale addition, a batch that also changes the form’s after-submit settings, or a closing change to a held position, write mark or translation takes the full delta path. Undo still checks the removal against the current document.
  
-@@ -143,6 +152,21 @@ restored mark separately (see `lib/db/CLAUDE.md`).
+@@ -143,6 +152,24 @@ restored mark separately (see `lib/db/CLAUDE.md`).
  
  The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
  
@@ -730,7 +856,10 @@ index 7c798734c..accb1fa17 100644
 +the setting in use at both ends of the step. Undo and Redo check each file
 +change against the state at the start of that direction, before changing
 +any menus or lists. Redo uses the inverse of the grouped Undo so replaying
-+a temporary switch cannot hide a peer's change from the check.
++a temporary switch cannot hide a peer's change from the check. If a group
++also deleted the form, its removal clears only a setting that still names
++that form. Restoring a whole menu or its setting needs the form in the
++finished app, including when the form returns later in the same batch.
 +The browser also checks uploaded Register files against the proposed
 +document before applying a history step (`lib/routing/useRegisterFileRestore.ts`).
 +Changing which saved Register files the build includes takes the whole-app
@@ -741,7 +870,7 @@ index 7c798734c..accb1fa17 100644
  `addLanguage`, `removeLanguage`, `rebindLanguageCodes`, `setProjectLanguageDirection`,
  `rebaseSourceLanguage`, `moveLanguage`, `setDefaultLanguage`, `setTranslation`, and
 diff --git a/lib/doc/__tests__/alwaysOfferedRegistration.test.ts b/lib/doc/__tests__/alwaysOfferedRegistration.test.ts
-index 8d126e781..df3c6578a 100644
+index 8d126e781..eca6c0ace 100644
 --- a/lib/doc/__tests__/alwaysOfferedRegistration.test.ts
 +++ b/lib/doc/__tests__/alwaysOfferedRegistration.test.ts
 @@ -6,13 +6,14 @@
@@ -822,7 +951,7 @@ index 8d126e781..df3c6578a 100644
  	const verdict = mutationCommitVerdict(
  		doc,
  		mutations,
-@@ -215,6 +231,353 @@ describe("alwaysOfferedRegistrationMutations", () => {
+@@ -215,6 +231,434 @@ describe("alwaysOfferedRegistrationMutations", () => {
  	});
  });
  
@@ -971,6 +1100,41 @@ index 8d126e781..df3c6578a 100644
 +	},
 +} as const;
 +
++it("requires the Register form when Undo restores its host menu", () => {
++	const doc = savedRegisterDoc();
++	const store = createBlueprintDocStore();
++	store.getState().load(doc);
++	store.getState().startTracking();
++	const deletion = mutationCommitVerdict(
++		doc,
++		[{ kind: "removeModule", uuid: PATIENTS }],
++		LOOKUP_CONTEXT_UNAVAILABLE,
++	);
++	assert(deletion.ok);
++	store.getState().commitDoc(deletion.nextDoc, deletion.mutations);
++	const state = store.getState();
++	const undo = state.historyStepBatch("undo");
++	assert(undo);
++	expect(committed(state.doc, undo.batch).modules[PATIENTS]).toEqual(
++		doc.modules[PATIENTS],
++	);
++	const peer = committed(state.doc, [{ kind: "removeForm", uuid: REGISTER }]);
++	state.beginRemoteApply();
++	try {
++		state.commitDoc(peer);
++	} finally {
++		state.endRemoteApply();
++	}
++	const before = store.getState();
++	const pending = before.peekCommandBatches();
++	expect(runHistoryStep(before, "undo", historyAccess).kind).toBe("refused");
++	const after = store.getState();
++	expect(after.doc).toBe(before.doc);
++	expect(after.doc.modules[PATIENTS]).toBeUndefined();
++	expect(after.currentHistoryRecord("undo")).toBe(undo.recorded);
++	expect(after.peekCommandBatches()).toEqual(pending);
++});
++
 +it("keeps Undo and Redo for unused Register files removed during chat", () => {
 +	const doc = savedRegisterDoc();
 +	const store = createBlueprintDocStore();
@@ -1036,7 +1200,12 @@ index 8d126e781..df3c6578a 100644
 +	]);
 +});
 +
-+function groupedRemoval(doc: BlueprintDoc, omit: Mutation, emit: Mutation) {
++function groupedRemoval(
++	doc: BlueprintDoc,
++	omit: Mutation,
++	emit: Mutation,
++	also: Mutation[] = [],
++) {
 +	expect(removeUnusedRegisterFiles(doc, PATIENTS)).toBeUndefined();
 +	const edit = removeUnusedRegisterFiles(committed(doc, [omit]), PATIENTS);
 +	assert(edit);
@@ -1046,7 +1215,7 @@ index 8d126e781..df3c6578a 100644
 +	store.getState().startTracking();
 +	const replay = planConflictReplay(
 +		doc,
-+		[[omit], [edit], [emit]],
++		[[omit], [edit], ...also.map((change) => [change]), [emit]],
 +		store.getState().recordedHolds,
 +	);
 +	const verdict = mutationCommitVerdict(
@@ -1058,6 +1227,47 @@ index 8d126e781..df3c6578a 100644
 +	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
 +	return store;
 +}
++
++it("keeps a peer's menu and replacement files when Redo removes the original form", () => {
++	const show = setModuleFormsInMenuAboveMutation(PATIENTS, true);
++	const hide = setModuleFormsInMenuAboveMutation(PATIENTS, false);
++	const doc = committed(savedRegisterDoc(), [show]);
++	const store = groupedRemoval(doc, hide, show, [
++		{ kind: "removeForm", uuid: REGISTER },
++	]);
++	expect(store.getState().doc.forms[REGISTER]).toBeUndefined();
++	expect(runHistoryStep(store.getState(), "undo", historyAccess).kind).toBe(
++		"applied",
++	);
++	const restored = store.getState();
++	expect(restored.doc.modules[PATIENTS]).toEqual(doc.modules[PATIENTS]);
++	const peer = committed(restored.doc, [
++		hide,
++		{
++			kind: "updateModule",
++			uuid: PATIENTS,
++			patch: {
++				dormantRegistrationMedia: {
++					formUuid: SECOND_REGISTER,
++					postSubmit: "new-case",
++					filesByCode: { en: { icon: builtinIconRef("register") } },
++				},
++			},
++		},
++	]);
++	restored.beginRemoteApply();
++	try {
++		restored.commitDoc(peer);
++	} finally {
++		restored.endRemoteApply();
++	}
++	expect(runHistoryStep(store.getState(), "redo", historyAccess).kind).toBe(
++		"applied",
++	);
++	const result = store.getState().doc;
++	expect(result.forms[REGISTER]).toBeUndefined();
++	expect(result.modules[PATIENTS]).toEqual(peer.modules[PATIENTS]);
++});
 +
 +it.each(["menu", "tile"])(
 +	"Undo and Redo check a setting left out only during a temporary %s change",
@@ -1245,7 +1455,7 @@ index 82b737a76..e49832c0f 100644
  	it("releases deferred birth tracking only after every nested bracket closes", () => {
  		const store = createBlueprintDocStore();
 diff --git a/lib/doc/batchReplay.ts b/lib/doc/batchReplay.ts
-index 7189461ea..4247b82f7 100644
+index 7189461ea..51602f092 100644
 --- a/lib/doc/batchReplay.ts
 +++ b/lib/doc/batchReplay.ts
 @@ -1,6 +1,28 @@
@@ -1254,7 +1464,7 @@ index 7189461ea..4247b82f7 100644
 -import type { BlueprintDoc } from "./types";
 +import { appliedBatch, type TargetGuard } from "./mutations";
 +import type { BlueprintDoc, Mutation } from "./types";
-+import { registerFilesAfterChange } from "./unusedRegisterFiles";
++import { missingRegisterForm, registerFilesAfterChange } from "./unusedRegisterFiles";
 +
 +/** A peer changed the setting a pending edit expects. Let the server
 + * resolve the whole batch before showing any of its other changes. */
@@ -1279,7 +1489,7 @@ index 7189461ea..4247b82f7 100644
  
  // A history entry can keep a command alive for a long time. Never let that
  // retain whole documents. Losing an intermediate version just costs a replay.
-@@ -32,7 +54,11 @@ export function replayBatch(
+@@ -32,7 +54,12 @@ export function replayBatch(
  		const after = held.after.deref();
  		if (after) return after;
  	}
@@ -1289,11 +1499,33 @@ index 7189461ea..4247b82f7 100644
 +		batch,
 +		batch.some(changesRegisterFiles) ? checkRegisterFiles : undefined,
 +	).doc;
++	if (missingRegisterForm(after, batch)) throw new RegisterFilesChanged();
  	rememberApplication(before, batch, after);
  	return after;
  }
+diff --git a/lib/doc/commitVerdicts.ts b/lib/doc/commitVerdicts.ts
+index 2f9167043..f72257d42 100644
+--- a/lib/doc/commitVerdicts.ts
++++ b/lib/doc/commitVerdicts.ts
+@@ -113,6 +113,7 @@ import type {
+ 	MutationRefusal,
+ 	MutationResult,
+ } from "@/lib/doc/types";
++import { missingRegisterForm } from "@/lib/doc/unusedRegisterFiles";
+ import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
+ import {
+ 	type BlueprintDoc,
+@@ -744,7 +745,7 @@ function* prepareSteps(
+ 
+ 	const prefix = save && targets.pending();
+ 	const applied = save ? prefix?.reduction.close() : targets.apply();
+-	if (!applied)
++	if (!applied || missingRegisterForm(applied.doc, mutations))
+ 		return {
+ 			mutations,
+ 			nextDoc: prevDoc,
 diff --git a/lib/doc/diffDocsToMutations.ts b/lib/doc/diffDocsToMutations.ts
-index cbce10726..deb902050 100644
+index cbce10726..b4bd9c240 100644
 --- a/lib/doc/diffDocsToMutations.ts
 +++ b/lib/doc/diffDocsToMutations.ts
 @@ -134,6 +134,7 @@ import {
@@ -1337,15 +1569,25 @@ index cbce10726..deb902050 100644
  	}
  	const appLevel: Mutation[] = [];
  	const removes: Mutation[] = [];
-@@ -1138,6 +1143,7 @@ function* diffGranularSteps(
+@@ -1138,6 +1143,17 @@ function* diffGranularSteps(
  			renames.push({ kind: "renameModule", uuid, newId: n.name as string });
  		}
  		const patch = propertyPatch(p, n, MODULE_PATCH_SKIP);
-+		if (registerInverses?.has(uuid)) delete patch.dormantRegistrationMedia;
++		// Removing the form already drops a setting that names it. A
++		// separate clear on Redo would also erase a peer's replacement.
++		const saved = prevModule.dormantRegistrationMedia;
++		if (
++			registerInverses?.has(uuid) ||
++			(saved &&
++				!nextModule.dormantRegistrationMedia &&
++				prev.forms[saved.formUuid] &&
++				!next.forms[saved.formUuid])
++		)
++			delete patch.dormantRegistrationMedia;
  		const oldRegister = prevModule.caseListRegistrationForm,
  			newRegister = nextModule.caseListRegistrationForm;
  		if (
-@@ -1470,6 +1476,9 @@ function* diffGranularSteps(
+@@ -1470,6 +1486,9 @@ function* diffGranularSteps(
  	const priorLanguages = new Set(beforeLanguages.languageOrder);
  	const awaitingLanguage: Mutation[] = [];
  	const structural: Mutation[] = [
@@ -1492,8 +1734,38 @@ index 929dbae65..8cf137d4f 100644
  					next.ensureCaseListConfig !== undefined ||
  					next.caseSearchConfigOperation !== undefined ||
  					next.caseSearchConfigValue !== undefined ||
+diff --git a/lib/doc/provider.tsx b/lib/doc/provider.tsx
+index f172faa8b..53a3dfe09 100644
+--- a/lib/doc/provider.tsx
++++ b/lib/doc/provider.tsx
+@@ -50,9 +50,8 @@ export interface BlueprintDocProviderProps {
+ 	appId?: string;
+ 	/**
+ 	 * Whether to begin with undo tracking active. Defaults to `true` —
+-	 * meaning the first user edit after load is undoable. Agent streams
+-	 * should pass `false`, then call `endAgentWrite()` after the stream
+-	 * completes.
++	 * meaning the first user edit after load is undoable. A new app
++	 * starts tracking after its receipt lands or its build ends.
+ 	 */
+ 	startTracking?: boolean;
+ 	/**
+@@ -98,10 +97,9 @@ export function BlueprintDocProvider({
+ 		// Start tracking unless explicitly disabled. The store owns undo
+ 		// tracking through a suppression-depth counter (see store.ts): the
+ 		// live builder releases the birth pause (depth 1 → 0) via the store's
+-		// `startTracking()`. A fresh build passes `false` here (it generates
+-		// first) and calls `startTracking()` when its first run ends —
+-		// `ChatContainer` drives that so undo works post-build without a page
+-		// reload. A replay mount never tracks.
++		// `startTracking()`. For a new app, ChatContainer starts tracking
++		// after a blank or brought-in app lands, or at the end of a build.
++		// A replay mount never tracks.
+ 		if (startTracking) {
+ 			store.getState().startTracking();
+ 		}
 diff --git a/lib/doc/store.ts b/lib/doc/store.ts
-index 95c422f3f..6409e4d27 100644
+index 95c422f3f..01261b64a 100644
 --- a/lib/doc/store.ts
 +++ b/lib/doc/store.ts
 @@ -38,35 +38,16 @@
@@ -1688,7 +1960,7 @@ index 95c422f3f..6409e4d27 100644
 +						const redoNetChange =
 +							action === "undo" &&
 +							entry.forward.length > 1 &&
-+							batch.some(
++							entry.forward.some(
 +								(edit) =>
 +									edit.kind === "updateModule" &&
 +									edit.unusedRegisterFiles !== undefined,
@@ -1753,10 +2025,10 @@ index e380e3474..7e65e5d09 100644
  					(Object.keys(mutation.patch).length ||
 diff --git a/lib/doc/unusedRegisterFiles.ts b/lib/doc/unusedRegisterFiles.ts
 new file mode 100644
-index 000000000..59dc6e275
+index 000000000..3949a7446
 --- /dev/null
 +++ b/lib/doc/unusedRegisterFiles.ts
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,139 @@
 +import { deepEqual } from "@/lib/doc/deepEqual";
 +import type { Mutation } from "@/lib/doc/types";
 +import {
@@ -1792,6 +2064,34 @@ index 000000000..59dc6e275
 +	return Object.values(saved.filesByCode).some(
 +		(files) => files.icon !== undefined || files.audioLabel !== undefined,
 +	);
++}
++
++/** A restored form's files can return on its host menu in an ordinary
++ * patch. A whole menu can bring its setting back too. */
++export function restoredRegisterMenu(edit: Mutation): Uuid | undefined {
++	if (edit.kind === "addModule" && edit.module.dormantRegistrationMedia)
++		return edit.module.uuid;
++	if (
++		edit.kind === "updateModule" &&
++		(edit.unusedRegisterFiles?.operation === "restore" ||
++			edit.patch.dormantRegistrationMedia)
++	)
++		return edit.uuid;
++}
++
++/** A form can be added after the menu that names it in the same batch.
++ * Check the final document so Undo cannot strand the files if a peer
++ * removed the form while the host menu was gone. */
++export function missingRegisterForm(
++	after: Source,
++	edits: readonly Mutation[],
++): boolean {
++	return edits.some((edit) => {
++		const menu = restoredRegisterMenu(edit);
++		if (menu === undefined) return false;
++		const saved = after.modules[menu]?.dormantRegistrationMedia;
++		return saved !== undefined && !Object.hasOwn(after.forms, saved.formUuid);
++	});
 +}
 +
 +/** A hidden button can still supply a file to another language or a return
@@ -2044,10 +2344,10 @@ index f832b34bc..eef45a14f 100644
  the canonical single-field URL resolves that field's actual owner.
 diff --git a/lib/routing/__tests__/builderActions-useUndoRedo.test.tsx b/lib/routing/__tests__/builderActions-useUndoRedo.test.tsx
 new file mode 100644
-index 000000000..983ea4d7c
+index 000000000..8f156cdcd
 --- /dev/null
 +++ b/lib/routing/__tests__/builderActions-useUndoRedo.test.tsx
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,488 @@
 +// @vitest-environment happy-dom
 +
 +import { act, renderHook } from "@testing-library/react";
@@ -2453,6 +2753,26 @@ index 000000000..983ea4d7c
 +	},
 +);
 +
++it("releases a stale Undo dialog during the lookup without closing its replacement", async () => {
++	const h = waitingForMove();
++	let refreshed = h.published;
++	let replacement = h.session.getState().pendingIdentityMove;
++	await h.checkWith(page(icon, audio), h.confirm, () => {
++		act(() => recordCurrentHolds(h.result.current.store));
++		refreshed = h.state();
++		expect(refreshed.doc).toBe(h.published.doc);
++		expect(h.session.getState().pendingIdentityMove).toBeNull();
++		act(h.result.current.header.undo);
++		replacement = h.session.getState().pendingIdentityMove;
++		expect(replacement?.origin).toBe("undo");
++	});
++	h.expectUnchanged(refreshed);
++	expect(h.session.getState().pendingIdentityMove).toBe(replacement);
++	expect(toastStore.toasts).toMatchObject([
++		{ severity: "warning", message: expect.stringContaining("app changed") },
++	]);
++});
++
 +it("leaves a pending change unapplied after the dialog is cancelled", async () => {
 +	const h = waitingForMove();
 +	await h.checkWith(page(icon, audio), h.confirm, () => {
@@ -2619,10 +2939,10 @@ index d2d878fc0..042e382df 100644
  }
  
 diff --git a/lib/routing/historyStep.ts b/lib/routing/historyStep.ts
-index 00601af6d..7957f9fbc 100644
+index 00601af6d..8a0e9c414 100644
 --- a/lib/routing/historyStep.ts
 +++ b/lib/routing/historyStep.ts
-@@ -6,8 +6,12 @@ import {
+@@ -6,8 +6,13 @@ import {
  } from "@/lib/doc/commitVerdicts";
  import { type IdentityMove, withIdentityMoves } from "@/lib/doc/identityMoves";
  import type { LookupCommitState } from "@/lib/doc/lookupCommitContext";
@@ -2633,10 +2953,11 @@ index 00601af6d..7957f9fbc 100644
 +} from "@/lib/doc/pendingIdentityMove";
  import type { BlueprintDocState, HistoryAction } from "@/lib/doc/store";
 +import type { Mutation, Uuid } from "@/lib/doc/types";
++import { restoredRegisterMenu } from "@/lib/doc/unusedRegisterFiles";
  
  /**
   * Collaborative undo/redo gate — the pure decision the hook runs before it
-@@ -61,22 +65,48 @@ export type HistoryStepResult =
+@@ -61,22 +66,42 @@ export type HistoryStepResult =
  const UNSTATED_MOVE_MESSAGE =
  	"This step moves where CommCare HQ keeps some answers, and Nova can only make it once you have seen where they go. Open the app in the builder to make it.";
  
@@ -2670,14 +2991,8 @@ index 00601af6d..7957f9fbc 100644
 +): ReadonlySet<Uuid> {
 +	const menus = new Set<Uuid>();
 +	for (const edit of batch) {
-+		if (edit.kind === "addModule" && edit.module.dormantRegistrationMedia)
-+			menus.add(edit.module.uuid);
-+		if (
-+			edit.kind === "updateModule" &&
-+			(edit.unusedRegisterFiles?.operation === "restore" ||
-+				edit.patch.dormantRegistrationMedia)
-+		)
-+			menus.add(edit.uuid);
++		const menu = restoredRegisterMenu(edit);
++		if (menu !== undefined) menus.add(menu);
 +	}
 +	return menus;
 +}
@@ -2699,7 +3014,7 @@ index 00601af6d..7957f9fbc 100644
  	const step = state.historyStepBatch(action);
  	if (step === undefined) return { kind: "empty" };
  	const admission = builderWriteAdmission({
-@@ -103,6 +133,13 @@ export function runHistoryStep(
+@@ -103,6 +128,13 @@ export function runHistoryStep(
  			kind: "refused",
  			message: describeCommitFindings(verdict.findings),
  		};
@@ -2713,7 +3028,7 @@ index 00601af6d..7957f9fbc 100644
  	if (plan.moves.length > 0) {
  		if (access.identityMoves === undefined)
  			return { kind: "refused", message: UNSTATED_MOVE_MESSAGE };
-@@ -110,25 +147,45 @@ export function runHistoryStep(
+@@ -110,25 +142,45 @@ export function runHistoryStep(
  			batch: verdict.mutations,
  			moves: plan.moves,
  			origin: action,
@@ -2773,10 +3088,10 @@ index 00601af6d..7957f9fbc 100644
  export function historyStepHoldNote(
 diff --git a/lib/routing/useRegisterFileRestore.ts b/lib/routing/useRegisterFileRestore.ts
 new file mode 100644
-index 000000000..d98403063
+index 000000000..ebef812b4
 --- /dev/null
 +++ b/lib/routing/useRegisterFileRestore.ts
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,207 @@
 +"use client";
 +
 +import { useContext, useLayoutEffect, useMemo } from "react";
@@ -2898,11 +3213,11 @@ index 000000000..d98403063
 +					: origin === "redo"
 +						? "Can't redo"
 +						: "Couldn't restore Register files";
-+			if (!current()) {
++			const retireStaleStep = () => {
 +				if (pending) start?.clearPendingIdentityMove();
 +				toast("warning", title, "Your app changed. You can try again.");
-+				return;
-+			}
++			};
++			if (!current()) return retireStaleStep();
 +			// A history step already has its exact admitted candidate. Only a
 +			// non-history move needs a projection of its batch at confirmation.
 +			let candidate = history?.nextDoc;
@@ -2940,28 +3255,37 @@ index 000000000..d98403063
 +			// Even a temporary loss of edit access or cancellation of the
 +			// dialog retires this request. A new document or admission
 +			// context also invalidates the entire prepared step.
-+			const stopDoc = store.subscribe(() => {
-+				if (!current()) controller.abort();
-+			});
-+			const stopSession = session.subscribe((current) => {
-+				if (
-+					current.scopeEpoch !== start.scopeEpoch ||
-+					current.projectId !== start.projectId ||
-+					current.appId !== start.appId ||
-+					current.accessPhase !== "authorized" ||
-+					!current.canEdit ||
-+					current.pendingIdentityMove !== pending
-+				)
-+					controller.abort();
++			const sameSession = () => {
++				const live = session.getState();
++				return (
++					live.scopeEpoch === start.scopeEpoch &&
++					live.projectId === start.projectId &&
++					live.appId === start.appId &&
++					live.accessPhase === "authorized" &&
++					live.canEdit &&
++					live.pendingIdentityMove === pending
++				);
++			};
++			const { signal } = controller;
++			const stillCurrent = () => {
++				if (signal.aborted || !sameSession()) return false;
++				if (current()) return true;
++				controller.abort();
++				// Release the write gate immediately, but only for this dialog.
++				if (pending && history && sameSession()) retireStaleStep();
++				return false;
++			};
++			const stopDoc = store.subscribe(stillCurrent);
++			const stopSession = session.subscribe(() => {
++				if (!sameSession()) controller.abort();
 +			});
 +			const platforms = declaredPlatforms(candidate);
-+			const { signal } = controller;
 +			const check = checkFiles(files, platforms, start.appId, signal);
 +			void check.then((message) => {
 +				stopDoc();
 +				stopSession();
 +				if (checks.get(store) === controller) checks.delete(store);
-+				if (signal.aborted || !current()) return;
++				if (!stillCurrent()) return;
 +				if (message) {
 +					if (pending && history) start.clearPendingIdentityMove();
 +					toast("warning", title, message);

@@ -17,6 +17,7 @@ jobs:
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
           base=6f574d294d9880a7ee0a4efb1aa8cd7868205764
+          git show HEAD^:.github/topic-changes.patch > "$RUNNER_TEMP/earlier.patch"
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -41,7 +42,7 @@ jobs:
           set -euo pipefail
           base=6f574d294d9880a7ee0a4efb1aa8cd7868205764
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "e9f2d8ff53a3e9a1c10a53ba3e94678dc880de8f"
+          test "$(git write-tree)" = "96a1069fb4ab8433239e87dba7146924f6826d9e"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -67,18 +68,19 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Reproduce a partial grouped Undo with the original replay
+      - name: Check earlier handling of grouped removal and stale history
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
-          paths=(lib/doc/batchReplay.ts lib/collab/reconciler.ts)
+          paths=(lib/doc/store.ts lib/doc/diffDocsToMutations.ts lib/doc/commitVerdicts.ts lib/routing/useRegisterFileRestore.ts)
           git restore --source=HEAD^ --worktree -- "${paths[@]}"
           trap 'git restore --worktree -- "${paths[@]}"' EXIT
+          git apply --include=lib/doc/store.ts --include=lib/doc/diffDocsToMutations.ts --include=lib/routing/useRegisterFileRestore.ts "$RUNNER_TEMP/earlier.patch"
           status=0
-          NO_COLOR=1 npm test -- --maxWorkers=1 lib/collab/__tests__/reconciler.test.ts -t 'peer-invalidated Register Undo' > "$RUNNER_TEMP/earlier.log" 2>&1 || status=$?
-          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,30p'
+          NO_COLOR=1 npm test -- --maxWorkers=1 lib/doc/__tests__/alwaysOfferedRegistration.test.ts lib/routing/__tests__/builderActions-useUndoRedo.test.tsx -t 'requires the Register form|replacement files when Redo|releases a stale Undo dialog' > "$RUNNER_TEMP/earlier.log" 2>&1 || status=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,60p'
           test "$status" -eq 1
-          grep -Eq ' FAIL .*peer-invalidated Register Undo' "$RUNNER_TEMP/earlier.log"
+          for label in 'requires the Register form' 'replacement files when Redo' 'releases a stale Undo dialog'; do grep -Eq " FAIL .*$label" "$RUNNER_TEMP/earlier.log"; done
           grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
       - name: Check Register files, the save queue and Undo
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
@@ -93,3 +95,22 @@ jobs:
           lib/routing/__tests__/openingDayHistory.test.ts
           lib/doc/__tests__/wholeAppDerivationCost.test.ts
           lib/db/__tests__/mediaDeletion.postgres.test.ts
+      - name: Restore browser cache
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        id: browsers
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Check the first edits, removal, Undo and Redo in the builder
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: '1'
+        run: >-
+          npm run test:smoke -- --project=authed --workers=1 --fail-on-flaky-tests
+          --reporter=list e2e/tests/app/bring-in.spec.ts e2e/tests/app/register-from-list.spec.ts
+          --grep 'tab.s Project lands|Back to a home that was empty|Module settings removes unused Register files'
