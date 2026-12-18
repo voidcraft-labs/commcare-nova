@@ -579,7 +579,6 @@ export function PredicateWorkbench({
 		focusWorkbenchAfterRemoval(workbenchRef.current, preferredPath, fallback);
 	};
 	const addPeer = (next: Expression) => {
-		if (location.node.family !== "predicate") return;
 		updateFocusedPredicate({
 			kind: "and",
 			clauses: [location.node.value, next],
@@ -753,26 +752,17 @@ export function PredicateWorkbench({
 								)}
 							</>
 						) : isStructuralPredicate(location.node.value) ? (
-							<>
-								<FocusedStructure
-									key={`predicate:${serializePath(activePath)}`}
-									value={location.node.value}
-									path={activePath}
-									onChange={updateFocusedPredicate}
-									onFocus={enterRule}
-									onRestoreAfterRemoval={restoreAfterRemoval}
-									onRemove={activePath.length === 0 ? onRemoveRoot : undefined}
-									removeLabel={removeRootLabel}
-									editContext={editContext}
-								/>
-								{location.node.value.kind !== "and" &&
-									location.node.value.kind !== "or" && (
-										<WorkbenchAddActions
-											onAdd={addPeer}
-											editContext={editContext}
-										/>
-									)}
-							</>
+							<FocusedStructure
+								key={`predicate:${serializePath(activePath)}`}
+								value={location.node.value}
+								path={activePath}
+								onChange={updateFocusedPredicate}
+								onFocus={enterRule}
+								onRestoreAfterRemoval={restoreAfterRemoval}
+								onRemove={activePath.length === 0 ? onRemoveRoot : undefined}
+								removeLabel={removeRootLabel}
+								editContext={editContext}
+							/>
 						) : (
 							<>
 								<ChildPredicateEditor
@@ -791,11 +781,10 @@ export function PredicateWorkbench({
 										</Button>
 									</div>
 								) : null}
-								<WorkbenchAddActions
-									onAdd={addPeer}
-									editContext={editContext}
-								/>
 							</>
+						)}
+						{location.canAddPeer && (
+							<WorkbenchAddActions onAdd={addPeer} editContext={editContext} />
 						)}
 					</section>
 				</div>

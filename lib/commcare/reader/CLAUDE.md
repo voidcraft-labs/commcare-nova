@@ -377,6 +377,14 @@ settles. A read back of a Nova document is compared with `canonDocument` of it, 
 rows applied once. `__tests__/canon.test.ts` holds one pair per row with every file of both exports
 equal, the local archive's included, and names the test of each row that has its own.
 
+When the first matching Results field takes a sort rule, its translated
+Sort by name follows the rule. The displayed headers still belong to
+their columns. Joining Results and Details can give the rule and the
+header different sources. Index each side once and choose the first
+unused match in Details order. Carry each translation with its own
+source through a change of column identity, including a swap. Both tab
+anchors and a row tab's ordering fields follow their Details identities.
+
 A new row:
 
 1. is written by the reader module that makes the choice and registered in the list, after any
@@ -897,7 +905,13 @@ as a device shows it (the text before a carriage return, each `\#` a `#`, each `
 `holdText`) less the characters
 up to U+0020 at both ends unless it is only spaces, and for a role whose translation is never blank
 (`translationRoleRequiresNonblank`) a blank-looking language beside a source that holds text takes
-the source's text. A Search field's validation message is held apart from the runtime guard's text
+the source's text.
+
+When Search contains a date calculation on a lookup, reviewing its prompt
+checks can precede loading the table definitions. `inspectXPathQueryChecks`
+can supply those checks only if both date interpretations give the same
+guards and use the same related cases. Publishing the query still needs
+the actual types. A Search field's validation message is held apart from the runtime guard's text
 joined after it (`search/prompts.ts::readValidation`, `search/guardSplit.ts::sharedGuardText`); where
 no language's message tells whether the guard is joined, the whole test is the rule, its refusal
 waits for the search settle (`PendingExpression.deferRefusal`), and a test ending with the guard the
@@ -990,6 +1004,14 @@ A plain Results-only column can read an offered text prompt from Search in
 Web Apps. The menu opens Search first and has no local list entry. The column
 keeps the prompt identifier and emits the exact result-input path for the
 Search list. A skipped prompt contributes empty text.
+
+A Search check that counts answers binds the named field's UUID, including
+in a test for both kinds of quotation marks. Even a fully typed check can
+include a generated guard. The reader settles its claims after comparing
+the saved clauses with the guard the field's request actually generates.
+On an unguarded field the full test and all its wording belong to that field.
+A refusal of a provisional prefix waits too. A numeric count at the start of
+an `and` group can pass in the complete check even when it fails alone.
 
 A Search prompt can count every case in the worker’s restore, restrict the
 count to a type, or filter by properties before counting. These checks use
@@ -1689,6 +1711,16 @@ one formula on both details joins into one column (`details.ts::sameProposal`). 
 the reading then settles a column over the answers alone to the shape an edit stores
 (`caseList/index.ts::settleSearchAnswerColumns`, `canonicalSearchAnswerColumn`): search-only
 where it can run, ordinary where a sort, a tile or a case list menu item keeps it from running.
+When that step moves a formula, the comparison with HQ follows its original
+slot for the spelling of each read. Both screens must still reproduce the
+source with the unchanged expression tree. A column with separate ordinary
+and Search calculations keeps each spelling on its own branch.
+When Results and Details share a calculation, each saved field owns its
+XPath uses and any change listed in review. Two spellings that differ by
+guards around Search answers can share a column only when both bind to
+the same tree and reproduce their own source. Check the actual exported
+fields too. HQ assigns a positional sort to the first matching field text.
+A rewrite that moves the sort to another header or loses it stops the read.
 So a sorted column over the answers reads back ordinary and an unsorted one search-only, and the
 `search-answer-column-shape` canonical choice moves a document holding the other shape to the
 one the reading returns.

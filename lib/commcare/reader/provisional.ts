@@ -784,17 +784,6 @@ export function refusalDeferred(ctx: ReadContext, index: number): boolean {
 	return DEFERRED.get(ctx)?.has(index) === true;
 }
 
-/** Whether a refusal that waits for its registrar stands at `place`: a check that is skipped
- *  where a finding stands there skips where one will. */
-export function refusalDeferredAt(ctx: ReadContext, place: HqPlace): boolean {
-	const where = whereText(place);
-	const pending = ctx.pending.list();
-	return [...(DEFERRED.get(ctx)?.keys() ?? [])].some(
-		(index) =>
-			pending[index] !== undefined && whereText(pending[index].place) === where,
-	);
-}
-
 /**
  * Settles the refusal of the registration at `index` that waited for its registrar: with no
  * `instead`, the expression stage's claims and rows are applied as they were; with `instead`, a
@@ -1129,9 +1118,16 @@ export function applyExpressionReading(
 			const source = missingChoiceSources.get(ref.uuid);
 			if (source !== undefined) covered.set(claim.source, source);
 		}
-		apply(claim.source, () =>
-			applyExpressionClaim(ctx, claim, ctx.pending.site(claim.source).at),
-		);
+		apply(claim.source, () => {
+			const { at, alsoAt } = ctx.pending.site(claim.source);
+			applyExpressionClaim(ctx, claim, at);
+			if (alsoAt !== undefined)
+				applyExpressionClaim(
+					ctx,
+					{ ...claim, place: alsoAt.json.place },
+					alsoAt,
+				);
+		});
 		if (
 			ref.entity === "field" &&
 			ref.slot === "choice_rows" &&
@@ -1279,7 +1275,7 @@ export function recordExpressionRewrite(
 	source: number,
 	rewrite: Omit<ExpressionReading["rewrites"][number], "source">,
 ): void {
-	const at = ctx.pending.site(source).at;
+	const { at, alsoAt } = ctx.pending.site(source);
 	const registration = ctx.pending.list()[source];
 	ctx.facts.rewrites.push(
 		"json" in at
@@ -1291,6 +1287,12 @@ export function recordExpressionRewrite(
 					}
 				: rewrite,
 	);
+	if (alsoAt !== undefined)
+		ctx.facts.rewrites.push({
+			...rewrite,
+			place: alsoAt.json.place,
+			pointer: `${alsoAt.json.pointer}/${pointerToken(alsoAt.key)}`,
+		});
 }
 
 /** Try the compact condition against the actual form, table and case catalog.

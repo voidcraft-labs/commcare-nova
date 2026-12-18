@@ -22,9 +22,12 @@ import {
 import { buildCaseTypeMap, type CaseStore } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
+import { searchConfigurationFromFacts } from "@/lib/case-store/searchConfiguration";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
+import { readPreviewSearchFacts } from "@/lib/deployment/previewSearchSettings";
 import {
+	advancedSearchInputDef,
 	CASE_CLAIM_CASE_TYPE,
 	CASE_CLAIM_HOST_INDEX,
 	type CaseType,
@@ -32,7 +35,17 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { chosenCase } from "@/lib/domain/__tests__/chosenCaseFixture";
-import { eq, literal, prop, term } from "@/lib/domain/expression/builders";
+import {
+	eq,
+	ifExpr,
+	input,
+	literal,
+	matchesPattern,
+	prop,
+	sessionContext,
+	term,
+	whenInput,
+} from "@/lib/domain/expression/builders";
 import {
 	CASEDB_READING,
 	SEARCH_READING,
@@ -40,6 +53,7 @@ import {
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
+import type { PreviewSearchFacts } from "../../searchSettings";
 import {
 	readCaseData,
 	readCaseDatabaseSnapshot,
@@ -47,6 +61,8 @@ import {
 	runningCaseSelectionQuery,
 } from "../caseDataBindingHelpers";
 import { previewAsMe } from "../identity";
+import { searchClaimMemberships } from "../searchClaimSelection";
+import { SEARCH_CSQL_UNEVALUATED_MESSAGE } from "../searchCsqlRuntime";
 import {
 	type ServerSearchRequest,
 	type ServerSearchWorld,
@@ -66,7 +82,10 @@ const THEIR_VISIT = "50000000-0000-0000-0000-000000000004";
 
 const PATIENT: CaseType = {
 	name: "patient",
-	properties: [{ name: "age", label: proseText("Age"), data_type: "int" }],
+	properties: [
+		{ name: "age", label: proseText("Age"), data_type: "int" },
+		{ name: "phone", label: proseText("Phone"), data_type: "text" },
+	],
 };
 const VISIT: CaseType = {
 	name: "visit",
@@ -80,13 +99,18 @@ const dbHandle = setupPerTestDatabase({
 	databaseNamePrefix: "search_population_",
 });
 
-function storeAs(ownerId: string): CaseStore {
+function storeAs(ownerId: string, facts?: PreviewSearchFacts): CaseStore {
 	return new PostgresCaseStore({
 		projectId: PROJECT,
 		actorUserId: WORKER,
 		ownerId,
 		db: dbHandle.db as unknown as Kysely<Database>,
 		sampleGenerator: new HeuristicCaseGenerator(),
+		// App Tests bind the selected project's matching rules to the store.
+		readSearchConfiguration:
+			facts &&
+			(async (_tx, _scope, _selector, types) =>
+				searchConfigurationFromFacts(facts, types)),
 	});
 }
 
@@ -215,6 +239,181 @@ const list = (name: string) => ({
 });
 
 describe("a search's population", () => {
+	it("checks a worker pattern in both Search results and the claim of an unheld case", async () => {
+		const alternate = testUuid("alternate-patient");
+		await storeAs(OTHER_WORKER).insert({
+			appId: APP_ID,
+			row: {
+				case_id: alternate,
+				case_type: PATIENT.name,
+				case_name: "Alternate",
+				status: "open",
+				properties: {},
+			},
+		});
+		const people = list("People");
+		const field = testUuid("worker-pattern");
+		const pattern = input(field);
+		const named = (name: string) =>
+			eq(prop(PATIENT.name, "case_name"), literal(name));
+		people.caseListConfig.searchInputs = [
+			advancedSearchInputDef(
+				field,
+				"pattern",
+				"Worker pattern",
+				"text",
+				whenInput(
+					pattern,
+					ifExpr(
+						eq(pattern, literal("[")),
+						named("Mine"),
+						ifExpr(
+							matchesPattern(sessionContext("username"), term(pattern)),
+							named("Theirs"),
+							named("Alternate"),
+						),
+					),
+				),
+			),
+		];
+		const doc = assertAdmittedPreviewDoc(
+			buildDoc({ appId: APP_ID, caseTypes: [PATIENT], modules: [people] }),
+		);
+		const store = storeAs(WORKER);
+		const restore = { appId: APP_ID, restoreScope: OWNED };
+		const world = {
+			...runningWorld(doc),
+			deviceCases: await store.readDeviceCaseDatabase(restore),
+		};
+		const request = (value: string) => ({
+			moduleUuid: doc.moduleOrder[0],
+			answers: [{ name: "pattern", value }],
+		});
+		const results = async (value: string) => {
+			const { read, refusal } = await serverRecordsRead(
+				world,
+				request(value),
+				(reason) => new Error(reason),
+			);
+			if (!read) throw new Error(refusal ?? "No Search results read");
+			const page = await readCases(store, {
+				...read,
+				page: { offset: 0, limit: 10 },
+			});
+			if (page.kind !== "rows") throw new Error(page.kind);
+			return heldById(page.rows);
+		};
+		// "[" would fail to compile if Search evaluated both branches. Java's
+		// inline flag lets the next answer match the username "Current worker".
+		const matching = "(?i)^current";
+		expect(await results("[")).toEqual({ [MINE]: true });
+		expect(await results(matching)).toEqual({ [THEIRS]: false });
+		expect(await results("(?i)^other")).toEqual({ [alternate]: false });
+		// A malformed pattern that the worker does reach must never
+		// open the full population.
+		await expect(results("(")).rejects.toThrow(SEARCH_CSQL_UNEVALUATED_MESSAGE);
+
+		const claim = async (caseId: string) => {
+			const caseIds = [caseId];
+			const fromSearches = await searchClaimMemberships(
+				world,
+				[{ ...request(matching), caseIds }],
+				[],
+			);
+			return store.claimCases({ appId: APP_ID, caseIds, fromSearches });
+		};
+		await expect(claim(alternate)).rejects.toMatchObject({
+			name: "CaseNotFoundError",
+			caseId: alternate,
+		});
+		expect(await store.countClaims({ appId: APP_ID })).toBe(0);
+		expect(await claim(THEIRS)).toEqual({
+			created: [THEIRS],
+			alreadyClaimed: [],
+		});
+		const snapshot = await store.readDeviceCaseDatabase(restore);
+		expect(snapshot.indices).toContainEqual(
+			expect.objectContaining({
+				identifier: CASE_CLAIM_HOST_INDEX,
+				ancestor_id: THEIRS,
+			}),
+		);
+	});
+
+	it("sends Android answers as written and honors a rejected generated match", async () => {
+		const target = { kind: "local" } as const;
+		const facts = await readPreviewSearchFacts(
+			dbHandle.db,
+			{ appId: APP_ID, projectId: PROJECT },
+			target,
+		);
+		const reader = storeAs(WORKER, facts);
+		const quoted = `O'Brien said "hello"`;
+		const plain = "12345";
+		const store = storeAs(OTHER_WORKER);
+		const quotedId = testUuid("quoted-phone");
+		const plainId = testUuid("plain-phone");
+		for (const [caseId, phone] of [
+			[quotedId, quoted],
+			[plainId, plain],
+		] as const)
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: PATIENT.name,
+					case_name: caseId,
+					status: "open",
+					properties: { phone },
+				},
+			});
+		const search = async (name: string, value: string) => {
+			const people = list("People");
+			people.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("phone-field"),
+					name,
+					"Phone",
+					"text",
+					"phone",
+				),
+			];
+			const doc = assertAdmittedPreviewDoc(
+				buildDoc({
+					appId: APP_ID,
+					appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+					caseTypes: [PATIENT],
+					modules: [people],
+				}),
+			);
+			const { read } = await serverRecordsRead(
+				{
+					...runningWorld(doc),
+					device: {
+						...androidDevice(),
+						searchConfiguration: { target, revision: facts.revision },
+					},
+				},
+				{ moduleUuid: doc.moduleOrder[0], answers: [{ name, value }] },
+				(reason) => new Error(reason),
+			);
+			if (!read) throw new Error("The phone did not send the Search request.");
+			return readCases(reader, {
+				...read,
+				page: { offset: 0, limit: 10 },
+			});
+		};
+		expect(await search("phone", quoted)).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: quotedId }],
+		});
+		expect(await search("lookup", plain)).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: plainId }],
+		});
+		expect(await search("lookup", quoted)).toMatchObject({ kind: "empty" });
+	});
+
 	it.each([undefined, "primary-only"] as const)(
 		"requests additional record types before applying the Search selection scope %s",
 		async (resultRecordTypes) => {

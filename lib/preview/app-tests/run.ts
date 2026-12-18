@@ -45,7 +45,6 @@ import type {
 } from "@/lib/session/types";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import { caseListMenuItemDetailAction } from "../caseListMenuItemRoute";
-import { caseListStep } from "../caseListPhase";
 import { caseListActionChoices } from "../caseListRegistration";
 import { caseMapRows, workerMapOffered } from "../caseMap";
 import {
@@ -63,7 +62,6 @@ import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
 import { allocatesEntryCases } from "../engine/formLinkEvaluation";
 import { previewNavigationMedia } from "../engine/navigationMedia";
-import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
 	type SearchClaimSource,
@@ -274,24 +272,19 @@ async function appTestCompletedSearch(
 			return {
 				menu: supplier,
 				submission: `${supplier}/${index}`,
-				answers: [
-					...searchInputInstanceValues(
-						context.doc.modules[supplier].caseListConfig?.searchInputs ?? [],
-						new Map(
-							started.search.submitted.map(({ name, value }) => [name, value]),
-						),
-						/* The snapshot names a range's parts as a caller does. */
-						"tool",
-					),
-				],
+				answers: [...started.search.expressionValues],
 				...(needsResults && { results }),
 			};
 		}
-		const { read, refusal } = await prepareAppTestRecords(context, scope, {
-			...state,
-			selections: prior.shownWith,
-			screen: prior,
-		});
+		const { read, refusal, search } = await prepareAppTestRecords(
+			context,
+			scope,
+			{
+				...state,
+				selections: prior.shownWith,
+				screen: prior,
+			},
+		);
 		if (refusal !== undefined) throw new AppTestActionError(refusal);
 		const results = needsResults
 			? await readingSurface("search", () =>
@@ -299,17 +292,10 @@ async function appTestCompletedSearch(
 				)
 			: undefined;
 		if (needsResults && !results) throw refused();
-		const answers = searchInputInstanceValues(
-			context.doc.modules[supplier].caseListConfig?.searchInputs ?? [],
-			new Map(
-				(prior.searchAnswers ?? []).map(({ name, value }) => [name, value]),
-			),
-			"tool",
-		);
 		return {
 			menu: supplier,
 			submission: `${supplier}/${index}`,
-			answers: [...answers],
+			answers: [...search.expressionValues],
 			...(results && { results }),
 		};
 	}
@@ -444,6 +430,7 @@ async function appTestFormContext(
 				heldEntryValues: screen.heldEntryValues,
 			},
 			searches,
+			searchAnswers: screen.searchAnswers,
 			...(searchResults === undefined ? {} : { searchResults }),
 		},
 	};
@@ -593,15 +580,7 @@ async function observeScreen(
 			return {
 				state: read.state,
 				observation: {
-					screen: caseListStep({
-						workflow: search.workflow,
-						formsReadSearch: search.formsReadSearch,
-						searchRelevant: search.relevant,
-						searchReopened: read.state.screen.searchEntry?.cleared === true,
-						hasSubmitted: search.hasSubmitted,
-						submittedFoundNothing: read.result?.kind === "empty",
-						rules: context.rules,
-					}),
+					screen: read.step,
 					worker,
 					name: mod.name,
 					/* A list that opens first whose Search screen refused data the
@@ -735,7 +714,6 @@ async function observeScreen(
 						language: context.language,
 						caseIds: screen.caseIds,
 						answers: [],
-						searchAnswers: screen.searchAnswers,
 					},
 					held.formContext,
 				);
@@ -860,18 +838,15 @@ async function observeAppTestWithEvaluation(
 			| undefined;
 		if (search !== undefined && search.refusal === undefined)
 			actions.push("search");
-		if (
-			result.observation.screen === "results" ||
-			result.observation.screen === "browse"
-		) {
+		if (screen.listVisible) {
 			if (!screen.partialFrame) actions.push("select");
 			actions.push("page");
 			if (!screen.partialFrame && appTestManualSelection(context, screen)) {
 				actions.push("checkRecords");
 				if (screen.checkedCaseIds?.length) actions.push("continueSelection");
 			}
+			if (result.observation.registration) actions.push("form");
 		}
-		if (result.observation.registration) actions.push("form");
 	}
 	if (
 		screen.kind === "details" &&
@@ -1520,6 +1495,20 @@ async function advanceAppTestOnScreen(
 	let extra: Observation = {};
 	let completedForm: CompletedFormObservation | undefined;
 	const screen = state.screen;
+	// A direct action must come from a list the worker actually saw. In
+	// particular, paging cannot start a new read to decide whether one was shown.
+	if (
+		screen.kind === "records" &&
+		!screen.listVisible &&
+		(action.kind === "page" ||
+			action.kind === "select" ||
+			action.kind === "checkRecords" ||
+			action.kind === "continueSelection" ||
+			action.kind === "form")
+	)
+		throw new AppTestActionError(
+			"You can use this action when the record list opens.",
+		);
 	switch (action.kind) {
 		case "language":
 		case "observe":
@@ -1952,7 +1941,10 @@ async function advanceAppTestOnScreen(
 									formUuid: action.formUuid,
 									caseIds: [],
 									entryCases: state.deviceCases,
-									searchAnswers: read.search.submitted,
+									searchAnswers: Array.from(
+										read.search.expressionValues,
+										([name, value]) => ({ name, value }),
+									),
 									caseListRegistrationLaunch: {
 										hostModuleUuid: screen.moduleUuid,
 									},
@@ -2290,7 +2282,6 @@ async function advanceAppTestOnScreen(
 					language: context.language,
 					caseIds: screen.caseIds,
 					answers: [],
-					searchAnswers: screen.searchAnswers,
 				},
 				held.formContext,
 			);
@@ -2312,7 +2303,6 @@ async function advanceAppTestOnScreen(
 					caseIds: screen.caseIds,
 					answers: [],
 					screenPath: target.path,
-					searchAnswers: screen.searchAnswers,
 				},
 				{ ...held.formContext, entry: evaluated.entry },
 			);
@@ -2344,7 +2334,6 @@ async function advanceAppTestOnScreen(
 					repeats: action.kind === "answer" ? action.repeats : undefined,
 					sectionUuid:
 						action.kind === "section" ? action.sectionUuid : undefined,
-					searchAnswers: screen.searchAnswers,
 				},
 				held.formContext,
 			);

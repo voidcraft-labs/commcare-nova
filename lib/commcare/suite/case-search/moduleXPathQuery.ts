@@ -8,17 +8,15 @@
  * the one call for a reader that holds only the document, such as Preview's
  * search-input validation.
  */
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, CaseListConfig, Uuid } from "@/lib/domain";
 import { moduleExpressionContexts } from "../../expressionContext";
 import { caseListStepDatumId } from "../../formLinkProjection";
-import {
-	identityLookupWireNaming,
-	type LookupWireNaming,
-} from "../../lookup/naming";
+import type { LookupWireNaming } from "../../lookup/naming";
 import {
 	buildRuntimeCsqlPromptValidations,
 	type ComposedXPathQuery,
 	composeXPathQueryEmission,
+	inspectXPathQueryChecks,
 } from "./xpathQuery";
 
 export function composeModuleXPathQueryEmission(
@@ -41,6 +39,42 @@ export function composeModuleXPathQueryEmission(
 	);
 }
 
+/** Inspect the same checks for Preview drafts and stored Search wording. */
+export function inspectSearchChecks(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	config: CaseListConfig,
+	caseType: string | undefined,
+	lookupNaming?: LookupWireNaming,
+	datumId = caseListStepDatumId(doc, moduleUuid),
+): Pick<ComposedXPathQuery, "runtimeRejections"> | undefined {
+	return inspectXPathQueryChecks(
+		config,
+		caseType,
+		moduleExpressionContexts(doc, moduleUuid, lookupNaming),
+		lookupNaming,
+		datumId,
+	);
+}
+
+export function moduleSearchPromptValidations(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	lookupNaming?: LookupWireNaming,
+) {
+	const mod = doc.modules[moduleUuid];
+	return buildRuntimeCsqlPromptValidations(
+		mod?.caseListConfig &&
+			inspectSearchChecks(
+				doc,
+				moduleUuid,
+				mod.caseListConfig,
+				mod.caseType,
+				lookupNaming,
+			),
+	);
+}
+
 /**
  * The names of the Search fields whose answers the module's search guards
  * itself (`xpathQuery.ts::buildRuntimeCsqlPromptValidations`), which share the
@@ -52,11 +86,5 @@ export function searchGuardedFieldNames(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 ): ReadonlySet<string> {
-	return new Set(
-		buildRuntimeCsqlPromptValidations(
-			composeModuleXPathQueryEmission(doc, moduleUuid, {
-				lookupNaming: identityLookupWireNaming(),
-			}),
-		).keys(),
-	);
+	return new Set(moduleSearchPromptValidations(doc, moduleUuid).keys());
 }

@@ -144,8 +144,27 @@ export function recordSyntaxKey(text: string): string {
 	const parsed = readSyntax(text);
 	if (!parsed?.ok || parsed.node === undefined)
 		return JSON.stringify(["unread", text]);
+	return recordComparisonKey(parsed.node, "source");
+}
+
+/** One side of sameXPathText's record comparison. Unreadable expressions
+ * match nothing, empty ones match each other, and only the source expands
+ * cond. Keep the original tree for callers comparing a second spelling. */
+export function recordComparison(text: string, side: "source" | "print") {
+	const parsed = readSyntax(text);
+	if (!parsed?.ok) return undefined;
+	return {
+		syntax: parsed.node,
+		key: parsed.node ? recordComparisonKey(parsed.node, side) : "",
+	};
+}
+
+function recordComparisonKey(
+	syntax: FormSyntax,
+	side: "source" | "print",
+): string {
 	const before = normalized;
-	const node = comparable(parsed.node, RECORD, "source");
+	const node = comparable(syntax, RECORD, side);
 	chargeWork("compare", normalized - before);
 	return JSON.stringify(node, (_key, value) => {
 		if (value && typeof value === "object" && !Array.isArray(value))

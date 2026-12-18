@@ -30,6 +30,7 @@ import {
 import { formExpressionSlotValues } from "@/lib/doc/fieldWalk";
 import type {
 	BlueprintDoc,
+	CaseListConfig,
 	LookupOptionsSource,
 	LookupTableId,
 	Uuid,
@@ -42,6 +43,7 @@ import {
 import type { Expression } from "@/lib/domain/expression/types";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import type { LookupRead } from "@/lib/domain/lookupRead";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import type {
 	LookupFixtureRow,
 	LookupTableDefinition,
@@ -210,6 +212,27 @@ export function expressionLookupsCovered(
 	const collector = identityCollector(data);
 	mapExpressionAst(expression, coverageHooks(collector));
 	return collector.covered;
+}
+
+/** Only the expressions that build the request need their tables here.
+ * The screen handles prompt defaults and checks separately. */
+export function searchRequestLookupsCovered(
+	config: CaseListConfig,
+	lookup: PreviewLookupData | undefined,
+): boolean {
+	const condition = searchConditionOf(config);
+	return (
+		(!condition || expressionLookupsCovered(condition, lookup)) &&
+		config.searchInputs.every(
+			(input) =>
+				input.kind !== "advanced" ||
+				expressionLookupsCovered(input.predicate, lookup),
+		) &&
+		(config.searchFilters ?? []).every(
+			(filter) =>
+				!("value" in filter) || expressionLookupsCovered(filter.value, lookup),
+		)
+	);
 }
 
 /** Companion expressions compile with table definitions even when the

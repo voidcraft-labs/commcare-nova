@@ -37,11 +37,13 @@ import {
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import type { Expression } from "@/lib/domain/expression";
 import {
+	count,
 	dateAdd,
 	dateLiteral,
 	double,
 	eq,
 	formField,
+	gt,
 	ifExpr,
 	input,
 	isBlank,
@@ -94,6 +96,7 @@ import {
 	SearchChoiceUnavailable,
 	searchClaimSelection,
 } from "../searchClaimSelection";
+import { type ServerSearchWorld, serverRecordsRead } from "../serverSearchRead";
 
 type CaseQuery = CaseStore["query"];
 
@@ -2509,43 +2512,120 @@ describe("loadCasesAction", () => {
 		},
 	);
 
-	it("shows the message of an obligation the browser found broken, before querying", async () => {
-		const { getSession } = await import("@/lib/auth-utils");
-		const { withProjectContext } = await import("@/lib/case-store");
-		vi.mocked(getSession).mockResolvedValueOnce({
-			user: { id: OWNER_A },
-			session: { id: "preview-session" },
-		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const store = actionStore({ query: appCaseQuery() });
-		vi.mocked(withProjectContext).mockResolvedValueOnce(store);
+	it.each([webAppsDevice(), androidDevice()])(
+		"handles a rejected request with no prompt on $platform before querying",
+		async (device) => {
+			const { getSession } = await import("@/lib/auth-utils");
+			const { withProjectContext } = await import("@/lib/case-store");
+			vi.mocked(getSession).mockResolvedValueOnce({
+				user: { id: OWNER_A },
+				session: { id: "preview-session" },
+			} as unknown as Awaited<ReturnType<typeof getSession>>);
+			const store = actionStore({ query: appCaseQuery() });
+			vi.mocked(withProjectContext).mockResolvedValueOnce(store);
 
-		const { loadCasesAction } = await import("../caseDataBinding");
-		const result = await loadCasesAction({
-			appId: APP_ID,
-			caseType: "patient",
-			...caseListCandidate(
+			const { loadCasesAction } = await import("../caseDataBinding");
+			const result = await loadCasesAction({
+				appId: APP_ID,
+				caseType: "patient",
+				device,
+				...caseListCandidate(
+					makeCaseListConfig({
+						columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
+					}),
+				),
+				search: true,
+				// What the browser reports when an obligation with no prompt holds
+				// over the device's cases, which the server does not hold.
+				csqlRuntime: {
+					segments: {},
+					choices: { "0": true },
+					refusal: "positive-number",
+				},
+			});
+
+			if (device.platform === "android")
+				expect(result).toMatchObject({ kind: "empty" });
+			else
+				expect(result).toEqual({
+					kind: "invalid-search",
+					message:
+						"This search's current distance needs to be a number greater than zero",
+					repair: "settings",
+				});
+			expect(appCaseQueryArg(vi.mocked(store.query))).toBeUndefined();
+		},
+	);
+
+	it.each(["phone", "case_name"] as const)(
+		"checks the current Android match for a retained answer against %s",
+		async (property) => {
+			const { getSession } = await import("@/lib/auth-utils");
+			const { withProjectContext } = await import("@/lib/case-store");
+			vi.mocked(getSession).mockResolvedValueOnce({
+				user: { id: OWNER_A },
+				session: { id: "preview-session" },
+			} as unknown as Awaited<ReturnType<typeof getSession>>);
+			const phone = `O'Brien said "hello"`;
+			const querySearchResults = searchResultPages(1, [
+				{ ...buildSyntheticRow({ phone }), case_name: phone, calculated: {} },
+			]);
+			vi.mocked(withProjectContext).mockResolvedValueOnce(
+				actionStore({ query: appCaseQuery(), querySearchResults }),
+			);
+			const candidate = caseListCandidate(
 				makeCaseListConfig({
 					columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("phone"),
+							"phone",
+							"Phone",
+							"text",
+							property,
+						),
+						simpleSearchInputDef(
+							testUuid("other"),
+							"other",
+							"Other",
+							"text",
+							"label",
+						),
+					],
 				}),
-			),
-			search: true,
-			// What the browser reports when an obligation with no prompt holds
-			// over the device's cases, which the server does not hold.
-			csqlRuntime: {
-				segments: {},
-				choices: { "0": true },
-				refusal: "positive-number",
-			},
-		});
-
-		expect(result).toEqual({
-			kind: "invalid-search",
-			message:
-				"This search's current distance needs to be a number greater than zero",
-			repair: "settings",
-		});
-		expect(appCaseQueryArg(vi.mocked(store.query))).toBeUndefined();
-	});
+				buildBlueprint([
+					{
+						name: "patient",
+						properties: [
+							{ name: "phone", label: proseText("Phone"), data_type: "text" },
+							{ name: "label", label: proseText("Label"), data_type: "text" },
+						],
+					},
+				]),
+			);
+			const { loadCasesAction } = await import("../caseDataBinding");
+			const result = await loadCasesAction({
+				appId: APP_ID,
+				caseType: "patient",
+				device: androidDevice(),
+				...candidate,
+				search: true,
+				inputValues: { phone },
+				// The direct phone match had no guard and the other prompt
+				// was blank. Editing the match keeps the submission's wire.
+				csqlRuntime: { segments: {}, choices: {} },
+			});
+			if (property === "phone")
+				expect(result).toMatchObject({
+					kind: "rows",
+					rows: [{ case_name: phone }],
+				});
+			else {
+				expect(result).toMatchObject({ kind: "empty" });
+				expect(querySearchResults).not.toHaveBeenCalled();
+			}
+		},
+	);
 
 	it("returns an honest typed refusal when a selected persona disappeared", async () => {
 		const { getSession } = await import("@/lib/auth-utils");
@@ -3830,6 +3910,97 @@ describe("claimSearchedCasesAction", () => {
 		);
 	});
 
+	it("claims a Web Apps result after typing and clearing the only Search answer", async () => {
+		const phone = testUuid("claim-phone");
+		const required = "Please add a name.";
+		const { blueprint, moduleUuid } = caseListCandidate(
+			{
+				...caseListConfig([{ field: "case_name", header: "Name" }]),
+				searchInputs: [
+					simpleSearchInputDef(phone, "phone", "Phone", "text", "phone", {
+						default: term(literal("")),
+					}),
+					simpleSearchInputDef(
+						testUuid("claim-name"),
+						"case_name",
+						"Name",
+						"text",
+						"case_name",
+						{
+							required: {
+								when: gt(count(term(input(phone))), literal(0)),
+								message: required,
+							},
+						},
+					),
+				],
+			},
+			buildBlueprint([
+				{
+					name: "patient",
+					properties: [
+						{ name: "phone", label: proseText("Phone"), data_type: "text" },
+					],
+				},
+			]),
+		);
+		const identity = previewAsMe({ id: OWNER_A }, blueprint);
+		if (!identity) throw new Error("Missing worker.");
+		const world: ServerSearchWorld = {
+			doc: blueprint,
+			language: "eng",
+			appId: APP_ID,
+			projectId: PROJECT_A,
+			identity,
+			device: webAppsDevice(),
+			deviceCases: { rows: [], indices: [] },
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+			caseTypeSchemas: buildCaseTypeMap(blueprint),
+			timeZone: "UTC",
+			restoreScope: { ownerIds: [OWNER_A], groups: [] },
+			selections: {},
+		};
+		const refuse = (reason: string) => new Error(reason);
+		const first = await serverRecordsRead(
+			world,
+			{ moduleUuid, answers: [] },
+			refuse,
+		);
+		expect(first.search.errors).toEqual({ case_name: required });
+		const typed = [{ name: "phone", value: "123" }];
+		const changed = await serverRecordsRead(
+			world,
+			{ moduleUuid, answers: typed },
+			refuse,
+		);
+		expect(changed.search.draft).toEqual(typed);
+		expect(changed.search.errors).toEqual({ case_name: required });
+		const cleared = await serverRecordsRead(
+			world,
+			{
+				moduleUuid,
+				entry: { draft: changed.search.draft, errors: changed.search.errors },
+				answers: [{ name: "phone", value: "" }],
+			},
+			refuse,
+		);
+		const answers = cleared.search.submitted;
+		if (!answers) throw new Error("The cleared Search did not complete.");
+		expect(answers).toEqual([]);
+		expect(cleared.read?.searchPopulation?.request?.parameters).toEqual([]);
+		const source = { moduleUuid, caseIds: ["chosen"] };
+		const { query } = await searchClaimSelection(world, {
+			...source,
+			answers: [...answers],
+		});
+		expect(query.searchPopulation?.request).toEqual(
+			cleared.read?.searchPopulation?.request,
+		);
+		await expect(
+			searchClaimSelection(world, { ...source, answers: typed }),
+		).rejects.toThrow(SearchChoiceUnavailable);
+	});
+
 	it("replays a signed Android range from the original Search while claiming a name match", async () => {
 		const { getSession } = await import("@/lib/auth-utils");
 		const { withProjectContext } = await import("@/lib/case-store");
@@ -3933,10 +4104,15 @@ describe("claimSearchedCasesAction", () => {
 			).toMatchObject(refused);
 			expect(claimCases).not.toHaveBeenCalled();
 			expect(await claim(held)).toMatchObject({ kind: "claimed" });
+			// Android keeps the untouched range in the query manager. A
+			// starting answer of empty text still supplies a request value.
 			expect(
 				claimCases.mock.calls[0][0].fromSearches?.[0].query.searchPopulation
 					?.request?.parameters,
-			).toMatchObject([{ key: "case_name", values: ["Ada"] }]);
+			).toMatchObject([
+				{ key: "case_name", values: ["Ada"] },
+				{ key: "dob", values: [""] },
+			]);
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllEnvs();

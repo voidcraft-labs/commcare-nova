@@ -5,6 +5,10 @@ import {
 import type { RecordQueryContext } from "@/lib/domain/expression/context";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
+import {
+	countedSearchAnswer,
+	isWorkerRestoredCaseQuery,
+} from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
@@ -167,7 +171,33 @@ export function rowCaseType(
 		: undefined;
 }
 
-export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
+export type RestoredPropertyFilter = "property" | "link";
+
+/** A property's parent is its case. A link is under the case's index
+ * and carries its own target type and relationship attributes. */
+export function restoredPropertyNode(
+	value: Term,
+): RestoredPropertyFilter | undefined {
+	if (value.kind === "case-index") return "link";
+	if (
+		value.kind === "case-row-type" ||
+		(value.kind === "restored-property" && !value.parentRow) ||
+		(value.kind === "prop" &&
+			value.via === undefined &&
+			!value.listedCase &&
+			!value.searchStoredKey &&
+			!value.searchAncestorCaseId &&
+			!value.searchNameAlias &&
+			!value.searchIndexKey)
+	)
+		return "property";
+}
+
+export function queryPrinter(
+	context: QueryPrintContext,
+	caseNodeTest = false,
+	propertyFilter?: RestoredPropertyFilter,
+) {
 	const identity = (
 		kind: Parameters<QueryPrintContext["name"]>[0],
 		id: string,
@@ -238,6 +268,16 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 		);
 	}
 	function term(value: Term): string {
+		// #case would acquire the query's type, or have no type to bind.
+		// Preserve the absence of a type on a standard row property.
+		if (
+			value.kind === "prop" &&
+			!value.caseType &&
+			restoredPropertyNode(value) === "property"
+		)
+			return value.property === "case_id"
+				? "record-id()"
+				: caseRowProperty("record-property", value);
 		if (value.kind === "prop" && value.searchIndexKey)
 			return call(
 				value.searchIndexKey === "step"
@@ -277,13 +317,6 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				quote(value.searchInputUuid),
 				quote(value.originalSearchContext ? "original" : "current"),
 			);
-		if (
-			value.kind === "prop" &&
-			!value.caseType &&
-			!value.via &&
-			value.property === "case_id"
-		)
-			return "record-id()";
 		const reference =
 			value.kind === "field" && value.spelling !== undefined
 				? undefined
@@ -326,6 +359,16 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "restored-links":
 				return `index/${value.identifier ?? "*"}${value.detail === "record-type" ? "/@case_type" : value.detail ? "/@relationship" : ""}`;
 			case "choice-row-node":
+				if (
+					propertyFilter === "link" &&
+					(value.detail === "record-type" || value.detail === "relationship")
+				)
+					return call(
+						"record-attribute",
+						quote(
+							value.detail === "record-type" ? "case_type" : "relationship",
+						),
+					);
 				if (value.detail === "children") return "*";
 				if (value.detail === "search-field-name") return "@name";
 				return value.detail === "record-type"
@@ -338,6 +381,11 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "search-field-nodes":
 				return `instance('${value.legacySearchInstance ? "search-input" : "search-input:results"}')/input/${value.anyChild ? "*" : "field"}`;
 			case "restored-property":
+				if (
+					propertyFilter === "link" ||
+					(value.parentRow === true) !== (propertyFilter === "property")
+				)
+					throw new Error("This property needs its own restored case.");
 				return call(
 					value.attribute ? "record-attribute" : "stored-property",
 					quote(value.name),
@@ -645,7 +693,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "if":
 				return call(
 					value.kind,
-					caseNodeTest ? expression(value.cond) : predicate(value.cond),
+					testOperand(value.cond),
 					expression(value.then),
 					expression(value.else),
 				);
@@ -683,15 +731,12 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 				);
 			case "cases": {
 				const position = restoredCasePosition(value);
-				const printBrackets = (where: readonly Expression[]) => {
-					const rows = printerForRows(value);
-					return where.map(caseNodeTest ? rows.nodeTest : rows.predicate);
-				};
 				if (value.source === "search-results") {
 					if (value.supplier !== undefined)
 						throw new Error(
 							"This expression needs the current Search's results.",
 						);
+					const rows = printerForRows(value);
 					return call(
 						position === undefined ? "search-results" : "search-result-at",
 						quote(
@@ -702,29 +747,27 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 									: "matches",
 						),
 						...(position === undefined ? [] : [String(position)]),
-						...printBrackets(value.where),
+						...value.where.map(caseNodeTest ? rows.nodeTest : rows.predicate),
 					);
 				}
 				const caseType = rowCaseType(value);
+				const rows =
+					caseType === undefined || position !== undefined
+						? printerForRows(value)
+						: queryPrinter(context.forRows(caseType));
+				const brackets = value.where
+					.slice(caseType === undefined ? 0 : 1)
+					.map(rows.nodeTest);
 				if (position !== undefined)
 					return call(
 						"device-record-at",
 						...(caseType === undefined ? [] : [quote(caseType)]),
 						String(position),
-						...printBrackets(
-							caseType === undefined ? value.where : value.where.slice(1),
-						),
+						...brackets,
 					);
-				if (caseType === undefined)
-					return call("device-records", ...printBrackets(value.where));
-				const rows = queryPrinter(context.forRows(caseType));
-				return call(
-					"cases",
-					quote(caseType),
-					...value.where
-						.slice(1)
-						.map(caseNodeTest ? rows.nodeTest : rows.predicate),
-				);
+				return caseType === undefined
+					? call("device-records", ...brackets)
+					: call("cases", quote(caseType), ...brackets);
 			}
 			case "table-rows":
 				return call(
@@ -733,6 +776,19 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					...value.where.map(printerForRows(value).predicate),
 				);
 			case "filtered-nodes":
+				if (
+					value.of.kind === "project" &&
+					isWorkerRestoredCaseQuery(value.of.of)
+				) {
+					const filter = restoredPropertyNode(value.of.value);
+					if (filter)
+						return call(
+							"row-value",
+							expression(value.of.of),
+							printerForRows(value.of.of).term(value.of.value),
+							...value.where.map(queryPrinter(context, true, filter).value),
+						);
+				}
 				if (
 					value.of.kind === "term" &&
 					value.of.term.kind === "session-context-nodes"
@@ -796,6 +852,11 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					`The saved ${value.kind} tree has no record value spelling.`,
 				);
 		}
+	}
+	function testOperand(value: Expression): string {
+		return caseNodeTest || countedSearchAnswer(value)
+			? expression(value)
+			: predicate(value);
 	}
 	function predicate(value: Expression): string {
 		switch (value.kind) {
@@ -866,13 +927,10 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "or":
 				return call(
 					value.kind === "and" ? "all" : "any",
-					...value.clauses.map(caseNodeTest ? expression : predicate),
+					...value.clauses.map(testOperand),
 				);
 			case "not":
-				return call(
-					value.kind,
-					caseNodeTest ? expression(value.clause) : predicate(value.clause),
-				);
+				return call(value.kind, testOperand(value.clause));
 			case "in":
 				return call(
 					value.kind,
@@ -898,7 +956,7 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 			case "if":
 				return call(
 					value.kind,
-					predicate(value.cond),
+					testOperand(value.cond),
 					predicate(value.then),
 					predicate(value.else),
 				);
@@ -926,7 +984,9 @@ export function queryPrinter(context: QueryPrintContext, caseNodeTest = false) {
 					value.kind,
 					expression(value.left),
 					typeof value.pattern === "string"
-						? quote(value.pattern)
+						? value.pattern.includes("'") && value.pattern.includes('"')
+							? call("literal", quote(value.pattern))
+							: quote(value.pattern)
 						: expression(value.pattern),
 				);
 			case "between":

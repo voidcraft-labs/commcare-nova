@@ -265,7 +265,6 @@ import {
 	type SearchInputValuesWire,
 	searchInputInstanceValues,
 	searchInputValuesFromWire,
-	withSearchInputExpressionValues,
 } from "./runtimeBindings";
 import { matchesSavedSearchRanges } from "./savedSearchRanges";
 import {
@@ -677,6 +676,7 @@ type PreparedRunningCaseRead =
 			readonly kind: "read";
 			readonly store: CaseStore;
 			readonly read: Parameters<typeof readCases>[1];
+			readonly expressionInputValues?: SearchInputValues;
 			readonly environment: PreviewSearchEnvironment | undefined;
 			readonly deviceCasePatch?: CaseDatabaseSnapshot;
 			readonly context: AuthorizedPreviewRead;
@@ -686,7 +686,7 @@ type PreparedRunningCaseRead =
 			readonly answer: Extract<LoadCasesResult, { kind: "empty" }>;
 			readonly context: AuthorizedPreviewRead;
 			readonly environment: PreviewSearchEnvironment;
-			readonly inputValues?: SearchInputValues;
+			readonly expressionInputValues?: SearchInputValues;
 	  }
 	| Exclude<LoadCasesResult, { kind: "rows" | "empty" }>;
 
@@ -697,7 +697,11 @@ type PreparedRunningCaseRead =
  * reads exactly the cases Results showed for the same search. */
 async function prepareRunningCaseRead(
 	args: RunningCaseReadArgs,
+	fromStart = false,
 ): Promise<PreparedRunningCaseRead> {
+	// A replay after registration has no widget post. Only a menu's default
+	// search also skips prompt errors and leaves prompts out of its request.
+	const openingSearch = fromStart || args.defaultSearch;
 	const fieldNames = new Set(
 		args.caseListConfig?.searchInputs.map(({ name }) => name),
 	);
@@ -750,7 +754,9 @@ async function prepareRunningCaseRead(
 				message: candidate.message,
 				repair: "settings",
 			};
-		environment = candidate.environment;
+		environment = openingSearch
+			? { ...candidate.environment, openingSearch: true }
+			: candidate.environment;
 	}
 	const requireEnvironment = (): PreviewSearchEnvironment => {
 		if (environment === undefined)
@@ -807,13 +813,6 @@ async function prepareRunningCaseRead(
 			? await submittedDeviceCaseRead(args.appId, context, args.deviceJournal)
 			: undefined;
 	if (args.caseListConfig !== undefined && !keyedSearch) {
-		const globalRuntimeError = searchInputRuntimeGlobalError(
-			args.caseListConfig,
-			args.caseType,
-			inputValues ?? new Map(),
-			searchSession,
-			requireEnvironment(),
-		);
 		/* A runtime value of the search read data the worker's device lacks:
 		 * Core refuses the request as it sends it, so the search stops on a
 		 * phone. */
@@ -829,17 +828,24 @@ async function prepareRunningCaseRead(
 		 * (the device's cases, places, a lookup or a session datum) is judged
 		 * there, and reaches this read as the search's `refusal`; its message
 		 * is the same one the server's own pass gives. */
-		const refusal =
-			globalRuntimeError ??
-			(csqlRuntime?.refusal === undefined
-				? undefined
-				: searchRuntimeGlobalValidationMessage(csqlRuntime.refusal).message);
-		if (refusal !== undefined) {
-			return {
-				kind: "invalid-search",
-				message: refusal,
-				repair: "settings",
-			};
+		if (rules.searchFieldChecks) {
+			const refusal =
+				searchInputRuntimeGlobalError(
+					args.caseListConfig,
+					args.caseType,
+					inputValues ?? new Map(),
+					searchSession,
+					requireEnvironment(),
+				) ??
+				(csqlRuntime?.refusal === undefined
+					? undefined
+					: searchRuntimeGlobalValidationMessage(csqlRuntime.refusal).message);
+			if (refusal !== undefined)
+				return {
+					kind: "invalid-search",
+					message: refusal,
+					repair: "settings",
+				};
 		}
 		/* A row whose device value Preview's evaluator could not work out:
 		 * answering without it would show cases the device's search would not
@@ -876,7 +882,7 @@ async function prepareRunningCaseRead(
 		 * prompt's error (Formplayer's `doQuery` with `isDefaultSearch`); a
 		 * hidden value's own rejection of what it reads still stops it. */
 		const runtimeErrors =
-			args.defaultSearch === true
+			args.defaultSearch === true && rules.searchFieldChecks
 				? searchInputRuntimeQuoteErrors(
 						args.caseListConfig,
 						args.caseType,
@@ -912,21 +918,42 @@ async function prepareRunningCaseRead(
 	)
 		return { kind: "data-refused", reason: { kind: "project-search" } };
 	const chosenCaseIds = parseChosenCaseIds(args.chosenCaseIds);
+	// The signed response keeps the same instance that supplied Results,
+	// including when the request wrapper short-circuits to no matches.
+	const expressionInputValues =
+		inputValues === undefined || args.caseListConfig === undefined
+			? inputValues
+			: searchInputInstanceValues(
+					args.caseListConfig.searchInputs,
+					inputValues,
+					{
+						opening: openingSearch,
+						searchAnswerSource: rules.searchAnswerSource,
+					},
+				);
 	/* A blank value compared where CommCare's search cannot compare one, or
 	 * a row whose obligations the device found holding: the exported search
 	 * sends `match-none()` and finds nothing, with no message, so Preview
-	 * answers the same before reaching the case store. */
+	 * answers the same before reaching the case store. A live edit can keep
+	 * the submitted answers but change how a field matches. Recheck guards
+	 * over those answers even with recorded device values. The worker's
+	 * own reads stay as the device judged them at submission. */
 	if (
 		args.caseListConfig !== undefined &&
 		!keyedSearch &&
 		((csqlRuntime !== undefined && searchCsqlRejected(csqlRuntime)) ||
-			searchFindsNothing(
-				args.caseListConfig,
-				args.caseType,
-				inputValues ?? new Map(),
-				searchSession,
-				requireEnvironment(),
-			))
+			((rules.searchFieldChecks || searched) &&
+				searchFindsNothing(
+					args.caseListConfig,
+					args.caseType,
+					inputValues ?? new Map(),
+					searchSession,
+					requireEnvironment(),
+					{
+						sessionIndependentOnly:
+							!rules.searchFieldChecks && csqlRuntime !== undefined,
+					},
+				)))
 	) {
 		return {
 			kind: "matched-none",
@@ -937,16 +964,9 @@ async function prepareRunningCaseRead(
 			},
 			context,
 			environment: requireEnvironment(),
-			inputValues,
+			expressionInputValues,
 		};
 	}
-	const expressionInputValues =
-		inputValues === undefined || args.caseListConfig === undefined
-			? inputValues
-			: withSearchInputExpressionValues(
-					args.caseListConfig.searchInputs,
-					inputValues,
-				);
 	const bindings = {
 		...previewCaseStoreBindings(
 			searchSession,
@@ -995,9 +1015,11 @@ async function prepareRunningCaseRead(
 						ownerRule,
 						excludedTypes,
 						searchSession,
-						expressionInputValues,
+						inputValues,
 						args.caseListConfig?.searchInputs ?? [],
 						excludedLookupData,
+						undefined,
+						environment,
 					),
 				);
 	const authoredExcludedOwnerIds =
@@ -1008,12 +1030,7 @@ async function prepareRunningCaseRead(
 						ownerRule,
 						excludedTypes,
 						searchSession,
-						args.caseListConfig === undefined
-							? undefined
-							: withSearchInputExpressionValues(
-									args.caseListConfig.searchInputs,
-									new Map(),
-								),
+						undefined,
 						args.caseListConfig?.searchInputs ?? [],
 						excludedLookupData,
 					),
@@ -1057,6 +1074,7 @@ async function prepareRunningCaseRead(
 		store,
 		context,
 		environment,
+		expressionInputValues,
 		deviceCasePatch,
 		read: {
 			...(deviceCasePatch && !searched && { deviceCasePatch }),
@@ -1108,7 +1126,11 @@ async function prepareRunningCaseRead(
 								caseType: args.caseType,
 								moduleUuid: environment.moduleUuid,
 							},
-							args.defaultSearch === true,
+							{
+								defaultSearch: args.defaultSearch,
+								openingSearch,
+								searchAnswerSource: rules.searchAnswerSource,
+							},
 							undefined,
 							authoredExcludedOwnerIds,
 						)
@@ -1573,18 +1595,6 @@ const replayedSelectionSchema = z
 	.max(1000)
 	.refine((ids) => new Set(ids).size === ids.length);
 
-function keptInlineSearchAnswers(
-	module: NonNullable<BlueprintDoc["modules"][string]>,
-	answers: SearchInputValues | undefined,
-): readonly [string, string][] {
-	return [
-		...searchInputInstanceValues(
-			module.caseListConfig?.searchInputs ?? [],
-			answers ?? new Map(),
-		),
-	];
-}
-
 /**
  * What a Search read keeps of its response: the response a form or a
  * Details screen reads, kept for the document it ran on
@@ -1603,7 +1613,6 @@ function searchResponseRetention(
 		| "searchSubmission"
 		| "previewRun"
 		| "caseIds"
-		| "defaultSearch"
 		| "viewerTimeZone"
 	>,
 	prepared: Extract<PreparedRunningCaseRead, { kind: "read" }>,
@@ -1649,12 +1658,11 @@ function searchResponseRetention(
 			: undefined;
 	const answers = prepared.read.inputValues;
 	const submittedAnswers =
-		answers === undefined
+		prepared.expressionInputValues === undefined
 			? undefined
 			: submittedSearchResultDetailAnswers(
 					resultColumns,
-					answers,
-					args.defaultSearch === true,
+					prepared.expressionInputValues,
 					module?.caseListConfig?.searchInputs,
 				);
 	const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
@@ -1709,7 +1717,7 @@ function searchResponseRetention(
 			return scope && module && keptOn !== undefined
 				? keepSearchResult({ ...scope, document: keptOn }, prepared.context, {
 						...snapshot,
-						formSearchAnswers: keptInlineSearchAnswers(module, answers),
+						formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
 					})
 				: undefined;
 		};
@@ -1812,10 +1820,7 @@ export async function loadCasesAction(
 					primaryIds: [],
 					rows: [],
 					totalMatches: 0,
-					formSearchAnswers: keptInlineSearchAnswers(
-						module,
-						prepared.inputValues,
-					),
+					formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
 				},
 			);
 			return {
@@ -2222,7 +2227,10 @@ export async function loadSearchResultsSnapshotAction(
 				rerunMenu !== moduleUuid)
 		)
 			return rerunRefused;
-		const prepared = await prepareRunningCaseRead({ ...args, search: true });
+		const prepared = await prepareRunningCaseRead(
+			{ ...args, search: true },
+			starting !== undefined,
+		);
 		if (prepared.kind === "invalid-search")
 			return { kind: "invalid-search", message: prepared.message };
 		if (prepared.kind !== "read" && prepared.kind !== "matched-none")
@@ -2324,12 +2332,7 @@ export async function loadSearchResultsSnapshotAction(
 			...snapshot,
 			...(confirmedSelectionIds && { confirmedSelectionIds }),
 			...(starting !== undefined && { fromStart: true }),
-			formSearchAnswers: keptInlineSearchAnswers(
-				environment.doc.modules[menu],
-				prepared.kind === "read"
-					? prepared.read.inputValues
-					: prepared.inputValues,
-			),
+			formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
 		};
 		const fresh = uuidv4();
 		const resultReceipt = await keepSearchResult(
@@ -2535,12 +2538,7 @@ export async function keepStandingSearchAction(
 			prepared.context,
 			{
 				...snapshot,
-				formSearchAnswers: keptInlineSearchAnswers(
-					module,
-					prepared.kind === "read"
-						? prepared.read.inputValues
-						: prepared.inputValues,
-				),
+				formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
 			},
 		);
 		return {
@@ -3152,8 +3150,8 @@ export async function loadCaseDataAction(
 	viewerLocation?: ViewerLocation | null,
 	/** The device Preview runs on (`previewDevice.ts`), plain JSON. */
 	device?: PreviewDevice,
-	/** The completed search answers of a menu whose forms read the search, plain JSON: what its
-	 *  detail columns read as `#search/<name>`. */
+	/** The completed search-input instance of a menu whose forms read the search.
+	 * One value per present prompt, already projected by completedDetailAnswers. */
 	searchAnswers?: Readonly<Record<string, string>>,
 	language?: string,
 	selectionMenuUuid?: string,
@@ -3313,17 +3311,18 @@ export async function loadCaseDataAction(
 							userPropertySlugsByUuid(environment.doc),
 						),
 					};
-		const expressionInputValues =
-			caseListConfig === undefined
-				? undefined
-				: withSearchInputExpressionValues(
+		// A retained response already holds the completed instance. Rebuilding
+		// it as a widget submission would drop an automatic Search's address.
+		const retainedAnswers = resultDetailRead?.resultSnapshot?.formSearchAnswers;
+		const expressionInputValues = retainedAnswers
+			? new Map(retainedAnswers)
+			: resultDetailRead?.inputValues && caseListConfig
+				? searchInputInstanceValues(
 						caseListConfig.searchInputs,
-						new Map(
-							Object.entries(
-								resultDetailRead?.inputValues ?? searchAnswers ?? {},
-							),
-						),
-					);
+						searchInputValuesFromWire(resultDetailRead.inputValues),
+						{ searchAnswerSource: rules.searchAnswerSource },
+					)
+				: searchInputValuesFromWire(searchAnswers ?? {});
 		const searchRecord = readsSearchPopulation(
 			environment?.doc ?? context.blueprint,
 			selectionOwner ?? moduleUuid,
@@ -3978,10 +3977,7 @@ export async function loadFilterPreviewAction(args: {
 				searchSession,
 				previewPlatformRules(sampleDevice.platform),
 				parsedConfig.data.searchInputs,
-				withSearchInputExpressionValues(
-					parsedConfig.data.searchInputs,
-					new Map(),
-				),
+				new Map(),
 				args.viewerTimeZone,
 				/* The builder's sample is the author's view of stored data, not
 				 * a worker standing somewhere: `here()` reads blank. */

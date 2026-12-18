@@ -38,11 +38,21 @@ import {
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	editDoc,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { constraintMessageFixture } from "@/lib/commcare/__tests__/constraintMessageFixture";
 import { buildShape } from "@/lib/commcare/__tests__/formLinkDocArbitrary";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import { searchEmissionFixture } from "@/lib/commcare/__tests__/searchEmissionFixture";
+import {
+	dateCatalog,
+	dateLookupFilter,
+	dateNaming,
+} from "@/lib/commcare/__tests__/searchLookupDate";
 import { localAppStringTable } from "@/lib/commcare/appStrings";
 import { EMISSION_REWRITES } from "@/lib/commcare/emissionRewrites";
 import type { HqAppSource } from "@/lib/commcare/hq/appSource";
@@ -1810,6 +1820,40 @@ describe("where each change stands", () => {
 			place.includes("/search_config/properties/"),
 		);
 		expect(fields).toEqual(["/menu/0/search_config/properties/0/validations"]);
+	});
+
+	it("places a guard only at its field when another Search clause adds days to a lookup date", async () => {
+		const base = csqlVectorDoc();
+		const doc = editDoc(base, (draft) => {
+			const list = draft.modules[base.moduleOrder[0]]?.caseListConfig;
+			if (!list) throw new Error("The fixture needs a patient list.");
+			list.searchCondition = dateLookupFilter();
+		});
+		const reading = await readAs(
+			doc,
+			{
+				expand: { lookupNaming: dateNaming },
+				...onMenu((menu) => {
+					const row = menu.search_config.default_properties.find(
+						(one) =>
+							one.property === "_xpath_query" &&
+							typeof one.defaultValue === "string" &&
+							one.defaultValue.includes("region"),
+					);
+					if (!row) throw new Error("The search needs a region clause.");
+					row.defaultValue = `if(count(${REGION_ANSWER}), concat('village = "', ${REGION_ANSWER}, '"'), 'match-all()')`;
+				}),
+			},
+			{ lookup: dateCatalog },
+		);
+		const [placed] = firstPublishChangePlaces(factsOf(reading), [
+			"search-value-guards",
+		]);
+		expect(
+			placed?.places.filter((place) =>
+				place.includes("/search_config/properties/"),
+			),
+		).toEqual(["/menu/0/search_config/properties/0/validations"]);
 	});
 
 	it("bounds consent to the affected legacy datetime writers in a form with many case properties", async () => {

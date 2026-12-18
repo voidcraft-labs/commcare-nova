@@ -865,20 +865,33 @@ function buildValidation(
 	runtimeValidation: RuntimeCsqlPromptValidation | undefined,
 	emission: PromptEmissionContext,
 ): SearchPromptAssertion | undefined {
-	const message = promptCheckText(input, runtimeValidation);
 	if (!runtimeValidation && (input.kind === "hidden" || !input.validation))
 		return undefined;
-	const tests: WireExpr[] = [];
-	if (input.kind !== "hidden" && input.validation)
-		tests.push(
-			emitScreenPredicate(
-				input.validation.rule,
-				"search_input_validation_rule",
-				emission,
-			),
-		);
+	const authored =
+		input.kind !== "hidden" && input.validation
+			? emitScreenPredicate(
+					input.validation.rule,
+					"search_input_validation_rule",
+					emission,
+				)
+			: undefined;
+	const message = promptCheckText(input, runtimeValidation);
+	return {
+		test: w.and(...promptValidationTests(input, runtimeValidation, authored)),
+		...(message !== undefined && { message }),
+	};
+}
+
+/** Operands of Core's short-circuiting AND. Preview lowers the authored
+ * predicate for its answer instance and uses this same order, including
+ * any retained positions of the guard within the authored predicate. */
+export function promptValidationTests(
+	input: SearchInputDef,
+	runtimeValidation: RuntimeCsqlPromptValidation | undefined,
+	authored: WireExpr | undefined,
+): readonly WireExpr[] {
+	const tests = authored ? [authored] : [];
 	if (runtimeValidation) {
-		const authored = tests[0];
 		const heldPositions =
 			input.kind === "hidden" ? undefined : input.validation?.guardPositions;
 		const clausesOf = (test: WireExpr) =>
@@ -890,17 +903,14 @@ function buildValidation(
 				.map((test, index) => ({ test, at: heldPositions[index] }))
 				.sort((left, right) => left.at - right.at);
 			for (const { at, test } of placed) combined.splice(at, 0, test);
-			return {
-				test: w.and(...combined),
-				...(message !== undefined && { message }),
-			};
+			return combined;
 		}
 		// A check can select the device’s default message and leave rejection
 		// to the Search guard. An explicit message keeps its own check.
 		if (
-			message === undefined &&
 			authored?.k === "call" &&
-			authored.fn === "true"
+			authored.fn === "true" &&
+			promptCheckText(input, runtimeValidation) === undefined
 		)
 			tests.pop();
 		// A check can already include one or more of the transport clauses.
@@ -909,7 +919,7 @@ function buildValidation(
 		const held = new Set(tests.flatMap(clausesOf).map(textOf));
 		tests.push(...guard.filter((test) => !held.has(textOf(test))));
 	}
-	return { test: w.and(...tests), ...(message !== undefined && { message }) };
+	return tests;
 }
 
 /** The source of a blank text: no unit, so every language reads `""`. */

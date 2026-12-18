@@ -31,8 +31,9 @@ import {
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
-import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
+import type { SerializedWire, WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
+	type CaseType,
 	effectiveCaseSearchConfig,
 	type Module,
 	ownRecordValue,
@@ -50,6 +51,7 @@ import {
 	type ExpressionContext,
 	slotContext,
 } from "@/lib/domain/expression/context";
+import { EMPTY_LOOKUP_TYPES } from "@/lib/domain/expression/lookupTypes";
 import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
 import { readsSearchConstraintCaseQuery } from "@/lib/domain/expression/ruleSets";
 import type {
@@ -68,7 +70,6 @@ import {
 	XPathNodesetCardinalityError,
 } from "@/lib/preview/xpath/runtimeValues";
 import { dayNumberEpochOf, type EvalContext } from "@/lib/preview/xpath/types";
-import type { ObserveVolatile } from "@/lib/preview/xpath/volatileValues";
 import { snapshotXPathWorkerInstances } from "@/lib/preview/xpath/workerProjection";
 import type { XPathWorkerInstances } from "@/lib/preview/xpath/workerProtocol";
 import { PreviewDataRefusal } from "./dataRefusal";
@@ -84,8 +85,10 @@ import {
 	lookupOptionsSourceCovered,
 	type PreviewLookupData,
 } from "./lookupEvaluation";
-import type { SearchInputValues } from "./runtimeBindings";
-import { searchInputInstanceValues } from "./runtimeBindings";
+import {
+	type SearchInputValues,
+	searchInputInstanceValues,
+} from "./runtimeBindings";
 import { withPromptObservations } from "./searchPromptObservations";
 import { setStartingRangeValues } from "./searchRangeAnswer";
 import {
@@ -103,6 +106,8 @@ export interface PreviewSearchEnvironment {
 	readonly promptObservations?: "capture" | SearchInputValues;
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid;
+	/** Core checks initialized answers before Web Apps posts widget values. */
+	readonly openingSearch?: true;
 	readonly lookup?: PreviewLookupData;
 	/** The session datums chosen before this Search screen, `session/data`:
 	 * the map `entrySessionData.ts::caseListStepSession` builds for the
@@ -189,6 +194,101 @@ export interface SearchScreenXPath {
 	readonly instances: ReadonlyMap<string, XPathInstance>;
 }
 
+/** A single round of prompt checks shares the same seeded answers. */
+type PromptInstances = (
+	needed: ReadonlySet<string>,
+) => SearchScreenXPath["instances"];
+
+/** One pass over prompt choices or checks. An edit replaces the answer
+ * map, but the restored data a prompt can read stays the same throughout
+ * the pass. Keep absent instances absent, and give each expression only
+ * the restored trees named by its emitted paths. */
+export function searchScreenInstances(
+	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
+) {
+	const primary = new WeakMap<
+		SearchInputValues,
+		SearchScreenXPath["instances"]
+	>();
+	const restored = new Map<
+		string | readonly CaseType[],
+		XPathInstance | undefined
+	>();
+	// Every picker on this menu can read the same earlier Searches. Index
+	// their names only if a printed path actually asks for one of them.
+	let supplierById: Map<string, Uuid> | undefined;
+	return (
+		answers: SearchInputValues,
+		needed: ReadonlySet<string>,
+		generatedCaseTypes?: readonly CaseType[],
+		suppliers?: ExpressionContext["searchChoiceSuppliers"],
+	): SearchScreenXPath["instances"] => {
+		let base = primary.get(answers);
+		if (!base) {
+			base = searchScreenXPathInstances({
+				session,
+				answers,
+				sessionData: environment.sessionData,
+				requiredInstances: new Set(),
+			});
+			primary.set(answers, base);
+		}
+		// The worker snapshots every returned tree. A pattern on the worker's
+		// username must not copy every prompt answer once per condition.
+		const instances = new Map<string, XPathInstance>();
+		for (const id of needed) {
+			const primaryInstance = base.get(id);
+			if (primaryInstance) {
+				instances.set(id, primaryInstance);
+				continue;
+			}
+			// Generated checks materialize their own catalog. A predicate
+			// or choice can instead read the declared case properties.
+			const key =
+				id === "casedb" && generatedCaseTypes ? generatedCaseTypes : id;
+			if (id.startsWith(`${SEARCH_INPUT_INSTANCE_ID}:`)) {
+				const earlier = environment.earlierSearchAnswers;
+				if (
+					!suppliers ||
+					!earlier?.size ||
+					session.keepsSearchAnswersAfterQuery === false
+				)
+					continue;
+				if (!supplierById) {
+					supplierById = new Map();
+					for (const [supplier, name] of suppliers)
+						supplierById.set(`${SEARCH_INPUT_INSTANCE_ID}:${name}`, supplier);
+				}
+				if (!restored.has(id)) {
+					const supplier = supplierById.get(id);
+					if (!supplier) continue;
+					const record = earlier.get(supplier);
+					restored.set(
+						id,
+						record &&
+							searchInputXPathInstance(new Map(Object.entries(record)), id),
+					);
+				}
+			} else if (!restored.has(key)) {
+				const extra = searchScreenXPathInstances({
+					requiredInstances: new Set([id]),
+					session,
+					answers: new Map(),
+					lookupData: environment.lookup,
+					caseDatabase: environment.caseDatabase ?? undefined,
+					caseTypes: generatedCaseTypes ?? environment.doc.caseTypes ?? [],
+					organization: environment.doc,
+				});
+				restored.set(key, extra.get(id));
+			}
+			const instance = restored.get(key);
+			if (instance) instances.set(id, instance);
+		}
+		return instances;
+	};
+}
+
 function searchInputContext(
 	environment: PreviewSearchEnvironment,
 	searchInputUuid: Uuid,
@@ -206,8 +306,9 @@ function searchInputContext(
 			member: { searchInputUuid },
 		},
 		environment.lookup === undefined
-			? new Map()
-			: (lookupTypeIndexFromNaming(environment.lookup.naming) ?? new Map()),
+			? EMPTY_LOOKUP_TYPES
+			: (lookupTypeIndexFromNaming(environment.lookup.naming) ??
+					EMPTY_LOOKUP_TYPES),
 	);
 	if (context === undefined)
 		throw new Error(
@@ -228,11 +329,8 @@ export function searchScreenWorkerInstances(
 	};
 }
 
-/** Print a Search screen tree as the device reads it, at the Preview
- * target: answers through `search-input:results`, lookups through their
- * suite fixture ids. */
-function printSearchScreenTree(wire: WireExpr): string {
-	return serializeWire(wire, { target: "preview" }).text;
+function instanceIds(printed: SerializedWire) {
+	return new Set(Array.from(printed.instances, ({ id }) => id));
 }
 
 export function searchDefaultsReadRestoredCases(
@@ -284,7 +382,7 @@ export function searchConstraintsReadRestoredCases(
 	);
 }
 
-function searchScreenTree(
+export function searchScreenTree(
 	expression: Expression,
 	types: ExpressionContext,
 	session: PreviewSearchSessionValues,
@@ -338,23 +436,28 @@ export function evaluatePreviewSearchExpression(
 	searchInputs: readonly SearchInputDef[] = [],
 	lookupData?: PreviewLookupData,
 	sessionData?: Readonly<Record<string, string>>,
-	environment?: Pick<PreviewSearchEnvironment, "doc" | "caseDatabase">,
-	observeVolatile?: ObserveVolatile,
+	environment?: Pick<
+		PreviewSearchEnvironment,
+		"doc" | "caseDatabase" | "openingSearch"
+	>,
 ): string {
+	const printed = serializeWire(
+		searchScreenTree(expression, types, session, lookupData),
+		{ target: "preview" },
+	);
 	const instances = searchScreenXPathInstances({
+		requiredInstances: instanceIds(printed),
 		session,
-		answers: searchInputInstanceValues(searchInputs, inputValues),
+		answers: searchInputInstanceValues(searchInputs, inputValues, {
+			opening: environment?.openingSearch,
+			searchAnswerSource: session.searchAnswerSource,
+		}),
 		...searchRestoredInstances(environment),
 		...(lookupData === undefined ? {} : { lookupData }),
 		...(sessionData === undefined ? {} : { sessionData }),
 	});
 	return xpathToString(
-		evaluate(
-			printSearchScreenTree(
-				searchScreenTree(expression, types, session, lookupData),
-			),
-			{ ...searchScreenEvalContext(instances, session), observeVolatile },
-		),
+		evaluate(printed.text, searchScreenEvalContext(instances, session)),
 	);
 }
 
@@ -405,6 +508,7 @@ export function evaluatePreviewSearchPredicate(
 	searchInputs: readonly SearchInputDef[],
 	session: PreviewSearchSessionValues,
 	inputValues: SearchInputValues = new Map(),
+	instancesFor?: PromptInstances,
 ): boolean {
 	const xpath = emitPreviewSearchPredicate(
 		predicate,
@@ -413,6 +517,7 @@ export function evaluatePreviewSearchPredicate(
 		searchInputs,
 		session,
 		inputValues,
+		instancesFor,
 	);
 	return toBoolean(
 		evaluate(xpath.source, searchScreenEvalContext(xpath.instances, session)),
@@ -440,10 +545,43 @@ export function emitPreviewSearchPredicate(
 	searchInputs: readonly SearchInputDef[],
 	session: PreviewSearchSessionValues,
 	inputValues: SearchInputValues = new Map(),
+	instancesFor?: PromptInstances,
 ): SearchScreenXPath {
 	const lookupData = environment.lookup;
 	const listAction = types.slot.slot === "case_list_action_condition";
 	const beforeSearch = types.slot.slot === "search_button_display_condition";
+	// Even a prompt without a generated guard can run a pattern in the
+	// worker. Only build restored instances named by its printed check.
+	const printed = serializeWire(
+		searchScreenTree(
+			predicate,
+			types,
+			session,
+			lookupData,
+			listAction
+				? caseListStepDatumId(environment.doc, environment.moduleUuid)
+				: undefined,
+		),
+		{ target: "preview" },
+	);
+	if (listAction || beforeSearch)
+		return {
+			source: printed.text,
+			instances: secondaryXPathInstances({
+				session,
+				lookupData: lookupData ?? null,
+				sessionData: environment.sessionData,
+				caseDatabase: environment.caseDatabase ?? null,
+				caseTypes: environment.doc.caseTypes ?? [],
+				suiteScope: new Map(
+					Array.from(printed.instances, ({ id, src }) => [id, src] as const),
+				),
+				includeFixtureAliases: true,
+			}),
+		};
+	const requiredInstances = instanceIds(printed);
+	if (instancesFor)
+		return { source: printed.text, instances: instancesFor(requiredInstances) };
 	const constraintCases =
 		isSearchPromptConstraint(types.slot.slot) &&
 		environment.caseDatabase != null &&
@@ -451,53 +589,29 @@ export function emitPreviewSearchPredicate(
 			? environment.caseDatabase
 			: undefined;
 	return {
-		source: printSearchScreenTree(
-			searchScreenTree(
-				predicate,
-				types,
-				session,
-				lookupData,
-				listAction
-					? caseListStepDatumId(environment.doc, environment.moduleUuid)
-					: undefined,
+		source: printed.text,
+		instances: searchScreenXPathInstances({
+			requiredInstances,
+			session,
+			answers: searchInputInstanceValues(
+				searchInputs,
+				withSeededHiddenValues(searchInputs, inputValues, session, environment),
+				{
+					opening: environment.openingSearch,
+					searchAnswerSource: session.searchAnswerSource,
+				},
 			),
-		),
-		instances:
-			listAction || beforeSearch
-				? secondaryXPathInstances({
-						session,
-						lookupData: lookupData ?? null,
-						sessionData: environment.sessionData,
-						caseDatabase: environment.caseDatabase ?? null,
-						caseTypes: environment.doc.caseTypes ?? [],
-						includeFixtureAliases: true,
-					})
-				: searchScreenXPathInstances({
-						session,
-						answers: searchInputInstanceValues(
-							searchInputs,
-							withSeededHiddenValues(
-								searchInputs,
-								inputValues,
-								session,
-								environment,
-							),
-						),
-						...(lookupData === undefined ? {} : { lookupData }),
-						...(constraintCases !== undefined && {
-							caseDatabase: constraintCases,
-							caseTypes: environment.doc.caseTypes ?? [],
-						}),
-						...(environment.sessionData === undefined
-							? {}
-							: { sessionData: environment.sessionData }),
-					}),
+			lookupData,
+			caseDatabase: constraintCases,
+			caseTypes: environment.doc.caseTypes ?? [],
+			sessionData: environment.sessionData,
+		}),
 	};
 }
 
 /** The bag with every hidden input it lacks resolved in, or the bag
  *  itself when it already holds them all (or there are none). */
-function withSeededHiddenValues(
+export function withSeededHiddenValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
 	session: PreviewSearchSessionValues,
@@ -547,6 +661,63 @@ export function sessionInstancePathValue(
 	return undefined;
 }
 
+/** Starting expressions all read the same empty answer bag. Each used
+ * fixture is built once even when several hidden prompts read it. */
+function startingExpressions(
+	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
+	values: Map<string, string>,
+) {
+	const instancesFor = searchScreenInstances(session, environment);
+	const empty = new Map<string, string>();
+	let propertySlugs: ReturnType<typeof previewUserPropertySlugMap> | undefined;
+	function read(
+		input: SearchInputDef,
+		expression: Expression,
+		types: ExpressionContext,
+	) {
+		propertySlugs ??= previewUserPropertySlugMap(session);
+		const printed = serializeWire(
+			searchScreenTree(
+				expression,
+				types,
+				session,
+				environment.lookup,
+				undefined,
+				propertySlugs,
+			),
+			{ target: "preview" },
+		);
+		const instances = instancesFor(empty, instanceIds(printed));
+		const context = searchScreenEvalContext(instances, session);
+		const range = input.kind !== "hidden" && input.type === "date-range";
+		return withPromptObservations(
+			range ? undefined : environment.promptObservations,
+			input.name,
+			dayNumberEpochOf(session),
+			values,
+			(observeVolatile) =>
+				xpathToString(evaluate(printed.text, { ...context, observeVolatile })),
+		);
+	}
+	function setHidden(input: SearchInputDef) {
+		if (input.kind !== "hidden") return;
+		const starting = searchPromptStartingExpression(input);
+		if (
+			starting === undefined ||
+			!expressionLookupsCovered(starting, environment.lookup)
+		)
+			return;
+		const types = searchInputContext(
+			environment,
+			input.uuid,
+			"search_input_hidden_value",
+		);
+		values.set(input.name, read(input, starting, types));
+	}
+	return { read, setHidden };
+}
+
 /**
  * Resolve prompt defaults in displayed order. CommCare evaluates every prompt
  * default against the session context before it constructs the search-input
@@ -562,8 +733,7 @@ export function resolveSearchInputDefaults(
 ): SearchInputValues {
 	const lookupData = environment.lookup;
 	const values = new Map<string, string>();
-	let evaluation: EvalContext | undefined;
-	let propertySlugs: ReturnType<typeof previewUserPropertySlugMap> | undefined;
+	const starting = startingExpressions(session, environment, values);
 	// Within one module all date-range defaults share the same slot profile.
 	// Reuse its checked context and the manager's instance tree for the opening.
 	let rangeContext: ExpressionContext | undefined;
@@ -573,14 +743,7 @@ export function resolveSearchInputDefaults(
 		if (input.kind === "address" && session.searchAddressPicker === false)
 			continue;
 		if (input.kind === "hidden") {
-			if (session.hiddenSearchField === "editable") {
-				const entries = resolveSearchHiddenValues(
-					[input],
-					session,
-					environment,
-				);
-				for (const [key, value] of entries) values.set(key, value);
-			}
+			if (session.hiddenSearchField === "editable") starting.setHidden(input);
 			continue;
 		}
 		const opening = openedRanges?.get(input.uuid);
@@ -624,42 +787,8 @@ export function resolveSearchInputDefaults(
 					}
 				: searchInputContext(environment, input.uuid, "search_input_default");
 		if (isRange && ownedRanges?.has(input.uuid)) rangeContext = types;
-		evaluation ??= searchScreenEvalContext(
-			searchScreenXPathInstances({
-				session,
-				answers: new Map(),
-				lookupData,
-				sessionData: environment.sessionData,
-				...searchRestoredInstances(environment),
-			}),
-			session,
-		);
-		propertySlugs ??= previewUserPropertySlugMap(session);
-		const xpath = printSearchScreenTree(
-			searchScreenTree(
-				inputDefault,
-				types,
-				session,
-				lookupData,
-				undefined,
-				propertySlugs,
-			),
-		);
-		const context = evaluation;
 		const value = evaluateInDeviceZone(deviceTimeZone, () =>
-			withPromptObservations(
-				isRange ? undefined : environment.promptObservations,
-				input.name,
-				dayNumberEpochOf(session),
-				values,
-				(observeVolatile) =>
-					xpathToString(
-						evaluate(
-							xpath,
-							observeVolatile ? { ...context, observeVolatile } : context,
-						),
-					),
-			),
+			starting.read(input, inputDefault, types),
 		);
 		if (isRange) {
 			setStartingRangeValues(
@@ -696,40 +825,9 @@ export function resolveSearchHiddenValues(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 ): SearchInputValues {
-	const lookupData = environment.lookup;
 	const values = new Map<string, string>();
-	for (const input of searchInputs) {
-		if (input.kind !== "hidden") continue;
-		const starting = searchPromptStartingExpression(input);
-		if (
-			starting === undefined ||
-			!expressionLookupsCovered(starting, lookupData)
-		)
-			continue;
-		const value = withPromptObservations(
-			environment.promptObservations,
-			input.name,
-			dayNumberEpochOf(session),
-			values,
-			(observe) =>
-				evaluatePreviewSearchExpression(
-					starting,
-					searchInputContext(
-						environment,
-						input.uuid,
-						"search_input_hidden_value",
-					),
-					session,
-					undefined,
-					undefined,
-					lookupData,
-					environment.sessionData,
-					environment,
-					observe,
-				),
-		);
-		values.set(input.name, value);
-	}
+	const starting = startingExpressions(session, environment, values);
+	for (const input of searchInputs) starting.setHidden(input);
 	return values;
 }
 
@@ -747,6 +845,7 @@ export function resolveSearchInputChoices(
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 	answers: SearchInputValues = new Map(),
+	instancesFor = searchScreenInstances(session, environment),
 ): readonly LookupChoice[] | undefined {
 	if (input.options.kind === "restored-case-names") {
 		const { caseType, status = "open" } = input.options;
@@ -765,11 +864,11 @@ export function resolveSearchInputChoices(
 			);
 	}
 	if (input.options.kind === "query") {
-		const { lookup, caseDatabase, sessionData, doc } = environment;
+		const { lookup, caseDatabase } = environment;
 		if (searchChoicesReadRestoredCases([input]) && !caseDatabase)
 			return undefined;
 		const options = input.options;
-		const slot = searchInputContext(
+		const rowsContext = searchInputContext(
 			environment,
 			input.uuid,
 			"search_choice_rows",
@@ -784,43 +883,33 @@ export function resolveSearchInputChoices(
 			serializeWire(
 				searchScreenTree(
 					expression,
-					searchInputContext(environment, input.uuid, slot),
+					slot === "search_choice_rows"
+						? rowsContext
+						: searchInputContext(environment, input.uuid, slot),
 					session,
 					lookup,
 				),
 				{ target: "preview" },
 			),
 		);
-		const rowIds = new Set([...query.rows.instances].map(({ id }) => id));
-		const projected = new Set(
-			[query.label, query.value, query.sort].flatMap(({ instances }) =>
-				[...instances]
-					.map(({ id }) => id)
-					.filter((id) => isSearchChoiceFixture(id) && !rowIds.has(id)),
-			),
-		);
-		const declared = projectionDeclarations(environment, projected);
-		const available = new Map(
-			searchScreenXPathInstances({
-				session,
-				answers,
-				lookupData: lookup,
-				sessionData,
-				caseDatabase: caseDatabase ?? undefined,
-				caseTypes: doc.caseTypes ?? undefined,
-				organization: doc,
-			}),
-		);
-		for (const [supplier, name] of slot.searchChoiceSuppliers ?? []) {
-			const answers = environment.earlierSearchAnswers?.get(supplier);
-			if (answers) {
-				const id = `search-input:results:${name}` as const;
-				available.set(
-					id,
-					searchInputXPathInstance(new Map(Object.entries(answers)), id),
-				);
+		const rowIds = instanceIds(query.rows);
+		const needed = new Set(rowIds);
+		const projected = new Set<string>();
+		for (const path of [query.label, query.value, query.sort]) {
+			for (const { id } of path.instances) {
+				needed.add(id);
+				if (isSearchChoiceFixture(id) && !rowIds.has(id)) projected.add(id);
 			}
 		}
+		const declared = projectionDeclarations(environment, projected);
+		const available = new Map(
+			instancesFor(
+				answers,
+				needed,
+				undefined,
+				rowsContext.searchChoiceSuppliers,
+			),
+		);
 		for (const [id, declaration] of declared ?? [])
 			if (
 				declaration !== searchChoiceFixtureSource(id) &&
@@ -866,15 +955,7 @@ export function resolveSearchInputChoices(
 	) {
 		return undefined;
 	}
-	const instances = searchScreenXPathInstances({
-		session,
-		answers,
-		lookupData,
-		...(environment.sessionData === undefined
-			? {}
-			: { sessionData: environment.sessionData }),
-	});
-	const nodeset = printSearchScreenTree(
+	const nodeset = serializeWire(
 		lookupOptionsNodeset(input.options, {
 			target: "preview",
 			types: searchInputContext(
@@ -886,11 +967,13 @@ export function resolveSearchInputChoices(
 			instanceScope: "suite",
 			bindings: { userPropertySlugs: previewUserPropertySlugMap(session) },
 		}),
+		{ target: "preview" },
 	);
+	const instances = instancesFor(answers, instanceIds(nodeset));
 	return lookupChoicesFromNodeset(
 		input.options,
 		lookupData,
-		evaluateRuntime(nodeset, searchScreenEvalContext(instances, session)),
+		evaluateRuntime(nodeset.text, searchScreenEvalContext(instances, session)),
 		sortColumnId,
 		true,
 	);

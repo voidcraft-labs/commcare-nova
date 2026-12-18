@@ -284,6 +284,8 @@ const english = {
 		"What the search found didn't load. You can try again.",
 	searchDeviceCasesLoadFailed:
 		"Nova couldn't load the cases on this device that the search reads. Try again to run the search.",
+	searchTableLoadFailed: "A data table didn't load",
+	searchTableNeeded: "Nova needs this table to check your search answers.",
 	searchResultsCap:
 		"This search found {count} cases. CommCare's search sends a device the first 500, so this form reads 500 of them here too.",
 	dataRefusalFormTitle: "This form stops here on a phone",
@@ -319,6 +321,8 @@ const english = {
 		"{subject} a search answer that was left blank, so a phone stops here. You can search again with that answer filled in.",
 	dataRefusalSearchAnswersNotLoaded:
 		"{subject} a Search answer. This screen didn’t receive the Search answers. You can check how it opens and where its rules get their answers.",
+	dataRefusalSearchOpeningCheck:
+		"Preview couldn’t run a check for “{input}” as Search opened. You can review the starting value and any patterns in the field or Search filter.",
 	dataRefusalStartingRange:
 		"Web Apps couldn’t open the starting dates for “{input}”. You can choose two dates or change its calculation in Search fields.",
 	dataRefusalSpinner:
@@ -714,6 +718,9 @@ const spanish: Record<RuntimeMessage, string> = {
 		"Lo que encontró la búsqueda no se cargó. Puedes intentarlo de nuevo.",
 	searchDeviceCasesLoadFailed:
 		"Nova no pudo cargar los registros de este dispositivo que lee la búsqueda. Inténtalo de nuevo para hacer la búsqueda.",
+	searchTableLoadFailed: "No se pudo cargar una tabla de datos",
+	searchTableNeeded:
+		"Nova necesita esta tabla para comprobar tus respuestas de búsqueda.",
 	searchResultsCap:
 		"Esta búsqueda encontró {count} registros. La búsqueda de CommCare envía al dispositivo los primeros 500, así que este formulario también lee 500 de ellos aquí.",
 	dataRefusalFormTitle: "Este formulario se detiene aquí en un teléfono",
@@ -750,6 +757,8 @@ const spanish: Record<RuntimeMessage, string> = {
 		"{subject} una respuesta de búsqueda que quedó en blanco, así que un teléfono se detiene aquí. Puede buscar de nuevo con esa respuesta.",
 	dataRefusalSearchAnswersNotLoaded:
 		"{subject} una respuesta de búsqueda. Esta pantalla no recibió las respuestas de la búsqueda. Puede revisar cómo se abre y de dónde obtienen las respuestas sus reglas.",
+	dataRefusalSearchOpeningCheck:
+		"La vista previa no pudo ejecutar una comprobación de «{input}» al abrir la búsqueda. Puede revisar el valor inicial y los patrones del campo o del filtro de búsqueda.",
 	dataRefusalStartingRange:
 		"Web Apps no pudo abrir las fechas iniciales de «{input}». Puede elegir dos fechas o cambiar el cálculo en los campos de búsqueda.",
 	dataRefusalSpinner:
@@ -1076,6 +1085,11 @@ export function dataRefusalCopy(
 			return { title, body: body("dataRefusalSearchAnswers") };
 		case "search-answers-not-loaded":
 			return { title, body: body("dataRefusalSearchAnswersNotLoaded") };
+		case "search-opening-check":
+			return {
+				title,
+				body: body("dataRefusalSearchOpeningCheck", { input: subject.input }),
+			};
 		case "starting-range":
 			return {
 				title,

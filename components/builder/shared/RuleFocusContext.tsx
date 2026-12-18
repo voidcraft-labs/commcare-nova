@@ -5,6 +5,7 @@ import tablerChevronRight from "@iconify-icons/tabler/chevron-right";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { Button } from "@/components/shadcn/button";
 import type { Expression } from "@/lib/domain/expression";
+import { countedSearchAnswer } from "@/lib/domain/expression/ruleSets";
 import { DISTANCE_UNIT_LABELS } from "./distanceDraft";
 import { FUNCTION_COPY } from "./functionCallCopy";
 import type { EditorPath } from "./path";
@@ -128,6 +129,7 @@ export function expressionFocusTitle(value: Expression): string {
 		case "switch":
 			return "Value chosen by matching";
 		case "count":
+			if (countedSearchAnswer(value)) return "Search answer count";
 			return value.via.kind === "cases"
 				? "Count of cases on this device"
 				: "Count of related cases";
@@ -191,6 +193,8 @@ export function expressionFocusDescription(value: Expression): string {
 		case "switch":
 			return `${value.cases.length} ${value.cases.length === 1 ? "match" : "matches"}, plus a value for everything else`;
 		case "count":
+			if (countedSearchAnswer(value))
+				return "An answer counts as 1, including Search for blank. A skipped field counts as 0.";
 			if (value.via.kind === "cases")
 				return "Counts matching cases available on the worker’s device";
 			return value.where === undefined

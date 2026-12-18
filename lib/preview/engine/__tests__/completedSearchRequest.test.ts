@@ -148,7 +148,12 @@ describe("completedSearchRequest", () => {
 				values: ["", "Kibera", "West"],
 			},
 		]);
-		expect(sent([parent], { parent_village: "#,#" })).toEqual([]);
+		const unsent = completedSearchRequest(
+			moduleWith([parent]),
+			new Map([["parent_village", "#,#"]]),
+		);
+		expect(unsent.parameters).toEqual([]);
+		expect(unsent.unsentPrompts).toEqual(["parent_village"]);
 	});
 
 	it.each([1, 2])(
@@ -174,6 +179,12 @@ describe("completedSearchRequest", () => {
 				[`${"parent/".repeat(hops)}village`, ["2024-03-10"]],
 			]);
 			expect(sent([parent], { parent_village: "" })).toEqual([]);
+			expect(
+				sent([{ ...parent, allowBlank: true }], {
+					parent_village: "2024-03-10",
+					"=blank:parent_village": "true",
+				}),
+			).toEqual([[`${"parent/".repeat(hops)}village`, ["", "2024-03-10"]]]);
 			expect(() =>
 				sent([parent], { parent_village: "2024-03-10#,#2024-03-11" }),
 			).toThrow(
@@ -196,6 +207,47 @@ describe("completedSearchRequest", () => {
 		]);
 	});
 
+	it("sends only nonexcluded initialized answers on a Search-first replay", () => {
+		const address: SearchInputDef = {
+			kind: "address",
+			type: "address",
+			name: "home",
+			uuid: testUuid("home"),
+			label: "Home",
+			savedDefault: "West#,#East#,#",
+		};
+		const prompts: SearchInputDef[] = [
+			address,
+			{
+				...address,
+				uuid: testUuid("work"),
+				name: "work",
+				excludeFromRequest: true,
+			},
+			village,
+		];
+		const answers = new Map([
+			["home", "West#,#East#,#"],
+			["work", "North"],
+			["village", ""],
+		]);
+		const request = (openingSearch: boolean, defaultSearch = false) =>
+			completedSearchRequest(
+				moduleWith(prompts),
+				answers,
+				undefined,
+				{},
+				undefined,
+				{ openingSearch, defaultSearch },
+			).parameters;
+		expect(request(true)).toMatchObject([
+			{ key: "home", values: ["West", "East"] },
+			{ key: "village", values: [""] },
+		]);
+		expect(request(false)).toEqual([]);
+		expect(request(true, true)).toEqual([]);
+	});
+
 	it("sends no prompt's answer on the menu's default search, and names the prompts it left out", () => {
 		const request = completedSearchRequest(
 			moduleWith([village]),
@@ -203,7 +255,7 @@ describe("completedSearchRequest", () => {
 			undefined,
 			{},
 			undefined,
-			true,
+			{ defaultSearch: true },
 		);
 		expect(request.parameters ?? []).toEqual([]);
 		expect(request.unsentPrompts).toEqual(["village"]);

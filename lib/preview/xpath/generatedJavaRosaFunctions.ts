@@ -9,6 +9,9 @@ import type { XPathFunctionInvocation, XPathValue } from "./types";
 
 const CASE_SCALAR_BOUNDARY_PATTERN = "^[\\x00-\\x20]+|[\\x00-\\x20]+$";
 const JAVA_ASCII_WHITESPACE = "[ \\t\\n\\x0B\\f\\r]";
+// Java's $ can also match just before one final line terminator. CRLF
+// counts as one terminator, so the position between its characters is out.
+const JAVA_END = "(?=(?:\\r\\n|(?<!\\r)\\n|[\\r\\u0085\\u2028\\u2029])?$)";
 
 /**
  * Nova emits only these fixed Pattern sources into synchronous preview
@@ -34,7 +37,9 @@ const GENERATED_PATTERNS = new Map<
 			pattern,
 			/* Java Pattern's default `\\s` is the six-character ASCII class. JS
 			 * `\\s` also consumes Unicode spaces, so preserve Core's smaller set. */
-			pattern.replaceAll("\\s", JAVA_ASCII_WHITESPACE),
+			pattern
+				.replaceAll("\\s", JAVA_ASCII_WHITESPACE)
+				.replaceAll("$", () => JAVA_END),
 		])
 		.concat([
 			/* Java's `\\p{Cntrl}` is the ASCII control class `[\\x00-\\x1F\\x7F]`;

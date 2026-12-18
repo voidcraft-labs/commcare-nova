@@ -4,6 +4,8 @@ import { simpleSearchInputDef } from "@/lib/domain";
 import {
 	ancestorPath,
 	arith,
+	between,
+	count,
 	double,
 	eq,
 	exists,
@@ -13,6 +15,7 @@ import {
 	literal,
 	prop,
 	relationStep,
+	subcasePath,
 	term,
 	today,
 	whenInput,
@@ -73,6 +76,20 @@ const choices = (reads: CsqlRuntimeReads, ...taken: boolean[]) =>
 	);
 
 describe("foldCsqlRuntime", () => {
+	it("folds both prompted child count bounds at the paths sent by the device", () => {
+		const children = count(subcasePath("parent"));
+		const range = between(children, {
+			lower: double(term(ref("value"))),
+			upper: double(term(ref("radius"))),
+		});
+		expect(
+			fold(range, (reads) => ({
+				segments: segments(reads, "0", "3"),
+				choices: {},
+			})),
+		).toEqual(between(children, { lower: literal(0), upper: literal(3) }));
+	});
+
 	it("keeps a device calculation quoted inside a server double", () => {
 		const stamp = prop("patient", "bmi");
 		const condition = eq(

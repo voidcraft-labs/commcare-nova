@@ -49,6 +49,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	advancedSearchInputDef,
+	type BlueprintDoc,
 	calculatedColumn,
 	collectTranslationUnits,
 	columnSort,
@@ -61,8 +62,10 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	count,
 	eq,
 	formField,
+	gt,
 	input,
 	literal,
 	matchAll,
@@ -1600,6 +1603,97 @@ it.each(["basic", "home", "new-case"] as const)(
 	},
 );
 
+it("keeps the last Search checks when clearing a field restores the opening draft", async () => {
+	const phone = testUuid("search-phone");
+	const total = count(term(input(phone)));
+	const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+	config.searchInputs = [
+		simpleSearchInputDef(phone, "phone", "Phone", "text", "phone", {
+			default: term(literal("")),
+		}),
+		simpleSearchInputDef(NAME_INPUT, "case_name", "Name", "text", "case_name", {
+			required: { when: gt(total, literal(0)), message: "Please add a name." },
+		}),
+		simpleSearchInputDef(
+			testUuid("search-code"),
+			"code",
+			"Code",
+			"text",
+			"code",
+			{
+				required: {
+					when: eq(total, literal(0)),
+					message: "Please add a code.",
+				},
+			},
+		),
+	];
+	const doc = buildDoc({
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [
+			{
+				name: "person",
+				properties: [
+					{ name: "phone", label: "Phone" },
+					{ name: "code", label: "Code" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: config,
+				caseSearchConfig: { formsReadSearch: true },
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	let current = await startAppTest(scope, {
+		requestId: "start",
+		expectedBlueprintSeq: 0,
+		input: { purpose: "Repeat a search after clearing a field" },
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `step-${current.step}`,
+			expectedStep: current.step,
+			action,
+		});
+		return current.observation;
+	};
+	await step({ kind: "menu", moduleUuid: doc.moduleOrder[0] });
+	const check = async (value?: string) => {
+		const observed = await step({
+			kind: "search",
+			answers: value === undefined ? [] : [{ name: "case_name", value }],
+		});
+		return z
+			.object({ errors: z.record(z.string(), z.string()) })
+			.parse(observed.search).errors;
+	};
+	expect(await check()).toEqual({ case_name: "Please add a name." });
+	expect(await check()).toEqual({ case_name: "Please add a name." });
+	expect(await check("Ada")).toEqual({ code: "Please add a code." });
+	expect(await check("")).toEqual({ code: "Please add a code." });
+	expect(await check()).toEqual({ code: "Please add a code." });
+});
+
 it.each([
 	["off", false, false],
 	["on", true, false],
@@ -1681,14 +1775,10 @@ it.each([
 	},
 );
 
-it("returns a Register from a list whose forms read the search to that search keyed to the new case, listing no row", async () => {
-	/* The Patients list always offers Registration's form, Back to this list.
-	 * The return frame runs Patients' search again over the registered case
-	 * alone (HQ's `case_fixture` query) and ends there, and Formplayer
-	 * rebuilds such a frame without the list's rows
-	 * (`MenuSessionFactory.rebuildSessionFromFrame`,
-	 * `EntityScreen.initListSubScreen`): Results list neither that case nor
-	 * the earlier search's matches (`proof/formplayer/test_search.py`). */
+async function openPatients(
+	workflow: "searchFirst" | "skipToResults",
+	selection?: "multiple",
+) {
 	const offered = testUuid("journey-offered-registration");
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
 	let doc = buildDoc({
@@ -1707,6 +1797,7 @@ it("returns a Register from a list whose forms read the search to that search ke
 				caseType: "patient",
 				caseListConfig: {
 					...list,
+					...(selection && { selection: { kind: selection, maximum: 5 } }),
 					searchInputs: [
 						simpleSearchInputDef(
 							NAME_INPUT,
@@ -1714,10 +1805,14 @@ it("returns a Register from a list whose forms read the search to that search ke
 							"Patient name",
 							"text",
 							"case_name",
+							{ required: { message: "Please add a name." } },
 						),
 					],
 				},
-				caseSearchConfig: { formsReadSearch: true },
+				caseSearchConfig: {
+					formsReadSearch: true,
+					...(workflow === "skipToResults" && { workflow }),
+				},
 				forms: [
 					{
 						uuid: FOLLOWUP_FORM,
@@ -1758,6 +1853,10 @@ it("returns a Register from a list whose forms read the search to that search ke
 			afterSubmit: "case-list",
 		};
 	});
+	return { ...(await startPatientSearch(doc)), offered };
+}
+
+async function startPatientSearch(doc: BlueprintDoc) {
 	admitNoMatchesDoc(doc);
 	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 	await h.seedAppWithBlueprint(doc, {
@@ -1774,6 +1873,7 @@ it("returns a Register from a list whose forms read the search to that search ke
 				records: [
 					{ id: "maya-1", caseType: "patient", name: "Maya" },
 					{ id: "maya-2", caseType: "patient", name: "Maya" },
+					{ id: "nia", caseType: "patient", name: "Nia" },
 				],
 			},
 		},
@@ -1788,13 +1888,99 @@ it("returns a Register from a list whose forms read the search to that search ke
 		});
 		return current.observation;
 	};
+	if (doc.appSettings.runsOnlyOn === "android") {
+		await step({ kind: "continue" });
+	}
 	await step({ kind: "menu", moduleUuid: HOST_MODULE });
-	expect(
-		await step({
+	const search = (value: string) =>
+		step({
 			kind: "search",
-			answers: [{ name: "patient_name", value: "Maya" }],
-		}),
-	).toMatchObject({
+			answers: [{ name: "patient_name", value }],
+		});
+	return { step, search };
+}
+
+it.each(["searchFirst", "skipToResults"] as const)(
+	"keeps a rejected Search on its prompts after a successful Search (%s)",
+	async (workflow) => {
+		const { step, search, offered } = await openPatients(workflow, "multiple");
+		expect(await search("Nia")).toMatchObject({
+			screen: "results",
+			results: { rows: [{ case_id: "nia" }] },
+			registration: { uuid: offered },
+			actions: expect.arrayContaining(["checkRecords"]),
+		});
+		const check = { kind: "checkRecords" as const, caseIds: ["nia"] };
+		expect(await step({ ...check, checked: true })).toMatchObject({
+			checkedCount: 1,
+		});
+		expect(await step({ ...check, checked: false })).toMatchObject({
+			checkedCount: 0,
+		});
+		const rejected = await search("");
+		expect(rejected).toMatchObject({
+			screen: "search",
+			completed: false,
+			search: { answers: [], errors: { patient_name: "Please add a name." } },
+			actions: expect.arrayContaining(["search"]),
+		});
+		expect(rejected.results).toBeUndefined();
+		expect(rejected.registration).toBeUndefined();
+		const staleActions: AppTestAction[] = [
+			{ ...check, checked: false },
+			{ kind: "select", caseIds: ["nia"] },
+			{ kind: "page", offset: 50 },
+			{ kind: "form", formUuid: offered },
+		];
+		for (const action of staleActions) {
+			expect(rejected.actions).not.toContain(action.kind);
+			expect(await step(action)).toMatchObject({ completed: false });
+		}
+		expect(await search("Maya")).toMatchObject({
+			screen: "results",
+			completed: true,
+			results: { rows: [{ case_name: "Maya" }, { case_name: "Maya" }] },
+			registration: { uuid: offered },
+		});
+	},
+);
+
+it("keeps Android on Search without Register or paging after zero matches", async () => {
+	const doc = editDoc(noMatchesDoc(), (doc) => {
+		doc.appSettings.runsOnlyOn = "android";
+	});
+	const { step, search } = await startPatientSearch(doc);
+	const empty = await search("Zed");
+	expect(empty).toMatchObject({
+		screen: "search",
+		completed: true,
+		results: { kind: "empty" },
+	});
+	expect(empty.registration).toBeUndefined();
+	expect(empty.actions).not.toContain("form");
+	expect(empty.actions).not.toContain("page");
+	expect(await step({ kind: "form", formUuid: REGISTER_FORM })).toMatchObject({
+		completed: false,
+	});
+	expect(await step({ kind: "page", offset: 50 })).toMatchObject({
+		completed: false,
+	});
+	expect(await search("Nia")).toMatchObject({
+		screen: "results",
+		results: { rows: [{ case_id: "nia" }] },
+	});
+});
+
+it("returns a Register from a list whose forms read the search to that search keyed to the new case, listing no row", async () => {
+	/* The Patients list always offers Registration's form, Back to this list.
+	 * The return frame runs Patients' search again over the registered case
+	 * alone (HQ's `case_fixture` query) and ends there, and Formplayer
+	 * rebuilds such a frame without the list's rows
+	 * (`MenuSessionFactory.rebuildSessionFromFrame`,
+	 * `EntityScreen.initListSubScreen`): Results list neither that case nor
+	 * the earlier search's matches (`proof/formplayer/test_search.py`). */
+	const { step, search, offered } = await openPatients("searchFirst");
+	expect(await search("Maya")).toMatchObject({
 		screen: "results",
 		results: { kind: "rows", rows: [expect.anything(), expect.anything()] },
 		registration: { uuid: offered },

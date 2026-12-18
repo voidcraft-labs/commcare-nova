@@ -574,6 +574,69 @@ def test_the_visit_after_registration_fails_where_the_starting_search_lacks_the_
             assert f"Could not select case {case_id}" in message, visit
 
 
+@pytest.mark.parametrize("require_name", [False, True], ids=["address", "required-by-worker-pattern"])
+def test_visit_replays_the_starting_address_and_empty_answer_without_a_widget_post(
+    hq, formplayer_runner, editor_driver, formplayer_documents, evidence, require_name,
+):
+    """Opening Visit replays the Search without the browser's widget dictionary.
+    The manager's initial address filters out the patient just registered. A
+    submitted Search with the address left out sent neither starting value.
+    A required condition on the worker and the initialized blank must stop
+    that replay before HQ receives even the address."""
+    from proof.matrix import registry
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases.empty_search import NAME_ROW
+    from proof.matrix.bases.search import field, save_search
+    from proof.observe.search_address import enable_address_search
+    from proof.webapps import hq as webapps_hq
+
+    document = formplayer_documents["hq-empty-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        _author_visit_after_registration(project, editor_driver, document, "records")
+        unit = project.unit
+        author = Authoring(unit, {}, registry.base(document.id).id, driver=editor_driver, operation=unit.operation)
+        requirement = {}
+        if require_name:
+            district = "instance('search-input:results:inline')/input/field[@name = 'district']"
+            username = "instance('commcaresession')/session/context/username"
+            requirement = {
+                "required_test": f"count({district}) = 1 and regex({username}, '.+')",
+                "required_text": "Enter a patient name.",
+            }
+        save_search(
+            author, project.app_id, 0, rows=[NAME_ROW], auto_launch=True, inline_search=True,
+            fields=[
+                field("patient_name", "Patient name", exclude=True, **requirement),
+                field("village", "Village", appearance="address", default_value="'Market street'"),
+                field("district", "District", default_value="''"),
+            ],
+            step="search-starts-with-address-and-blank",
+        )
+        with project.released(formplayer_runner) as served, served.run("register-then-address"):
+            web = apps.web(formplayer_runner, served)
+            opening = web.navigate(SEARCH)
+            assert screen_kind(opening) == "query", opening
+            [name] = [display for display in opening["displays"] if display["id"] == "patient_name"]
+            assert bool(name["required"]) is require_name, name
+            case_id, returned = _register_from_an_empty_search(web, served, prefilled=False)
+            assert screen_kind(returned) == "commands" and case_id in returned["selections"], returned
+            visit = web.navigate([*returned["selections"], "0"])
+            evidence("registration-return-address", {
+                "caseId": case_id, "name": name, "screen": visit,
+                "requests": [item.params for item in served.hq.searches],
+            })
+            if require_name:
+                (manual,) = served.hq.searches
+                assert manual.values("village") == manual.values("district") == ()
+                assert screen_kind(visit) != "form", visit
+                return
+            manual, starting = served.hq.searches
+            assert manual.values("village") == manual.values("district") == ()
+            assert starting.values("village") == ("Market street",)
+            assert starting.values("district") == ("",)
+            assert _could_not_select(visit, case_id), visit
+
+
 def test_confirmed_visit_keeps_its_case_when_history_changes_search_answers(
     hq, formplayer_runner, editor_driver, formplayer_documents, evidence,
 ):

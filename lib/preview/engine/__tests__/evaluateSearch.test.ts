@@ -9,6 +9,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store/store";
 import {
+	addressChoiceSearch,
 	promptLookupContext,
 	promptLookupRows,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
@@ -23,6 +24,7 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	count,
 	dateLiteral,
 	type Expression,
 	eq,
@@ -49,7 +51,10 @@ import {
 	SearchChoiceUnavailable,
 	searchClaimMemberships,
 } from "../searchClaimSelection";
-import type { SearchEvaluationInput } from "../searchEvaluation";
+import {
+	evaluateSearchSnapshot,
+	type SearchEvaluationInput,
+} from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
 import {
 	changeSearchRunDraft,
@@ -131,6 +136,164 @@ it.each([
 		expect(opened.draft).toContainEqual({ name: "name", value: expected });
 	},
 );
+
+it("drops a choice supplied by a saved address on the first Search press", async () => {
+	const { doc, lookup } = addressChoiceSearch();
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing worker");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup,
+	};
+	const moduleUuid = doc.moduleOrder[0];
+	const opening = await evaluateSearch(doc, { moduleUuid }, context);
+	expect(opening.draft).toContainEqual({ name: "district", value: "south" });
+	const pressed = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		context,
+	);
+	expect(pressed.submitted).toEqual([{ name: "case_name", value: "Ada" }]);
+
+	const skipToResults = editDoc(doc, (draft) => {
+		draft.modules[moduleUuid].caseSearchConfig = { workflow: "skipToResults" };
+	});
+	const automatic = await evaluateSearch(
+		skipToResults,
+		{ moduleUuid },
+		context,
+	);
+	expect(automatic.submitted).toContainEqual({
+		name: "district",
+		value: "south",
+	});
+	const manual = await evaluateSearch(
+		skipToResults,
+		{
+			moduleUuid,
+			submitted: automatic.submitted,
+			entry: {
+				draft: automatic.draft,
+				errors: {},
+				defaultSearch: true,
+				responseReplaced: true,
+			},
+			answers: [],
+		},
+		context,
+	);
+	expect(manual.defaultSearch).toBe(false);
+	expect(manual.submitted).toEqual(pressed.submitted);
+});
+
+it("counts a saved address at opening and checks the posted values after the worker edits", async () => {
+	const village = testUuid("opening-address");
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseSearchConfig: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						{
+							uuid: village,
+							kind: "address",
+							type: "address",
+							name: "village",
+							label: "Village",
+							savedDefault: "Old address",
+						},
+						simpleSearchInputDef(
+							testUuid("address-name"),
+							"case_name",
+							"Name",
+							"text",
+							"case_name",
+							{
+								required: {
+									when: gt(count(term(input(village))), literal(0)),
+									message: "Please add a name.",
+								},
+							},
+						),
+					],
+				},
+			},
+		],
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing identity");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+	};
+	const initial = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		context,
+	);
+	expect(initial.errors).toEqual({ case_name: "Please add a name." });
+	expect(initial.hasSubmitted).toBe(false);
+	expect(initial.draft).toEqual([]);
+	const entry = { draft: initial.draft, errors: initial.errors };
+	const revised = await evaluateSearch(
+		doc,
+		{ moduleUuid, entry, answers: [{ name: "case_name", value: "Ada" }] },
+		context,
+	);
+	expect(revised.errors).toEqual({});
+	expect(revised.submitted).toEqual([{ name: "case_name", value: "Ada" }]);
+	const android = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		{ ...context, device: androidDevice() },
+	);
+	expect(android.hasSubmitted).toBe(true);
+	expect(android.errors).toEqual({});
+	expect(android.submitted).toEqual([]);
+
+	// A registration return has no widget post. A Search-first menu still
+	// checks its initialized answers, so the saved address requires a name.
+	const replay = await evaluateSearch(
+		doc,
+		{ moduleUuid, registrationReturn: true },
+		context,
+	);
+	expect(replay.errors).toEqual({ case_name: "Please add a name." });
+	expect(replay.hasSubmitted).toBe(false);
+
+	const skipToResults = editDoc(doc, (draft) => {
+		draft.modules[moduleUuid].caseSearchConfig = { workflow: "skipToResults" };
+	});
+	const automatic = await evaluateSearch(
+		skipToResults,
+		{ moduleUuid },
+		context,
+	);
+	expect(automatic.defaultSearch).toBe(true);
+	expect(automatic.errors).toEqual({});
+	expect(automatic.submitted).toEqual([
+		{ name: "village", value: "Old address" },
+	]);
+	expect(automatic.expressionValues.get("village")).toBe("Old address");
+	const restored = await evaluateSearch(
+		skipToResults,
+		{
+			moduleUuid,
+			submitted: automatic.submitted,
+			entry: { draft: automatic.draft, errors: {}, defaultSearch: true },
+		},
+		context,
+	);
+	expect(restored.expressionValues.get("village")).toBe("Old address");
+});
 
 it("keeps the search draft and validation between bounded calls, and submits hidden values only after correction", async () => {
 	const name = testUuid("11111111-1111-4111-8111-111111111111");
@@ -629,6 +792,117 @@ it("checks a Web Apps Search choice with hidden address answers after a pick or 
 	expect(changed.inputValues.get("team")).toBe("East");
 	expect(changed.inputValues.get("old_location")).toBe("Start");
 }, 12_000);
+
+it.each(["visible", "hidden"])(
+	"holds the %s opening answer across midnight until a Web Apps post replaces it",
+	async (kind) => {
+		const day = testUuid("day-on-opening");
+		const start = ifExpr(
+			gt(today(), dateLiteral("2026-02-01")),
+			term(literal("Later")),
+			term(literal("Earlier")),
+		);
+		const message = "Please add a name.";
+		const doc = buildDoc({
+			caseTypes: [
+				{ name: "person", properties: [{ name: "day", label: "Day" }] },
+			],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseSearchConfig: {},
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						searchInputs: [
+							kind === "hidden"
+								? hiddenSearchInputDef(day, "day", "Day", start)
+								: simpleSearchInputDef(day, "day", "Day", "text", "day", {
+										default: start,
+									}),
+							simpleSearchInputDef(
+								testUuid("name-on-opening"),
+								"case_name",
+								"Name",
+								"text",
+								"case_name",
+								{
+									required: {
+										when: eq(input(day), literal("Earlier")),
+										message,
+									},
+								},
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+			],
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+		if (!identity) throw new Error("Missing worker.");
+		const context = {
+			identity,
+			device: webAppsDevice(),
+			cases: { rows: [], indices: [] },
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		};
+		const search = {
+			moduleUuid: doc.moduleOrder[0],
+			promptObservations: "capture" as const,
+		};
+		// Use the worker's entry point directly so this clock governs both actions.
+		vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 1, 1, 12) });
+		try {
+			let result = await evaluateSearchSnapshot(doc, search, context);
+			expect(result.displayedAnswers).toEqual(
+				kind === "hidden" ? [] : [{ name: "day", value: "Earlier" }],
+			);
+			vi.setSystemTime(new Date(2026, 1, 2, 12));
+			for (let press = 0; press < 2; press++) {
+				const entry = { draft: result.draft, errors: result.errors };
+				result = await evaluateSearchSnapshot(
+					doc,
+					{ ...search, entry, answers: [] },
+					context,
+				);
+				expect(result.errors).toEqual({ case_name: message });
+				expect(result.responseReplaced).toBe(false);
+				expect(result.hasSubmitted).toBe(false);
+			}
+			const corrected = await evaluateSearchSnapshot(
+				doc,
+				{
+					...search,
+					entry: { draft: result.draft, errors: result.errors },
+					answers: [{ name: "case_name", value: "Maya" }],
+				},
+				context,
+			);
+			expect(corrected.responseReplaced).toBe(true);
+			expect(corrected.submitted).toContainEqual({
+				name: "day",
+				value: "Earlier",
+			});
+			const fresh = await evaluateSearchSnapshot(
+				doc,
+				{ ...search, answers: [] },
+				context,
+			);
+			expect(fresh.errors).toEqual({});
+			expect(fresh.submitted).toContainEqual({ name: "day", value: "Later" });
+		} finally {
+			vi.useRealTimers();
+		}
+	},
+);
 
 it.each(["day", "blank", "filter"])(
 	"keeps a Web Apps Search choice across midnight with a calculated %s",
@@ -1333,18 +1607,24 @@ it("evaluates a child Search choice against its completed named parent query", (
 	expect(
 		slotContext(doc, slot, new Map())?.searchChoiceSuppliers?.get(parent),
 	).toBe("parent_results");
-	expect(
+	const options = (earlier: Record<string, string>) =>
 		resolveSearchInputChoices(
 			prompt,
 			{ context: {}, user: {}, userPropertySlugs: {} },
 			{
 				doc,
 				moduleUuid: child,
-				earlierSearchAnswers: new Map([[parent, { cohort: "Pilot" }]]),
+				earlierSearchAnswers: new Map([[parent, earlier]]),
 			},
 			new Map([["cohort", "Different child answer"]]),
-		),
-	).toMatchObject([{ label: "cohort", value: "Pilot" }]);
+		);
+	expect(options({ cohort: "Pilot" })).toMatchObject([
+		{ label: "cohort", value: "Pilot" },
+	]);
+	expect(options({ cohort: "" })).toMatchObject([
+		{ label: "cohort", value: "" },
+	]);
+	expect(options({ other: "Answer" })).toEqual([]);
 	const withoutInline: typeof doc = editDoc(doc, (draft) => {
 		draft.modules[parent] = {
 			...doc.modules[parent],

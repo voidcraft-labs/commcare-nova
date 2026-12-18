@@ -13,7 +13,7 @@
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, type CaseStore } from "@/lib/case-store";
 import {
 	checkParentPathLookupLimit,
@@ -31,8 +31,16 @@ import type {
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
 import { subqueriesOf } from "@/lib/case-store/sql/statementDb";
+import {
+	HOST_MODULE,
+	noMatchesWireFixture,
+} from "@/lib/commcare/__tests__/noMatchesWireFixture";
 import { SEARCH_RESULTS_CAP } from "@/lib/commcare/session";
-import type { CaseType, SearchInputDef } from "@/lib/domain";
+import {
+	type CaseType,
+	type SearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain";
 import { caseClaimCaseType } from "@/lib/domain/caseClaim";
 import {
 	eq,
@@ -48,7 +56,10 @@ import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
 import { readCases } from "../caseDataBindingHelpers";
 import { completedSearchRequest } from "../completedSearchRequest";
+import { previewAsMe } from "../identity";
 import { readSearchResultsSnapshot } from "../searchResultsSnapshot";
+import { serverRecordsRead, serverSearchResults } from "../serverSearchRead";
+import { webAppsDevice } from "./fixtures/previewDevices";
 
 const APP_ID = "app-search-results";
 const PROJECT = "project-search-results";
@@ -193,7 +204,7 @@ describe("a completed search's snapshot", () => {
 					undefined,
 					{},
 					world,
-					false,
+					undefined,
 					undefined,
 					authored ? [authored] : undefined,
 				);
@@ -598,6 +609,91 @@ describe("a completed search's snapshot", () => {
 				},
 			}),
 		).rejects.toMatchObject({ reason: { kind: "search-settings-changed" } });
+	});
+
+	it("filters a registration return by its saved address and empty district, then drops both on a Search press", async () => {
+		const store = storeAs(WORKER, async () => ({
+			revision: "settings",
+			maximum: 500,
+			timeZone: "UTC",
+			projectSpace: "clinic",
+			matcherFor: (key) =>
+				key === "village" ? { fuzzy: false, ignoreLiterals: [] } : null,
+		}));
+		const doc = editDoc(noMatchesWireFixture("new-case"), (draft) => {
+			const config = draft.modules[HOST_MODULE].caseListConfig;
+			const person = draft.caseTypes?.find((type) => type.name === "patient");
+			if (!config || !person) throw new Error("Missing patient Search.");
+			person.properties.push(...PATIENT.properties);
+			config.searchInputs.push(
+				{
+					kind: "address",
+					type: "address",
+					uuid: testUuid("return-address"),
+					name: "village",
+					label: "Village",
+					savedDefault: "Market street",
+				},
+				simpleSearchInputDef(
+					testUuid("return-district"),
+					"district",
+					"District",
+					"text",
+					"district",
+					{ default: term(literal("")) },
+				),
+			);
+		});
+		assertAdmittedPreviewDoc(doc);
+		const identity = previewAsMe({ id: WORKER, name: "Worker" }, doc);
+		if (!identity) throw new Error("Missing worker");
+		for (const [id, properties] of [
+			["registered", {}],
+			["match", { village: "Market street" }],
+			["other", { village: "Lake road" }],
+			["filled", { village: "Market street", district: "north" }],
+		] as const) {
+			const { row } = patient(id);
+			await store.insert({ appId: APP_ID, row: { ...row, properties } });
+		}
+		const ids = async (replay: boolean) => {
+			const { read } = await serverRecordsRead(
+				{
+					appId: APP_ID,
+					projectId: PROJECT,
+					doc,
+					language: "eng",
+					identity,
+					device: {
+						...webAppsDevice(),
+						searchConfiguration: { revision: "settings" },
+					},
+					deviceCases: { rows: [], indices: [] },
+					lookup: {
+						projectRevision: "1",
+						definitions: [],
+						rowsByTable: new Map(),
+					},
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					timeZone: "UTC",
+					restoreScope: SEARCH.searchPopulation.heldBy,
+					selections: {},
+				},
+				replay
+					? { moduleUuid: HOST_MODULE, registrationReturn: true }
+					: { moduleUuid: HOST_MODULE, answers: [] },
+				(reason) => new Error(reason),
+			);
+			const snapshot = await serverSearchResults(store, read);
+			return snapshot?.rows.map((row) => row.case_id).sort();
+		};
+		expect(await ids(true)).toEqual(["match"]);
+		expect(await ids(false)).toEqual([
+			"filled",
+			"match",
+			"other",
+			"registered",
+		]);
 	});
 
 	it("matches a typed parent Search prompt using the destination rule for its exact request key", async () => {

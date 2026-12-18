@@ -4,7 +4,7 @@ import {
 	caseDatumPositionAvailable,
 	expressionRowScope,
 } from "@/lib/domain/expression/typeChecker";
-import { isPredicateCardValue } from "./editorSchemas";
+import { isPredicateCardValue, isSearchCheckValue } from "./editorSchemas";
 // Navigation for condition and value presentations of the Expression AST.
 // The focus path deliberately matches the type checker's EditorPath so one
 // location drives navigation, exact replacement, and inline diagnostics.
@@ -65,6 +65,8 @@ export type EditableRuleNode =
 
 export interface LocatedRuleNode {
 	readonly node: EditableRuleNode;
+	/** A Search test can use the value editor and still take another condition. */
+	readonly canAddPeer: boolean;
 	readonly path: EditorPath;
 	readonly currentCaseType: string;
 	readonly constraint: SlotConstraint;
@@ -99,6 +101,7 @@ function predicateLocation(
 ): LocatedRuleNode {
 	return {
 		node: { family: "predicate", value },
+		canAddPeer: value.kind !== "and" && value.kind !== "or",
 		path,
 		currentCaseType,
 		constraint: ANY_CONSTRAINT,
@@ -114,15 +117,28 @@ function expressionLocation(
 	constraint: SlotConstraint,
 	presentation: "value" | "subject",
 	breadcrumb: string,
+	canAddPeer: boolean,
 ): LocatedRuleNode {
 	return {
 		node: { family: "expression", value },
+		canAddPeer,
 		path,
 		currentCaseType,
 		constraint,
 		presentation,
 		breadcrumb,
 	};
+}
+
+/** Only these parents already convert a Search answer count to boolean.
+ * As the filter on restored cases a bare count selects a row by position. */
+function countUsedAsTest(parent: Expression | undefined, path: EditorPath) {
+	return (
+		parent?.kind === "not" ||
+		((parent?.kind === "and" || parent?.kind === "or") &&
+			parent.clauses.length > 1) ||
+		(parent?.kind === "if" && path.at(-1) === "cond")
+	);
 }
 
 function locatePredicate(
@@ -134,10 +150,12 @@ function locatePredicate(
 	trail: readonly LocatedRuleNode[],
 	breadcrumb: string,
 ): readonly LocatedRuleNode[] | undefined {
+	const searchCheck = isSearchCheckValue(value, ctx.expressionContext);
 	if (
-		caseDatumPositionAvailable(ctx.expressionContext) &&
-		(!isPredicateCardValue(value) ||
-			(value.kind === "if" && !caseDatumTestAlwaysBoolean(value)))
+		searchCheck ||
+		(caseDatumPositionAvailable(ctx.expressionContext) &&
+			(!isPredicateCardValue(value) ||
+				(value.kind === "if" && !caseDatumTestAlwaysBoolean(value))))
 	)
 		return locateExpression(
 			value,
@@ -149,6 +167,9 @@ function locatePredicate(
 			ANY_CONSTRAINT,
 			"value",
 			breadcrumb,
+			searchCheck &&
+				(value.kind !== "count" ||
+					countUsedAsTest(trail.at(-1)?.node.value, path)),
 		);
 	const current = predicateLocation(value, path, currentCaseType, breadcrumb);
 	const nextTrail = [...trail, current];
@@ -312,6 +333,19 @@ function locatePredicate(
 		}
 		case "is-blank":
 		case "matches-pattern":
+			if (
+				value.kind === "matches-pattern" &&
+				first === "pattern" &&
+				typeof value.pattern !== "string"
+			)
+				return descendExpression(
+					value.pattern,
+					[first],
+					remaining.slice(1),
+					ANY_CONSTRAINT,
+					"value",
+					"Pattern",
+				);
 			return first === "left"
 				? descendExpression(
 						value.left,
@@ -380,6 +414,7 @@ function locateExpression(
 	constraint: SlotConstraint,
 	presentation: "value" | "subject",
 	breadcrumb: string,
+	canAddPeer = false,
 ): readonly LocatedRuleNode[] | undefined {
 	const current = expressionLocation(
 		value,
@@ -388,6 +423,7 @@ function locateExpression(
 		constraint,
 		presentation,
 		breadcrumb,
+		canAddPeer,
 	);
 	const nextTrail = [...trail, current];
 	if (remaining.length === 0) return nextTrail;

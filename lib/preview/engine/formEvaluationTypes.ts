@@ -107,8 +107,8 @@ export interface FormEvaluationContext {
 		string,
 		Readonly<Record<string, string>>
 	>;
-	/** The Search answers a form of a search-first module reads when the
-	 * input supplies none: each Search field's starting value. */
+	/** The manager's projected answer fields. Unlike the tool's raw
+	 * searchAnswers, these have one key per present prompt. */
 	searchAnswers?: readonly { name: string; value: string }[];
 	/** The running session the entry starts from: the app its `uuid()`
 	 * datums are minted in and the menu's case choices

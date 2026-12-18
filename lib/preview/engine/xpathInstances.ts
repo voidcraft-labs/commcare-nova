@@ -877,6 +877,7 @@ export function stagedLookupXPathInstance(
 export function lookupXPathInstances(
 	data: PreviewLookupData | null,
 	options: {
+		readonly requiredInstances?: ReadonlySet<string>;
 		readonly includeFixtureAliases?: boolean;
 		readonly suiteScope?: ReadonlyMap<string, string>;
 		readonly fixtureIteration?: PreviewSearchSessionValues["fixtureIteration"];
@@ -885,6 +886,15 @@ export function lookupXPathInstances(
 	if (data === null) return new Map();
 	return new Map(
 		data.naming.tables.flatMap((table) => {
+			const ids = [table.xformInstanceId];
+			if (
+				options.includeFixtureAliases &&
+				table.fixtureId !== table.xformInstanceId
+			)
+				ids.push(table.fixtureId);
+			const requested = options.requiredInstances;
+			const names = requested ? ids.filter((id) => requested.has(id)) : ids;
+			if (!names.length) return [];
 			const suiteScope = options.suiteScope;
 			if (
 				suiteScope &&
@@ -923,13 +933,7 @@ export function lookupXPathInstances(
 						: undefined,
 					children: deviceOrder,
 				});
-			return [
-				[table.xformInstanceId, create(table.xformInstanceId)] as const,
-				...(options.includeFixtureAliases &&
-				table.fixtureId !== table.xformInstanceId
-					? ([[table.fixtureId, create(table.fixtureId)] as const] as const)
-					: []),
-			];
+			return names.map((id) => [id, create(id)] as const);
 		}),
 	);
 }
@@ -1256,6 +1260,7 @@ export function searchResultsXPathInstance(
 export interface CompletedFormSearch {
 	readonly menu: Uuid;
 	readonly submission: string;
+	/** One entry per retained answer, including an explicitly blank field. */
 	readonly answers: readonly [string, string][];
 	/** The response is a rerun from the Search's starting values
 	 * (`SearchResultsSnapshot.fromStart`). */
@@ -1383,7 +1388,7 @@ export function secondaryXPathInstances(args: {
 	readonly caseTypes?: readonly CaseType[];
 	readonly caseListLookupCounts?: readonly number[];
 	readonly sessionData?: Readonly<Record<string, string>>;
-	/** Present only for an admitted no-matches registration form. */
+	/** The entry's projected Search answers, including present empty fields. */
 	readonly searchAnswers?: ReadonlyMap<string, string>;
 	readonly searchResultsName?: string;
 	readonly searches?: readonly CompletedFormSearch[];
@@ -1520,11 +1525,10 @@ export const SEARCH_INPUT_INSTANCE_ID = "search-input:results";
  * `instance('search-input:results:inline')/input/field[@name='<name>']`, and
  * the Search screen's as `instance('search-input:results')/…`, so the same
  * path resolves here. Only answered prompts have a field
- * (`RemoteQuerySessionManager.getUserQueryValues(false)`), and a blank answer
- * is no answer: Android answers a blank prompt with null
- * (`QueryRequestUiController.answerUserPrompt`) and Web Apps leaves it out of
- * the request (`query.js::encodeValue`), so a blank prompt counts as 0 and
- * reads as blank beside another answer.
+ * (`RemoteQuerySessionManager.getUserQueryValues(false)`). Android clears
+ * with null and Web Apps omits a cleared widget. A blank default when the
+ * screen opens or an explicit Web Apps "Search for blank" supplies an empty
+ * string instead. A check can count that node (`query.js::encodeValue`).
  *
  * Core's instance has no templates, so when NO prompt was answered it
  * refuses every `field` read, and so does this one. Nova prints each prompt
@@ -1538,9 +1542,7 @@ export function searchInputXPathInstance(
 ): XPathInstance {
 	return new StaticXPathInstance(instanceId, {
 		name: SEARCH_INPUT_ROWS.root,
-		children: orderSearchAnswers(
-			[...answers].filter(([, value]) => value !== ""),
-		).map(([name, value]) => ({
+		children: orderSearchAnswers([...answers]).map(([name, value]) => ({
 			name: SEARCH_INPUT_ROWS.row,
 			value,
 			attributes: { name },
@@ -1557,6 +1559,9 @@ export function searchInputXPathInstance(
  * lookup table under its suite fixture id.
  */
 export function searchScreenXPathInstances(args: {
+	/** When the query has already been printed, avoid constructing
+	 * restored data trees the expression cannot read. */
+	readonly requiredInstances?: ReadonlySet<string>;
 	readonly session: PreviewSearchSessionValues;
 	readonly answers: ReadonlyMap<string, string>;
 	readonly lookupData?: PreviewLookupData;
@@ -1565,8 +1570,13 @@ export function searchScreenXPathInstances(args: {
 	readonly caseTypes?: readonly CaseType[];
 	readonly organization?: OrganizationCollections;
 }): ReadonlyMap<string, XPathInstance> {
-	const locations = args.caseDatabase?.locations;
-	const groups = args.caseDatabase?.workerGroups;
+	const needs = (id: string) => args.requiredInstances?.has(id) ?? true;
+	const locations = needs("locations")
+		? args.caseDatabase?.locations
+		: undefined;
+	const groups = needs(GROUPS_INSTANCE.id)
+		? args.caseDatabase?.workerGroups
+		: undefined;
 	const searchAnswers = searchInputXPathInstance(
 		args.answers,
 		SEARCH_INPUT_INSTANCE_ID,
@@ -1578,7 +1588,7 @@ export function searchScreenXPathInstances(args: {
 		],
 		[SEARCH_INPUT_INSTANCE_ID, searchAnswers],
 		["search-input", searchAnswers],
-		...(args.caseDatabase === undefined
+		...(args.caseDatabase === undefined || !needs("casedb")
 			? []
 			: [
 					[
@@ -1598,6 +1608,7 @@ export function searchScreenXPathInstances(args: {
 					] as const,
 				]),
 		...lookupXPathInstances(args.lookupData ?? null, {
+			requiredInstances: args.requiredInstances,
 			fixtureIteration: args.session.fixtureIteration,
 			includeFixtureAliases: true,
 		}),
