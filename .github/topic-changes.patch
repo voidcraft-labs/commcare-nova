@@ -1,0 +1,1042 @@
+diff --git a/.github/workflows/verify-list-session.yml b/.github/workflows/verify-list-session.yml
+deleted file mode 100644
+index e5b80b45d..000000000
+--- a/.github/workflows/verify-list-session.yml
++++ /dev/null
+@@ -1,32 +0,0 @@
+-name: Targeted verify-list-session tests
+-on:
+-  push:
+-    branches: [step7/verify-list-session]
+-permissions:
+-  contents: read
+-jobs:
+-  targeted:
+-    runs-on: ubuntu-latest
+-    timeout-minutes: 32
+-    steps:
+-      - uses: actions/checkout@v7
+-        with:
+-          fetch-depth: 3
+-      - uses: actions/setup-node@v7
+-        with:
+-          node-version-file: .nvmrc
+-          package-manager-cache: false
+-      - uses: actions/cache/restore@v6
+-        with:
+-          path: ~/.npm
+-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+-          restore-keys: npm-${{ runner.os }}-
+-      - run: |
+-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+-          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+-          npm ci
+-      - uses: ./.github/actions/pull-test-image
+-      - name: Review the companion lookup after an HQ edit
+-        run: npm test -- --maxWorkers=1 lib/deployment/__tests__/hqChanges.postgres.test.ts -t "HQ removes a case lookup"
+-      - if: ${{ !cancelled() }}
+-        run: npm run typecheck
+diff --git a/app/api/commcare/upload/__tests__/route.test.ts b/app/api/commcare/upload/__tests__/route.test.ts
+index 3fd86a9fc..6d6c991aa 100644
+--- a/app/api/commcare/upload/__tests__/route.test.ts
++++ b/app/api/commcare/upload/__tests__/route.test.ts
+@@ -147,24 +147,24 @@ beforeEach(() => {
+ 
+ describe("POST /api/commcare/upload — request shape", () => {
+ 	it.each([
+-		[undefined, false],
+-		["true", false],
+-		[true, true],
++		[undefined, undefined],
++		[true, undefined],
++		["a".repeat(64), "a".repeat(64)],
+ 	] as const)(
+-		"counts the case lookup notice as shown only for literal true (received %j)",
+-		async (lookupSessionNoticeShown, shown) => {
++		"passes the exact case lookup notice to the publisher (received %j)",
++		async (lookupSessionNotice, notice) => {
+ 			await read(
+ 				await POST(
+ 					req({
+ 						domain: DOMAIN,
+ 						appName: "App",
+ 						appId: "app-1",
+-						lookupSessionNoticeShown,
++						lookupSessionNotice,
+ 					}),
+ 				),
+ 			);
+ 			expect(vi.mocked(publishAppToHq).mock.calls[0][0]).toMatchObject({
+-				lookupSessionNoticeShown: shown,
++				lookupSessionNotice: notice,
+ 			});
+ 		},
+ 	);
+diff --git a/app/api/commcare/upload/route.ts b/app/api/commcare/upload/route.ts
+index 6c7f09d3a..fe4882805 100644
+--- a/app/api/commcare/upload/route.ts
++++ b/app/api/commcare/upload/route.ts
+@@ -247,7 +247,7 @@ export async function POST(req: NextRequest) {
+ 			confirm?: unknown;
+ 			confirmWebApps?: unknown;
+ 			confirmInstallationProfiles?: unknown;
+-			lookupSessionNoticeShown?: unknown;
++			lookupSessionNotice?: unknown;
+ 			lookupContinuation?: unknown;
+ 			acceptPlacementMoves?: unknown;
+ 			viewer?: unknown;
+@@ -334,7 +334,9 @@ export async function POST(req: NextRequest) {
+ 		if (!lookupContinuation.success)
+ 			throw new ApiError("Choose a valid lookup publish continuation.", 400);
+ 		const outcome = await publishAppToHq({
+-			lookupSessionNoticeShown: body.lookupSessionNoticeShown === true,
++			lookupSessionNotice: typeof body.lookupSessionNotice === "string"
++				? body.lookupSessionNotice
++				: undefined,
+ 			lookupContinuation: lookupContinuation.data,
+ 			dataGrant: { kind: "session", sessionId: session.session.id },
+ 			requireHqImport: null,
+diff --git a/components/builder/PublishDialogBody.tsx b/components/builder/PublishDialogBody.tsx
+index 8dc91ff7a..e52ef9de2 100644
+--- a/components/builder/PublishDialogBody.tsx
++++ b/components/builder/PublishDialogBody.tsx
+@@ -1278,9 +1278,7 @@ export function PublishDialogBody({
+ 						adopt_resources: adoptResourceIds,
+ 						discard_remote_changes: discards,
+ 						confirm: confirmations,
+-						...(selectedView?.firstPublish?.ids.includes(
+-							"lookup-session-column-added",
+-						) && { lookupSessionNoticeShown: true }),
++						lookupSessionNotice: selectedView?.firstPublish?.lookupSessionNotice,
+ 						lookupContinuation:
+ 							lookupContinuationRef.current?.domain === publishedDomain
+ 								? lookupContinuationRef.current.token
+diff --git a/content/docs/bringing-in-from-commcare-hq.mdx b/content/docs/bringing-in-from-commcare-hq.mdx
+index 39a1d96ae..51a7f6955 100644
+--- a/content/docs/bringing-in-from-commcare-hq.mdx
++++ b/content/docs/bringing-in-from-commcare-hq.mdx
+@@ -475,7 +475,9 @@ load it, Android can stop before the list opens. For a plain list, Nova
+ shows a change in review. Publishing adds a hidden column so Android can
+ open the list and send the configured details to the companion app. If
+ the lookup starts automatically, it can send those details as soon as the
+-worker opens the list.
++worker opens the list. If someone changes where or when the lookup sends
++those details while you’re publishing, Nova pauses so you can review the
++change before publishing again.
+ 
+ For a custom tile layout that needs this column, Nova offers
+ **Web Apps only**. Web Apps opens the list without running the lookup.
+diff --git a/e2e/tests/browser/hq-changes.spec.ts b/e2e/tests/browser/hq-changes.spec.ts
+index d80067ad5..718f8b939 100644
+--- a/e2e/tests/browser/hq-changes.spec.ts
++++ b/e2e/tests/browser/hq-changes.spec.ts
+@@ -787,6 +787,7 @@ test("a save in CommCare HQ that changed nothing leaves Upload available after a
+ 		await expect.poll(() => streams.openedBy("own")).toBe(1);
+ 		const restored = recordView({
+ 			ids: ["lookup-session-column-added"],
++			lookupSessionNotice: "1".repeat(64),
+ 			touchesWorkers: true,
+ 			of: "next-publish",
+ 		});
+@@ -821,7 +822,7 @@ test("a save in CommCare HQ that changed nothing leaves Upload available after a
+ 		expect(uploads).toHaveLength(2);
+ 		expect(uploads[1]).toMatchObject({
+ 			discard_remote_changes: [],
+-			lookupSessionNoticeShown: true,
++			lookupSessionNotice: "1".repeat(64),
+ 		});
+ 	} finally {
+ 		finishRecording.resolve();
+@@ -933,6 +934,7 @@ test("recording an unchanged HQ app keeps table and place choices visible after
+ 		await expect.poll(() => streams.openedBy("own")).toBe(1);
+ 		view = recordView({
+ 			ids: ["lookup-session-column-added"],
++			lookupSessionNotice: "2".repeat(64),
+ 			touchesWorkers: true,
+ 			of: "next-publish",
+ 		});
+@@ -968,7 +970,7 @@ test("recording an unchanged HQ app keeps table and place choices visible after
+ 		await expect(publishOver).toBeDisabled();
+ 		expect(uploads[1]).toMatchObject({
+ 			discard_remote_changes: [table, place],
+-			lookupSessionNoticeShown: true,
++			lookupSessionNotice: "2".repeat(64),
+ 		});
+ 		await clinics.check();
+ 		await publishOver.click();
+@@ -978,7 +980,7 @@ test("recording an unchanged HQ app keeps table and place choices visible after
+ 		expect(uploads).toHaveLength(3);
+ 		expect(uploads[2]).toMatchObject({
+ 			discard_remote_changes: [place, nextTable],
+-			lookupSessionNoticeShown: true,
++			lookupSessionNotice: "2".repeat(64),
+ 		});
+ 	} finally {
+ 		finishRecording.resolve();
+diff --git a/e2e/tests/browser/publishing.spec.ts b/e2e/tests/browser/publishing.spec.ts
+index d7f12c81d..14d5efb64 100644
+--- a/e2e/tests/browser/publishing.spec.ts
++++ b/e2e/tests/browser/publishing.spec.ts
+@@ -2296,13 +2296,13 @@ for (const cancel of [false, true]) {
+ 		let save: import("@playwright/test").Route | undefined;
+ 		let records: import("@playwright/test").Route | undefined;
+ 		let uploads = 0;
+-		let noticeShown: unknown;
++		let notice: unknown;
+ 		await page.route("**/api/apps/native-publishing", (route) => {
+ 			save = route;
+ 		});
+ 		await page.route("**/api/commcare/upload", (route) => {
+ 			uploads++;
+-			noticeShown = route.request().postDataJSON().lookupSessionNoticeShown;
++			notice = route.request().postDataJSON().lookupSessionNotice;
+ 			return route.fulfill({ json: refusal });
+ 		});
+ 		try {
+@@ -2355,7 +2355,7 @@ for (const cancel of [false, true]) {
+ 					}),
+ 				).toBeVisible();
+ 				expect(uploads).toBe(1);
+-				expect(noticeShown).toBe(true);
++				expect(notice).toBe("3".repeat(64));
+ 			}
+ 		} finally {
+ 			await save?.abort();
+@@ -2437,6 +2437,45 @@ test("Publish removes the saved lookup warning after a peer edit while review is
+ 	});
+ });
+ 
++test("a lookup warning returned on refusal replaces the notice on retry before a peer edit arrives", async ({
++	page,
++}) => {
++	const initial = lookupWarningView();
++	await reviewWithPeerEdit(page, initial, async () => {
++		const received: unknown[] = [];
++		const message = "You can review the change and publish again.";
++		await page.route("**/api/commcare/upload", (route) => {
++			received.push(route.request().postDataJSON().lookupSessionNotice);
++			return route.fulfill({
++				json: {
++					...refusal,
++					refusal: {
++						...refusal.refusal,
++						phase: "preflight",
++						failure: { code: "app_changed_while_publishing", message, details: [] },
++						resourceConflicts: [],
++					},
++					deployment: initial.deployment,
++					setup_artifact: initial.artifact,
++					first_publish: {
++						ids: ["lookup-session-column-added"],
++						touchesWorkers: true,
++						of: "first-publish",
++						lookupSessionNotice: "4".repeat(64),
++					},
++				} satisfies PublishResponseBody,
++			});
++		});
++		const upload = page.getByRole("button", { name: "Upload", exact: true });
++		await upload.click();
++		await expect(page.getByText(message)).toBeVisible();
++		await expect(page.getByText(FIRST_PUBLISH_SENTENCES["lookup-session-column-added"])).toBeVisible();
++		await upload.click();
++		await expect.poll(() => received).toEqual(["3".repeat(64), "4".repeat(64)]);
++		await expect(page.getByText(message)).toBeVisible();
++	});
++});
++
+ test("a late upload refusal cannot clear the saved lookup warning restored by a peer", async ({
+ 	page,
+ }) => {
+@@ -2467,7 +2506,7 @@ test("a late upload refusal cannot clear the saved lookup warning restored by a
+ 			const request = attempt;
+ 			attempt = undefined;
+ 			expect(request?.request().postDataJSON()).not.toHaveProperty(
+-				"lookupSessionNoticeShown",
++				"lookupSessionNotice",
+ 			);
+ 			await request?.fulfill({
+ 				json: {
+@@ -2857,6 +2896,7 @@ function lookupWarningView(): DeploymentView {
+ 		...broughtInView(),
+ 		firstPublish: {
+ 			ids: ["forms-and-settings-rewritten", "lookup-session-column-added"],
++			lookupSessionNotice: "3".repeat(64),
+ 			touchesWorkers: true,
+ 			of: "first-publish",
+ 		},
+diff --git a/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts b/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
+index f1e71eddc..75d96732d 100644
+--- a/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
++++ b/lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts
+@@ -216,17 +216,107 @@ describe("the hidden column that loads the session a lookup sends", () => {
+ 		expect(emitted.columns.at(-1)).toMatchObject({ field: GENERATED_FIELD });
+ 	});
+ 
+-	it("allows both worker details in the same calculated argument", async () => {
++	it("keeps the two calculated arguments distinct beside a worker detail across publishes", async () => {
++		const doc = app(undefined, {}, [
++			{ name: "worker", expression: workerName },
++			{
++				name: "greeting",
++				uuid: testUuid("greeting"),
++				formula: concat(term(literal("Hi ")), workerName),
++			},
++			{
++				name: "shout",
++				uuid: testUuid("shout"),
++				formula: {
++					kind: "call",
++					fn: "upper-case",
++					args: [term(literal("hello"))],
++				},
++			},
++		]);
++		const body = exportedBody(doc, {
++			expand: { lookupSessionLists: new Set() },
++		});
++		const source = shortOf(body);
++		expect(source.lookup_extras[2]).toEqual({
++			key: "shout",
++			value: "upper-case('hello')",
++		});
++		const first = await readList(body, {
++			suiteDetails: SESSION_LEFT_OUT,
++			...existing(doc),
++		});
++		expect(first.list.deviceLookup).toEqual(listOf(doc).deviceLookup);
++		expect(first.changes).toMatchObject([
++			{
++				entry: UNLOADED,
++				path: "/modules/0/case_details/short/lookup_extras",
++				alsoAt: [
++					"/modules/0/case_details/short/lookup_action",
++					"/modules/0/case_details/short/lookup_autolaunch",
++				],
++			},
++		]);
++		const published = exportedBody(first.doc);
++		expect(shortOf(published).lookup_extras).toEqual(source.lookup_extras);
++		expect(shortOf(published).columns).toEqual([
++			...source.columns,
++			expect.objectContaining({ field: GENERATED_FIELD, format: "invisible" }),
++		]);
++		const next = await readList(published, {
++			suiteDetails: SESSION_LOADED,
++			...existing(first.doc),
++		});
++		expect(next.list.deviceLookup).toEqual(listOf(doc).deviceLookup);
++		expect(next.changes).toEqual([]);
++		expect(shortOf(exportedBody(next.doc)).lookup_extras).toEqual(
++			source.lookup_extras,
++		);
++	});
++
++	it.each([
++		`concat(${CONTEXT}/username, ' ', ${CONTEXT}/userid)`,
++		`lower-case(${CONTEXT}/username)`,
++		`if(1 = 1, ${CONTEXT}/username, 'guest')`,
++		`if(${CONTEXT}/userid != '', ${CONTEXT}/username, 'guest')`,
++		`cond(1 = 0, 'guest', 2 >= 1, ${CONTEXT}/username, ${CONTEXT}/userid)`,
++	])("loads the session for a worker calculation (%s)", async (value) => {
+ 		const body = exportedBody(app(), {
+ 			expand: { lookupSessionLists: new Set() },
+ 		});
+-		const value = `concat(${CONTEXT}/username, ' ', ${CONTEXT}/userid)`;
+ 		shortOf(body).lookup_extras[0].value = value;
+ 		const read = await readList(body, { suiteDetails: SESSION_LEFT_OUT });
++		expect(read.list.deviceLookup?.extras).toMatchObject([
++			{ name: "worker", uuid: expect.any(String), formula: expect.any(Object) },
++		]);
+ 		expect(read.changes).toHaveLength(1);
+ 		expect(shortOf(exportedBody(read.doc)).lookup_extras[0].value).toBe(value);
+ 	});
+ 
++	it("does not supply a missing session just for an unreachable worker read", async () => {
++		const value = `if(1 = 0, ${CONTEXT}/username, 'guest')`;
++		const body = exportedBody(app(), {
++			expand: { lookupSessionLists: new Set() },
++		});
++		shortOf(body).lookup_extras[0].value = value;
++		const outcome = readHqApp(
++			await inputFor(body, { suiteDetails: SESSION_LEFT_OUT }),
++		);
++		expect(outcome.defects).toEqual([]);
++		if (outcome.kind !== "account")
++			throw new Error("The unsupplied session was bound.");
++		expect(outcome.findings.map((one) => one.code)).toEqual([
++			"expressions-and-data/referenced-undeclared-instance-id-with-no-known-scheme-or-one",
++		]);
++		const loaded = exportedBody(
++			app([calculatedColumn(testUuid("worker"), "Worker", workerName)]),
++		);
++		shortOf(loaded).lookup_extras[0].value = value;
++		const read = await readList(loaded, { suiteDetails: SESSION_LOADED });
++		expect(read.changes).toEqual([]);
++		expect(shortOf(exportedBody(read.doc)).lookup_extras[0].value).toBe(value);
++	});
++
+ 	it.each([
+ 		{ list: "plain", values: [`${CONTEXT}/deviceid`] },
+ 		{
+@@ -240,6 +330,13 @@ describe("the hidden column that loads the session a lookup sends", () => {
+ 			values: [`${CONTEXT}/username`, `${CONTEXT}/deviceid`],
+ 			held: true,
+ 		},
++		{
++			list: "plain",
++			values: [
++				`${CONTEXT}/username`,
++				`if(false(), ${CONTEXT}/deviceid, 'guest')`,
++			],
++		},
+ 		{
+ 			list: "plain",
+ 			values: [`${CONTEXT}/appversion`],
+diff --git a/lib/deployment/CLAUDE.md b/lib/deployment/CLAUDE.md
+index e8f71494b..17df27169 100644
+--- a/lib/deployment/CLAUDE.md
++++ b/lib/deployment/CLAUDE.md
+@@ -989,14 +989,14 @@ in CommCare HQ cannot keep another list's notice alive. This check runs
+ only for a live, reviewed app with the notice. A stored notice missing
+ its reviewed menu identities requires another review.
+ 
+-The browser sends `lookupSessionNoticeShown` only when the selected project
+-space's dialog shows that notice. A collaborator can restore a lookup before
+-the dialog receives the edit. On each preflight, including after a head
+-reload, `publishAppToHq` checks the saved app against the live list if the
+-browser didn't show the notice. If it now applies, preflight stops with
+-`app_changed_while_publishing` before sending anything. The upload route
+-returns the list for the last head it read so the person can review it and
+-publish again.
++The browser echoes `lookupSessionNotice` from the selected project space's
++publish view. A collaborator can restore a lookup, change its destination
++or make it automatic before the dialog receives the edit. On each preflight,
++including after a head reload, `publishAppToHq` compares the notice with
++the one for the current document and target. A mismatch stops the upload
++with `app_changed_while_publishing` before any write. The upload route
++returns the list for the last head it read so the person can review it
++and publish again.
+ 
+ MCP's `check_project_space_compatibility` returns `lookup_session_notice`
+ only alongside a `first_publish` that includes this disclosure. After
+diff --git a/lib/deployment/__tests__/hqChanges.postgres.test.ts b/lib/deployment/__tests__/hqChanges.postgres.test.ts
+index 8b289e430..de88c11e9 100644
+--- a/lib/deployment/__tests__/hqChanges.postgres.test.ts
++++ b/lib/deployment/__tests__/hqChanges.postgres.test.ts
+@@ -4272,8 +4272,6 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
+ 				confirm,
+ 				discardRemoteChanges,
+ 			});
+-			if (options.caseLookupReady)
+-				expect(outcome.landed, JSON.stringify(outcome.refusal)).toBe(true);
+ 			const requests = (peer.getCallHistory()?.calls() ?? [])
+ 				.map(
+ 					({ method, fullUrl }) =>
+@@ -7438,7 +7436,7 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
+ 		const state = states.get(deployment.deployment.id);
+ 		expect(state?.stored.lookupSessionMenus).toEqual([head.moduleOrder[0]]);
+ 		expect(firstPublishForUpload(deployment, state, head)).toMatchObject({
+-			view: { of: "next-publish", ids: [id], touchesWorkers: true },
++			of: "next-publish", ids: [id], touchesWorkers: true,
+ 			lookupSessionNotice: expect.any(String),
+ 		});
+ 	});
+diff --git a/lib/deployment/__tests__/publishSequence.postgres.test.ts b/lib/deployment/__tests__/publishSequence.postgres.test.ts
+index 71d7a6f2d..f24462644 100644
+--- a/lib/deployment/__tests__/publishSequence.postgres.test.ts
++++ b/lib/deployment/__tests__/publishSequence.postgres.test.ts
+@@ -2608,7 +2608,6 @@ describe("the placements a publish records", () => {
+ 				| "confirm"
+ 				| "dataGrant"
+ 				| "lookupSessionNotice"
+-				| "lookupSessionNoticeShown"
+ 				| "reloadHead"
+ 				| "onUploadStarted"
+ 			>
+@@ -2877,20 +2876,23 @@ describe("the placements a publish records", () => {
+ 			accepted(peer, 200);
+ 			request(peer, SOURCE).reply(200, { ...source, ...expandDoc(current) });
+ 		}
+-		return { doc, uuid, deviceLookup, hidden, source, serveUpload };
++		const deployment = (await state()) ?? fail();
++		const review = (await readFirstPublishStates(SCOPE)).get(
++			deployment.deployment.id,
++		);
++		const noticeFor = (current: BlueprintDoc) =>
++			firstPublishForUpload(deployment, review, current)?.lookupSessionNotice;
++		return { uuid, deviceLookup, hidden, source, serveUpload, noticeFor };
+ 	}
+ 
+ 	it("stops before sending a restored case lookup until the dialog shows its notice, including on a head reload", async () => {
+-		const { doc, hidden, source, serveUpload } = await restoredLookup();
++		const { hidden, source, serveUpload, noticeFor } = await restoredLookup();
+ 		await withPeer(async (peer) => {
+ 			// Only the earlier head reaches HQ's source read. Recording its
+ 			// placements finds the edit and retries with the restored lookup.
+ 			request(peer, SOURCE).reply(200, source);
+ 			for (const head of [hidden, await reloadHead()]) {
+-				const outcome = await publishHead({
+-					head,
+-					lookupSessionNoticeShown: false,
+-				});
++				const outcome = await publishHead({ head });
+ 				expect(refusal(outcome)).toMatchObject({
+ 					phase: "preflight",
+ 					failure: {
+@@ -2902,15 +2904,45 @@ describe("the placements a publish records", () => {
+ 			}
+ 			expect(await holdsNow()).toEqual([]);
+ 
++			const { doc } = await reloadHead();
+ 			serveUpload(peer, doc);
+-			const sent = await publishHead({ lookupSessionNoticeShown: true });
++			const sent = await publishHead({ lookupSessionNotice: noticeFor(doc) ?? fail() });
++			expect(sent).toMatchObject({ landed: true, hqAppAction: "updated" });
++			expect((await baselineRow()).first_publish_changes).toBeNull();
++		});
++	});
++
++	it("checks the dialog's lookup destination and launch setting again before uploading", async () => {
++		const { uuid, deviceLookup, serveUpload, noticeFor } = await restoredLookup();
++		await withPeer(async (peer) => {
++			for (const lookup of [
++				{ ...deviceLookup, action: "org.nova.proof.OTHER_LOOKUP" },
++				{ ...deviceLookup, action: "org.nova.proof.OTHER_LOOKUP", automatic: true as const },
++			]) {
++				const shown = noticeFor((await reloadHead()).doc) ?? fail();
++				await edit([{ kind: "setCaseListMeta", uuid, patch: { deviceLookup: lookup } }]);
++				const stale = await publishHead({ lookupSessionNotice: shown });
++				expect(refusal(stale)).toMatchObject({
++					phase: "preflight",
++					failure: {
++						code: "app_changed_while_publishing",
++						message: expect.stringContaining("You can review the change"),
++					},
++				});
++				expect(requests(peer)).toEqual([]);
++				expect(await holdsNow()).toEqual([]);
++			}
++			const reviewed = noticeFor((await reloadHead()).doc) ?? fail();
++			await edit([{ kind: "setAppName", name: "Renamed visits" }]);
++			serveUpload(peer, (await reloadHead()).doc);
++			const sent = await publishHead({ lookupSessionNotice: reviewed });
+ 			expect(sent).toMatchObject({ landed: true, hqAppAction: "updated" });
+ 			expect((await baselineRow()).first_publish_changes).toBeNull();
+ 		});
+ 	});
+ 
+ 	it("requires MCP to disclose a restored lookup again if its worker details will now be sent automatically", async () => {
+-		const { uuid, deviceLookup, hidden, source, serveUpload } =
++		const { uuid, deviceLookup, hidden, source, serveUpload, noticeFor } =
+ 			await restoredLookup();
+ 		const clientId = "lookup-publisher";
+ 		const issuedAt = Math.floor(Date.now() / 1000);
+@@ -2927,12 +2959,6 @@ describe("the placements a publish records", () => {
+ 			VALUES ('publisher-consent',${clientId},${ACTOR},${JSON.stringify(dataGrant.scopes)}::jsonb,now(),now())`.execute(
+ 			h.db(),
+ 		);
+-		const deployment = (await state()) ?? fail();
+-		const review = (await readFirstPublishStates(SCOPE)).get(
+-			deployment.deployment.id,
+-		);
+-		const noticeFor = (doc: BlueprintDoc) =>
+-			firstPublishForUpload(deployment, review, doc).lookupSessionNotice;
+ 		expect(noticeFor(hidden.doc)).toBeUndefined();
+ 
+ 		await withPeer(async (peer) => {
+@@ -2940,11 +2966,9 @@ describe("the placements a publish records", () => {
+ 			const restored = await reloadHead();
+ 			for (const head of [hidden, restored]) {
+ 				// The first attempt reloads the head after a peer's edit.
+-				// A browser acknowledgment cannot stand in for the MCP notice.
+ 				const outcome = await publishHead({
+ 					head,
+ 					dataGrant,
+-					lookupSessionNoticeShown: true,
+ 				});
+ 				expect(refusal(outcome)).toMatchObject({
+ 					phase: "preflight",
+diff --git a/lib/deployment/actions.ts b/lib/deployment/actions.ts
+index 159eac83b..f051f4b2d 100644
+--- a/lib/deployment/actions.ts
++++ b/lib/deployment/actions.ts
+@@ -14,14 +14,14 @@ import {
+ 	getEntryPointLinkSchema,
+ } from "./entryPointTypes";
+ import { DeploymentAppDeletedError, DeploymentError } from "./errors";
+-import { firstPublishApp } from "./firstPublishApp";
++import { firstPublishForUpload } from "./firstPublishApp";
+ import { previewDeploymentAnswerFor } from "./previewSpace";
+ import { configureProjectSearchDestination } from "./projectSearchDestination";
+ import {
+ 	projectSearchDestinationEdit,
+ 	projectSearchDestinationInput,
+ } from "./projectSearchDestinationInput";
+-import { firstPublishOf, leftBehindResources } from "./resources";
++import { leftBehindResources } from "./resources";
+ import type { CczUnavailable } from "./runtimeTarget";
+ import {
+ 	currentResourceIdentities,
+@@ -500,10 +500,10 @@ export async function readDeploymentsAction(
+ 					),
+ 					leftBehind: leftBehindResources(deployment, identities),
+ 					kept: kept.get(deployment.deployment.id) ?? null,
+-					firstPublish: firstPublishOf(
++					firstPublish: firstPublishForUpload(
+ 						deployment,
+ 						firstPublishStates.get(deployment.deployment.id),
+-						firstPublishApp(doc),
++						doc,
+ 					),
+ 				})),
+ 			),
+@@ -882,10 +882,10 @@ async function deploymentFirstPublish(
+ 	doc: CommittedDoc["doc"],
+ ): Promise<FirstPublishView | null> {
+ 	const states = await readFirstPublishStates(scope);
+-	return firstPublishOf(
++	return firstPublishForUpload(
+ 		deployment,
+ 		states.get(deployment.deployment.id),
+-		firstPublishApp(doc),
++		doc,
+ 	);
+ }
+ 
+diff --git a/lib/deployment/firstPublishApp.ts b/lib/deployment/firstPublishApp.ts
+index b7c788dc5..7d035493d 100644
+--- a/lib/deployment/firstPublishApp.ts
++++ b/lib/deployment/firstPublishApp.ts
+@@ -24,19 +24,19 @@ export function firstPublishApp(doc: BlueprintDoc): FirstPublishApp {
+ 	};
+ }
+ 
+-/** MCP echoes the notice it relayed for this live HQ app. Bind it to the
++/** The dialog and MCP echo the notice for this live HQ app. Bind it to the
+  * reviewed lists that still get the column and what their lookups send.
+  * A change elsewhere in the app leaves the notice alone. */
+ export function firstPublishForUpload(
+ 	deployment: DeploymentWithResources,
+ 	state: FirstPublishState | undefined,
+ 	doc: BlueprintDoc,
+-): { view: FirstPublishView | null; lookupSessionNotice?: string } {
++): FirstPublishView | null {
+ 	const app = firstPublishApp(doc);
+ 	const view = firstPublishOf(deployment, state, app);
+ 	const change = "lookup-session-column-added";
+ 	if (!state?.stored.lookupSessionMenus || !view?.ids.includes(change))
+-		return { view };
++		return view;
+ 
+ 	const { projectId, appId, server, domain } = deployment.deployment;
+ 	const written = app.lookupSessionColumns();
+@@ -55,7 +55,7 @@ export function firstPublishForUpload(
+ 			};
+ 		});
+ 	return {
+-		view,
++		...view,
+ 		lookupSessionNotice: canonicalJsonDigest({
+ 			projectId,
+ 			appId,
+diff --git a/lib/deployment/hqChanges/bringIn.ts b/lib/deployment/hqChanges/bringIn.ts
+index f250821aa..2d4bd89e8 100644
+--- a/lib/deployment/hqChanges/bringIn.ts
++++ b/lib/deployment/hqChanges/bringIn.ts
+@@ -73,7 +73,7 @@ import {
+ 	DeploymentEndedError,
+ 	deploymentNotFound,
+ } from "../errors";
+-import { firstPublishApp } from "../firstPublishApp";
++import { firstPublishForUpload } from "../firstPublishApp";
+ import {
+ 	hqMediaRecordFromObservedFiles,
+ 	nextHqMediaRecord,
+@@ -114,7 +114,7 @@ import {
+ 	noRoomFinding,
+ 	withBringInRoom,
+ } from "../reading/room";
+-import { firstPublishOf, leftBehindResources } from "../resources";
++import { leftBehindResources } from "../resources";
+ import {
+ 	currentResourceIdentities,
+ 	deploymentKept,
+@@ -1217,10 +1217,10 @@ async function deploymentViewOf(
+ 		kept: await landed(() => deploymentKept(scope, deployment), "kept list"),
+ 		firstPublish: await landed(async () => {
+ 			const states = await readFirstPublishStates(scope);
+-			return firstPublishOf(
++			return firstPublishForUpload(
+ 				deployment,
+ 				states.get(deployment.deployment.id),
+-				firstPublishApp(doc),
++				doc,
+ 			);
+ 		}, "first-publish list"),
+ 	};
+diff --git a/lib/deployment/service.ts b/lib/deployment/service.ts
+index cb0e4c35f..0af1f8867 100644
+--- a/lib/deployment/service.ts
++++ b/lib/deployment/service.ts
+@@ -500,9 +500,7 @@ export interface PublishInput {
+ 	 */
+ 	readonly confirmWebApps?: boolean;
+ 	readonly confirmInstallationProfiles?: string;
+-	/** Whether the browser showed this target's lookup notice for this upload. */
+-	readonly lookupSessionNoticeShown?: boolean;
+-	/** The notice MCP relayed from check_project_space_compatibility. */
++	/** The lookup notice shown for this target in the dialog or relayed by MCP. */
+ 	readonly lookupSessionNotice?: string;
+ 	readonly lookupContinuation?: string;
+ 	/**
+@@ -1116,20 +1114,17 @@ export async function publishAppToHq(
+ 		 * so a busy app cannot keep preflight's reads of CommCare HQ going. A
+ 		 * stop after this keeps the holds, and the next publish carries them. */
+ 		const browser = input.dataGrant?.kind === "session";
+-		const shownInDialog = browser && input.lookupSessionNoticeShown === true;
+-		const mcpNotice = browser ? undefined : input.lookupSessionNotice;
+ 		let preflight: PassedPreflight;
+ 		for (let attempt = 1; ; attempt++) {
+-			// A peer can restore a lookup after the dialog or compatibility
+-			// check, including while this attempt reloads a moved head.
++			// A peer can restore a lookup, change its recipient or make it
++			// automatic, including while this attempt reloads a moved head.
+ 			const review =
+-				!shownInDialog &&
+ 				existing !== null &&
+ 				inPlaceUpdate !== null &&
+ 				Object.values(doc.modules).some(lookupMayReadSession)
+ 					? await currentFirstPublish(input.scope, existing, doc)
+ 					: null;
+-			if (review?.lookupSessionNotice !== mcpNotice) {
++			if (review?.lookupSessionNotice !== input.lookupSessionNotice) {
+ 				return refuseBeforeSending({
+ 					code: "app_changed_while_publishing",
+ 					message: browser
+@@ -5828,7 +5823,7 @@ export async function landedFirstPublish(
+ 	after: KeptReadAfter,
+ ): Promise<FirstPublishView | null | "unread"> {
+ 	try {
+-		return (await currentFirstPublish(scope, view, doc)).view;
++		return await currentFirstPublish(scope, view, doc);
+ 	} catch (error) {
+ 		log.error(
+ 			"[deployment] first-publish list unavailable after a write landed",
+diff --git a/lib/mcp/tools/checkProjectSpaceCompatibility.ts b/lib/mcp/tools/checkProjectSpaceCompatibility.ts
+index 6d9525534..df051b9ec 100644
+--- a/lib/mcp/tools/checkProjectSpaceCompatibility.ts
++++ b/lib/mcp/tools/checkProjectSpaceCompatibility.ts
+@@ -217,13 +217,13 @@ async function nextUploadThere(
+ 	);
+ 	if (current === null) return { firstPublish: null, newAppBeside: null };
+ 	const { deployment, state } = current;
+-	const { view, lookupSessionNotice } = firstPublishForUpload(
++	const view = firstPublishForUpload(
+ 		deployment,
+ 		state,
+ 		doc,
+ 	);
+ 	return {
+-		lookupSessionNotice,
++		lookupSessionNotice: view?.lookupSessionNotice,
+ 		firstPublish:
+ 			view === null
+ 				? null
+diff --git a/lib/publish/firstPublishChangeIds.ts b/lib/publish/firstPublishChangeIds.ts
+index 236c747b0..5010a85af 100644
+--- a/lib/publish/firstPublishChangeIds.ts
++++ b/lib/publish/firstPublishChangeIds.ts
+@@ -106,6 +106,9 @@ export const CURRENT_FIRST_PUBLISH_CHANGE_IDS = FIRST_PUBLISH_CHANGE_IDS.filter(
+ export interface FirstPublishView {
+ 	readonly ids: readonly FirstPublishChangeId[];
+ 	readonly touchesWorkers: boolean;
++	/** Only on a live publish view. Recomputed from the target and the
++	 * affected lookups, never kept in a review or saved baseline. */
++	readonly lookupSessionNotice?: string;
+ 	/** A historical card whose accepted source can only be re-established by a full review. */
+ 	readonly needsReview?: true;
+ 	/** Which kind of list this is (`StoredFirstPublish.of`). */
+@@ -119,6 +122,7 @@ export const firstPublishViewSchema: z.ZodType<FirstPublishView> =
+ 	z.strictObject({
+ 		ids: z.array(firstPublishChangeIdSchema).readonly(),
+ 		touchesWorkers: z.boolean(),
++		lookupSessionNotice: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+ 		needsReview: z.literal(true).optional(),
+ 		of: firstPublishKindSchema,
+ 	});
+diff --git a/proof/android/test_case_list_lookup.py b/proof/android/test_case_list_lookup.py
+index 4dcf68302..09996deff 100644
+--- a/proof/android/test_case_list_lookup.py
++++ b/proof/android/test_case_list_lookup.py
+@@ -1062,7 +1062,9 @@ def _android_worker_lookup(state, app_id, label, *, loaded, generated):
+         assert "raised" not in walk and any("list" in step for step in walk["steps"]), walk
+     [reply] = [reply for step in walks[0]["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
+     assert reply["action"] == ACTION
+-    assert reply["sent"] == {"worker": database.username, "greeting": f"Hi {database.username}"}, reply
++    assert reply["sent"] == {
++        "worker": database.username, "greeting": f"Hi {database.username}", "shout": "HELLO",
++    }, reply
+     if generated:
+         assert reply["before"] == reply["after"] == ["Juniper"], reply
+ 
+diff --git a/proof/checks/manifest_value_classes.py b/proof/checks/manifest_value_classes.py
+index f2fd6c0a1..2975b5166 100644
+--- a/proof/checks/manifest_value_classes.py
++++ b/proof/checks/manifest_value_classes.py
+@@ -9153,6 +9153,22 @@ def _effective_lookup_arguments(extras):
+     }
+ 
+ 
++_LOOKUP_COMPARISONS = {"=", "!=", "<", "<=", ">", ">="}
++
++
++def _checked_lookup_condition(tree):
++    """Conditions over the same global values. A predicate cannot introduce a case or another session path."""
++    if tree[0] == "binary":
++        if tree[1] in {"and", "or"}:
++            return all(_checked_lookup_condition(side) for side in tree[2:])
++        return tree[1] in _LOOKUP_COMPARISONS and all(_checked_global_lookup_argument(side) for side in tree[2:])
++    if tree[0] != "call":
++        return False
++    _, name, args = tree
++    return ((name in {"true", "false"} and not args)
++            or (name == "not" and len(args) == 1 and _checked_lookup_condition(args[0])))
++
++
+ def _checked_global_lookup_argument(tree):
+     if not tree:
+         return False
+@@ -9165,10 +9181,17 @@ def _checked_global_lookup_argument(tree):
+     if tree[0] != "call":
+         return False
+     _, name, args = tree
++    if name in {"if", "cond"}:
++        # XPathIfFunc and XPathCondFunc choose lazily. The reader still binds every
++        # branch, including one skipped by a literal condition.
++        return ((len(args) == 3 if name == "if" else len(args) >= 3 and len(args) % 2 == 1)
++                and all(_checked_lookup_condition(test) for test in args[:-1:2])
++                and all(_checked_global_lookup_argument(value) for value in args[1:-1:2])
++                and _checked_global_lookup_argument(args[-1]))
+     return ((name == "concat" and len(args) >= 2)
+             or (name in {"substring-before", "substring-after"} and len(args) == 2)
+             or (name == "substr" and len(args) in {2, 3})
+-            or (name in {"string", "number"} and len(args) == 1)) and all(
++            or (name in {"string", "number", "upper-case", "lower-case"} and len(args) == 1)) and all(
+                 _checked_global_lookup_argument(arg) for arg in args
+             )
+ 
+@@ -9177,8 +9200,15 @@ def _recognized_lookup_argument(value):
+     parsed = expression_tree(value)
+     # Core's Callout.evaluate omits an extra when XPath parsing rejects its saved text.
+     # Require both grammars to reject it before treating it as a retained protocol value.
+-    return (_literal_lookup_text(parsed) or _checked_global_lookup_argument(parsed)
+-            or (parsed is None and core_xpath_tree(value) is None))
++    if parsed is None:
++        return core_xpath_tree(value) is None
++    if _literal_lookup_text(parsed):
++        return True
++    # A conditional mention alone doesn't require the session at opening. That
++    # is insufficient evidence to claim the reader can bind its worker paths.
++    return (_checked_global_lookup_argument(parsed)
++            and (not any(_worker_lookup_value(path) for path in _paths(parsed))
++                 or _requires_worker_session(parsed)))
+ 
+ 
+ def lookup_with_nonliteral_arguments(use, manifest):
+@@ -9230,6 +9260,28 @@ def lookup_extra_relative_without_case_context(use, manifest):
+     return detail is not None and not _missing_lookup_arguments(detail) and _bare_relative_lookup_extra(detail)
+ 
+ 
++def _lookup_static_condition(tree):
++    """JavaRosa's literal tests (XPathEqExpr, XPathCmpExpr, XPathBoolExpr); leave worker choices unknown."""
++    if tree[0] == "call":
++        _, name, args = tree
++        if name in {"true", "false"} and not args:
++            return name == "true"
++        if name == "not" and len(args) == 1:
++            known = _lookup_static_condition(args[0])
++            return None if known is None else not known
++    if tree[0] != "binary":
++        return None
++    _, operator, left, right = tree
++    if operator in {"and", "or"}:
++        known = _lookup_static_condition(left)
++        return _lookup_static_condition(right) if known is (operator == "and") else known
++    if left[0] == right[0] == "number" and operator in _LOOKUP_COMPARISONS:
++        a, b = float(left[1]), float(right[1])
++        equal = abs(a - b) < 1e-12
++        return {"=": equal, "!=": not equal, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[operator]
++    return None
++
++
+ def _requires_worker_session(tree):
+     if not tree:
+         return False
+@@ -9239,22 +9291,25 @@ def _requires_worker_session(tree):
+     if kind == "binary":
+         _, operator, left, right = tree
+         if operator in {"and", "or"}:
+-            gate = "true" if operator == "and" else "false"
+-            return _requires_worker_session(left) or (left == ["call", gate, []] and _requires_worker_session(right))
++            return (_requires_worker_session(left)
++                    or (_lookup_static_condition(left) is (operator == "and") and _requires_worker_session(right)))
+         return _requires_worker_session(left) or _requires_worker_session(right)
+     if kind != "call":
+         return False
+     _, name, args = tree
+     if name in {"if", "cond"} and len(args) >= 3 and len(args) % 2 == 1:
+-        condition, chosen, *rest = args
+-        if _requires_worker_session(condition):
+-            return True
+-        if condition == ["call", "true", []]:
+-            return _requires_worker_session(chosen)
+-        remaining = rest[0] if len(rest) == 1 else ["call", "cond", rest]
+-        if condition == ["call", "false", []]:
+-            return _requires_worker_session(remaining)
+-        return _requires_worker_session(chosen) and _requires_worker_session(remaining)
++        for index in range(0, len(args) - 1, 2):
++            condition = args[index]
++            if _requires_worker_session(condition):
++                return True
++            known = _lookup_static_condition(condition)
++            if known is False:
++                continue
++            if not _requires_worker_session(args[index + 1]):
++                return False
++            if known is True:
++                return True
++        return _requires_worker_session(args[-1])
+     return any(_requires_worker_session(argument) for argument in args)
+ 
+ 
+diff --git a/proof/checks/test_manifest_value_classes.py b/proof/checks/test_manifest_value_classes.py
+index d027609cb..b1486ef02 100644
+--- a/proof/checks/test_manifest_value_classes.py
++++ b/proof/checks/test_manifest_value_classes.py
+@@ -10814,9 +10814,29 @@ def _case_list_lookup_shapes():
+     context = "instance('commcaresession')/session/context"
+     nested = [{"key": "badge", "value": f"concat({context}/username, ':', substr({context}/userid, 0, 4))"}]
+     identifier = [{"key": "id", "value": f"concat('id:', substr({context}/userid, 0, 4))"}]
++    greeting = [{"key": "greeting", "value": "upper-case('hello')"}]
++    calculated = [
++        [*worker, *greeting],
++        [*worker, {"key": "greeting", "value": f"concat('Hi ', {context}/username)"},
++         {"key": "shout", "value": "upper-case('hello')"}],
++        [{"key": "badge", "value": f"lower-case({context}/username)"}],
++        [{"key": "badge", "value": f"if(1 = 1, {context}/username, 'guest')"}],
++        [{"key": "badge", "value": f"if({context}/userid != '', {context}/username, 'guest')"}],
++        [{"key": "badge", "value": f"cond(1 = 0, 'guest', 2 >= 1, {context}/username, {context}/userid)"}],
++    ]
+     unsupported = [
+         [*worker, {"key": "badge", "value": f"concat('id:', {context}/{field})"}]
+         for field in ("deviceid", "appversion")
++    ] + [
++        [*worker, {"key": "greeting", "value": expression}]
++        for expression in (
++            "upper-case('hello', 'world')",
++            "substring('hello', 1, 3)",
++            f"if(false(), {context}/deviceid, 'guest')",
++            f"if({context}/deviceid != '', {context}/username, 'guest')",
++            f"cond(true(), {context}/userid, false(), 'guest')",
++            f"lower-case({context}/username[1])",
++        )
+     ]
+ 
+     dynamic = [{"key": "mode", "value": "properties/mode"}]
+@@ -10895,6 +10915,7 @@ def _case_list_lookup_shapes():
+         ),
+         "menus-and-case-lists/lookup-extras-key-value": (
+             use(accepted, "lookup_extras", lookup_extras=nested),
++            *(use(accepted, "lookup_extras", lookup_extras=rows) for rows in calculated),
+             *(use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=rows) for rows in unsupported),
+             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
+             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
+@@ -10909,6 +10930,12 @@ def _case_list_lookup_shapes():
+         ),
+         "menus-and-case-lists/lookup-extra-reads-unloaded-session": (
+             use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=worker),
++            *(use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=rows)
++              for rows in calculated),
++            *(use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=rows, standing=manifest_usage.HELD)
++              for rows in calculated),
++            use(accepted, "lookup_extras", entry_suites=(opening(""),), lookup_extras=greeting,
++                standing=manifest_usage.HELD),
+             use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=nested),
+             use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=[*worker, *nested]),
+             use(refused, "lookup_extras", entry_suites=(other_route,), lookup_extras=identifier),
+@@ -10951,6 +10978,8 @@ def _case_list_lookup_shapes():
+             use(refused, "lookup_extras", lookup_extras=[{"key": "", "value": "'unnamed'"}]),
+         ),
+         "menus-and-case-lists/lookup-extras-global-calculations": (
++            use(refused, "lookup_extras", lookup_extras=greeting),
++            *(use(refused, "lookup_extras", entry_suites=(loaded,), lookup_extras=rows) for rows in calculated),
+             use(refused, "lookup_extras", lookup_extras=[
+                 {"key": "mode", "value": "concat('visit-', substr('north', 0, 2))"},
+                 {"key": "quantity", "value": "3  *  4"},
+diff --git a/proof/editors/test_case_list_lookup_page.py b/proof/editors/test_case_list_lookup_page.py
+index fcaef913b..f0cef9a48 100644
+--- a/proof/editors/test_case_list_lookup_page.py
++++ b/proof/editors/test_case_list_lookup_page.py
+@@ -19,7 +19,11 @@ from proof.hq.configuration import Configuration
+ 
+ ACTION = "org.nova.proof.CASE_LOOKUP"
+ WORKER = "instance('commcaresession')/session/context/username"
+-WORKER_EXTRAS = [{"key": "worker", "value": WORKER}, {"key": "greeting", "value": f"concat('Hi ', {WORKER})"}]
++WORKER_EXTRAS = [
++    {"key": "worker", "value": WORKER},
++    {"key": "greeting", "value": f"concat('Hi ', {WORKER})"},
++    {"key": "shout", "value": "upper-case('hello')"},
++]
+ WORKER_LOOKUP = Configuration(privileges={"CLOUDCARE"}, flags={"CASE_LIST_LOOKUP", TILE, CUSTOM_TILE})
+ NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
+ SESSION_CHANGE = "lookup-session-column-added"
+@@ -152,7 +156,7 @@ def _read_after_column_removal(source, doc, menu_id, form, label):
+     """Use the held app's menu, form and field identities for the read of HQ's later save."""
+     from proof.matrix import retain
+ 
+-    held = {key: value for key, value in doc.items() if key not in {"fieldParent", "refIndex"}}
++    held = {key: value for key, value in doc.items() if key != "fieldParent"}
+     [menu] = held["moduleOrder"]
+     [visit] = held["formOrder"][menu]
+     wire = [
+@@ -229,12 +233,20 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
+         assert doc["appSettings"].get("runsOnlyOn") == declaration["runsOnlyOn"]
+         config = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]
+         assert ("tile" in config) == tile
+-        worker, greeting = config["deviceLookup"]["extras"]
++        lookup = config["deviceLookup"]
++        assert lookup["action"] == ACTION and not lookup.get("automatic"), lookup
++        assert (lookup["label"], lookup["resultHeading"]) == ("Find a visit", "Match"), lookup
++        assert lookup["responses"] == ["first", "second"], lookup
++        worker, greeting, shout = lookup["extras"]
+         username = {"kind": "term", "term": {"kind": "session-context", "field": "username"}}
+         assert worker["name"] == "worker" and worker["expression"] == username, worker
+         assert greeting["name"] == "greeting" and greeting["formula"] == {
+             "kind": "concat", "parts": [{"kind": "term", "term": {"kind": "literal", "value": "Hi "}}, username],
+         }, greeting
++        assert shout["name"] == "shout" and shout["formula"] == {
++            "kind": "call", "fn": "upper-case", "args": [{"kind": "term", "term": {"kind": "literal", "value": "hello"}}],
++        }, shout
++        assert greeting["uuid"] and shout["uuid"] and greeting["uuid"] != shout["uuid"], lookup
+         if not worker_column:
+             assert not [column for column in config["columns"] if column["kind"] == "calculated"], config
+             listed = [column for column in config["columns"] if not column.get("notOnList")]
+@@ -249,6 +261,9 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
+         assert (current.unique_id, current.xmlns, current.name["en"]) == (original.unique_id, original.xmlns, title)
+         kept = menu.case_details.short
+         assert kept.lookup_enabled and kept.lookup_extras == WORKER_EXTRAS
++        assert kept.lookup_action == ACTION and not kept.lookup_autolaunch
++        assert kept.lookup_name == "Find a visit" and kept.lookup_field_header == {"en": "Match"}
++        assert kept.lookup_responses == LOOKUP["lookup_responses"]
+         assert [(column.field, column.format) for column in kept.columns] == columns
+         if tile:
+             [cell] = kept.columns
+@@ -259,6 +274,7 @@ def publish_worker_lookup(state, driver, app_id, menu_id, *, tile, supplied, lab
+ 
+     def publish(application, stage, title, *, generated):
+         stored = application["modules"][0]["case_details"]
++        assert stored["short"]["lookup_extras"] == WORKER_EXTRAS, stored["short"]
+         columns = [(column["field"], column["format"]) for column in stored["short"]["columns"]]
+         if generated:
+             assert columns == [("name", "plain"), (NOVA_SESSION_COLUMN, "invisible")], columns
