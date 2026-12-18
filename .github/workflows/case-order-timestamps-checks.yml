@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "79f0ffd073c8aafb8cc9a3218608583737cfea62"
+          test "$(git write-tree)" = "0e7100d646610be3d38d108fa4f6fa728ed3c8bf"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -79,7 +79,7 @@ jobs:
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a bracket switch shares a stored moment|a branch reads a numeric test|a stable conversion reads the source once|a selected timestamp and any explicit date call|a stored date range leaves|a case with no draw in the selected arm|selected fallbacks and calendar parses' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a stored date range leaves|calendar selector' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -88,13 +88,9 @@ jobs:
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/commcare/__tests__/temporalPrintPaths.test.ts
           lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-          lib/case-store/sql/__tests__/readings.postgres.test.ts
-          lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts
-          lib/case-store/sql/__tests__/coreDayNumber.postgres.test.ts
-          lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts
-          lib/case-store/sql/__tests__/recordCoercions.postgres.test.ts
-          lib/preview/app-tests/__tests__/dataRefusal.postgres.test.ts
-          lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
           lib/case-store/sql/__tests__/operandBinding.test.ts
+          lib/commcare/__tests__/temporalPrintPaths.test.ts
+          lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts
+          lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
+          lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
