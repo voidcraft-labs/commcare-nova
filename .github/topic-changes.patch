@@ -1,68 +1,402 @@
-diff --git a/proof/checks/test_column_choice_wording.py b/proof/checks/test_column_choice_wording.py
-index fbfbe9871..fbd5c568a 100644
---- a/proof/checks/test_column_choice_wording.py
-+++ b/proof/checks/test_column_choice_wording.py
-@@ -247,6 +247,63 @@ def _next_publish(a, b, before, after, places):
-     return rows, changes.declared(document, "proof2", rows, sites=replay)[0]
+diff --git a/lib/commcare/reader/CLAUDE.md b/lib/commcare/reader/CLAUDE.md
+index cdd2d98f4..4500588e5 100644
+--- a/lib/commcare/reader/CLAUDE.md
++++ b/lib/commcare/reader/CLAUDE.md
+@@ -980,14 +980,14 @@ or Register button's label, a Search field's label) holding a `${` that screen s
+ `application-and-settings/name-or-label-holding-a-placeholder-a-screen-fills`; and one holding a
+ character XML 1.0 cannot carry, which the gate admits in no app text (`APP_TEXT_UNREPRESENTABLE`),
+ under `application-and-settings/app-text-holding-a-character-xml-cannot-carry`.
+-For a choice label, interval message or calculation text the reader matches the exact field spelling and
+-position stored on that screen (`caseList/fieldWords.ts::sourceChoiceWordings`). HQ removes
+-`#` and `=` from a locale key but preserves surrounding spaces. A different spelling in
+-Nova's output moves the active wording under `column-choice-wording-rekeyed`. A key read
+-only after that move cannot displace the saved wording or supply a missing one.
+-Each text in a calculated field keeps its MappingItem key during the read.
+-The matching uses that key and the text's identity, separately on each screen,
+-even if a publish gives the variable a new name.
++For a choice label, ID mapping label, interval message or calculation text the reader matches
++the exact field spelling and position stored on that screen, including positions taken by
++unused filter columns (`caseList/fieldWords.ts::sourceChoiceWordings`). HQ removes `#` and
++`=` from a locale key but preserves surrounding spaces. For each mapping or calculation text,
++the reader pairs its saved MappingItem key with the text's identity separately on each screen.
++When a publish changes the field spelling, column position or variable name, the active wording
++moves under `column-choice-wording-rekeyed`. A key read only after that move cannot displace
++the saved wording or supply a missing one.
  
+ No generated key folds into the text its output is based on: a fold would change every other
+ place that text feeds. A key one of the document's generated wording units writes
+diff --git a/lib/commcare/reader/__tests__/heldTexts.test.ts b/lib/commcare/reader/__tests__/heldTexts.test.ts
+index 7fa961054..4d846b1a4 100644
+--- a/lib/commcare/reader/__tests__/heldTexts.test.ts
++++ b/lib/commcare/reader/__tests__/heldTexts.test.ts
+@@ -22,6 +22,7 @@
+  * as a respelling, or a respelling recorded as a change workers see; a blank translation of a text
+  * whose role allows one filled with the source's text.
+  */
++import { createHash } from "node:crypto";
+ import AdmZip from "adm-zip";
+ import { produce } from "immer";
+ import { describe, expect, it } from "vitest";
+@@ -1845,6 +1846,76 @@ describe("an app translation over a choice's label", () => {
+ 		};
+ 	};
  
-+@pytest.mark.parametrize("records", [False, True])
-+def test_the_second_details_tab_owns_its_first_field_and_only_a_records_tab_can_sort_it(records):
-+    def example(field, key, piece):
-+        body = app(field, {key: "Actif"})
-+        column(body)["enum"][0]["key"] = piece
-+        details = body["modules"][0]["case_details"]
-+        detail = details["long"] = details.pop("short")
-+        tab = {"starting_index": 1, "header": {"en": "Village"}}
-+        detail["tabs"] = [{"starting_index": 0, "header": {"en": "Name"}}, tab]
-+        nodeset = ""
-+        if records:
-+            tab.update(has_nodeset=True, nodeset="instance('villages')/villages/village")
-+            nodeset = f' nodeset="{tab["nodeset"]}"'
-+        files = _one_choice_build(field, key)
-+        suite = files["suite.xml"].replace(
-+            "<field/>",
-+            '<detail><title><text><locale id="m0.case_long.tab.1.title"/></text></title><field/></detail>'
-+            f'<detail{nodeset}><title><text><locale id="m0.case_long.tab.2.title"/></text></title>',
-+        ).replace("</suite>", "</detail></suite>")
-+        if not records:
-+            suite = suite.split("<sort")[0] + suite.split("</sort>")[1]
-+        files["suite.xml"] = suite
-+        return body, files
++	it.each(["removed filter", "shortened worker path", "rewritten rule"])(
++		"keeps the saved ID mapping label through a %s",
++		async (change) => {
++			const body = exportedBody(mappingDoc());
++			const details = get(body, ["modules", 0, "case_details"]) as JsonObject;
++			const columns = (screen: string) =>
++				get(details, [screen, "columns"]) as JsonObject[];
++			const short = columns("short");
++			const long = columns("long");
++			let field = "notes";
++			let published = field;
++			let variable = "ka";
++			if (change === "removed filter") {
++				long.splice(1, 0, { ...long[0], format: "filter", field: "dob" });
++			} else if (change === "shortened worker path") {
++				field = "user/step/area";
++				published = "user/area";
++				for (const detail of [short, long]) detail[1].field = field;
++			} else {
++				// Results keeps the literal key. Details stores the same test
++				// as an expression, so HQ hashes its key before localizing it.
++				for (const detail of [short, long])
++					detail[1].format = "conditional-enum";
++				const key = ". = 'a'";
++				set(long[1], ["enum", 0, "key"], key);
++				variable = `h${createHash("md5").update(key).digest("hex").slice(0, 8)}`;
++			}
++			const stem = `m0.case_long.case_${field}_${long.length}`;
++			const source = `${stem}.enum.${variable}`;
++			const target = `m0.case_long.case_${published}_2.enum.ka`;
++			const results = target.replace("case_long", "case_short");
++			const translations = body.translations as Record<string, JsonObject>;
++			translations.fr = { ...translations.fr, [target]: "Unused" };
++			const inactive = await readOptions(structuredClone(body));
++			const inactiveFrench = expandDoc(inactive.doc).translations?.fr;
++			expect(inactiveFrench?.[target]).toBeUndefined();
++			expect(localAppStringTable(inactive.doc, []).languages.fr[target]).toBe(
++				"Alpha",
++			);
 +
-+    first, second = "active", "nova_text_0000000000"
-+    old = OLD.replace("case_short", "case_long").replace(second, first)
-+    new = NEW.replace("case_short", "case_long")
-+    a, before = example(ORIGINAL.replace(second, first), old, first)
-+    b, after = example(PUBLISHED, new, second)
-+    places = (OWNER.replace("short", "long"), f"/app/translations/fr/{old}", f"/app/translations/fr/{new}")
-+    rows, held = _next_publish(a, b, before, after, places)
-+    suite = [row for row in rows if row.artifact == "suite.xml"]
-+    assert len(suite) == 3 * (1 + records)
-+    assert all(row.at.startswith("/suite/detail[@id=m0_case_long]/detail[2]/field[1]/") for row in suite)
-+    assert held == rows, json.dumps([changes.Row(row.check, "*suite.xml", row.path, row.kind).as_json()
-+                                     for row in suite])
-+    xml = after["suite.xml"]
-+    for wrong in (
-+        xml.replace(".tab.2.title", ".tab.1.title"),
-+        xml.replace("<field><template>", "<field/><field><template>"),
-+        xml.replace('id="m0_case_long"', 'id="m0_search_long"'),
-+    ):
-+        assert not _next_publish(a, b, before, {**after, "suite.xml": wrong}, places)[1]
-+    if records:
-+        template, sort = xml.split("<sort")
-+        for wrong in (sort.replace(new, old), sort.replace("'a'", "'b'"), sort.replace("string", "int")):
-+            assert not _next_publish(a, b, before, {**after, "suite.xml": template + "<sort" + wrong}, places)[1]
-+        # A sort on an ordinary tab cannot borrow permission from another tab.
-+        for body in (a, b):
-+            first_tab, second_tab = body["modules"][0]["case_details"]["long"]["tabs"]
-+            first_tab.update(has_nodeset=True, nodeset=second_tab.pop("nodeset"))
-+            second_tab["has_nodeset"] = False
-+        assert not _next_publish(a, b, before, after, places)[1]
-+    b["modules"][0]["case_details"]["long"]["tabs"][1]["starting_index"] = 0
-+    assert not _next_publish(a, b, before, after, places)[1]
++			translations.fr[source] = "Actif";
++			if (change === "rewritten rule") translations.fr[results] = "Liste";
++			let draft = await readOptions(body);
++			for (let publish = 0; publish < 2; publish++) {
++				const sent = exportedBody(draft.doc);
++				const french = (sent.translations as Record<string, JsonObject>).fr;
++				expect(french[source]).toBeUndefined();
++				expect(french[target]).toBe("Actif");
++				const local = localAppStringTable(draft.doc, []).languages.fr;
++				expect(local[target]).toBe("Actif");
++				expect(local[results]).toBe(
++					change === "rewritten rule" ? "Liste" : "Alpha",
++				);
++				const moves = draft.facts.sameStateRewrites
++					.filter((row) => row.register === "column-choice-wording-rekeyed")
++					.map((row) => row.path);
++				expect(moves).toEqual(
++					publish === 0
++						? [
++								`/modules/0/case_details/long/columns/${long.length - 1}/field`,
++								`/translations/fr/${source.replaceAll("/", "~1")}`,
++								`/translations/fr/${target.replaceAll("/", "~1")}`,
++							]
++						: [],
++				);
++				if (publish === 0) draft = await readOptions(sent);
++			}
++		},
++	);
 +
+ 	it.each(["nova_text_0000000000", "flag"])(
+ 		"keeps each screen's active translation when a calculation remints %s",
+ 		async (key) => {
+diff --git a/lib/commcare/reader/assemble.ts b/lib/commcare/reader/assemble.ts
+index 50e4bb4de..e496870be 100644
+--- a/lib/commcare/reader/assemble.ts
++++ b/lib/commcare/reader/assemble.ts
+@@ -2210,7 +2210,13 @@ function decideGeneratedKeys(
+ 			});
+ 		}
+ 	const movedDestinations = new Map<string, SourceWordingRoute>();
+-	const choiceWording = sourceChoiceWordings(ctx, table, units, menuPositions);
++	const choiceWording = sourceChoiceWordings(
++		ctx,
++		doc,
++		table,
++		units,
++		menuPositions,
++	);
+ 	const movedLocales = new Set<string>();
+ 	const accountedImages = new Set<HeldTranslationKey>();
+ 	for (const { held, target } of left) {
+diff --git a/lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts b/lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
+index 3c185f3ae..12e507bf4 100644
+--- a/lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
++++ b/lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts
+@@ -33,7 +33,7 @@ import {
+ 	makeTranslationUnitId,
+ 	translationSourceFingerprint,
+ } from "@/lib/domain/localization";
+-import { columnSort } from "@/lib/domain/modules";
++import { columnSort, linkColumn } from "@/lib/domain/modules";
+ import { type ProseTemplate, proseText } from "@/lib/domain/prose";
+ import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+ import { exportedBody, inputFor } from "../../__tests__/novaExport";
+@@ -1004,6 +1004,30 @@ describe("a plain column over a property select questions write", () => {
+ 		).toBe("Sano");
+ 	});
+ 
++	it("accounts for a Web Apps property on both copies of a linked column", async () => {
++		const field = "aᲐprobe";
++		const doc = editDoc(patients([option("well", "Well"), option("sick", "Sick")], new Map()), (draft) => {
++			draft.caseTypes?.[0].properties.push({ name: field, label: proseText("Site"), data_type: "text" });
++			const config = draft.modules[draft.moduleOrder[0]].caseListConfig;
++			if (!config) throw new Error("Expected the patient list.");
++			const column = linkColumn(testUuid("web-site"), field, "Site", "Open");
++			config.columns.push(column);
++			config.listColumnOrder.push(column.uuid);
++			config.detailColumnOrder.push(column.uuid);
++		});
++		const outcome = readHqApp(await inputFor(exportedBody(doc), {
++			appStrings: (app) => localAppStringTable(app, []),
++			recordDialect: recordDialectRoundTrip,
++		}), {claims:"full"});
++		expect(outcome.defects).toEqual([]);
++		if (outcome.kind !== "read") throw new Error(JSON.stringify(outcome.findings));
++		expect(outcome.draft.declaration).toMatchObject({ kind: "choices", choices: [{ runsOnlyOn: "web-apps" }] });
++		expect([...outcome.claims.records()].filter((row) => row.entry === "expressions-and-data/web-apps-case-property-read").map((row) => row.where).sort()).toEqual([
++			"/modules/0/case_details/long/columns/1/field",
++			"/modules/0/case_details/short/columns/1/field",
++		]);
++	});
 +
- @pytest.mark.parametrize("target", ["case_short", "search_short"])
- def test_case_and_search_share_only_the_same_disclosed_physical_field(target):
-     old, new = (key.replace("case_short", target) for key in (OLD, NEW))
+ 	it("accounts for each stored choice formula and attribute without inventing a formula for a saved value", async () => {
+ 		const doc = editDoc(
+ 			patients([option("well", "Well"), option("sick", "Sick")], new Map()),
+diff --git a/lib/commcare/reader/caseList/columns.ts b/lib/commcare/reader/caseList/columns.ts
+index 7b0a1ffac..df3251887 100644
+--- a/lib/commcare/reader/caseList/columns.ts
++++ b/lib/commcare/reader/caseList/columns.ts
+@@ -27,6 +27,7 @@ import { COMMCARE_DATE_PATTERN_REGEX } from "@/lib/domain/commCareDatePattern";
+ import { literal, term } from "@/lib/domain/expression";
+ import { columnDisplayCaseType } from "@/lib/domain/expression/detailRowScope";
+ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
++import { nameNeedsWebApps } from "@/lib/domain/portableName";
+ import type { ColumnRecordSource } from "@/lib/domain/modules";
+ import {
+ 	CASE_MAP_LAYER_KINDS,
+@@ -70,6 +71,7 @@ import {
+ 	take,
+ } from "../claims";
+ import type { DraftModule, ReadContext } from "../context";
++import { EXPRESSION_CLAIMS } from "../expressions/findings";
+ import { instanceIdsRead } from "../expressions/surfaceUses";
+ import {
+ 	heldText,
+@@ -1847,6 +1849,13 @@ export function readDetailColumn(
+ 		// once per stored field, before List and Details can be joined.
+ 		const field = fieldOf(column);
+ 		if (field.xpath) {
++			if (nameNeedsWebApps(reading.column.field))
++				ctx.accounting.claimEntry(
++					{ json: column, key: "field" },
++					EXPRESSION_CLAIMS.webCasePropertyRead.entry,
++					"schema:DetailColumn.field",
++					column.place,
++				);
+ 			ctx.pending.register(
+ 				{
+ 					ref: {
+diff --git a/lib/commcare/reader/caseList/fieldWords.ts b/lib/commcare/reader/caseList/fieldWords.ts
+index 87bd64a1c..4c55a21bf 100644
+--- a/lib/commcare/reader/caseList/fieldWords.ts
++++ b/lib/commcare/reader/caseList/fieldWords.ts
+@@ -8,6 +8,7 @@
+  */
+ 
+ import type { BlueprintDoc, TranslationUnitId, Uuid } from "@/lib/domain";
++import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
+ import type { TranslationUnit } from "@/lib/domain/translationUnits";
+ import { storedColumnLocaleBase } from "../../suite/case-list/columns";
+ import { keyAsVariable } from "../../suite/case-list/keyVariable";
+@@ -65,13 +66,14 @@ export function columnFieldWordsRead(
+ }
+ 
+ /**
+- * HQ builds a translatable enum's locale names from the stored expression.
+- * Two expressions the reader accepts as the same calculation can still name
++ * HQ builds an enum's locale names from the stored field, position and key.
++ * Two spellings the reader accepts as the same column or rule can still name
+  * different strings. Join each output to its own physical screen and position.
+  * Index whole stems once, never the long expression repeated per choice.
+  */
+ export function sourceChoiceWordings(
+ 	ctx: ReadContext,
++	doc: BlueprintDoc,
+ 	table: AppStringTable,
+ 	units: ReadonlyMap<TranslationUnitId, TranslationUnit>,
+ 	positions: ReadonlyMap<Uuid, number>,
+@@ -82,12 +84,18 @@ export function sourceChoiceWordings(
+ 				field: string;
+ 				position: number;
+ 				owner: string;
++				keys: ReadonlyMap<TranslationUnitId, string>;
+ 		  }
+ 		| undefined
+ 	>;
+ 	const stored = new Map<Uuid, Stored>();
+ 	const readings = caseListReadings(ctx);
+ 	for (const reading of readings.values()) {
++		const held = new Map(
++			(doc.modules[reading.module.uuid]?.caseListConfig?.columns ?? []).map(
++				(column) => [column.uuid, column],
++			),
++		);
+ 		for (const screen of ["short", "long"] as const) {
+ 			const detail = reading[screen];
+ 			const columns = detail.peek("columns");
+@@ -96,14 +104,28 @@ export function sourceChoiceWordings(
+ 				const uuid = reading.uuids[index];
+ 				const at = column[screen];
+ 				if (uuid === undefined || column.carrier || at === undefined) return;
+-				const kind = column.proposal.column.kind;
+-				if (kind !== "plain" && kind !== "interval" && kind !== "calculated")
+-					return;
+ 				const raw = columns[at];
+-				if (
+-					!isJsonObject(raw) ||
++				if (!isJsonObject(raw) || typeof raw.field !== "string") return;
++				const built = held.get(uuid);
++				let keys = reading.calculationTextKeys;
++				if (built?.kind === "id-mapping") {
++					if (raw.format !== "enum" && raw.format !== "conditional-enum")
++						return;
++					if (!Array.isArray(raw.enum)) return;
++					// The same ordered rules may be stored under different keys on
++					// Results and Details. Match each saved key to its label's identity.
++					const labels = new Map<TranslationUnitId, string>();
++					for (const [index, row] of built.mapping.entries()) {
++						const item = raw.enum[index];
++						if (isJsonObject(item) && typeof item.key === "string")
++							labels.set(caseMappingTextUnit(uuid, row, "mapping"), item.key);
++					}
++					keys = labels;
++				} else if (
+ 					raw.format !== "translatable-enum" ||
+-					typeof raw.field !== "string"
++					(built?.kind !== "plain" &&
++						built?.kind !== "interval" &&
++						built?.kind !== "calculated")
+ 				)
+ 					return;
+ 				const pair = stored.get(uuid) ?? { short: undefined, long: undefined };
+@@ -111,6 +133,7 @@ export function sourceChoiceWordings(
+ 					field: raw.field,
+ 					position: at + 1,
+ 					owner: `${detail.pointer}/columns/${at}/field`,
++					keys,
+ 				};
+ 				stored.set(uuid, pair);
+ 			});
+@@ -134,20 +157,6 @@ export function sourceChoiceWordings(
+ 		const unit = units.get(id);
+ 		if (unit?.owner.kind !== "case-list-column") continue;
+ 		const { moduleUuid, columnUuid } = unit.owner;
+-		// A calculated choice retains its text identity, even though the
+-		// next publish can assign a different variable to it.
+-		const base = unit.generated?.base;
+-		const saved =
+-			base === undefined
+-				? undefined
+-				: readings.get(moduleUuid)?.calculationTextKeys.get(base);
+-		if (saved !== undefined) {
+-			const names = suffixes.get(local) ?? new Map<string, string>();
+-			names.set(`.enum.${keyAsVariable(saved)}`, key.slice(local.length));
+-			suffixes.set(local, names);
+-		}
+-		if (seen.has(local)) continue;
+-		seen.add(local);
+ 		const menu = positions.get(moduleUuid);
+ 		const role = unit.generated?.role;
+ 		const screen =
+@@ -156,6 +165,17 @@ export function sourceChoiceWordings(
+ 			role === "searchRows" || role === "searchDetails" ? "search" : "case";
+ 		const source = stored.get(columnUuid)?.[screen];
+ 		if (menu === undefined || !source) continue;
++		// A calculation or mapping retains its text identity even when the
++		// next publish assigns the text a different variable.
++		const base = unit.generated?.base;
++		const saved = base === undefined ? undefined : source.keys.get(base);
++		if (saved !== undefined) {
++			const names = suffixes.get(local) ?? new Map<string, string>();
++			names.set(`.enum.${keyAsVariable(saved)}`, key.slice(local.length));
++			suffixes.set(local, names);
++		}
++		if (seen.has(local)) continue;
++		seen.add(local);
+ 		const destination = table.optionLocaleStems?.get(local) ?? local;
+ 		const stem = storedColumnLocaleBase(
+ 			target,
+diff --git a/lib/preview/engine/__tests__/caseReadChoreography.test.ts b/lib/preview/engine/__tests__/caseReadChoreography.test.ts
+index 6dce6092a..33c84da3e 100644
+--- a/lib/preview/engine/__tests__/caseReadChoreography.test.ts
++++ b/lib/preview/engine/__tests__/caseReadChoreography.test.ts
+@@ -221,6 +221,41 @@ describe("readCases boundary interleaving", () => {
+ 		).toEqual(active);
+ 	});
+ 
++	it("reads the linked default sort for Quick Filter even outside the named tile slots", async () => {
++		const placed = NAMED_TILE_SLOTS.map((slot) =>
++			plainColumn(testUuid(slot), "case_name", slot),
++		);
++		const town = plainColumn(testUuid("town"), "town", "Town", {
++			via: [{ identifier: "parent" }], visibleInDetail: false,
++		});
++		const config = resolveCaseListConfig({
++			columns: [town, ...placed], searchInputs: [],
++			tile: {
++				namedSlots: namedTileSlotsSchema.parse(
++					Object.fromEntries(NAMED_TILE_SLOTS.map((slot, i) => [slot, placed[i].uuid])),
++				),
++			},
++		});
++		const doc = buildDoc({
++			caseTypes: [
++				{ name: "household", properties: [{ name: "town", label: "Town" }] },
++				{ name: "patient", parent_type: "household", properties: [{ name: "case_name", label: "Name" }] },
++			],
++			modules: [{ name: "Clients", caseType: "patient", caseListMenuItem: {}, caseListConfig: config }],
++		});
++		const order = previewCaseStoreOrder(
++			{ ...doc.modules[doc.moduleOrder[0]], caseType: "patient" },
++			doc, config, "en", undefined, "case", "android",
++		);
++		expect(order.plan.workerSortFields?.map((field) => field.ruleColumn)).toContain(town.uuid);
++		const query = vi.fn<CaseStore["query"]>().mockResolvedValue([]);
++		await readCases(
++			{ count: vi.fn(), query, queryGrouped: vi.fn() },
++			{ appId: APP_ID, caseType: "patient", caseListConfig: config, reading: CASEDB_READING, tileGrouping: "flat", order },
++		);
++		expect(query.mock.calls[0][0].related?.map((read) => read.uuid)).toEqual([town.uuid]);
++	});
++
+ 	it("keeps inline result calculations out of ordinary record projections and order", async () => {
+ 		const uuid = testUuid("result-only-village");
+ 		const expression = term(prop("patient", "village"));
+diff --git a/lib/preview/engine/caseDataBindingHelpers.ts b/lib/preview/engine/caseDataBindingHelpers.ts
+index 3f0893751..1f3c211b2 100644
+--- a/lib/preview/engine/caseDataBindingHelpers.ts
++++ b/lib/preview/engine/caseDataBindingHelpers.ts
+@@ -436,7 +436,7 @@ function runtimeRelatedReads(
+ 	return config.columns.flatMap((column): RelatedRead[] => {
+ 		if (column.kind === "calculated") return [];
+ 		if (columnReadsDetailTabRow(config, column)) return [];
+-		if (column.sort === undefined && !caseListColumnRuns(column, config))
++		if (column.sort === undefined && !ruleColumns?.has(column.uuid) && !caseListColumnRuns(column, config))
+ 			return [];
+ 		const distance =
+ 			column.kind === "worker-distance" &&
