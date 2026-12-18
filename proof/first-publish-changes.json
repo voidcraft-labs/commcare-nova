@@ -1683,6 +1683,65 @@
 				"check": "source",
 				"artifact": "app.json",
 				"path": "/modules/*/case_details/*/columns/*/field"
+			},
+			{
+				"check": "source",
+				"artifact": "app.json",
+				"path": "/modules/*/case_details/*/columns/*/enum/*/key"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/template[*]/text[*]/xpath[*]/@function",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/template[*]/text[*]/xpath[*]/variable[*]/@name",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/template[*]/text[*]/xpath[*]/variable[*]/locale[*]/@id",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/sort[*]/text[*]/xpath[*]/@function",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/sort[*]/text[*]/xpath[*]/variable[*]/@name",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*suite.xml",
+				"path": "/suite/detail[@id=*]/field[*]/sort[*]/text[*]/xpath[*]/variable[*]/locale[*]/@id",
+				"kind": "changed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*app_strings:*",
+				"path": "/m*.*.*_*_*.enum.*",
+				"kind": "removed"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*app_strings:*",
+				"path": "/m*.*.*_*_*.enum.*",
+				"kind": "added"
+			},
+			{
+				"check": "proof2",
+				"artifact": "*app_strings:*",
+				"path": "/m*.*.*_*_*.enum.*",
+				"kind": "changed"
 			}
 		]
 	},

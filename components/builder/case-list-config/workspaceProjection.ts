@@ -23,7 +23,10 @@ import {
 	orderedColumns,
 } from "@/lib/domain";
 import { detailTabMembership } from "@/lib/domain/detailTabs";
-import { detailWalkTabs } from "@/lib/domain/expression/detailRowScope";
+import {
+	detailWalkTabs,
+	tabOnReveal,
+} from "@/lib/domain/expression/detailRowScope";
 
 export type CaseDisplaySurface = "list" | "detail";
 
@@ -140,7 +143,18 @@ export function removeColumnFromDisplay(
 		if (column.uuid !== uuid) return column;
 		const action = hideColumnControl(column, surface, tile);
 		if (action.disabledReason) return column;
-		if (surface === "detail") return { ...column, visibleInDetail: false };
+		if (surface === "detail")
+			return {
+				...column,
+				visibleInDetail: false,
+				// An unsorted field hidden on a tile emits no Results field.
+				// Keep the record it reads when its last display goes away.
+				...(tile &&
+					column.visibleInList === false &&
+					!column.sort &&
+					column.kind !== "calculated" &&
+					!column.readFrom && { notOnList: true as const }),
+			};
 		return {
 			...column,
 			visibleInList: false,
@@ -240,13 +254,16 @@ export function deleteColumnDisabledReason(
 
 /** Results reads the selected case. A hidden link that reads a tab's
  * records can be restored to Details without changing its meaning. */
-export function resultsLinkDisabledReasons(config: CaseListConfig) {
+export function resultsLinkDisabledReasons(
+	config: CaseListConfig,
+	choices?: DetailChoiceGuards,
+) {
 	const reasons = new Map<Uuid, string>();
 	if (!config.detailTabs) return reasons;
 	const walks = detailWalkTabs(config);
 	for (const column of config.columns) {
 		if (!column.notOnList || !hiddenDetailWalk(column)) continue;
-		const tab = walks.get(column.uuid);
+		const tab = tabOnReveal(config, column.uuid, choices, walks);
 		if (tab?.rowSource)
 			reasons.set(
 				column.uuid,

@@ -878,7 +878,7 @@ it.each([
 						slot === "required"
 							? "CASE_LIST_SEARCH_INPUT_REQUIRED_CONDITION_TYPE_ERROR"
 							: "CASE_LIST_SEARCH_INPUT_VALIDATION_RULE_TYPE_ERROR",
-					details: { checkCode: "operation-context-value" },
+					details: { checkCode: "arm-unavailable" },
 				},
 			],
 		});
@@ -919,8 +919,8 @@ it.each([
 		undefined,
 		{ checkReason: "search-required-property-period" },
 	],
-	["required", "Აprobe", undefined, { checkCode: "operation-context-value" }],
-	["validation", "Აprobe", undefined, { checkCode: "operation-context-value" }],
+	["required", "Აprobe", undefined, { checkCode: "arm-unavailable" }],
+	["validation", "Აprobe", undefined, { checkCode: "arm-unavailable" }],
 	["required", "phone", true, { checkCode: "row-scope" }],
 	["validation", "phone", true, { checkCode: "row-scope" }],
 ] as const)(

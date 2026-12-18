@@ -466,6 +466,7 @@ export function canReuseColumnProperty(
 					column.kind === kind ? column : { kind },
 					ctx,
 					column.via,
+					column.readFrom,
 				))
 	);
 }

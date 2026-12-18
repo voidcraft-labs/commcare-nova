@@ -7,6 +7,12 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formerTabs } from "@/lib/domain/columnOptionOwners";
+import {
+	type DetailChoiceGuard,
+	type DetailChoiceGuards,
+	detailChoiceGuards,
+	includeSharedChoiceMenus,
+} from "@/lib/domain/detailChoiceGuards";
 import { type DetailTab, detailTabMembership } from "@/lib/domain/detailTabs";
 import type { Expression } from "@/lib/domain/expression";
 import {
@@ -16,12 +22,6 @@ import {
 } from "@/lib/domain/expression/detailRowScope";
 import { columnAddMutation } from "./caseListColumnMutations";
 import { deepEqual } from "./deepEqual";
-import {
-	type DetailChoiceGuard,
-	type DetailChoiceGuards,
-	detailChoiceGuards,
-	includeSharedChoiceMenus,
-} from "./detailChoiceGuards";
 import { withDetailFieldLayout } from "./detailFieldVisibility";
 import { sequenceMovesTo } from "./mutations/sequence";
 import type { Mutation } from "./types";
@@ -228,7 +228,7 @@ export function reorderDetailTabFields(
 export {
 	type DetailChoiceGuards,
 	detailChoiceGuards,
-} from "./detailChoiceGuards";
+} from "@/lib/domain/detailChoiceGuards";
 
 /** The saved Details position still supplies the wording and the row a
  * reveal will read, even when Results reads the same link from the menu. */

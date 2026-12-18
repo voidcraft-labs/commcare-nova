@@ -188,6 +188,25 @@ if (scenario.startsWith("search"))
 	config.searchInputs = [
 		simpleSearchInputDef(searchId, "name", "Name", "text", "case_name"),
 	];
+if (scenario === "search-read-only-name") {
+	caseTypes[0].properties.push({
+		name: "_number",
+		label: proseText("Number"),
+		data_type: "text",
+	});
+	config.searchInputs = [
+		advancedSearchInputDef(
+			searchId,
+			"number",
+			"Number",
+			"text",
+			whenInput(
+				input(searchId),
+				eq(prop("patient", "_number"), input(searchId)),
+			),
+		),
+	];
+}
 if (scenario === "search-direct-parent")
 	config.searchInputs = [
 		simpleSearchInputDef(

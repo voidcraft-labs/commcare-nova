@@ -5,6 +5,7 @@
 // catalog's parent chain, and the column's own walk where none of those is
 // it. Pure, so the picker's offer is a function of the catalog alone.
 
+import { freeze } from "immer";
 import {
 	type BlueprintDoc,
 	type CaseType,
@@ -12,6 +13,7 @@ import {
 	type ColumnVia,
 	columnPropertyCaseType,
 	type PropertyColumn,
+	plainColumn,
 	sameColumnVia,
 	USERCASE_CASE_TYPE,
 	type UserProperty,
@@ -21,25 +23,66 @@ import {
 	CASE_LIST_LINK_NAME_PATTERN,
 	declaredCaseRelations,
 } from "@/lib/domain/caseRelations";
+import { caseTypeIn } from "@/lib/domain/caseTypes";
 import { columnRelations } from "@/lib/domain/columnRelation";
 import { withStandardCaseProperties } from "@/lib/domain/expression/context";
-import { detailColumnCaseType } from "@/lib/domain/expression/detailRowScope";
+import {
+	columnCaseScopes,
+	detailColumnRowScope,
+} from "@/lib/domain/expression/detailRowScope";
 import { humanizeId } from "@/lib/domain/idSlug";
+import { menuRecordTypes } from "@/lib/domain/modules";
 import { usercaseCaseType } from "@/lib/domain/usercase";
 import type { CaseDisplaySurface } from "./workspaceProjection";
 
-/** A shared column can read a different row on each screen. A link starts
- * at that row. A table row has no case properties to offer. */
-export function columnEditorCaseType(
+/** The active row supplies the wording. Resolve the same link independently
+ * from every other row that will read the selected property. */
+export function columnEditorRows(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid | undefined,
 	listCaseType: string,
 	surface: CaseDisplaySurface,
 	column: Column,
-): string {
+	caseTypes: readonly CaseType[],
+) {
 	const menu = moduleUuid && doc.modules[moduleUuid];
-	if (!menu || surface === "list") return listCaseType;
-	return detailColumnCaseType(doc, menu, column, listCaseType) ?? "";
+	if (!menu) return { currentCaseType: listCaseType };
+	const detail = detailColumnRowScope(doc, menu, column);
+	// A table tab cannot read a property of the selected case, even
+	// when the inspector is open on the Results side of a shared field.
+	if (detail && detail.kind !== "case") return { currentCaseType: "" };
+	const currentCaseType =
+		surface === "list" || !detail ? listCaseType : (detail.caseType ?? "");
+	// Ask about a property candidate even when switching from a calculation
+	// or case_id. A hidden tile's sort can start reading Results again.
+	const candidate = plainColumn(column.uuid, "case_name", "", {
+		visibleInDetail: column.visibleInDetail,
+		visibleInList: column.visibleInList,
+		notOnList: column.notOnList,
+		sort: column.sort,
+	});
+	const others = columnCaseScopes(
+		doc,
+		menu,
+		candidate,
+		menuRecordTypes(listCaseType, menu.caseListConfig),
+	).filter((name) => name !== currentCaseType);
+	if (!others.length) return { currentCaseType };
+	// Keep the walk and catalog work outside the loop over properties.
+	const direct = others.map((origin) => caseTypeIn(caseTypes, origin));
+	const paths = new WeakMap<ColumnVia, (CaseType | undefined)[]>();
+	const otherRows = (via: ColumnVia | undefined) => {
+		if (!via) return direct;
+		const known = paths.get(via);
+		if (known) return known;
+		const rows = others.map((origin) => {
+			const name = columnPropertyCaseType({ via }, origin, caseTypes);
+			return name === undefined ? undefined : caseTypeIn(caseTypes, name);
+		});
+		paths.set(via, rows);
+		return rows;
+	};
+	return { currentCaseType, otherRows };
 }
 
 /** Case views may read the worker's own record, including worker information
@@ -55,6 +98,9 @@ export function caseViewWorkerRecord(
 	]);
 	if (!record)
 		throw new Error("The case-view catalog lost the worker’s record.");
+	// This projection owns every declaration and label. Settle them
+	// together so the order picker can share the name index across rows.
+	freeze(record, true);
 	return record;
 }
 

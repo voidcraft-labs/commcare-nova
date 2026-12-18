@@ -25,11 +25,16 @@ import {
 	canBindWorkerColumnField,
 	columnPropertyCaseType,
 } from "@/lib/domain/columnRelation";
+import {
+	type DetailChoiceGuards,
+	detailChoiceGuards,
+} from "@/lib/domain/detailChoiceGuards";
 import { detailTabMembership } from "@/lib/domain/detailTabs";
 import {
 	columnCaseScopes,
 	detailTabCaseTypes,
 	detailWalkTabs,
+	tabOnReveal,
 	usesRetainedDetailTab,
 } from "@/lib/domain/expression/detailRowScope";
 import { moduleCaseListOrderPlan } from "../../../suite/case-list/orderPlanOptions";
@@ -169,6 +174,25 @@ export function nativeDetailNames(
 	moduleUuid: Uuid,
 	doc: BlueprintDoc,
 ): ValidationError[] {
+	return checkDetailNames(mod, moduleUuid, doc);
+}
+
+/** Adding a rule leaves Details in place. Keep the full layout to
+ * resolve the row behind each field, even when checking just the
+ * competing rules on Results. */
+export function orderChoiceNames(mod: Module, doc: BlueprintDoc) {
+	const config = mod.caseListConfig;
+	const details = config && detailPropertyCheck(config, mod, doc);
+	return (candidate: Module, uuid: Uuid) =>
+		checkDetailNames(candidate, uuid, doc, details);
+}
+
+function checkDetailNames(
+	mod: Module,
+	moduleUuid: Uuid,
+	doc: BlueprintDoc,
+	details?: ReturnType<typeof detailPropertyCheck>,
+): ValidationError[] {
 	const config = mod.caseListConfig;
 	if (!config) return [];
 	const needsCheck = (column: Column) =>
@@ -200,7 +224,7 @@ export function nativeDetailNames(
 	}
 
 	const errors: ValidationError[] = [];
-	const usesProperty = detailPropertyCheck(config, mod, doc);
+	const usesProperty = details ?? detailPropertyCheck(config, mod, doc);
 	for (const [index, column] of config.columns.entries()) {
 		if (!needsCheck(column)) continue;
 		const raw =
@@ -247,13 +271,16 @@ function detailPropertyCheck(
 	const caseType = detailTabCaseTypes(doc, mod.uuid, mod.caseType);
 	const types = validationContextFor(doc).augmentedCaseTypes;
 	let restored: ReturnType<typeof detailWalkTabs> | undefined;
+	let choices: DetailChoiceGuards | undefined;
 	return (column: Exclude<Column, { kind: "calculated" }>) => {
 		if (column.visibleInDetail === false && column.visibleInList !== false)
 			return false;
 		let tab = membership?.get(column.uuid);
 		if (membership && !tab && usesRetainedDetailTab(column)) {
 			restored ??= detailWalkTabs(config);
-			tab = restored.get(column.uuid);
+			if (doc.localization && column.kind === "plain")
+				choices ??= detailChoiceGuards(doc, mod.uuid);
+			tab = tabOnReveal(config, column.uuid, choices, restored);
 		}
 		// Only a unique destination can supply option labels. An open
 		// relation has no labels, so it needs no projected property catalog.

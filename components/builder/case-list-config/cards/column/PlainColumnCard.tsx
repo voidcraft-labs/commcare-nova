@@ -40,7 +40,7 @@ export function PlainColumnCard({
 	);
 	const labelBlocked =
 		property &&
-		columnPropertyIssue(property, automatic, ctx, value.via) ===
+		columnPropertyIssue(property, automatic, ctx, value.via, value.readFrom) ===
 			"saved-field-sort";
 	const canShowSavedValue =
 		hasColumnPropertyName({ name: value.field }) && isChoice(property);
@@ -64,12 +64,9 @@ export function PlainColumnCard({
 	return (
 		<div className="space-y-4">
 			<ColumnFieldRow
-				expressionField={{ column: value, context: ctx }}
-				via={value.via}
-				readFrom={value.readFrom}
-				showOwner={value.showOwner}
+				column={value}
+				context={ctx}
 				onSourceChange={setSource}
-				field={value.field}
 				onFieldChange={(field) =>
 					setSource(
 						value.via,
@@ -78,7 +75,6 @@ export function PlainColumnCard({
 						field === value.field ? value.showOwner : undefined,
 					)
 				}
-				header={value.header}
 				onHeaderChange={(header) => onChange({ ...value, header })}
 				errors={errors}
 			/>

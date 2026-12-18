@@ -1,7 +1,12 @@
 /** Shared property catalog and display labels for case-list validation. Expression
  * admission is always built from the actual stored slot with slotContext. */
 
-import type { BlueprintDoc, CaseType, Column } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type CaseType,
+	type Column,
+	casePropertyIn,
+} from "@/lib/domain";
 import {
 	type CasePropertyDataType,
 	effectiveDataType,
@@ -150,7 +155,6 @@ function lookupInAugmented(
 	caseType: string,
 	propertyName: string,
 ): CasePropertyDataType | undefined {
-	const ct = augmented.find((c) => c.name === caseType);
-	const property = ct?.properties.find((p) => p.name === propertyName);
+	const property = casePropertyIn(augmented, caseType, propertyName);
 	return property ? effectiveDataType(property) : undefined;
 }

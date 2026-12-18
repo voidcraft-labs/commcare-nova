@@ -1,6 +1,11 @@
 import { isKeptAnswer, partAnswer } from "../answers";
 import type { BlueprintDoc } from "../blueprint";
 import { shortColumnDisplay } from "../caseListOrder";
+import { formerTabs } from "../columnOptionOwners";
+import {
+	type DetailChoiceGuards,
+	detailChoiceGuards,
+} from "../detailChoiceGuards";
 import {
 	type DetailTab,
 	detailTabForColumn,
@@ -53,7 +58,8 @@ export function detailColumnRowScope(
 			? saved
 			: list;
 	const tab =
-		detailTabForColumn(layout, column.uuid) ?? retainedWalkTab(layout, column);
+		detailTabForColumn(layout, column.uuid) ??
+		retainedWalkTab(doc, mod, layout, column);
 	return detailTabRowScope(doc, mod, tab, tables);
 }
 
@@ -188,9 +194,40 @@ export function usesRetainedDetailTab(column: Column): boolean {
 	);
 }
 
-function retainedWalkTab(config: CaseListConfig | undefined, column: Column) {
+const possibleFirstFields = partAnswer(
+	"hidden fields before a records tab",
+	(config: CaseListConfig) => formerTabs(config, detailTabMembership(config)),
+	{ heldWhileDeriving: true },
+);
+
+/** Use the same anchor as withDetailFieldLayout. Earlier apps could
+ * retain the first field immediately before its own tab. Its saved
+ * wording may be the only evidence that it belongs on that tab. */
+export function tabOnReveal(
+	config: CaseListConfig,
+	id: Uuid,
+	choices?: DetailChoiceGuards,
+	walks = detailWalkTabs(config),
+) {
+	return (
+		(choices?.get(id) === "former"
+			? possibleFirstFields(config).get(id)
+			: undefined) ?? walks.get(id)
+	);
+}
+
+function retainedWalkTab(
+	doc: BlueprintDoc,
+	mod: Module,
+	config: CaseListConfig | undefined,
+	column: Column,
+) {
 	if (!config?.detailTabs || !usesRetainedDetailTab(column)) return;
-	return detailWalkTabs(config).get(column.uuid);
+	const choices =
+		doc.localization && column.kind === "plain" && config.detailTabs.length > 1
+			? detailChoiceGuards(doc, mod.uuid)
+			: undefined;
+	return tabOnReveal(config, column.uuid, choices);
 }
 
 /** A shared property must exist in each of its row scopes. A Details-only

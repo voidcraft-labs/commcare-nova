@@ -1144,8 +1144,11 @@ const USER_MESSAGE_BY_CODE: Record<
 		"That change was placed next to something that has moved or disappeared. Reload the app and try again.",
 	MUTATION_TARGET_INVALID: () =>
 		"That change refers to something that has moved, changed type, or disappeared. Reload the app and try again.",
-	MUTATION_CASE_PROPERTY_RENAME_INVALID: () =>
-		"That field-name change conflicts with another case-property change in the same save. Reload the app and make one unambiguous change.",
+	// The gate uses the same repair for Undo and the rename dialog.
+	MUTATION_CASE_PROPERTY_RENAME_INVALID: (e) =>
+		e.details?.reason
+			? e.message
+			: "These case properties can’t be renamed together. You can review their names in Case data.",
 	MUTATION_CASE_OPERATION_INCOMPLETE: () =>
 		"That edit would leave a case change without something its action needs, so nothing was saved. Open the case change, check its action and target, and make the edit again.",
 	MUTATION_FIELD_PATCH_OVERWRITES_EDIT: () =>

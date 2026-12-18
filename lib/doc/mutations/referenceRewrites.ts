@@ -202,7 +202,7 @@ export function rewriteModuleCaseRefs(
 	doc: BlueprintDoc,
 	readRelations: () => readonly CaseType[],
 ): ModuleCaseRefRewrites {
-	const ops = { resolveCaseProperty, caseTypes: doc.caseTypes ?? [] };
+	const ops = { resolveCaseProperty, caseTypes: readRelations() };
 	let columnsRewritten = 0;
 	let astRefsRewritten = 0;
 	for (const slot of MODULE_REFERENCE_SLOTS) {

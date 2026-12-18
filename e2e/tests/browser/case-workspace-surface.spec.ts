@@ -447,6 +447,34 @@ test("native Search chooser filters, recovers focus, and creates the selected ty
 	await expect(trigger).toHaveAttribute("aria-expanded", "false");
 	await expect(trigger).toBeFocused();
 });
+test("replacing a custom Search match names both properties before it changes the target", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}?scenario=search-read-only-name`);
+	const current = async () =>
+		(await savedModule(page)).caseListConfig.searchInputs[0];
+	const original = await current();
+	await page.locator(`[data-case-search-field="${original.uuid}"]`).click();
+	const dialog = page.getByRole("alertdialog");
+	for (const action of ["Cancel", "Replace"]) {
+		await page
+			.getByRole("button", { name: "Search field 1 match: Custom condition" })
+			.click();
+		await page.getByRole("menuitemradio", { name: /Exact value/ }).click();
+		await expect(dialog).toContainText(
+			"This field will search “case_name” instead of “_number”.",
+		);
+		await dialog.getByRole("button", { name: action, exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		if (action === "Cancel") expect(await current()).toEqual(original);
+	}
+	await expect.poll(current).toMatchObject({
+		kind: "simple",
+		property: "case_name",
+		uuid: original.uuid,
+	});
+});
+
 test("direct parent Search keeps its match when a field is renamed or relabeled", async ({
 	page,
 }) => {

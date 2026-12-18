@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from proof.checks import changes, column_choice_wording, source
+from proof.checks.compare.build_files import compare_parsed_builds, parse_build_files
+from proof.rules import RULES
 
 
 CHANGE = changes.COLUMN_CHOICE_WORDING
@@ -121,3 +123,204 @@ def test_wrong_screen_position_option_or_menu_does_not_own_a_move(part, replacem
         assert len(declare(a, b, places)) == 3
         b["modules"][0]["search_config"].update(inline_search=True, auto_launch=True)
         assert not declare(a, b, places)
+
+
+def column(body):
+    return body["modules"][0]["case_details"]["short"]["columns"][1]
+
+
+def test_an_omitted_language_must_use_the_build_fallback_and_still_needs_its_own_disclosure():
+    a, b = app(ORIGINAL, {OLD: "Actif"}), app(PUBLISHED, {NEW: "Actif"})
+    labels = column(b)["enum"][0]["value"]
+    labels["fr"] = "Active"
+    moved = declare(a, b)
+    assert len(moved) == 3
+    assert [d.at for d in source.compare_sources("choices", a, b) if d not in moved] == [
+        "/modules/0/case_details/short/columns/1/enum/0/value/fr",
+    ]
+    labels["fr"] = "Pending"
+    assert not declare(a, b)
+    labels["fr"] = "Active"
+    for body in (a, b):
+        body["langs"].append("es")
+        column(body)["enum"][0]["value"]["es"] = "Activo"
+        body["build_profiles"] = {"second": {"langs": ["es", "fr"]}}
+    assert not declare(a, b)
+
+
+@pytest.mark.parametrize("saved,printed", [(r"Act\nive", "Act\nive"), (r"Act\#ive", "Act#ive"), ("Actif\rrest", "Actif")])
+def test_only_the_spelling_of_the_same_device_text_can_move(saved, printed):
+    a, b = app(ORIGINAL, {OLD: saved, NEW: "Unused"}), app(PUBLISHED, {NEW: printed})
+    moved = declare(a, b)
+    assert len(moved) == 3
+    assert {(row.before, row.after) for row in moved if row.at.startswith("/translations")} == {
+        (saved, None), ("Unused", printed),
+    }
+    assert not declare(a, app(PUBLISHED, {NEW: printed + "!"}))
+    assert not declare(app(ORIGINAL, {OLD: " " + saved}), b)
+    assert not declare(app(ORIGINAL, {OLD: saved + "\rother=Injected"}), b)
+
+
+def test_calculated_text_follows_the_bound_piece_through_a_remint():
+    prior = ["nova_text_0000000000", "nova_text_0000000001"]
+    current = ["case_text_" + c * 32 for c in "ab"]
+
+    def stored(keys, order=(0, 1), literal="a"):
+        field = f"if(_stage = '{literal}', ${keys[order[0]]}, ${keys[order[1]]})"
+        key = f"m0.case_short.case_{field.replace('=', '')}_2.enum.k{keys[0]}"
+        body = app(field, {key: "Actif"})
+        column(body)["enum"] = [
+            {"key": name, "value": {"en": label}} for name, label in zip(keys, ["Active", "Pending"], strict=True)
+        ]
+        return body, f"/app/translations/fr/{key}"
+
+    a, old = stored(prior)
+    b, new = stored(current)
+    places = (OWNER, old, new)
+    moved = declare(a, b, places)
+    assert len(moved) == 5
+    assert {d.at for d in moved if d.at.endswith("/key")} == {
+        f"/modules/0/case_details/short/columns/1/enum/{i}/key" for i in range(2)
+    }
+    for missing in places:
+        assert not declare(a, b, tuple(p for p in places if p != missing))
+    for order in ((1, 0), (0, 0)):
+        other, wrong = stored(current, order)
+        assert not declare(a, other, (OWNER, old, wrong))
+    column(b)["enum"][1]["value"]["en"] = "Inactive"
+    assert not declare(a, b, places)
+    b, new = stored(current)
+    column(b)["enum"].reverse()
+    assert not declare(a, b, places)
+    # An identical literal can read differently after HQ's global substitution.
+    a, old = stored(prior, literal=prior[0])
+    b, new = stored(current, literal=prior[0])
+    assert not declare(a, b, (OWNER, old, new))
+
+
+def test_the_site_keeps_the_full_calculation_once_per_screen_even_with_many_overrides():
+    def stored(start):
+        keys = [f"case_text_{i:032x}" for i in range(start, start + 80)]
+        field = "concat(" + ", ".join("$" + key for key in keys) + ")"
+        body = app(field, {f"m0.case_short.case_{field}_2.enum.k{key}": "Actif" for key in keys})
+        column(body)["enum"] = [{"key": key, "value": {"en": "Active"}} for key in keys]
+        return body, field
+
+    (a, original), (b, emitted) = stored(0), stored(80)
+    evidence = json.dumps(column_choice_wording.move_sites(a, b).as_json()["column_choice_wording"])
+    assert evidence.count(original) == evidence.count(emitted) == 2  # field and locale stem
+    assert evidence.count("Actif") == 160  # both raw values per override
+
+
+@pytest.mark.parametrize("profile", [None, "default-profile"])
+@pytest.mark.parametrize("ordered,remint,shadow", [
+    (False, False, None), (True, False, None), (True, False, "Actif"), (True, True, "Dormant"),
+])
+def test_the_suite_and_every_effective_locale_must_follow_the_same_choice(profile, ordered, remint, shadow):
+    # The override of the first option moves the whole column's locale keys.
+    # A remint reverses the lexical order of the names, not the order of the options.
+    prior = ["nova_text_0000000000", "nova_text_0000000001"]
+    current = ["case_text_" + c * 32 for c in "ba"] if remint else prior
+
+    def stored(field, keys):
+        field = field.replace(", stage)", ", $nova_text_0000000001)")
+        for old, new in zip(prior, keys, strict=True):
+            field = field.replace(old, new)
+        stem = f"m0.case_short.case_{field.replace('=', '')}_2.enum."
+        body = app(field, {stem + "k" + keys[0]: "Actif"})
+        column(body)["enum"] = [
+            {"key": key, "value": {"en": label}} for key, label in zip(keys, ["Active", "Pending"], strict=True)
+        ]
+        return body, stem
+
+    def build(body, stem, *, pending="Pending", dormant=None):
+        expression = column(body)["field"].replace("$", "$k")
+        names = ["k" + entry["key"] for entry in column(body)["enum"]]
+
+        def text(order):
+            variables = "".join(f'<variable name="{name}"><locale id="{stem}{name}"/></variable>' for name in order)
+            return f'<text><xpath function="{expression}">{variables}</xpath></text>'
+
+        sort = f'<sort type="string">{text(names)}</sort>' if ordered else ""
+        suite = (f'<suite><detail id="m0_case_short"><field/><field><template>{text(sorted(names))}</template>'
+                 f'{sort}</field></detail></suite>')
+        prefix = f"{profile}/" if profile else ""
+        extra = f"{destination}={dormant}\n" if dormant is not None else ""
+        return {
+            prefix + "suite.xml": suite,
+            prefix + "default/app_strings.txt": f"{stem}{names[0]}=Active\n{stem}{names[1]}={pending}\n{extra}",
+            prefix + "fr/app_strings.txt": f"{stem}{names[0]}=Actif\n{extra}",
+            prefix + "en/app_strings.txt": f"{stem}{names[0]}=Active\n",
+        }
+
+    a, old = stored(ORIGINAL, prior)
+    b, new = stored(PUBLISHED, current)
+    destination = new + "k" + current[0]
+    if shadow is not None:
+        a["translations"]["fr"][destination] = shadow
+    before, after = build(a, old, dormant=shadow), build(b, new)
+    places = (OWNER, f"/app/translations/fr/{old}k{prior[0]}", f"/app/translations/fr/{destination}")
+    saved = column_choice_wording.move_sites(a, b)
+    parsed = [parse_build_files(files, rules=RULES, profile_id=profile) for files in (before, after)]
+    rows = compare_parsed_builds(*parsed, check="proof2", document="choices")
+    # Two locale ids per block, plus its function and two names for a remint.
+    # Four keys per effective language unless the alias already says the same thing.
+    assert len(rows) == (1 + ordered) * (2 + 3 * remint) + 12 - (shadow == "Actif")
+    if remint:
+        register = next(change for change in changes.load() if change.change == CHANGE)
+        for row in register.rows:
+            if row.check == "proof2":
+                assert any(row.matches(diff) for diff in rows), row
+
+    def held(files, disclosed=places, differences=rows, *, initial=before, source_sites=saved):
+        document = SimpleNamespace(hq_authored=True, first_publish_places=((CHANGE, disclosed),))
+        built = column_choice_wording.build_sites(initial, files, source_sites, profile=profile)
+        sites = changes.merged_sites(source_sites, built)
+        replay = changes.Sites.from_json(json.loads(json.dumps(sites.as_json())))
+        return changes.declared(document, "proof2", differences, sites=replay)[0]
+
+    assert held(after) == rows
+    for missing in places:
+        assert not held(after, tuple(p for p in places if p != missing))
+    assert not held(build(b, new, pending="Unknown"))
+    assert not held(after, initial=build(a, old, dormant="Unwitnessed"))
+    if shadow is not None:
+        # Inherited text is legitimate. An explicit assignment of the same
+        # text in English has no corresponding source shadow.
+        en = next(path for path in before if path.endswith("en/app_strings.txt"))
+        explicit = {**before, en: before[en] + f"{destination}={shadow}\n"}
+        assert not held(after, initial=explicit)
+        a["translations"]["en"][destination] = shadow
+        both = column_choice_wording.move_sites(a, b)
+        disclosed = (*places, f"/app/translations/en/{destination}")
+        assert not held(after, initial=explicit, source_sites=both)
+        assert held(after, disclosed, initial=explicit, source_sites=both) == rows
+        # The right dormant text under another language is no witness for French.
+        del a["translations"]["fr"][destination]
+        wrong = column_choice_wording.move_sites(a, b)
+        assert not held(after, disclosed, source_sites=wrong)
+    path = next(name for name in after if name.endswith("suite.xml"))
+    suite = after[path]
+    first, second = ("k" + key for key in current)
+    for altered in (
+        suite.replace("'a'", "'b'", 1), suite.replace("case_short", "case_long"),
+        suite.replace("<field/>", ""), suite.replace(f'name="{second}"', 'name="other"', 1),
+        suite.replace(f'.enum.{second}"', f'.enum.{first}"', 1),
+    ):
+        assert not held({**after, path: altered})
+    if ordered:
+        template, separator, rest = suite.partition("<sort")
+        one, two = (f'<variable name="{name}"><locale id="{new}{name}"/></variable>' for name in (first, second))
+        for drift in (
+            rest.replace("'a'", "'b'"), rest.replace(one + two, two + one),
+            rest.replace(f'.enum.{second}"', f'.enum.{first}"'), rest.replace('type="string"', 'type="int"'),
+            rest.replace("$" + first, "$" + second),
+        ):
+            assert not held({**after, path: template + separator + drift})
+        assert not held({**after, path: template + rest.split("</sort>")[1]})
+    for row in rows:
+        assert not held(after, differences=[replace(row, before="Wrong")])
+        assert not held(after, differences=[replace(row, after="Wrong")])
+        assert not held(after, differences=[replace(row, artifact="elsewhere/" + row.artifact)])
+        if row.artifact == path:
+            assert not held(after, differences=[replace(row, at=row.at.replace("field[2]", "field[1]"))])
