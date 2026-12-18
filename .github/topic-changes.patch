@@ -88,10 +88,10 @@ index b8409eb7d..b5c6c4f46 100644
  				? {}
  				: { viewerTimeZone: program.viewerTimeZone }),
 diff --git a/lib/case-store/sql/CLAUDE.md b/lib/case-store/sql/CLAUDE.md
-index 4e241fbb0..1b1fff388 100644
+index 4e241fbb0..1817c0b69 100644
 --- a/lib/case-store/sql/CLAUDE.md
 +++ b/lib/case-store/sql/CLAUDE.md
-@@ -544,13 +544,64 @@ a device (`compilePredicate.ts::drawnCenterWithin`), and a calculated
+@@ -544,13 +544,68 @@ a device (`compilePredicate.ts::drawnCenterWithin`), and a calculated
  selection in each value's `selected` (`compileMultiSelectContains`). A
  distance's radius, printed once, is bound once.
  `postgres/__tests__/volatileListFilter.postgres.test.ts` holds each to the
@@ -132,6 +132,10 @@ index 4e241fbb0..1b1fff388 100644
 +formatter accepts a Date directly. It reads unzoned text in the worker's
 +zone and copies a shifted clock onto the written date for offset text
 +(`DateUtils.parseDateTime`, `bareClockInstant`).
++Both an ordinary list filter and a positional test keep the device row's
++`case-node-test` position through operand inference. When `cond` chooses
++between a day and a timestamp, the printer omits the typed formatter. A
++selected Date then reaches `substr` as an ISO day with no clock fields.
 +`date()` also retains a clock it parses from text. When it receives a Date
 +instead, `FunctionUtils.toDate` rounds it to the worker's midnight. Keep that
 +distinction until a surrounding formatter or fractional day calculation
@@ -160,7 +164,7 @@ index 4e241fbb0..1b1fff388 100644
  Sharing works so (`compilePredicate.ts::compileSharingOperands`,
  `bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
  reference and records what the operand compiled to, and the predicate binds it
-@@ -660,12 +711,15 @@ row into the listed case, or draw a value to decide whether to draw again.
+@@ -660,12 +715,15 @@ row into the listed case, or draw a value to decide whether to draw again.
  
  In Preview and App Tests a selected fallback that can change whether
  a wait fails spends one of six nested doublings. Both visits inherit
@@ -184,10 +188,10 @@ index 4e241fbb0..1b1fff388 100644
  including a rule a worker's Sort by choice replaced. In the same snapshot
 diff --git a/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
 new file mode 100644
-index 000000000..963969b5a
+index 000000000..ccb69db15
 --- /dev/null
 +++ b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-@@ -0,0 +1,1112 @@
+@@ -0,0 +1,1124 @@
 +import { type Kysely, sql } from "kysely";
 +import { expect, test } from "vitest";
 +import {
@@ -198,6 +202,8 @@ index 000000000..963969b5a
 +	instantBranchFilters,
 +	instantDrawFilters,
 +	mixedClock,
++	mixedDrawClockFilter,
++	mixedStableClockFilter,
 +	nestedClockFilter,
 +	passedClockFilters,
 +	stableFraction,
@@ -293,7 +299,7 @@ index 000000000..963969b5a
 +		expr: Expression,
 +		count: number,
 +		expected: boolean | string,
-+		mode: "filter" | "bracket" | "sort" = "filter",
++		mode: "filter" | "bracket" | "sort" | "list" = "filter",
 +		viewerTimeZone = "UTC",
 +		dayNumberEpoch: "device-zone" | "utc" = "device-zone",
 +	) {
@@ -312,7 +318,9 @@ index 000000000..963969b5a
 +							...context,
 +							deviceCaseCalculation: true,
 +						})
-+					: compileExpression(expr, context);
++					: mode === "list"
++						? compileListFilter(expr, context)
++						: compileExpression(expr, context);
 +		await reset();
 +		const actual = await sql<{ v: unknown }>`select (${value}) as v
 +			from (values ('a'), ('b')) as c(case_id)`.execute(db);
@@ -724,6 +732,14 @@ index 000000000..963969b5a
 +	for (const { clock, filter, draws, reader } of instantBranchFilters)
 +		await check(clock, filter, draws, true, "bracket", reader);
 +	await check("typed clock in UTC", typedClockFilter, 2 * 23, true, "bracket");
++});
++
++test.each([
++	{ mode: "bracket" as const, filter: mixedDrawClockFilter, draws: 21 },
++	{ mode: "list" as const, filter: mixedStableClockFilter, draws: 0 },
++])("mixed clock branches give a day with no time in a $mode test", async ({mode, filter, draws}) => {
++	const { check } = await fixture();
++	await check("mixed clock branches", filter, draws, false, mode);
 +});
 +
 +test("a New York evening has a fractional day on Android and reaches midnight on Web Apps", async () => {
@@ -1431,7 +1447,7 @@ index e04fba36e..bb0d97068 100644
  			range: true,
  			selfCount: 1,
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index 58614ec44..816603f2a 100644
+index 58614ec44..778554fcf 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -68,11 +68,22 @@ import {
@@ -2006,6 +2022,15 @@ index 58614ec44..816603f2a 100644
  	const answer = deviceAnswerOrLiteral(expr, ctx);
  	if (answer) return answer;
  	const generated = generatedScalar(expr, ctx);
+@@ -1486,7 +1968,7 @@ export function compileCaseDatumNodeTest(
+ 		when 'array' then ${ctx.caseDatumPosition} = trunc(greatest(-2147483648::float8,
+ 			least(2147483647::float8, coalesce(nullif((value->>0)::float8, 'NaN'::float8), 0))))
+ 		else false end
+-		from (select ${compileCaseNodeTestValue(expr, ctx)} as value offset 0) as datum_test)`;
++		from (select ${compileCaseNodeTestValue(expr, { ...ctx, operandPosition: "case-node-test" })} as value offset 0) as datum_test)`;
+ }
+ 
+ /** A computed number retains its numeric type, even when its value is NaN.
 @@ -1553,9 +2035,12 @@ function compileCaseCopiedClock(
  	const offset = sql.ref("date_parts.offset_milliseconds");
  	const provided = sql`((${parsed} + ${clock}) at time zone 'UTC') - (${offset} * interval '1 millisecond')`;
@@ -3007,7 +3032,7 @@ index 58614ec44..816603f2a 100644
  			return toChar("HH24");
  		case "h":
 diff --git a/lib/case-store/sql/compilePredicate.ts b/lib/case-store/sql/compilePredicate.ts
-index 7e34bcd0f..c4f20450e 100644
+index 7e34bcd0f..b48e066fb 100644
 --- a/lib/case-store/sql/compilePredicate.ts
 +++ b/lib/case-store/sql/compilePredicate.ts
 @@ -156,6 +156,7 @@ import {
@@ -3018,7 +3043,20 @@ index 7e34bcd0f..c4f20450e 100644
  	compileDeviceTextExpression,
  	compileExpression,
  	compileHeldComparison,
-@@ -681,7 +682,7 @@ function combineConditions(
+@@ -269,9 +270,10 @@ const GEOPOINT_RAW_CENTER_PATTERN = `^(?:${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENT
+  */
+ export function compileListFilter(
+ 	pred: DomainExpression,
+-	ctx: PredicateCompileContext,
++	context: PredicateCompileContext,
+ ): Expression<SqlBool> {
+-	if (ctx.reading === "search") return compilePredicate(pred, ctx);
++	if (context.reading === "search") return compilePredicate(pred, context);
++	const ctx: PredicateCompileContext = { ...context, operandPosition: "case-node-test" };
+ 	const conjuncts = topLevelConjuncts(pred);
+ 	const runsPerRow = conjuncts.map(
+ 		(conjunct) =>
+@@ -681,7 +683,7 @@ function combineConditions(
  		clauses.length < 2 ||
  		ctx.reading === "search" ||
  		!ctx.rowEffects ||
@@ -3027,7 +3065,7 @@ index 7e34bcd0f..c4f20450e 100644
  	)
  		return kind === "and" ? eb.and(clauses) : eb.or(clauses);
  	const tests = clauses.map((clause) =>
-@@ -815,6 +816,13 @@ function compileEquality(
+@@ -815,6 +817,13 @@ function compileEquality(
  		return compileValueListEquality(left, right, ctx);
  	if (left.kind === "value-list")
  		return compileValueListEquality(right, left, ctx);
@@ -3041,7 +3079,7 @@ index 7e34bcd0f..c4f20450e 100644
  	if (ctx.reading !== "search") {
  		for (const [property, value] of [
  			[left, right],
-@@ -1536,6 +1544,15 @@ function compileOrderedComparison(
+@@ -1536,6 +1545,15 @@ function compileOrderedComparison(
  	ctx: PredicateCompileContext,
  	searchMatch?: "keyword",
  ): Expression<SqlBool> {
@@ -3057,6 +3095,27 @@ index 7e34bcd0f..c4f20450e 100644
  	if (
  		ctx.reading === "search" &&
  		left.kind === "count" &&
+diff --git a/lib/case-store/sql/compileTerm.ts b/lib/case-store/sql/compileTerm.ts
+index 5f6dd4586..85927bc36 100644
+--- a/lib/case-store/sql/compileTerm.ts
++++ b/lib/case-store/sql/compileTerm.ts
+@@ -282,6 +282,8 @@ export interface TermBindings {
+  * and forwards the rest unchanged into downstream calls.
+  */
+ export interface TermCompileContext {
++	/** The list filter's operand typing survives a plain WHERE and a ranked bracket alike. */
++	readonly operandPosition?: RecordQueryContext["operandPosition"];
+ 	/** Search results made from index hits omit any same-key custom metadata. */
+ 	indexedResultIds?: readonly string[];
+ 	readonly showColumnOwnerName?: boolean;
+@@ -466,6 +468,7 @@ export function recordQueryContextFor(
+ 	return recordQueryContext({
+ 		caseTypes: [...ctx.caseTypeSchemas.values()],
+ 		currentCaseType: ctx.currentCaseType,
++		operandPosition: ctx.operandPosition,
+ 		caseRoot: ctx.reading === "search" ? undefined : ctx.reading,
+ 		lookupTables: new Map(
+ 			[...(ctx.lookupTableSchemas ?? [])].map(([tableId, columns]) => [
 diff --git a/lib/case-store/sql/instantFields.ts b/lib/case-store/sql/instantFields.ts
 new file mode 100644
 index 000000000..eef339070
@@ -3444,10 +3503,10 @@ index 000000000..eef339070
 +};
 diff --git a/lib/commcare/__tests__/instantDraws.ts b/lib/commcare/__tests__/instantDraws.ts
 new file mode 100644
-index 000000000..b097b7967
+index 000000000..5c2a9ad77
 --- /dev/null
 +++ b/lib/commcare/__tests__/instantDraws.ts
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,603 @@
 +import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 +import {
 +	coalesce,
@@ -3928,14 +3987,22 @@ index 000000000..b097b7967
 +
 +// A conditional call holds a Date. Its typed-text print unpacks it through
 +// coalesce. The number of offset reads depends on the reader's zone.
-+export const typedClockFilter = gt(
-+	{
-+		kind: "call",
-+		fn: "cond",
-+		args: [term(literal(1)), ifExpr(random, now(), now()), now()],
-+	},
-+	epoch,
-+);
++function conditionalClock(selected: Expression, fallback: Expression) {
++	return gt(
++		{
++			kind: "call",
++			fn: "cond",
++			args: [term(literal(1)), selected, fallback],
++		},
++		epoch,
++	);
++}
++export const typedClockFilter = conditionalClock(ifExpr(random, now(), now()), now());
++
++// A day beside a timestamp leaves the call untyped in a device list test.
++// The selected Date reaches substr directly, which reads only its ISO day.
++export const mixedDrawClockFilter = conditionalClock(ifExpr(random, now(), now()), today());
++export const mixedStableClockFilter = conditionalClock(now(), today());
 +
 +export const failingInstantFilters = [
 +	{
@@ -4012,6 +4079,8 @@ index 000000000..b097b7967
 +		stableFraction,
 +		freshFraction,
 +		typedClock: typedClockFilter,
++		mixedDrawClock: mixedDrawClockFilter,
++		mixedStableClock: mixedStableClockFilter,
 +		eagerClock: eagerClockFilter(0.25),
 +		mixed: eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
 +	},
@@ -4562,7 +4631,7 @@ index a7b779480..2c34285c2 100644
  
  /** A typed date and time as the text CommCare HQ stores, blank when it is:
 diff --git a/lib/domain/expression/CLAUDE.md b/lib/domain/expression/CLAUDE.md
-index f3c7fbf7d..1a94f0a91 100644
+index f3c7fbf7d..f0ab7152a 100644
 --- a/lib/domain/expression/CLAUDE.md
 +++ b/lib/domain/expression/CLAUDE.md
 @@ -165,6 +165,9 @@ kept for a settled node, by its context's identity and the reading it is asked
@@ -4575,7 +4644,21 @@ index f3c7fbf7d..1a94f0a91 100644
  Its `NodeType` separates semantic `data`, Core's native `held` class, and optional
  record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
  that need it; row nodes and sequences have no scalar projection. Case-query row
-@@ -450,6 +453,11 @@ The checker still checks both operands and their slot. It refuses the flag
+@@ -191,8 +194,11 @@ reading, which Preview's form worker evaluates and waits in.
+ A `RecordQueryContext` is the separate SQL/query inference boundary. It holds
+ catalog, binding and lexical row facts. A device query names the row's
+ `casedb` or `results` root so a restored calendar date keeps its held class
+-when a formula selects it. HQ request conditions and writer inference omit
+-the root. There is no authored slot, source form node, profile or supplies.
++when a formula selects it. Device list filters also carry the
++`case-node-test` position when inferring an operand. In this position a
++`cond` choosing between a day and a timestamp loses its specific type.
++HQ request conditions and writer inference omit both the root and the
++position. There is no authored slot, source form node, profile or supplies.
+ Internal `inferRecordQuery` exposes
+ errors for writer inference and retained scalar rules. It is not an alternative
+ stored-slot admission entry point. Its bindings carry each answer's held class
+@@ -450,6 +456,11 @@ The checker still checks both operands and their slot. It refuses the flag
  outside these comparisons. An edit around the test keeps the flag, and a
  new comparison uses Nova's rules.
  
@@ -4587,6 +4670,35 @@ index f3c7fbf7d..1a94f0a91 100644
  `instantOperand.ts` is the one classification of a comparison over dates and
  times, read by the checker and by the on-device emitter
  (`lib/commcare/xpath/wire/fromExpression.ts`), so neither lowers or refuses
+diff --git a/lib/domain/expression/context.ts b/lib/domain/expression/context.ts
+index 915581747..a6653ede7 100644
+--- a/lib/domain/expression/context.ts
++++ b/lib/domain/expression/context.ts
+@@ -624,6 +624,8 @@ export type RecordQueryRowScope =
+ export interface RecordQueryContext {
+ 	readonly kind: "record-query";
+ 	readonly ruleSet: "record";
++	/** A device row test can select branches of different scalar types. */
++	readonly operandPosition?: "case-node-test";
+ 	readonly facts: Pick<
+ 		ExpressionFacts,
+ 		"caseTypes" | "userPropertySlugs" | "organizationLevels"
+@@ -910,6 +912,7 @@ function addStandardCaseProperties(
+ export function recordQueryContext(input: {
+ 	readonly caseTypes: readonly CaseType[];
+ 	readonly currentCaseType?: string;
++	readonly operandPosition?: RecordQueryContext["operandPosition"];
+ 	/** A device row can hold a calendar day where HQ compares instants. */
+ 	readonly caseRoot?: CaseRowScope["root"];
+ 	readonly lookupTables?: LookupTypeIndex;
+@@ -934,6 +937,7 @@ export function recordQueryContext(input: {
+ 	return {
+ 		kind: "record-query",
+ 		ruleSet: "record",
++		operandPosition: input.operandPosition,
+ 		facts: {
+ 			caseTypes: withStandardCaseProperties(input.caseTypes),
+ 			userPropertySlugs: input.userPropertySlugs ?? new Map(),
 diff --git a/lib/domain/expression/instantFields.ts b/lib/domain/expression/instantFields.ts
 new file mode 100644
 index 000000000..461278191
@@ -4917,7 +5029,7 @@ index 35a6572c5..8c0fc9316 100644
  	"literal-instant",
  	"text",
 diff --git a/lib/domain/expression/typeChecker.ts b/lib/domain/expression/typeChecker.ts
-index a46fe3bc2..3848b1e66 100644
+index a46fe3bc2..a1145df92 100644
 --- a/lib/domain/expression/typeChecker.ts
 +++ b/lib/domain/expression/typeChecker.ts
 @@ -528,26 +528,7 @@ function rebind(
@@ -4948,7 +5060,7 @@ index a46fe3bc2..3848b1e66 100644
  	}
  	if (!("root" in row))
  		throw new Error("An authored expression row is missing its instance root.");
-@@ -1088,7 +1069,14 @@ export function typeOf(
+@@ -1088,7 +1069,15 @@ export function typeOf(
  	expression: Expression,
  	ctx: TypingContext,
  ): NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined {
@@ -4956,15 +5068,34 @@ index a46fe3bc2..3848b1e66 100644
 +	// Calls such as cond and random are admitted in a device case filter
 +	// specifically as part of the row test. A printer asking for one
 +	// operand's held class must see the same position as the gate did.
-+	const position =
-+		"profile" in ctx && wholeExpressionPosition(ctx) === "case-node-test"
++	const position = "kind" in ctx
++		? ctx.operandPosition
++		: wholeExpressionPosition(ctx) === "case-node-test"
 +			? "case-node-test"
 +			: undefined;
 +	const type = infer(expression, ctx, position, true).type;
  	return type === undefined || !("kind" in ctx)
  		? type
  		: {
-@@ -3392,7 +3380,7 @@ export function expressionRowScope(
+@@ -1231,7 +1220,7 @@ export function heldTypeOf(
+ 	expression: Expression,
+ 	ctx: RecordQueryContext,
+ ): NodeType["held"] | undefined {
+-	return infer(expression, ctx, undefined, true).type?.held;
++	return infer(expression, ctx, ctx.operandPosition, true).type?.held;
+ }
+ 
+ /** Where a slot's whole expression stands in a record rule: a test of each
+@@ -1665,7 +1654,7 @@ function repeatCountRefusal(
+ export function inferRecordQuery(
+ 	expression: Expression,
+ 	ctx: RecordQueryContext,
+-	position: RecordPosition = "value",
++	position: RecordPosition = ctx.operandPosition ?? "value",
+ 	copiedInto?: "int" | "decimal",
+ ): CheckOutcome {
+ 	return infer(expression, ctx, position, false, copiedInto);
+@@ -3392,7 +3381,7 @@ export function expressionRowScope(
  				...(capturedCase === undefined
  					? {}
  					: {
@@ -4973,7 +5104,7 @@ index a46fe3bc2..3848b1e66 100644
  						}),
  			};
  		return {
-@@ -3483,8 +3471,6 @@ export function expressionRowScope(
+@@ -3483,8 +3472,6 @@ export function expressionRowScope(
  		}
  		caseType ??= selectionType;
  	}
@@ -5242,7 +5373,7 @@ index 28a32eb69..fa37444e9 100644
  		"Un cálculo de la lista de casos tiene un tiempo de espera negativo. Puede revisar el primer valor de sleep() en el filtro de la lista o en el orden predeterminado.",
  	dataRefusalNegativeSortWait:
 diff --git a/proof/native/core/InstantOrderingRuntimeTest.java b/proof/native/core/InstantOrderingRuntimeTest.java
-index 33a5c1bc0..55238f680 100644
+index 33a5c1bc0..0b6fffce4 100644
 --- a/proof/native/core/InstantOrderingRuntimeTest.java
 +++ b/proof/native/core/InstantOrderingRuntimeTest.java
 @@ -25,6 +25,7 @@ import org.javarosa.core.model.instance.TreeElement;
@@ -5262,7 +5393,7 @@ index 33a5c1bc0..55238f680 100644
              return result;
          }
      }
-@@ -274,6 +275,87 @@ public class InstantOrderingRuntimeTest {
+@@ -274,6 +275,91 @@ public class InstantOrderingRuntimeTest {
          return context;
      }
  
@@ -5324,6 +5455,10 @@ index 33a5c1bc0..55238f680 100644
 +            int offset = setup.reader.getRules().getOffset(setup.clock).getTotalSeconds();
 +            int offsetReads = offset == 0 ? 2 : offset % 3600 == 0 ? 7 : 11;
 +            assertDraws(setup, "typed clock", input.getString("typedClock"), 2 * (19 + offsetReads + 2), null);
++            // Mixed cond branches skip format-date. Core converts the
++            // chosen Date to a day, leaving the clock fields empty.
++            assertDraws(setup, "mixed clock in a bracket", input.getString("mixedDrawClock"), 21, null, false);
++            assertDraws(setup, "mixed clock in a list", input.getString("mixedStableClock"), 0, null, false);
 +            assertDraws(setup, "eager clock", input.getString("eagerClock"), 2 * (19 + offsetReads + 2), null);
 +            // Match by January offset so the offset-only provider reaches
 +            // the same controls as the named New York reader.

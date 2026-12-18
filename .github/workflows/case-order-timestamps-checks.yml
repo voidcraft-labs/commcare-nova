@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "286163e76cf3cdf903621bce8295bd2b8a0aee81"
+          test "$(git write-tree)" = "c4092e5be020a987b393b2f2500ffe7c2ce39309"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,12 +74,12 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show 0c5ccefa19475de2d91aac5c467a854c0d2b01ca:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "40dab678a41121184aa7cde29e63273764326f7c"
-          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts)
+          git show 6af56e9af9cd0ff1d4711065f47869f626010814:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "286163e76cf3cdf903621bce8295bd2b8a0aee81"
+          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'stable calendar correction preserves written dates' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'mixed clock branches' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -100,3 +100,54 @@ jobs:
           lib/case-store/sql/__tests__/operandBinding.test.ts
           lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
           lib/case-store/sql/__tests__/instantOrdering.postgres.test.ts
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+      - name: Check out the tested base before installing dependencies
+        run: |
+          set -euo pipefail
+          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
+          base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
+          prior=$(git rev-parse HEAD)
+          git fetch --no-tags --depth=1 origin "$base"
+          git switch --detach "$base"
+          git config user.name "$(git show -s --format=%an "$prior")"
+          git config user.email "$(git show -s --format=%ae "$prior")"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Compare the selected clock with CommCare Core
+        if: ${{ !cancelled() }}
+        env:
+          PROOF_READERS: '0'
+          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
+        run: |
+          set -euo pipefail
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "c4092e5be020a987b393b2f2500ffe7c2ce39309"
+          node proof/run.mjs --workers 1 proof/native/test_core_runtime.py -k "InstantOrderingRuntimeTest or RestoredCaseDayRuntimeTest"
+      - name: Seal the run's output
+        if: ${{ !cancelled() }}
+        id: seal
+        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        with:
+          name: retained
+          path: ${{ runner.temp }}/retained-out/
+          if-no-files-found: error
+          retention-days: 3
