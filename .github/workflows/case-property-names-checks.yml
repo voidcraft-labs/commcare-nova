@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=3892d7eac7b8535ef1e0a848a70cf90cff75a233
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "095105a92c220277bf113467015ec4ce392c2961"
+          test "$(git write-tree)" = "f053dbef8434e9dc50c305372494fc312a022c3b"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -127,3 +127,18 @@ jobs:
           lib/doc/__tests__/wholeAppDerivationCost.test.ts
           lib/domain/__tests__/caseListOrder.test.ts
           lib/commcare/reader/caseManagement/__tests__/catalog.test.ts
+      - name: Restore browser cache
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        id: browsers
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Verify saved case properties in Results and Details
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          SMOKE_LANE: browser
+        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/case-workspace-surface.spec.ts -g 'Unicode property name|older case link|native Default order|native List search matches'

@@ -863,10 +863,10 @@ index 7ae7b1990..42da8c4dc 100644
  			const value = columnCardSchemas[kind].defaultValue(ctx);
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 new file mode 100644
-index 000000000..45ebeed5a
+index 000000000..3bd6e6e38
 --- /dev/null
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-@@ -0,0 +1,1392 @@
+@@ -0,0 +1,1410 @@
 +import { describe, expect, it } from "vitest";
 +import { testUuid } from "@/__tests__/helpers/uuid";
 +import {
@@ -1136,6 +1136,24 @@ index 000000000..45ebeed5a
 +
 +	it("offers the parent-only choice column in Default order", () => {
 +		expect(orderChoiceSources([linked], child).saved).toEqual([linked]);
++	});
++
++	it("keeps the case, parent and worker choices separate when they share a name", () => {
++		const local = plainColumn(id, native, "This site");
++		const parentSite = plainColumn(testUuid("parent-site"), native, "Parent site", {
++			via: [{ identifier: "parent" }],
++		});
++		const workerSite = plainColumn(testUuid("worker-site"), native, "Worker site", {
++			readFrom: "worker-record",
++		});
++		const all = orderChoiceSources([parentSite, workerSite, local], patient);
++		expect(all.byProperty.get(native)).toBe(local);
++		expect(all.saved).toEqual([parentSite, workerSite]);
++		const sorted = orderChoiceSources([local], patient, [parentSite, workerSite]);
++		expect(sorted.properties.map((property) => property.name)).toContain(native);
++		const localFirst = orderChoiceSources([parentSite, workerSite], patient, [local]);
++		expect(localFirst.properties.map((property) => property.name)).not.toContain(native);
++		expect(localFirst.saved).toEqual([parentSite, workerSite]);
 +	});
 +
 +	it("sorts linked labels when only the parent holds the choice property", () => {
@@ -3721,7 +3739,7 @@ index cd6932d0c..87a5d18af 100644
 +		: casePropertyIn(ctx.caseTypes, caseType, field);
  }
 diff --git a/components/builder/case-list-config/columnSources.ts b/components/builder/case-list-config/columnSources.ts
-index 5ea109d84..5ecfc843a 100644
+index 5ea109d84..21dc443c9 100644
 --- a/components/builder/case-list-config/columnSources.ts
 +++ b/components/builder/case-list-config/columnSources.ts
 @@ -6,21 +6,41 @@
@@ -3815,7 +3833,7 @@ index 5ea109d84..5ecfc843a 100644
 -				currentCaseType,
 -				caseTypes,
 -			);
-+			const scope = relations && relations.reached(origin.name, via);
++			const scope = relations?.reached(origin.name, via);
 +			const reached =
 +				scope && !scope.open && scope.types.length === 1
 +					? scope.types[0]
@@ -6257,7 +6275,7 @@ index 37cf76173..10838fcc6 100644
  localized nested detail titles in the physical column order. A custom long
  tile uses its own geometry on each span. Named short tiles use the fixed
 diff --git a/lib/commcare/__tests__/caseListOrderParity.test.ts b/lib/commcare/__tests__/caseListOrderParity.test.ts
-index 77cc16b9b..a69e88c4e 100644
+index 77cc16b9b..70043dbaa 100644
 --- a/lib/commcare/__tests__/caseListOrderParity.test.ts
 +++ b/lib/commcare/__tests__/caseListOrderParity.test.ts
 @@ -9,7 +9,11 @@
@@ -6294,7 +6312,7 @@ index 77cc16b9b..a69e88c4e 100644
  	tileCell,
  } from "@/lib/domain";
  import { prop, term } from "@/lib/domain/expression";
-+import { caseListFilterFields } from "@/lib/preview/engine/caseListFilterFields";
++import { caseListFilterContext, caseListFilterFields } from "@/lib/preview/engine/caseListFilterFields";
  import { previewCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
 +import { relatedColumnProperties } from "@/lib/preview/localizedCaseProperties";
  import { mediaIds, mediaManifest } from "./mediaWireFixtures";
@@ -6304,7 +6322,7 @@ index 77cc16b9b..a69e88c4e 100644
  
  const id = (name: string) => testUuid(`order-parity-${name}`);
  const HIDDEN = { visibleInList: false } as const;
-@@ -289,6 +301,184 @@ it("exports a menu without a case list without adding sort elements", () => {
+@@ -289,6 +301,183 @@ it("exports a menu without a case list without adding sort elements", () => {
  	);
  });
  
@@ -6395,7 +6413,6 @@ index 77cc16b9b..a69e88c4e 100644
 +	});
 +	const profile = "https://example.org/worker";
 +	const filtered = caseListFilterFields(
-+		config.columns,
 +		{
 +			case_id: "client",
 +			case_type: "client",
@@ -6411,13 +6428,13 @@ index 77cc16b9b..a69e88c4e 100644
 +			properties: { area: "n" },
 +			calculated: { [worker.uuid]: "west", [id("worker-page")]: profile },
 +		},
-+		{
++		caseListFilterContext(config.columns, {
 +			caseProperties: effectiveCaseTypes(doc)[0].properties,
 +			relatedProperties: related,
 +			calculatedTemporalTypes: new Map(),
 +			today: new Date(0),
 +			projectProse: (value) => printProseTemplate(value, doc),
-+		},
++		}),
 +		plan,
 +		() => undefined,
 +	);
@@ -6514,10 +6531,14 @@ index a478a9d65..483423aa2 100644
  	});
  });
 diff --git a/lib/commcare/hqJson/caseList.ts b/lib/commcare/hqJson/caseList.ts
-index 124ac4685..b0e9b3a38 100644
+index 124ac4685..36d4dd900 100644
 --- a/lib/commcare/hqJson/caseList.ts
 +++ b/lib/commcare/hqJson/caseList.ts
-@@ -67,7 +67,6 @@ import type {
+@@ -63,11 +63,9 @@ import type {
+ 	CaseListOrderRule,
+ 	CaseListShortField,
+ 	CaseListSortKey,
+-	CaseProperty,
  	CaseTileLayout,
  	CaseType,
  	Column,
@@ -6525,7 +6546,12 @@ index 124ac4685..b0e9b3a38 100644
  	CaseSearchConfig as DomainCaseSearchConfig,
  	Module,
  	SearchInputDef,
-@@ -156,6 +155,7 @@ import {
+@@ -151,11 +149,11 @@ import {
+ import {
+ 	type ColumnRewrites,
+ 	caseListOrderOptions,
+-	columnProperty,
+ 	columnStoredAsExpression,
  	hqCalculatedSortExpression,
  	hqEnumPlaceholder,
  	hqExpressionField,
@@ -6533,7 +6559,7 @@ index 124ac4685..b0e9b3a38 100644
  	shortListPropertyText,
  } from "../suite/case-list/orderPlanOptions";
  import { SORT_DIRECTION_WIRE_MAP } from "../suite/case-list/sortKeys";
-@@ -699,10 +699,7 @@ function projectColumnForShortDetail(
+@@ -699,10 +697,7 @@ function projectColumnForShortDetail(
  function projectSortElements(
  	plan: CaseListOrderPlan,
  	localization: CommCareLocalization,
@@ -6545,7 +6571,7 @@ index 124ac4685..b0e9b3a38 100644
  	columnFieldWord: ColumnFieldWordOf | undefined,
  	calculation: (sort: CalculatedSort) => HqXPath,
  ): SortElement<HqXPath>[] {
-@@ -747,7 +744,7 @@ function projectSortElements(
+@@ -747,7 +742,7 @@ function projectSortElements(
  					? (rule.propertyJoinText ??
  						hqColumnFieldText(rule.element.property, word))
  					: `_cc_calculated_${rule.element.position}`,
@@ -6554,7 +6580,7 @@ index 124ac4685..b0e9b3a38 100644
  			direction: SORT_DIRECTION_WIRE_MAP[rule.direction],
  			blanks: rule.blanks,
  			display: sortDisplay(rule, localization),
-@@ -822,23 +819,14 @@ function sortElementType(
+@@ -822,23 +817,14 @@ function sortElementType(
  	rule: CaseListOrderRule,
  	key: CaseListSortKey | undefined,
  	comparator: CaseListComparator,
@@ -6580,7 +6606,7 @@ index 124ac4685..b0e9b3a38 100644
  }
  
  // ============================================================
-@@ -1688,6 +1676,11 @@ export function projectCaseListForHq(
+@@ -1688,6 +1674,11 @@ export function projectCaseListForHq(
  							detailBindings(doc, mod),
  							listRewrites?.tabFilter?.(tab.uuid),
  						),
@@ -6592,7 +6618,7 @@ index 124ac4685..b0e9b3a38 100644
  					),
  				}),
  			}),
-@@ -1724,15 +1717,7 @@ export function projectCaseListForHq(
+@@ -1724,15 +1715,7 @@ export function projectCaseListForHq(
  	pair.short.sort_elements = projectSortElements(
  		plan,
  		localization,
@@ -8862,12 +8888,14 @@ index 0a87a5f86..b9f45df99 100644
  	it("refuses list first in Web Apps and keeps the platform-specific Search routes", () => {
  		expect(unavailablePlatform("list-first", PLATFORMS)).toBe("web-apps");
 diff --git a/lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts b/lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
-index 7073173e2..e0152e236 100644
+index 7073173e2..abaaa02f4 100644
 --- a/lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
 +++ b/lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
-@@ -10,8 +10,23 @@
+@@ -9,9 +9,25 @@
+ 
  import { produce } from "immer";
  import { describe, expect, it } from "vitest";
++import { editDoc } from "@/lib/__tests__/docHelpers";
  import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
 +import {
 +	closedCodes,
@@ -8889,34 +8917,34 @@ index 7073173e2..e0152e236 100644
  
  function childTypeFindings(doc: ReturnType<typeof tileFixture>) {
  	return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)
-@@ -20,6 +35,107 @@ function childTypeFindings(doc: ReturnType<typeof tileFixture>) {
+@@ -20,6 +36,107 @@ function childTypeFindings(doc: ReturnType<typeof tileFixture>) {
  }
  
  describe("a Details tab's child case type", () => {
 +	it("refuses a period HQ interpolates only in the child filter, keeping custom rows and displayed calculations", async () => {
 +		const matches = (name: string) =>
 +			eq(prop("contact", name), literal("#user"));
-+		const withRows = (source: DetailTabRowSource) => {
-+			const doc = tileFixture("conditional-search-children");
-+			const contacts = doc.caseTypes?.find((type) => type.name === "contact");
-+			const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
-+			const tab = config?.detailTabs?.[1];
-+			if (!contacts || !config || !tab)
-+				throw new Error("The fixture needs a tab for contacts.");
-+			for (const name of ["first.name", "part.1"])
-+				contacts.properties.push({ name, label: proseText(name) });
-+			tab.rowSource = source;
-+			const index = config.columns.findIndex(
-+				(column) => column.uuid === tab.startColumnUuid,
-+			);
-+			config.columns[index] = calculatedColumn(
-+				tab.startColumnUuid,
-+				"First name",
-+				term(prop("contact", "first.name")),
-+				{ notOnList: true, visibleInList: false },
-+			);
-+			return doc;
-+		};
++		const base = tileFixture("conditional-search-children");
++		const withRows = (source: DetailTabRowSource) =>
++			editDoc(base, (doc) => {
++				const contacts = doc.caseTypes?.find((type) => type.name === "contact");
++				const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
++				const tab = config?.detailTabs?.[1];
++				if (!contacts || !config || !tab)
++					throw new Error("The fixture needs a tab for contacts.");
++				for (const name of ["first.name", "part.1"])
++					contacts.properties.push({ name, label: proseText(name) });
++				tab.rowSource = source;
++				const index = config.columns.findIndex(
++					(column) => column.uuid === tab.startColumnUuid,
++				);
++				config.columns[index] = calculatedColumn(
++					tab.startColumnUuid,
++					"First name",
++					term(prop("contact", "first.name")),
++					{ notOnList: true, visibleInList: false },
++				);
++			});
 +		// DetailContributor._get_detail_tab_nodeset returns an explicit
 +		// nodeset unchanged and calls interpolate_xpath on nodeset_filter.
 +		const custom = withRows({
@@ -9907,7 +9935,7 @@ index 000000000..3edcbb706
 +	expect(reads).toBeLessThanOrEqual(12 * size);
 +});
 diff --git a/lib/doc/__tests__/casePropertyRenames.test.ts b/lib/doc/__tests__/casePropertyRenames.test.ts
-index a340b90de..05bfddb5a 100644
+index a340b90de..4b7552ddd 100644
 --- a/lib/doc/__tests__/casePropertyRenames.test.ts
 +++ b/lib/doc/__tests__/casePropertyRenames.test.ts
 @@ -4,6 +4,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
@@ -9918,24 +9946,25 @@ index a340b90de..05bfddb5a 100644
  	planCasePropertyRenames,
  	type RenameCasePropertiesMutation,
  } from "@/lib/doc/casePropertyRenames";
-@@ -211,6 +212,50 @@ function expectRoundTrip(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
+@@ -211,6 +212,53 @@ function expectRoundTrip(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
  }
  
  describe("explicit app-wide case-property rename", () => {
 +	it.each(["first.name", "Ωprobe", "_probe"])(
 +		"renames a read of %s and admits its exact inverse after serialization",
 +		(property) => {
-+			const start = fixture();
-+			start.caseTypes?.[0].properties.push({
-+				name: property,
-+				label: proseText("Earlier"),
-+			});
-+			const field = start.fields[FIELD_A];
-+			if (field.kind !== "text") throw new Error("Expected a text question.");
-+			field.default_value = term({
-+				kind: "form-case",
-+				caseType: "patient",
-+				property,
++			const start = editDoc(fixture(), (draft) => {
++				draft.caseTypes?.[0].properties.push({
++					name: property,
++					label: proseText("Earlier"),
++				});
++				const field = draft.fields[FIELD_A];
++				if (field.kind !== "text") throw new Error("Expected a text question.");
++				field.default_value = term({
++					kind: "form-case",
++					caseType: "patient",
++					property,
++				});
 +			});
 +			const command = rename({
 +				caseType: "patient",
@@ -9950,7 +9979,9 @@ index a340b90de..05bfddb5a 100644
 +			const inverse = invertCasePropertyRenameMutation(command, start, changed);
 +			const restored = apply(changed, [inverse]);
 +			expect(toPersistableDoc(restored)).toEqual(toPersistableDoc(start));
-+			expect(restored.refIndex).toEqual(buildReferenceIndex(restored));
++			const key = casePropertyTargetKey("patient", property);
++			expect(referencingSlotsOf(changed, key).has(FIELD_A)).toBe(false);
++			expect(referencingSlotsOf(restored, key).get(FIELD_A)).toContain("default_value");
 +		},
 +	);
 +
@@ -10779,7 +10810,7 @@ index fdadd9a73..08c265c59 100644
  	"reads a linear number of tab identities and query clauses with %s",
  	(layout) => {
 diff --git a/lib/domain/__tests__/platformFeatureFixtures.ts b/lib/domain/__tests__/platformFeatureFixtures.ts
-index 66bdf57b6..a15270a28 100644
+index 66bdf57b6..3919251d7 100644
 --- a/lib/domain/__tests__/platformFeatureFixtures.ts
 +++ b/lib/domain/__tests__/platformFeatureFixtures.ts
 @@ -1196,6 +1196,52 @@ export const PLATFORM_FEATURE_FIXTURES = {
@@ -10787,20 +10818,19 @@ index 66bdf57b6..a15270a28 100644
  		),
  	},
 +	"web-case-property-read": {
-+		with: () => {
-+			const doc = followupCalculated("#patient/website");
-+			const field = doc.fields[FIXTURE_FIELD];
-+			if (field.kind !== "hidden") throw new Error("Expected a hidden value");
-+			doc.caseTypes?.[0].properties.push({
-+				name: "Ა",
-+				label: proseText("Region"),
-+			});
-+			field.calculate = {
-+				kind: "term",
-+				term: { kind: "form-case", caseType: "patient", property: "Ა" },
-+			};
-+			return doc;
-+		},
++		with: () =>
++			editDoc(followupCalculated("#patient/website"), (doc) => {
++				const field = doc.fields[FIXTURE_FIELD];
++				if (field.kind !== "hidden") throw new Error("Expected a hidden value");
++				doc.caseTypes?.[0].properties.push({
++					name: "Ა",
++					label: proseText("Region"),
++				});
++				field.calculate = {
++					kind: "term",
++					term: { kind: "form-case", caseType: "patient", property: "Ა" },
++				};
++			}),
 +		without: () => followupCalculated("#patient/website"),
 +		use: calculateUse("web-case-property-read"),
 +	},
@@ -10811,19 +10841,20 @@ index 66bdf57b6..a15270a28 100644
 +					f({ kind: "text", id: "note", uuid: FIXTURE_FIELD, label: "Note" }),
 +				],
 +			});
-+			doc.caseTypes?.[0].properties.push({
-+				name: "nᲐ",
-+				label: proseText("Region"),
++			return editDoc(doc, (draft) => {
++				draft.caseTypes?.[0].properties.push({
++					name: "nᲐ",
++					label: proseText("Region"),
++				});
++				draft.forms[FIXTURE_FORM].openingAssignments = [
++					{
++						uuid: FIXTURE_OPEN,
++						field: FIXTURE_FIELD,
++						source: { kind: "own" },
++						property: "nᲐ",
++					},
++				];
 +			});
-+			doc.forms[FIXTURE_FORM].openingAssignments = [
-+				{
-+					uuid: FIXTURE_OPEN,
-+					field: FIXTURE_FIELD,
-+					source: { kind: "own" },
-+					property: "nᲐ",
-+				},
-+			];
-+			return doc;
 +		},
 +		without: () => caseApp(),
 +		use: slotUse(
@@ -10836,10 +10867,10 @@ index 66bdf57b6..a15270a28 100644
  		with: () => advancedPropertyProducer("aЖ١"),
  		without: () => advancedPropertyProducer("aZ1"),
 diff --git a/lib/domain/__tests__/platformUses.test.ts b/lib/domain/__tests__/platformUses.test.ts
-index 75bb2a88e..2ab980355 100644
+index 75bb2a88e..a7888718b 100644
 --- a/lib/domain/__tests__/platformUses.test.ts
 +++ b/lib/domain/__tests__/platformUses.test.ts
-@@ -75,6 +75,71 @@ describe("each feature's detector", () => {
+@@ -75,6 +75,72 @@ describe("each feature's detector", () => {
  	}
  });
  
@@ -10853,7 +10884,7 @@ index 75bb2a88e..2ab980355 100644
 +		"limits the available platforms for a live read in the %s",
 +		(source) => {
 +			const label = source === "source" ? wording : proseText("Region");
-+			const doc = buildDoc({
++			const base = buildDoc({
 +				caseTypes: [
 +					{ name: "patient", properties: [{ name: "Ა", label: "Region" }] },
 +				],
@@ -10872,7 +10903,8 @@ index 75bb2a88e..2ab980355 100644
 +				],
 +			});
 +			const current = source !== "stale translation";
-+			if (source !== "source") {
++			const doc = editDoc(base, (doc) => {
++				if (source === "source") return;
 +				const unit = makeTranslationUnitId("field", fieldUuid, "label");
 +				doc.localization = {
 +					sourceLanguage: "eng",
@@ -10895,7 +10927,7 @@ index 75bb2a88e..2ab980355 100644
 +						},
 +					},
 +				};
-+			}
++			});
 +			expect(contentRunsOn(doc)).toEqual(current ? ["web-apps"] : PLATFORMS);
 +			const uses = platformFeatureUses(doc, only("web-case-property-read"));
 +			expect(uses).toHaveLength(current ? 1 : 0);
@@ -11698,7 +11730,7 @@ index 569517ef1..3efc1dc60 100644
  	ajv.addFormat(SUBMITTED_DECIMAL_FORMAT, (text: string) => {
  		// A Java long or double's native spelling fits comfortably in 32 characters.
 diff --git a/lib/domain/expression/detailRowScope.ts b/lib/domain/expression/detailRowScope.ts
-index 15e9ab3d1..62932a56b 100644
+index 15e9ab3d1..ae288b889 100644
 --- a/lib/domain/expression/detailRowScope.ts
 +++ b/lib/domain/expression/detailRowScope.ts
 @@ -1,8 +1,13 @@
@@ -11723,9 +11755,8 @@ index 15e9ab3d1..62932a56b 100644
  	mod: Module,
 -	column: Pick<Column, "uuid">,
 +	column: Column,
- 	tables?: LookupTypeIndex,
- ): RowScope | undefined {
--	const tab = detailTabForColumn(mod.caseListConfig, column.uuid);
++	tables?: LookupTypeIndex,
++): RowScope | undefined {
 +	const tab =
 +		detailTabForColumn(mod.caseListConfig, column.uuid) ??
 +		retainedWalkTab(mod, column);
@@ -11736,8 +11767,9 @@ index 15e9ab3d1..62932a56b 100644
 +	doc: BlueprintDoc,
 +	mod: Module,
 +	tab: DetailTab | undefined,
-+	tables: LookupTypeIndex = new Map(),
-+): RowScope | undefined {
+ 	tables?: LookupTypeIndex,
+ ): RowScope | undefined {
+-	const tab = detailTabForColumn(mod.caseListConfig, column.uuid);
  	const source = tab?.rowSource;
  	if (!source || !tab) return;
  	if (source.kind === "children")
