@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=b0d8158cf0524b16a292986e192a96965b66572d
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "6ef2d54bfab57bbb74107b356b1f7e0dbc3f9fd8"
+          test "$(git write-tree)" = "acc62f496209627e822473133387ec178de334ed"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -67,7 +67,7 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Reconstruct the original history on main and expose the regression
+      - name: Check the earlier date swap and an unplaced field on a records tab
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
@@ -79,11 +79,13 @@ jobs:
           git restore --source=HEAD --staged --worktree -- lib/db/__tests__/canonicalMutationFold.test.ts
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          paths=(lib/db/__tests__/canonicalMutationFold.test.ts lib/doc/__tests__/casePropertyRenames.test.ts lib/commcare/surface/__tests__/entryCoverage.test.ts lib/doc/__tests__/sharedMenuEdits.test.ts lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts)
+          git fetch --no-tags --depth=1 origin 13fc3ace60a96c2f4f78705ce8aab36690b1f688
+          git show 13fc3ace60a96c2f4f78705ce8aab36690b1f688:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "6ef2d54bfab57bbb74107b356b1f7e0dbc3f9fd8"
+          paths=(components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/db/__tests__/canonicalMutationFold.test.ts lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
-          sed -i 's/return { kind: "renameCaseProperties", referenceScope: "all", renames }/return { kind: "renameCaseProperties", renames }/' lib/doc/__tests__/casePropertyRenames.test.ts
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'replays the saved rename|identifies the later Saves to|shows every entry|replays a saved swap|keeps the saved swap|retains an old tile field|keeps checking the type of a hidden' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'keeps a Visit-only field|replays the saved rename that swapped|retains an old tile field' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"

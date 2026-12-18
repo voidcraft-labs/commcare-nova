@@ -12,7 +12,7 @@ index 040932c6e..aa947096e 100644
  						caseType,
  						from,
 diff --git a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
-index 4788fe1fb..9b84a3034 100644
+index 4788fe1fb..960ecc310 100644
 --- a/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 +++ b/components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
 @@ -652,6 +652,7 @@ describe("property fields and Default order", () => {
@@ -47,7 +47,24 @@ index 4788fe1fb..9b84a3034 100644
  				renames: [{ caseType: child.name, from: "area", to: "visit_area" }],
  			},
  		]);
-@@ -1483,6 +1487,7 @@ describe("property fields and Default order", () => {
+@@ -1425,6 +1429,7 @@ describe("property fields and Default order", () => {
+ 
+ 	function visitTileField(
+ 		screen: "Details" | "Results" | "Default order" = "Details",
++		parentHasSite = true,
+ 	) {
+ 		const site = { name: "site", label: proseText("Site") };
+ 		const field = plainColumn(
+@@ -1443,7 +1448,7 @@ describe("property fields and Default order", () => {
+ 		);
+ 		const { doc, moduleUuid, config } = admittedWorkspace(
+ 			[
+-				{ ...parent, properties: [site] },
++				{ ...parent, properties: parentHasSite ? [site] : [] },
+ 				{ ...child, properties: [site, { ...site, name: "home_site" }] },
+ 			],
+ 			resolveCaseListConfig({
+@@ -1483,6 +1488,7 @@ describe("property fields and Default order", () => {
  		const renamed = commitWorkspace(hidden, [
  			{
  				kind: "renameCaseProperties",
@@ -55,7 +72,42 @@ index 4788fe1fb..9b84a3034 100644
  				renames: [{ caseType: parent.name, from: "site", to: "home_site" }],
  			},
  		]);
-@@ -1532,7 +1537,7 @@ describe("property fields and Default order", () => {
+@@ -1503,6 +1509,34 @@ describe("property fields and Default order", () => {
+ 		expect(list?.columns[2]).toMatchObject({ field: "site" });
+ 	});
+ 
++	it.each(["location", "home_site"])("keeps a Visit-only field on its original case after an older hide and a rename to %s", (to) => {
++		const { doc, moduleUuid } = visitTileField("Details", false);
++		const hidden = appliedBatch(doc, [{
++			kind: "updateColumn",
++			moduleUuid,
++			uuid: id,
++			visibilityPatch: { surface: "detail", visible: false },
++		}]).doc;
++		assertAdmittedDoc(hidden);
++		const renames = [{ caseType: child.name, from: "site", to }];
++		if (to === "home_site")
++			renames.push({ caseType: child.name, from: to, to: "site" });
++		const renamed = commitWorkspace(hidden, [
++			{ kind: "renameCaseProperties", referenceScope: "all", renames },
++		]);
++		const list = renamed.modules[moduleUuid].caseListConfig;
++		if (!list) throw new Error("Missing Visits");
++		const saved = list.columns[2];
++		expect(saved).toMatchObject({ field: to });
++		const [shown] = showColumnOnDisplay([saved], id, "detail");
++		const next = commitWorkspace(renamed, withDetailFieldLayout(
++			moduleUuid, list, columnSnapshotMutations(moduleUuid, saved, shown),
++		));
++		const revealed = next.modules[moduleUuid].caseListConfig;
++		expect(detailTabForColumn(revealed, id)?.title).toBe("Visits");
++		expect(revealed?.columns[2]).toMatchObject({ field: to });
++	});
++
+ 	it("refuses a stale Details hide and protects either owner of an older hide", () => {
+ 		const { doc, moduleUuid } = visitTileField();
+ 		const stale: Mutation[] = [
+@@ -1532,7 +1566,7 @@ describe("property fields and Default order", () => {
  		for (const rename of renames) {
  			const result = mutationCommitVerdict(
  				old,
@@ -64,7 +116,7 @@ index 4788fe1fb..9b84a3034 100644
  				LOOKUP_CONTEXT_UNAVAILABLE,
  			);
  			if (result.ok) throw new Error("Guessed the owner of Site");
-@@ -1541,20 +1546,25 @@ describe("property fields and Default order", () => {
+@@ -1541,20 +1575,25 @@ describe("property fields and Default order", () => {
  				/Visit site.*Clients.*Results or Details/,
  			);
  		}
@@ -96,7 +148,7 @@ index 4788fe1fb..9b84a3034 100644
  		});
  		const sorted = commitWorkspace(old, [
  			{
-@@ -1564,7 +1574,10 @@ describe("property fields and Default order", () => {
+@@ -1564,7 +1603,10 @@ describe("property fields and Default order", () => {
  				sortPatch: columnSort("asc", 0),
  			},
  		]);
@@ -108,7 +160,7 @@ index 4788fe1fb..9b84a3034 100644
  		const list = expandDoc(sortedRename).modules[0].case_details.short;
  		expect(list.sort_elements[0].field).toBe("location");
  	});
-@@ -1738,6 +1751,7 @@ describe("property fields and Default order", () => {
+@@ -1738,6 +1780,7 @@ describe("property fields and Default order", () => {
  		const renamed = commitWorkspace(next, [
  			{
  				kind: "renameCaseProperties",
@@ -116,7 +168,7 @@ index 4788fe1fb..9b84a3034 100644
  				renames: [
  					{ caseType: child.name, from: "site", to: "visit_site" },
  					{ caseType: parent.name, from: "site", to: "patient_site" },
-@@ -2151,6 +2165,7 @@ describe("property fields and Default order", () => {
+@@ -2151,6 +2194,7 @@ describe("property fields and Default order", () => {
  			const renamed = commitWorkspace(next, [
  				{
  					kind: "renameCaseProperties",
@@ -185,10 +237,10 @@ index ad2d07765..d5813e5c2 100644
  	};
  }
 diff --git a/lib/commcare/CLAUDE.md b/lib/commcare/CLAUDE.md
-index 2df91418f..3ad6a4d18 100644
+index 2df91418f..bd37478cf 100644
 --- a/lib/commcare/CLAUDE.md
 +++ b/lib/commcare/CLAUDE.md
-@@ -1975,6 +1975,12 @@ reads either, so publish asks the person to confirm both (`lib/deployment`). A C
+@@ -1975,6 +1975,14 @@ reads either, so publish asks the person to confirm both (`lib/deployment`). A C
  
  ### Case-list emission
  
@@ -196,7 +248,9 @@ index 2df91418f..3ad6a4d18 100644
 +catalog no longer has. Keep that name only on a direct field with no
 +projection on either screen and no sort. A hidden ordinary Results field
 +is a projection. Check the property again when showing or ordering by
-+the field. Its owner and any known type still participate in validation.
++the field. The same boundary governs its display type. A retained owner
++still participates in renames, including a child row that alone has that
++property on an older tile with no saved placement.
 +
  Keep the source of a column through both the field and its sort key.
  A worker property and a property on the selected case can share a name.
@@ -229,7 +283,7 @@ index cdd2d98f4..4500588e5 100644
  No generated key folds into the text its output is based on: a fold would change every other
  place that text feeds. A key one of the document's generated wording units writes
 diff --git a/lib/commcare/reader/__tests__/heldTexts.test.ts b/lib/commcare/reader/__tests__/heldTexts.test.ts
-index 7fa961054..4d846b1a4 100644
+index 7fa961054..cb355b500 100644
 --- a/lib/commcare/reader/__tests__/heldTexts.test.ts
 +++ b/lib/commcare/reader/__tests__/heldTexts.test.ts
 @@ -22,6 +22,7 @@
@@ -240,7 +294,7 @@ index 7fa961054..4d846b1a4 100644
  import AdmZip from "adm-zip";
  import { produce } from "immer";
  import { describe, expect, it } from "vitest";
-@@ -1845,6 +1846,76 @@ describe("an app translation over a choice's label", () => {
+@@ -1845,6 +1846,148 @@ describe("an app translation over a choice's label", () => {
  		};
  	};
  
@@ -309,6 +363,78 @@ index 7fa961054..4d846b1a4 100644
 +							]
 +						: [],
 +				);
++				if (publish === 0) draft = await readOptions(sent);
++			}
++		},
++	);
++
++	it.each([
++		{ label: "its own override", second: "Deuxième" },
++		{ label: "its ordinary label", second: undefined },
++	])(
++		"keeps each saved ID mapping when the next column takes its place with $label",
++		async ({ second }) => {
++			const body = exportedBody(mappingDoc());
++			const path = ["modules", 0, "case_details", "long", "columns"];
++			const long = get(body, path) as JsonObject[];
++			long.splice(1, 0, { ...long[0], format: "filter", field: "dob" });
++			long.push({
++				...long[2],
++				header: { en: "Other notes" },
++				enum: [{ key: "a", value: { en: "Beta", fr: "Bêta" } }],
++			});
++			const key = (at: number) => `m0.case_long.case_notes_${at}.enum.ka`;
++			const translations = body.translations as Record<string, JsonObject>;
++			translations.fr = {
++				...translations.fr,
++				[key(2)]: "Unused",
++				[key(3)]: "Premier",
++				...(second && { [key(4)]: second }),
++			};
++			// Position 3 supplies the first column's override and becomes
++			// the second column's destination. Only a saved override moves.
++			const places = [
++				pointer([...path, 2, "field"]),
++				`/translations/fr/${key(2)}`,
++				`/translations/fr/${key(3)}`,
++			];
++			if (second)
++				places.push(
++					pointer([...path, 3, "field"]),
++					`/translations/fr/${key(4)}`,
++				);
++
++			let draft = await readOptions(body);
++			for (let publish = 0; publish < 2; publish++) {
++				const { doc, facts } = draft;
++				const moves = facts.sameStateRewrites
++					.filter((row) => row.register === "column-choice-wording-rekeyed")
++					.map((row) => row.path);
++				expect(new Set(moves)).toEqual(new Set(publish === 0 ? places : []));
++				expect(facts.unusedTranslationKeys).not.toContain(
++					`/translations/fr/${key(2)}`,
++				);
++				const sent = exportedBody(doc);
++				expect((get(sent, path) as JsonObject[]).slice(1)).toMatchObject([
++					{ header: { en: "Notes" } },
++					{ header: { en: "Other notes" } },
++				]);
++				const french = (sent.translations as Record<string, JsonObject>).fr;
++				expect(french[key(2)]).toBe("Premier");
++				expect(french[key(3)]).toBe(second);
++				expect(french[key(4)]).toBeUndefined();
++
++				const archive = new AdmZip(
++					compileCcz(expandDoc(doc), doc.appName, doc, {
++						runtimeTarget: TEST_RUNTIME_TARGET,
++					}),
++				);
++				const labels = readLocaleFileAsCore(
++					archive.readAsText("fr/app_strings.txt"),
++				);
++				expect(labels.get(key(2))).toBe("Premier");
++				expect(labels.get(key(3))).toBe(second ?? "Bêta");
++				expect(labels.has(key(4))).toBe(false);
 +				if (publish === 0) draft = await readOptions(sent);
 +			}
 +		},
@@ -589,7 +715,7 @@ index 612b97297..5701cf9f0 100644
  			}),
  		).toMatchObject({
 diff --git a/lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts b/lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts
-index 6c7c0207a..9371b70c9 100644
+index 6c7c0207a..05a24fa64 100644
 --- a/lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts
 +++ b/lib/commcare/validator/rules/case-list/__tests__/columnReferences.test.ts
 @@ -1,11 +1,18 @@
@@ -621,16 +747,30 @@ index 6c7c0207a..9371b70c9 100644
  		const base = admittedCaseListDoc();
  		for (const sort of [
  			undefined,
-@@ -74,6 +81,49 @@ describe("column reference admission", () => {
+@@ -74,6 +81,51 @@ describe("column reference admission", () => {
  			});
  		}
  	});
-+	it("retains an old tile field until a screen or a sort reads it", () => {
-+		const hidden = plainColumn(id, "site", "Site", {
-+			visibleInList: false,
-+			visibleInDetail: false,
++	const dormant = { visibleInList: false, visibleInDetail: false } as const;
++	it.each([
++		{
++			hidden: plainColumn(id, "former_site", "Site", dormant),
++			code: "CASE_LIST_COLUMN_UNKNOWN_FIELD",
++		},
++		{
++			hidden: dateColumn(id, "site", "Visit", "%Y-%m-%d", dormant),
++			code: "CASE_LIST_COLUMN_KIND_PROPERTY_TYPE_MISMATCH",
++		},
++	])("retains an old tile field until a screen or a sort reads it ($code)", ({ hidden, code }) => {
++		const start = admittedCaseListDoc({
++			caseTypes: [{
++				name: "patient",
++				properties: [{ name: "site", label: proseText("Site"), data_type: "text" }],
++			}],
 +		});
-+		const base = withColumns(admittedCaseListDoc(), [hidden]);
++		const base = withColumns(start, [hidden]);
++		expect(findings(base)).toMatchObject([{ code }]);
++		expect(findings(withColumns(start, [{ ...hidden, notOnList: true }]))).toEqual([]);
 +		const moduleUuid = base.moduleOrder[0];
 +		const doc = editDoc(base, (draft) => {
 +			const config = draft.modules[moduleUuid].caseListConfig;
@@ -652,27 +792,35 @@ index 6c7c0207a..9371b70c9 100644
 +		]) {
 +			const result = mutationCommitVerdict(doc, changes, LOOKUP_CONTEXT_UNAVAILABLE);
 +			expect(result.ok ? [] : result.findings).toMatchObject([
-+				{ code: "CASE_LIST_COLUMN_UNKNOWN_FIELD", details: { field: "site", columnUuid: id } },
++				{ code, details: { field: hidden.field, columnUuid: id } },
 +			]);
 +		}
-+	});
-+	it("keeps checking the type of a hidden Details field when the property exists", () => {
-+		const hidden = { visibleInList: false, visibleInDetail: false, notOnList: true } as const;
-+		const doc = admittedCaseListDoc({
-+			caseTypes: [{
-+				name: "patient",
-+				properties: [{ name: "site", label: proseText("Site"), data_type: "text" }],
-+			}],
-+		});
-+		expect(findings(withColumns(doc, [plainColumn(id, "former_site", "Site", hidden)]))).toEqual([]);
-+		expect(findings(withColumns(doc, [dateColumn(id, "site", "Visit", "%Y-%m-%d", hidden)])))
-+			.toMatchObject([{ code: "CASE_LIST_COLUMN_KIND_PROPERTY_TYPE_MISMATCH" }]);
 +	});
  	it("leaves unknown-date-property rejection to reference resolution alone", () => {
  		const result = findings(
  			withColumns(admittedCaseListDoc(), [
+diff --git a/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts b/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts
+index c1a57afb7..d3d3d7f7a 100644
+--- a/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts
++++ b/lib/commcare/validator/rules/case-list/columnKindPropertyType.ts
+@@ -34,6 +34,7 @@ import {
+ } from "@/lib/domain";
+ import { reachedPropertyType } from "@/lib/domain/columnRelation";
+ import { type ValidationError, validationError } from "../../errors";
++import { dormantDirectProperty } from "./columnReferences";
+ import { validationContextFor } from "./shared";
+ 
+ /** Human phrasing per requirement family, for the error sentence. */
+@@ -58,6 +59,7 @@ export function columnKindPropertyType(
+ 		if (col.kind === "calculated") continue;
+ 		const requirement = columnKindPropertyRequirement(col.kind);
+ 		if (requirement === null) continue; // universal kinds accept everything
++		if (dormantDirectProperty(config, col)) continue;
+ 		// The property is one of the case the column's walk reaches.
+ 		for (const origin of columnCaseScopes(doc, mod, col)) {
+ 			const caseType = columnPropertyCaseType(col, origin, augmentedCaseTypes);
 diff --git a/lib/commcare/validator/rules/case-list/columnReferences.ts b/lib/commcare/validator/rules/case-list/columnReferences.ts
-index aeac37de2..9550917a4 100644
+index aeac37de2..943c21db5 100644
 --- a/lib/commcare/validator/rules/case-list/columnReferences.ts
 +++ b/lib/commcare/validator/rules/case-list/columnReferences.ts
 @@ -3,7 +3,7 @@ import {
@@ -697,31 +845,58 @@ index aeac37de2..9550917a4 100644
   *
   * Property resolution routes through the shared `propertyExists`
   * helper, which reads the `ValidationContext` augmented case-type
-@@ -33,6 +33,7 @@ import {
+@@ -29,15 +29,35 @@ import {
+ 
+ import {
+ 	type BlueprintDoc,
++	type CaseListConfig,
+ 	type Column,
  	columnFieldText,
  	columnPropertyCaseType,
  	type Module,
++	type PropertyColumn,
 +	shortColumnDisplay,
  	type Uuid,
  } from "@/lib/domain";
  import { type ValidationError, validationError } from "../../errors";
-@@ -70,6 +71,16 @@ export function columnReferences(
- 			);
- 			continue;
- 		}
-+		// Earlier renames left a field without a projection untouched.
-+		// Keep its saved owner for renames and type checks. A link must
-+		// still resolve, and even a hidden sort still reads its property.
+ import { propertyExists, validationContextFor } from "./shared";
+ 
++/** Earlier renames left unprojected fields untouched. Their saved names
++ * can now be absent or belong to another type. Keep their owners for new
++ * renames, but require a direct binding only when a screen or order reads
++ * one. Links and worker properties have their own binding rules. */
++export function dormantDirectProperty(
++	config: CaseListConfig,
++	column: PropertyColumn,
++): boolean {
++	return (
++		column.via === undefined &&
++		column.readFrom === undefined &&
++		column.visibleInDetail === false &&
++		column.sort === undefined &&
++		shortColumnDisplay(config, column) === "absent"
++	);
++}
++
+ export function columnReferences(
+ 	mod: Module,
+ 	moduleUuid: Uuid,
+@@ -54,9 +74,14 @@ export function columnReferences(
+ 		// live inside the `expression` AST and the per-operand type
+ 		// checker (`calculatedColumnTypeCheck`) walks them through the
+ 		// same admission set this rule consults.
+-		if (col.kind === "calculated" || col.readFrom === "worker-record") continue;
+ 		// A worker record can carry additional values maintained by its project
+ 		// space. Like a form's worker-record read, an absent property reads blank.
 +		if (
-+			col.via === undefined &&
-+			col.visibleInDetail === false &&
-+			col.sort === undefined &&
-+			shortColumnDisplay(config, col) === "absent"
++			col.kind === "calculated" ||
++			col.readFrom === "worker-record" ||
++			dormantDirectProperty(config, col)
 +		)
 +			continue;
- 		const { augmentedCaseTypes } = validationContextFor(doc);
- 		for (const origin of columnCaseScopes(doc, mod, col)) {
- 			const caseType = columnPropertyCaseType(col, origin, augmentedCaseTypes);
+ 		const row = detailColumnRowScope(doc, mod, col);
+ 		if (row && row.kind !== "case") {
+ 			errors.push(
 diff --git a/lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts b/lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts
 index e705e8496..4c980c967 100644
 --- a/lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts
@@ -758,18 +933,18 @@ index 0cab3e298..e822f5be9 100644
  								{
  									caseType: "patient",
 diff --git a/lib/db/__tests__/canonicalMutationFold.test.ts b/lib/db/__tests__/canonicalMutationFold.test.ts
-index d1f2ac80b..4875f499d 100644
+index d1f2ac80b..56b478ff4 100644
 --- a/lib/db/__tests__/canonicalMutationFold.test.ts
 +++ b/lib/db/__tests__/canonicalMutationFold.test.ts
 @@ -3,6 +3,7 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
  import { toPersistableDoc } from "@/lib/doc/fieldParent";
  import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
  import { MutationWireCanonicalityError } from "@/lib/doc/mutationAdmission";
-+import { tileCell } from "@/lib/domain";
++import { dateColumn, tileCell } from "@/lib/domain";
  import { proseText } from "@/lib/domain/prose";
  import type { LookupRevision } from "@/lib/lookup/types";
  import { replayCanonicalAppChangeSuffix } from "../canonicalMutationFold";
-@@ -120,6 +121,60 @@ function replay(
+@@ -120,6 +121,110 @@ function replay(
  }
  
  describe("replayCanonicalAppChangeSuffix", () => {
@@ -826,6 +1001,56 @@ index d1f2ac80b..4875f499d 100644
 +			expect(result.snapshot.caseTypes?.[0].properties[0].name).toBe(to);
 +		},
 +	);
++
++	it("replays the saved rename that swapped a hidden date with a text property", () => {
++		const list = caseListConfig([
++			{ field: "case_name", header: "Name" },
++			{ field: "visit_date", header: "Visit" },
++		]);
++		list.tile = {};
++		list.columns[0].tile = tileCell(0, 0, 6, 1);
++		const hidden = dateColumn(list.columns[1].uuid, "visit_date", "Visit", "%Y-%m-%d", {
++			visibleInList: false,
++			visibleInDetail: false,
++		});
++		list.columns[1] = hidden;
++		const doc = buildDoc({
++			modules: [{
++				name: "Patients",
++				caseType: "patient",
++				caseListConfig: list,
++				forms: [{
++					name: "Visit",
++					type: "followup",
++					fields: [f({ kind: "text", id: "note", label: proseText("Note") })],
++				}],
++			}],
++			caseTypes: [{
++				name: "patient",
++				properties: [
++					{ name: "visit_date", label: "Visit", data_type: "date" },
++					{ name: "site", label: "Site", data_type: "text" },
++				],
++			}],
++		});
++		const result = replay({
++			baselineSnapshotText: JSON.stringify(toPersistableDoc(doc)),
++			expectedHeadSeq: "5",
++			suffix: [row("5", [{
++				kind: "renameCaseProperties",
++				renames: [
++					{ caseType: "patient", from: "visit_date", to: "site" },
++					{ caseType: "patient", from: "site", to: "visit_date" },
++				],
++			}])],
++		});
++		const [menu] = Object.values(result.snapshot.modules);
++		expect(menu.caseListConfig?.columns[1]).toEqual(hidden);
++		expect(result.snapshot.caseTypes?.[0].properties).toMatchObject([
++			{ name: "site", data_type: "date" },
++			{ name: "visit_date", data_type: "text" },
++		]);
++	});
 +
  	it("allows historical invalid state to be healed before the one final gate", () => {
  		const result = replay({
@@ -959,7 +1184,7 @@ index a2b1c745e..2a00de25a 100644
  				},
  			],
 diff --git a/lib/doc/__tests__/caseOperationMutations.test.ts b/lib/doc/__tests__/caseOperationMutations.test.ts
-index ee86e968f..7417662ef 100644
+index ee86e968f..1211ada0a 100644
 --- a/lib/doc/__tests__/caseOperationMutations.test.ts
 +++ b/lib/doc/__tests__/caseOperationMutations.test.ts
 @@ -1360,7 +1360,7 @@ describe("case-operation persistence and reference participation", () => {
@@ -971,16 +1196,42 @@ index ee86e968f..7417662ef 100644
  			renames: [{ caseType: "patient", from: "nickname", to: "display_name" }],
  		};
  		doc = editDoc(doc, (doc) => {
-@@ -1389,7 +1389,7 @@ describe("case-operation persistence and reference participation", () => {
- 		expect(() =>
- 			replay(withParent, [
- 				{
+@@ -1383,17 +1383,23 @@ describe("case-operation persistence and reference participation", () => {
+ 				via: [{ identifier: "parent" }],
+ 			});
+ 		});
+-		expect(() => replay(withParent, [renamePatient])).toThrow(
+-			"saves nickname on whichever case the link reaches",
+-		);
+-		expect(() =>
+-			replay(withParent, [
+-				{
 -					kind: "renameCaseProperties",
-+					kind: "renameCaseProperties", referenceScope: "all" as const,
- 					renames: [{ caseType: "visit", from: "nickname", to: "visit_name" }],
- 				},
- 			]),
-@@ -1419,7 +1419,7 @@ describe("case-operation persistence and reference participation", () => {
+-					renames: [{ caseType: "visit", from: "nickname", to: "visit_name" }],
+-				},
+-			]),
+-		).toThrow("saves nickname on whichever case the link reaches");
++		for (const command of [
++			renamePatient,
++			{
++				kind: "renameCaseProperties",
++				referenceScope: "all",
++				renames: [{ caseType: "visit", from: "nickname", to: "visit_name" }],
++			},
++		]) {
++			const verdict = mutationCommitVerdict(withParent, [command], LOOKUP_CONTEXT_UNAVAILABLE);
++			if (verdict.ok) throw new Error("Renamed only one end of a shared write");
++			expect(verdict.nextDoc).toBe(withParent);
++			expect(verdict.findings[0]).toMatchObject({
++				code: "MUTATION_CASE_PROPERTY_RENAME_INVALID",
++				message: expect.stringContaining("saves “nickname” on whichever case the link reaches"),
++				details: { reason: "shared-write-changes-meaning" },
++			});
++		}
+ 		expect(withParent.forms[formUuid].caseOperations?.[0].writes).toEqual([
+ 			direct,
+ 			{ ...direct, via: [{ identifier: "parent" }] },
+@@ -1419,7 +1425,7 @@ describe("case-operation persistence and reference participation", () => {
  		});
  		const next = apply(doc, [
  			{
@@ -1339,10 +1590,31 @@ index 166ab0024..7b98e0b56 100644
  			caseType,
  			from,
 diff --git a/lib/doc/casePropertyRenames.ts b/lib/doc/casePropertyRenames.ts
-index 844819068..4695a4b08 100644
+index 844819068..a2fd0b41e 100644
 --- a/lib/doc/casePropertyRenames.ts
 +++ b/lib/doc/casePropertyRenames.ts
-@@ -67,6 +67,7 @@ export type CasePropertyRenamePlanIssueReason =
+@@ -25,10 +25,7 @@ import {
+ 	columnPropertyScope,
+ 	nameAfterReachedPropertyRename,
+ } from "@/lib/domain/columnRelation";
+-import {
+-	columnCaseScopes,
+-	unsortedTilePropertyHiddenFromResults,
+-} from "@/lib/domain/expression/detailRowScope";
++import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
+ import {
+ 	type CaseEffectPropertyNameResolver,
+ 	mapCasePropertiesInExpression,
+@@ -46,7 +43,7 @@ import {
+ } from "@/lib/domain/localization";
+ import { expressionSlotValues } from "@/lib/domain/referenceSlots";
+ import { settledCopyOf } from "@/lib/domain/settled";
+-import { moduleCaseProperties } from "./moduleCaseProperties";
++import { moduleCaseProperties, unplacedTileOrigins } from "./moduleCaseProperties";
+ import {
+ 	renamedCaseOperationProperty,
+ 	rewriteFieldReferenceSlots,
+@@ -67,6 +64,7 @@ export type CasePropertyRenamePlanIssueReason =
  	| "related-read-changes-meaning"
  	| "incompatible-property-name"
  	| "shared-write-changes-meaning"
@@ -1350,7 +1622,7 @@ index 844819068..4695a4b08 100644
  	| "shared-menu-property";
  
  export interface CasePropertyRenamePlanIssue {
-@@ -97,6 +98,8 @@ export function casePropertyRenameMessage(
+@@ -97,6 +95,8 @@ export function casePropertyRenameMessage(
  			return `A setting that uses “${issue.from}” can’t use the name “${issue.to}”. You can change that setting first or choose another name.`;
  		case "source-missing":
  			return "This property is no longer in the app. Refresh the list.";
@@ -1359,7 +1631,7 @@ index 844819068..4695a4b08 100644
  		case "shared-write-changes-meaning":
  			return `A linked write in ${issue.dependent} saves “${issue.linkedProperty}” on whichever case the link reaches. You can review that write first.`;
  		case "related-read-changes-meaning":
-@@ -131,6 +134,7 @@ export interface CasePropertyRenamePlanEntry {
+@@ -131,6 +131,7 @@ export interface CasePropertyRenamePlanEntry {
  
  export interface CasePropertyRenamePlan {
  	readonly entries: readonly CasePropertyRenamePlanEntry[];
@@ -1367,7 +1639,7 @@ index 844819068..4695a4b08 100644
  }
  
  export type RenameCasePropertiesMutation = Extract<
-@@ -170,13 +174,10 @@ function issue(
+@@ -170,13 +171,10 @@ function issue(
   * properties, and an occupied destination moves away in the same relation. Authoritative row and parked-value
   * vacancy is re-proved inside the persistence transaction.
   */
@@ -1383,7 +1655,7 @@ index 844819068..4695a4b08 100644
  	const sources = new Map<string, number>();
  	const firstChangeByName = new Map<string, number>();
  	const destinations = new Map<string, number>();
-@@ -224,6 +225,33 @@ export function planCasePropertyRenames(
+@@ -224,6 +222,33 @@ export function planCasePropertyRenames(
  		}
  	}
  
@@ -1417,19 +1689,40 @@ index 844819068..4695a4b08 100644
  	const relations = caseTypesWithRelations(doc);
  	const newName = (type: string, field: string) => {
  		const index = sources.get(pairKey(type, field));
-@@ -288,10 +316,8 @@ export function planCasePropertyRenames(
+@@ -286,28 +311,10 @@ export function planCasePropertyRenames(
+ 				}
+ 			}
  
- 			// Older hides left no record of the last display. In the absence
- 			// of placement or sort evidence, also ask where a Details hide
+-			// Older hides left no record of the last display. In the absence
+-			// of placement or sort evidence, also ask where a Details hide
 -			// would restore this field. Historical batches still replay the
 -			// original Results interpretation.
-+			// would restore this field.
- 			if (
+-			if (
 -				!checkHiddenTiles ||
- 				!module.caseListConfig?.detailTabs ||
- 				col.visibleInDetail !== false ||
- 				col.notOnList ||
-@@ -412,19 +438,7 @@ export function planCasePropertyRenames(
+-				!module.caseListConfig?.detailTabs ||
+-				col.visibleInDetail !== false ||
+-				col.notOnList ||
+-				col.tile ||
+-				!firstChangeByName.has(col.field) ||
+-				!unsortedTilePropertyHiddenFromResults(module.caseListConfig.tile, col)
+-			)
+-				continue;
+-			const details = columnCaseScopes(
+-				doc,
+-				module,
+-				{ ...col, notOnList: true },
+-				results,
+-			);
+-			if (details.every((type) => results.includes(type))) continue;
+-			const scopes = [...results, ...details].map((origin) =>
++			if (!firstChangeByName.has(col.field)) continue;
++			const possible = unplacedTileOrigins(doc, module, col, results);
++			if (!possible) continue;
++			const scopes = possible.map((origin) =>
+ 				columnPropertyScope(col, origin, relations),
+ 			);
+ 			const types = scopes
+@@ -412,19 +419,7 @@ export function planCasePropertyRenames(
  		}
  	}
  
@@ -1450,7 +1743,7 @@ index 844819068..4695a4b08 100644
  }
  
  /**
-@@ -468,6 +482,7 @@ export function invertCasePropertyRenameMutation(
+@@ -468,6 +463,7 @@ export function invertCasePropertyRenameMutation(
  	}
  	return {
  		kind: "renameCaseProperties",
@@ -1458,7 +1751,7 @@ index 844819068..4695a4b08 100644
  		renames: mutation.renames.map(({ caseType, from, to }) => ({
  			caseType,
  			from: to,
-@@ -533,7 +548,7 @@ export function applyCasePropertyRenamePlan(
+@@ -533,7 +529,7 @@ export function applyCasePropertyRenamePlan(
  	);
  	const resolve = (caseType: string, property: string): string | undefined =>
  		destinationBySource.get(pairKey(caseType, property));
@@ -1467,7 +1760,7 @@ index 844819068..4695a4b08 100644
  }
  
  /** A column output keeps its column and role, but its slot identifies
-@@ -581,7 +596,7 @@ export function rewriteCasePropertyCarriers(
+@@ -581,7 +577,7 @@ export function rewriteCasePropertyCarriers(
  	doc: BlueprintDocShape,
  	resolve: (caseType: string, property: string) => string | undefined,
  	before: BlueprintDoc,
@@ -1476,7 +1769,7 @@ index 844819068..4695a4b08 100644
  ): void {
  	const relationTypes = caseTypesWithRelations(before);
  	// Snapshot the written names before rewriting any slot. A formula and
-@@ -647,12 +662,16 @@ export function rewriteCasePropertyCarriers(
+@@ -647,12 +643,16 @@ export function rewriteCasePropertyCarriers(
  			});
  		}
  	}
@@ -1495,7 +1788,7 @@ index 844819068..4695a4b08 100644
  	}
  	for (const caseType of doc.caseTypes ?? []) {
  		for (const property of caseType.properties) {
-@@ -670,32 +689,36 @@ export function rewriteCasePropertyCarriers(
+@@ -670,32 +670,36 @@ export function rewriteCasePropertyCarriers(
  	const localization = doc.localization;
  	if (!localization) return;
  	const targets = Object.values(localization.translations);
@@ -1537,7 +1830,7 @@ index 844819068..4695a4b08 100644
  			const destination = renamedOptionUnit(unit, resolve);
  			if (destination === id) continue;
  			previous.set(destination, unit);
-@@ -707,7 +730,7 @@ export function rewriteCasePropertyCarriers(
+@@ -707,7 +711,7 @@ export function rewriteCasePropertyCarriers(
  	if (!units || !targets.length) return;
  	// A customized original supplies the target fingerprint. A dormant
  	// output exists only while its saved key is present in this inventory.
@@ -1546,7 +1839,7 @@ index 844819068..4695a4b08 100644
  	for (const translations of targets) {
  		for (const [id, entry] of Object.entries(translations)) {
  			const oldUnit = previous.get(id) ?? units.get(id);
-@@ -985,6 +1008,7 @@ export function isCasePropertyRenameShapedEndpointDelta(
+@@ -985,6 +989,7 @@ export function isCasePropertyRenameShapedEndpointDelta(
  
  	const mutation: RenameCasePropertiesMutation = {
  		kind: "renameCaseProperties",
@@ -1697,19 +1990,52 @@ index c9708b096..cce0e4238 100644
  								caseType,
  								from,
 diff --git a/lib/doc/moduleCaseProperties.ts b/lib/doc/moduleCaseProperties.ts
-index 19b79cbd1..a99dc33ad 100644
+index 19b79cbd1..840fd2d7f 100644
 --- a/lib/doc/moduleCaseProperties.ts
 +++ b/lib/doc/moduleCaseProperties.ts
-@@ -16,7 +16,7 @@ import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
+@@ -2,6 +2,7 @@ import {
+ 	type AppLocalization,
+ 	type BlueprintDoc,
+ 	type CaseType,
++	type Column,
+ 	columnPropertyBindings,
+ 	effectiveCaseTypes,
+ 	type Module,
+@@ -16,7 +17,7 @@ import { caseTypesWithRelations } from "@/lib/domain/appCaseRelations";
  import { tileGroupingCaseLeaves } from "@/lib/domain/caseTileConnectionTest";
  import { casePropertyIn } from "@/lib/domain/caseTypes";
  import { menuChoiceGuards } from "@/lib/domain/detailChoiceGuards";
 -import { columnCaseScopes } from "@/lib/domain/expression/detailRowScope";
-+import { columnCaseScopes, columnRunsOnResults } from "@/lib/domain/expression/detailRowScope";
++import { columnCaseScopes, columnRunsOnResults, unsortedTilePropertyHiddenFromResults } from "@/lib/domain/expression/detailRowScope";
  import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
  import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
  
-@@ -72,6 +72,7 @@ export function* moduleCaseProperties(
+@@ -65,6 +66,24 @@ const savedOptionOwners = partAnswer(
+ 	},
+ );
+ 
++/** Before a hide recorded which screen kept a field, an unplaced tile
++ * could have belonged to Results or to its row on Details. If only one
++ * side has the property, both planning and replay must follow that side. */
++export function unplacedTileOrigins(
++	doc: BlueprintDoc,
++	menu: Module,
++	column: Column,
++	results: readonly string[],
++) {
++	const list = menu.caseListConfig;
++	if (!list?.detailTabs || column.visibleInDetail !== false ||
++		column.notOnList || column.tile ||
++		!unsortedTilePropertyHiddenFromResults(list.tile, column))
++		return;
++	const details = columnCaseScopes(doc, menu, { ...column, notOnList: true }, results);
++	if (details.some((type) => !results.includes(type))) return [...results, ...details];
++}
++
+ /** A menu field may have a single stored spelling on several concrete types.
+  * Renames, dependency edges and the ambiguity check share those same owners.
+  * A reference-index pass shares the relation catalog across every carrier. */
+@@ -72,6 +91,7 @@ export function* moduleCaseProperties(
  	doc: BlueprintDoc,
  	mod: Module,
  	readRelations: () => readonly CaseType[] = () => caseTypesWithRelations(doc),
@@ -1717,7 +2043,7 @@ index 19b79cbd1..a99dc33ad 100644
  ): Generator<MenuProperty> {
  	const list = mod.caseListConfig;
  	const lookup = list?.deviceLookup;
-@@ -131,7 +132,7 @@ export function* moduleCaseProperties(
+@@ -131,7 +151,7 @@ export function* moduleCaseProperties(
  	// the same pre-rename layout that the reference index used. This also
  	// shares the membership index across the columns on a records tab.
  	const original = doc.modules[mod.uuid] ?? mod;
@@ -1726,7 +2052,7 @@ index 19b79cbd1..a99dc33ad 100644
  	if (!listing?.caseType) return;
  	let relations: readonly CaseType[] | undefined;
  	const catalog = () => {
-@@ -163,17 +164,23 @@ export function* moduleCaseProperties(
+@@ -163,29 +183,35 @@ export function* moduleCaseProperties(
  	// tabs. Results reads the supplying menu's record types.
  	const resultTypes = menuRecordTypes(listing.caseType, listing.caseListConfig);
  	const saved =
@@ -1753,6 +2079,24 @@ index 19b79cbd1..a99dc33ad 100644
  		const retained =
  			column.kind === "plain" && saved?.size
  				? saved.get(makeTranslationUnitId(column.uuid, column.field))
+ 				: undefined;
++		const possible = originalScope ? undefined : unplacedTileOrigins(doc, original, column, resultTypes);
++		const reached = (possible ?? columnCaseScopes(doc, original, column, resultTypes)).flatMap(
++			(type) => column.via ? columnPropertyBindings(column, type, catalog()) : [type],
++		);
++		const known = possible && owners(reached, column.field);
+ 		const types = [
+ 			...new Set([
+-				...columnCaseScopes(doc, original, column, resultTypes).flatMap(
+-					(type) =>
+-						column.via
+-							? columnPropertyBindings(column, type, catalog())
+-							: [type],
+-				),
++				...(known?.length ? known : reached),
+ 				...(retained ?? []),
+ 				...(details?.get(column.uuid) ?? []),
+ 			]),
 diff --git a/lib/doc/mutations/index.ts b/lib/doc/mutations/index.ts
 index 9010cbb5f..10f35ee8e 100644
 --- a/lib/doc/mutations/index.ts
@@ -1813,6 +2157,19 @@ index 8fe5f5e7f..93c5e1243 100644
  			renames: z
  				.array(
  					z.strictObject({
+diff --git a/lib/domain/expression/detailRowScope.ts b/lib/domain/expression/detailRowScope.ts
+index 18e15e6e8..437924b57 100644
+--- a/lib/domain/expression/detailRowScope.ts
++++ b/lib/domain/expression/detailRowScope.ts
+@@ -252,7 +252,7 @@ export function columnCaseScopes(
+ 	doc: BlueprintDoc,
+ 	mod: Module,
+ 	column: Column,
+-	resultTypes = mod.caseType
++	resultTypes: readonly string[] = mod.caseType
+ 		? menuRecordTypes(mod.caseType, mod.caseListConfig)
+ 		: [],
+ ) {
 diff --git a/lib/preview/engine/__tests__/caseReadChoreography.test.ts b/lib/preview/engine/__tests__/caseReadChoreography.test.ts
 index 6dce6092a..33c84da3e 100644
 --- a/lib/preview/engine/__tests__/caseReadChoreography.test.ts
