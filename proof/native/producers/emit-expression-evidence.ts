@@ -10,6 +10,10 @@ import {
 	f,
 } from "../../../lib/__tests__/docHelpers";
 import {
+	instantFilterDoc,
+	instantProofFilters,
+} from "../../../lib/commcare/__tests__/instantDraws";
+import {
 	type InstantOperand,
 	type InstantOperator,
 	instantFixedClock,
@@ -312,11 +316,54 @@ const pairs = instantOrderingPairs().map((pair) => {
 		right: { ...pair.right, node: "right" },
 	};
 });
+function emittedDrawFilter(clock: string, filter: Expression) {
+	const doc = admitted(
+		`date and time filter '${clock}'`,
+		instantFilterDoc(filter),
+	);
+	const types = moduleExpressionContexts(
+		doc,
+		doc.moduleOrder[0],
+	)({ slot: "case_list_filter" });
+	const wire = emitNodesetFilter(filter, types);
+	if (!wire)
+		throw new Error(
+			`The date and time filter '${clock}' emitted no condition.`,
+		);
+	return serializeWire(wire, { target: "suite" }).text;
+}
 writeFileSync(
 	resolve(output, "orderings.json"),
 	`${JSON.stringify({
-		schemaVersion: 2,
+		schemaVersion: 5,
 		fixedClock: instantFixedClock,
+		draws: instantProofFilters.draws.map(({ clock, draws, filter }) => ({
+			clock,
+			draws,
+			xpath: emittedDrawFilter(clock, filter),
+		})),
+		failingFallbacks: instantProofFilters.failingFallbacks.map(
+			({ clock, draws, filter, invalidText }) => ({
+				clock,
+				draws,
+				invalidText,
+				xpath: emittedDrawFilter(clock, filter),
+			}),
+		),
+		passedClocks: instantProofFilters.passedClocks.map(
+			({ reader, clock, filter, draws }) => ({
+				reader,
+				clock,
+				draws,
+				xpath: emittedDrawFilter(`${reader} ${clock}`, filter),
+			}),
+		),
+		...Object.fromEntries(
+			Object.entries(instantProofFilters.single).map(([clock, filter]) => [
+				clock,
+				emittedDrawFilter(clock, filter),
+			]),
+		),
 		lowered,
 		pairs,
 	})}\n`,

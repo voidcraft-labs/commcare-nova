@@ -49,8 +49,15 @@
  *   (`compilePredicate.ts::compileMultiSelectContains`).
  * - The text of a moment Core parses (`instant.ts`: `instantMicros`,
  *   `deviceInstantText`, `blankGuard`, `coercedTextInstant`), printed once
- *   for each field the parse reads. The case store reads it once, so it does
- *   not yet draw as a device does here.
+ *   for each field the parse reads. The printer and the case store build
+ *   those reads together (`instantFields.ts`). The store follows the same
+ *   tests for a blank, a date alone, an offset and a fraction, drawing
+ *   again only for the fields reached. A typed date or date and time
+ *   prints a `coalesce` to unpack it before formatting. That call and
+ *   each authored `coalesce` evaluate every argument once, then evaluate
+ *   through the first present one again (`XPathFuncExpr.evaluateArguments`,
+ *   `XpathCoalesceFunc.evalBody`, `compileExpression.ts::compileCoalesce`).
+ *   A blank guard is a separate read and skips the unpacking if blank.
  * - The values ahead of a node-set a `coalesce` hands to `sum`
  *   (`emptyRows.ts::guardNodeSetConsumer`), printed in the guard and in the
  *   call. No slot the case store evaluates holds `sum` where it holds a
@@ -71,8 +78,9 @@
  * the notes beside the filter and the sort all read these lists.
  */
 
+import type { ExpressionNode } from "../children";
 import type { Expression } from "../types";
-import { walkExpressionNodes } from "../walk";
+import { walkExpression, walkExpressionNodes } from "../walk";
 
 export const CASE_ROW_DRAW_FUNCTIONS: ReadonlySet<string> = new Set([
 	"random",
@@ -92,6 +100,41 @@ export function drawsPerCaseRowCheck(expression: Expression): boolean {
  *  case it reads and Preview does not. */
 export function pausesPerCaseRow(expression: Expression): boolean {
 	return callsAny(expression, CASE_ROW_PAUSE_FUNCTIONS);
+}
+
+export function isRowClock(node: ExpressionNode): boolean {
+	return (
+		node.kind === "now" ||
+		node.kind === "today" ||
+		node.kind === "date-coerce" ||
+		node.kind === "datetime-coerce" ||
+		node.kind === "format-date" ||
+		node.kind === "date-add" ||
+		(node.kind === "literal" &&
+			(node.data_type === "datetime" || node.data_type === "date"))
+	);
+}
+
+/** A deferred comparison can hit a device clock's evaluation limit
+ * even when no explicit wait occurs. */
+export function mayDeferCaseCalculation(expression: Expression): boolean {
+	let waits = false;
+	let draws = false;
+	let clock = false;
+	walkExpression(expression, {
+		visitExpression(node) {
+			clock ||= isRowClock(node);
+			if (node.kind !== "call") return;
+			waits ||= CASE_ROW_PAUSE_FUNCTIONS.has(node.fn);
+			draws ||= CASE_ROW_DRAW_FUNCTIONS.has(node.fn);
+		},
+		visitTerm(node) {
+			// Type information belongs to the compiler. A comparison
+			// can lower a timestamp property with no clock literal.
+			clock ||= node.kind !== "literal" || isRowClock(node);
+		},
+	});
+	return waits || (draws && clock);
 }
 
 function callsAny(expression: Expression, names: ReadonlySet<string>): boolean {

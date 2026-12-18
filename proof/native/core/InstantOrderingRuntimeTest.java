@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.Vector;
+import java.util.function.IntToDoubleFunction;
 import org.javarosa.core.model.condition.EvaluationContext;
 import org.javarosa.core.model.condition.IFunctionHandler;
 import org.javarosa.core.model.data.DateData;
@@ -25,6 +26,7 @@ import org.javarosa.core.model.instance.TreeElement;
 import org.javarosa.core.model.utils.DateUtils;
 import org.javarosa.core.model.utils.TimezoneProvider;
 import org.javarosa.xpath.XPathParseTool;
+import org.javarosa.xpath.XPathTypeMismatchException;
 import org.javarosa.xpath.expr.FunctionUtils;
 import org.javarosa.xpath.expr.XPathExpression;
 import org.json.JSONArray;
@@ -77,7 +79,7 @@ public class InstantOrderingRuntimeTest {
         try (InputStream input = InstantOrderingRuntimeTest.class.getResourceAsStream("/expression/orderings.json")) {
             assertNotNull("The expression producer did not supply orderings.json", input);
             JSONObject result = new JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
-            assertEquals("Unknown expression corpus version", 2, result.getInt("schemaVersion"));
+            assertEquals("Unknown expression corpus version", 5, result.getInt("schemaVersion"));
             return result;
         }
     }
@@ -272,6 +274,112 @@ public class InstantOrderingRuntimeTest {
             @Override public Object eval(Object[] args, EvaluationContext ignored) { return Date.from(clock); }
         });
         return context;
+    }
+
+    // Use Core's handler hook to observe exactly which source reads its
+    // evaluator reaches. On the mixed clock only the hour takes the first
+    // branch. A single choice for the whole clock could never give 05:30.
+    private static void assertDraws(Setup setup, String label, String xpath, int expected, String invalidText) throws Exception {
+        assertDraws(setup, label, xpath, expected, invalidText, true);
+    }
+
+    private static void assertDraws(Setup setup, String label, String xpath, int expected, String invalidText,
+                                    boolean matches) throws Exception {
+        assertDraws(setup, label, xpath, expected, invalidText, matches, draw -> draw == 17 ? 0.25 : 0.75);
+    }
+
+    private static void assertDraws(Setup setup, String label, String xpath, int expected, String invalidText,
+                                    boolean matches, IntToDoubleFunction draw) throws Exception {
+        FormInstance instance = new FormInstance(new TreeElement("data", 0));
+        EvaluationContext context = context(instance, setup.clock);
+        int[] calls = {0};
+        context.addFunctionHandler(new IFunctionHandler() {
+            @Override public String getName() { return "random"; }
+            @Override public Vector<Class[]> getPrototypes() {
+                Vector<Class[]> result = new Vector<>();
+                result.add(new Class[0]);
+                return result;
+            }
+            @Override public boolean rawArgs() { return false; }
+            @Override public Object eval(Object[] args, EvaluationContext ignored) {
+                return draw.applyAsDouble(++calls[0]);
+            }
+        });
+        XPathExpression filter = XPathParseTool.parseXPath(xpath);
+        if (invalidText != null) {
+            XPathTypeMismatchException failure = assertThrows(label, XPathTypeMismatchException.class,
+                () -> filter.eval(instance, context));
+            assertTrue(label + ": " + failure.getMessage(),
+                failure.getMessage().contains("converting string " + invalidText + " to date"));
+        } else {
+            assertEquals(label, Boolean.valueOf(matches), FunctionUtils.unpack(filter.eval(instance, context)));
+        }
+        assertEquals(setup.label + ": " + label, expected, calls[0]);
+    }
+
+    @Test public void aListFilterReadsFreshTextForEachFieldItReaches() throws Exception {
+        JSONObject input = corpus();
+        try {
+            Setup setup = new Setup(Instant.parse(input.getString("fixedClock")));
+            JSONArray rows = input.getJSONArray("draws");
+            assertTrue("Missing date and time filters", rows.length() > 0);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
+            }
+            assertDraws(setup, "mixed clock", input.getString("mixed"), 23, null);
+            // The reader parses the worker's clock, but fractional days
+            // use java.util.Date's JVM zone (UTC on Formplayer).
+            boolean fraction = LocalDate.of(2026, 1, 15).atTime(19, 0)
+                .atZone(setup.reader).withZoneSameInstant(setup.jvm).toLocalTime().toSecondOfDay() != 0;
+            assertDraws(setup, "stable evening", input.getString("stableFraction"), 0, null, fraction);
+            assertDraws(setup, "fresh evening", input.getString("freshFraction"), 12, null, fraction);
+            // Typed clock text has milliseconds and the reader's offset.
+            // Z costs two reads, an hour seven, an hour and minutes eleven.
+            int offset = setup.reader.getRules().getOffset(setup.clock).getTotalSeconds();
+            int offsetReads = offset == 0 ? 2 : offset % 3600 == 0 ? 7 : 11;
+            assertDraws(setup, "typed clock", input.getString("typedClock"), 2 * (19 + offsetReads + 2), null);
+            // Mixed cond branches skip format-date. Core converts the
+            // chosen Date to a day, leaving the clock fields empty.
+            assertDraws(setup, "mixed clock in a bracket", input.getString("mixedDrawClock"), 21, null, false);
+            assertDraws(setup, "mixed clock in a list", input.getString("mixedStableClock"), 0, null, false);
+            assertDraws(setup, "eager clock", input.getString("eagerClock"), 2 * (19 + offsetReads + 2), null);
+            // Match by January offset so the offset-only provider reaches
+            // the same controls as the named New York reader.
+            JSONArray passed = input.getJSONArray("passedClocks");
+            int checked = 0;
+            for (int i = 0; i < passed.length(); i++) {
+                JSONObject row = passed.getJSONObject(i);
+                ZoneId reader = ZoneId.of(row.getString("reader"));
+                if (reader.getRules().getOffset(setup.clock).getTotalSeconds() != offset) continue;
+                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
+                checked++;
+            }
+            assertEquals(setup.label, 8, checked);
+            JSONArray failing = input.getJSONArray("failingFallbacks");
+            assertEquals(6, failing.length());
+            for (int i = 0; i < failing.length(); i++) {
+                JSONObject row = failing.getJSONObject(i);
+                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"),
+                    row.getString("invalidText"));
+            }
+            // Two draws each for the T, zone marker and day. The first %Z
+            // must reject pending before the next draw selects sleep(-1).
+            assertDraws(setup, "first offset parse", input.getString("invalidFirstOffset"), 8, "pending", true,
+                draw -> draw == 8 ? 0.25 : draw == 9 ? 0.5 : 0.75);
+            if (setup.reader.getId().equals("UTC")) {
+                // Both Dates display December 25 on Core's calendar, even
+                // though their proleptic Gregorian day is January 4, 1501.
+                assertDraws(setup, "typed historical day", input.getString("historicalMidnight"), 0, null);
+                assertDraws(setup, "nested day number", input.getString("historicalDayNumber"), 0, null);
+            }
+            if (setup.reader.getId().equals("America/New_York")) {
+                // A Date has no T when read as text. The fallback must pass
+                // that Date to format-date intact, preserving the first 01:30.
+                Setup repeated = new Setup(Instant.parse("2026-11-01T05:30:00Z"));
+                assertDraws(repeated, "first 01:30", input.getString("repeatedHour"), 2, null);
+            }
+        } finally { DateUtils.resetTimezoneProvider(); }
     }
 
     @Test public void bareComparisonsRetainTheNativeCalendarTextAndWallClockControls() throws Exception {

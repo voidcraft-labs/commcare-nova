@@ -533,26 +533,7 @@ function rebind(
 	if ("kind" in ctx) {
 		if (row.kind === "repeat")
 			throw new Error("A record query cannot bind a form repeat row.");
-		const queryRow: RecordQueryRowScope =
-			row.kind === "case"
-				? { kind: "case", caseType: row.caseType }
-				: row.kind === "worker-group"
-					? { kind: "worker-group" }
-					: row.kind === "location"
-						? { kind: "location" }
-						: {
-								kind: "table",
-								tableId: row.tableId,
-								...(row.capturedCase === undefined
-									? {}
-									: {
-											capturedCase: {
-												kind: "case",
-												caseType: row.capturedCase.caseType,
-											},
-										}),
-							};
-		return pushRowScope(ctx, queryRow);
+		return pushRowScope(ctx, row);
 	}
 	if (!("root" in row))
 		throw new Error("An authored expression row is missing its instance root.");
@@ -1093,7 +1074,16 @@ export function typeOf(
 	expression: Expression,
 	ctx: TypingContext,
 ): NodeType | Pick<NodeType, "data" | "caseIdOf"> | undefined {
-	const type = infer(expression, ctx, undefined, true).type;
+	// Calls such as cond and random are admitted in a device case filter
+	// specifically as part of the row test. A printer asking for one
+	// operand's held class must see the same position as the gate did.
+	const position =
+		"kind" in ctx
+			? ctx.operandPosition
+			: wholeExpressionPosition(ctx) === "case-node-test"
+				? "case-node-test"
+				: undefined;
+	const type = infer(expression, ctx, position, true).type;
 	return type === undefined || !("kind" in ctx)
 		? type
 		: {
@@ -1236,7 +1226,7 @@ export function heldTypeOf(
 	expression: Expression,
 	ctx: RecordQueryContext,
 ): NodeType["held"] | undefined {
-	return infer(expression, ctx, undefined, true).type?.held;
+	return infer(expression, ctx, ctx.operandPosition, true).type?.held;
 }
 
 /** Where a slot's whole expression stands in a record rule: a test of each
@@ -1670,7 +1660,7 @@ function repeatCountRefusal(
 export function inferRecordQuery(
 	expression: Expression,
 	ctx: RecordQueryContext,
-	position: RecordPosition = "value",
+	position: RecordPosition = ctx.operandPosition ?? "value",
 	copiedInto?: "int" | "decimal",
 ): CheckOutcome {
 	return infer(expression, ctx, position, false, copiedInto);
@@ -3449,7 +3439,7 @@ export function expressionRowScope(
 				...(capturedCase === undefined
 					? {}
 					: {
-							capturedCase: { kind: "case", caseType: capturedCase.caseType },
+							capturedCase,
 						}),
 			};
 		return {
@@ -3540,8 +3530,6 @@ export function expressionRowScope(
 		}
 		caseType ??= selectionType;
 	}
-	if ("kind" in ctx)
-		return { kind: "case", ...(caseType === undefined ? {} : { caseType }) };
 	return {
 		kind: "case",
 		root: expression.source === "casedb" ? "casedb" : "results:inline",

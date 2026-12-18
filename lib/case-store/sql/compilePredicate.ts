@@ -156,6 +156,7 @@ import {
 	caseScalarEquality,
 	compileCaseScalar,
 	compileComparisonValues,
+	compileDeviceInstantComparison,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileHeldComparison,
@@ -269,9 +270,13 @@ const GEOPOINT_RAW_CENTER_PATTERN = `^(?:${SQL_ASCII_WHITESPACE}*${GEOPOINT_CENT
  */
 export function compileListFilter(
 	pred: DomainExpression,
-	ctx: PredicateCompileContext,
+	context: PredicateCompileContext,
 ): Expression<SqlBool> {
-	if (ctx.reading === "search") return compilePredicate(pred, ctx);
+	if (context.reading === "search") return compilePredicate(pred, context);
+	const ctx: PredicateCompileContext = {
+		...context,
+		operandPosition: "case-node-test",
+	};
 	const conjuncts = topLevelConjuncts(pred);
 	const runsPerRow = conjuncts.map(
 		(conjunct) =>
@@ -681,7 +686,10 @@ function combineConditions(
 		clauses.length < 2 ||
 		ctx.reading === "search" ||
 		!ctx.rowEffects ||
-		!rowEffects(pred, ctx.rowEffects).waits
+		!(
+			rowEffects(pred, ctx.rowEffects).waits ||
+			rowEffects(pred, ctx.rowEffects).mayFailClock
+		)
 	)
 		return kind === "and" ? eb.and(clauses) : eb.or(clauses);
 	const tests = clauses.map((clause) =>
@@ -815,6 +823,13 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
+	const instant = compileDeviceInstantComparison(
+		left,
+		"=",
+		right,
+		expressionContextFor(ctx),
+	);
+	if (instant !== undefined) return instant;
 	if (ctx.reading !== "search") {
 		for (const [property, value] of [
 			[left, right],
@@ -1536,6 +1551,15 @@ function compileOrderedComparison(
 	ctx: PredicateCompileContext,
 	searchMatch?: "keyword",
 ): Expression<SqlBool> {
+	if (operator !== "=") {
+		const instant = compileDeviceInstantComparison(
+			left,
+			operator,
+			right,
+			expressionContextFor(ctx),
+		);
+		if (instant !== undefined) return instant;
+	}
 	if (
 		ctx.reading === "search" &&
 		left.kind === "count" &&

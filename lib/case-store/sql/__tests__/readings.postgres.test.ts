@@ -18,6 +18,7 @@ import {
 	dateAdd,
 	dateCoerce,
 	dateLiteral,
+	datetimeCoerce,
 	datetimeLiteral,
 	eq,
 	formatDate,
@@ -1055,6 +1056,41 @@ test("compares restored numeric leaves by text until the XPath operator requests
 	expect(await ids(eq(legacy, literal(7)), "casedb")).toEqual([CHILD, SECOND]);
 });
 
+function hasFractionalDay(value: Expression) {
+	return gt(
+		{ kind: "call", fn: "abs", args: [value] },
+		{ kind: "call", fn: "floor", args: [value] },
+	);
+}
+
+test("date reads milliseconds from a saved clock while ordering keeps microseconds", async ({
+	db,
+}) => {
+	const ctx = context(db, "UTC");
+	const stamp = term(prop("visit", "attempt_at"));
+	const fractional = hasFractionalDay(dateCoerce(stamp));
+	const later = gt(stamp, datetimeLiteral("2026-01-15T00:00:00Z"));
+	for (const fraction of ["000000", "000999", "001000"]) {
+		const row = {
+			case_id: CHILD,
+			case_type: "visit",
+			properties: { attempt_at: `2026-01-15T00:00:00.${fraction}Z` },
+		};
+		const result =
+			await sql`select ${compilePredicate(fractional, ctx)} as fractional,
+				${compilePredicate(later, ctx)} as later
+			from jsonb_populate_record(null::cases, ${JSON.stringify(row)}::jsonb) as c`.execute(
+				db,
+			);
+		expect(result.rows, fraction).toEqual([
+			{
+				fractional: fraction === "001000",
+				later: fraction !== "000000",
+			},
+		]);
+	}
+});
+
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
 	db,
 	pgClient,
@@ -1120,13 +1156,7 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	const worker = context(db, "America/New_York");
 	worker.bindings.dayNumberEpoch = "utc";
 	const fractional = (value: Expression, ctx = worker) =>
-		sql<boolean>`${compilePredicate(
-			gt(
-				{ kind: "call", fn: "abs", args: [value] },
-				{ kind: "call", fn: "floor", args: [value] },
-			),
-			ctx,
-		)}`;
+		sql<boolean>`${compilePredicate(hasFractionalDay(value), ctx)}`;
 	// Only non-final candidates are unpacked, including a path returned
 	// by if(). The same properties in a Search result are text.
 	const nested = ifExpr(eq(opened, modified), modified, opened);
@@ -1140,11 +1170,31 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			ctx,
 		);
 	};
+	const drawn = ifExpr(
+		gt(literal(1), { kind: "call", fn: "random", args: [] }),
+		modified,
+		opened,
+	);
+	const pick = switchExpr(
+		drawn,
+		[
+			switchCase(dateLiteral("2026-01-01"), term(literal("early"))),
+			switchCase(dateLiteral("2026-01-02"), term(literal("same"))),
+		],
+		term(literal("other")),
+	);
 	expect(
 		await db
 			.selectFrom("cases as c")
 			.where("c.case_id", "=", caseId)
 			.select([
+				sql<boolean>`${compilePredicate(gte(drawn, opened), worker)}`.as(
+					"atOrAfter",
+				),
+				sql<boolean>`${compilePredicate(gt(drawn, opened), worker)}`.as(
+					"later",
+				),
+				compileExpression(pick, worker).as("picked"),
 				fractional(opened).as("path"),
 				fractional(dateCoerce(opened)).as("date"),
 				fractional(coalesce(opened, modified)).as("selected"),
@@ -1156,6 +1206,9 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			])
 			.executeTakeFirstOrThrow(),
 	).toEqual({
+		atOrAfter: true,
+		later: false,
+		picked: "same",
 		path: false,
 		date: true,
 		selected: true,
@@ -1893,6 +1946,15 @@ test("casedb comparisons use viewer midnight in direct and nested predicates ind
 				sql<boolean>`${compilePredicate(eq(opened, term(midnight)), ctx)}`.as(
 					"literalEquality",
 				),
+				sql<boolean>`${compilePredicate(
+					eq(
+						opened,
+						datetimeCoerce(
+							concat(term(literal("2026-09-30T")), term(literal("07:00:00Z"))),
+						),
+					),
+					ctx,
+				)}`.as("convertedEquality"),
 				sql<boolean>`${compilePredicate(isIn(opened, midnight), ctx)}`.as(
 					"membership",
 				),
@@ -1920,6 +1982,7 @@ test("casedb comparisons use viewer midnight in direct and nested predicates ind
 		expect(row).toEqual({
 			customEquality: true,
 			literalEquality: true,
+			convertedEquality: true,
 			membership: true,
 			range: true,
 			selfCount: 1,

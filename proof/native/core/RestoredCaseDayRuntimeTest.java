@@ -119,6 +119,26 @@ public class RestoredCaseDayRuntimeTest {
         assertEquals(context + " before the next day", Boolean.TRUE, eval(form, element + " < date('" + next + "')"));
     }
 
+    private static void assertDayNumbers(FormDef form, ZoneId reader, String day) throws Exception {
+        ZoneId jvm = ZoneId.systemDefault();
+        Instant midnight = LocalDate.parse(day).atStartOfDay(reader).toInstant();
+        Instant epoch = LocalDate.ofEpochDay(0).atStartOfDay(jvm).toInstant();
+        double days = Math.floor((midnight.toEpochMilli() - epoch.toEpochMilli()) / 86400000.0 + 0.5);
+        boolean fraction = midnight.atZone(jvm).toLocalTime().toSecondOfDay() != 0;
+        String path = "instance('casedb')/casedb/case[@case_id = 'visit-1']/date_opened";
+        String label = reader + " on " + jvm + " " + day;
+        // toDouble sees a nodeset on the path and on coalesce's final argument.
+        for (String value : new String[]{path, "coalesce('', " + path + ")"}) {
+            assertEquals(label + " " + value, Double.valueOf(days), eval(form, "floor(" + value + ")"));
+            assertEquals(label + " " + value, Boolean.FALSE, eval(form, "abs(" + value + ") > floor(" + value + ")"));
+        }
+        // A non-final argument is unpacked. The consumer receives the Date.
+        for (String value : new String[]{"date(" + path + ")", "coalesce(if(true(), " + path + ", ''), '')"}) {
+            assertEquals(label + " " + value, Boolean.valueOf(fraction),
+                eval(form, "abs(" + value + ") > floor(" + value + ")"));
+        }
+    }
+
     @Test public void aRestoredCaseReadsHqsUtcDaysAndALocalWriteReadsTheDevicesDay() throws Exception {
         boolean discriminates = false;
         try {
@@ -144,6 +164,7 @@ public class RestoredCaseDayRuntimeTest {
                     }
                     assertReadsDay(form, context, "visit-1", "date_opened", utcDay);
                     assertReadsDay(form, context, "visit-1", "last_modified", utcDay);
+                    assertDayNumbers(form, reader, utcDay);
                 }
 
                 String localStamp = DateUtils.formatDateTime(Date.from(instant), DateUtils.FORMAT_ISO8601);

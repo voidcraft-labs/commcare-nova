@@ -300,7 +300,7 @@ const english = {
 	dataRefusalFilterTitle: "Web Apps couldn’t filter these results",
 	dataRefusalListWaitTitle: "A calculation stopped this case list",
 	dataRefusalListReplayLimit:
-		"Nova reached its limit for repeating a calculation with a random wait. You can try fewer nested coalesce() calls around sleep(). This limit applies only in Preview and App Tests.",
+		"Nova reached its limit for repeating a case list calculation. You can simplify nested coalesce() calls or date and time calculations. This limit applies only in Preview and App Tests.",
 	dataRefusalNegativeListWait:
 		"A case list calculation has a negative wait time. You can check the first value in sleep() in the list filter or Default order.",
 	dataRefusalNegativeSortWait:
@@ -748,7 +748,7 @@ const spanish: Record<RuntimeMessage, string> = {
 	dataRefusalFilterTitle: "Web Apps no pudo filtrar estos resultados",
 	dataRefusalListWaitTitle: "Un cálculo detuvo esta lista de casos",
 	dataRefusalListReplayLimit:
-		"Nova alcanzó el límite de repeticiones de un cálculo con una espera aleatoria. Puede probar con menos llamadas anidadas a coalesce() alrededor de sleep(). Este límite solo se aplica en la vista previa y las pruebas de la aplicación.",
+		"Nova alcanzó el límite de repeticiones de un cálculo de la lista de casos. Puede simplificar las llamadas anidadas a coalesce() o los cálculos de fecha y hora. Este límite solo se aplica en la vista previa y las pruebas de la aplicación.",
 	dataRefusalNegativeListWait:
 		"Un cálculo de la lista de casos tiene un tiempo de espera negativo. Puede revisar el primer valor de sleep() en el filtro de la lista o en el orden predeterminado.",
 	dataRefusalNegativeSortWait:

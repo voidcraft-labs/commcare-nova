@@ -116,13 +116,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
 
 ## Other work
 
-- **A fresh value inside the text of a date and time.** Where the printed
-  wire repeats an operand, the case store draws `random()` and `uuid()` as
-  often as a device does, in every arm but one
-  (`lib/domain/expression/vocabulary/caseRowDraws.ts` lists them): the text
-  of a moment Core parses field by field (`lib/commcare/xpath/wire/instant.ts`),
-  which the store reads from one draw. Left: build the parse once for the
-  wire printer and the case store, so the store draws per field.
 - **The index of a table that keeps CommCare HQ's table.** A table Nova took
   over that keeps HQ's table through the JSON resources cannot change its
   index there, because the JSON resources cannot set one: changing the index

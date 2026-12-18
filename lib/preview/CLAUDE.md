@@ -2137,9 +2137,11 @@ choose a page fails on read. The case store reports that failure with
 negative wait in the list's filter or order. Only the quick filter offers
 to change or clear its text.
 
-A `list-replay-limit` refusal explains Nova's limit on repeated fallback
-calculations. Keep it separate from the worker's negative wait and from
-any restriction on what a builder can import, change or publish.
+A `list-replay-limit` refusal explains why Preview or App Tests stopped
+repeating a nested fallback or date and time calculation. Show it only
+when the list needs that calculation. If a negative wait failed first,
+keep that reason even when a quick filter reaches the column later.
+The builder can still import, edit, export and publish the formula.
 
 Web Apps keeps the filter on a sort pick (`CloudcareUrl.setSort`).
 The next read takes `filterBeforeSort` without the text. When the entire

@@ -282,6 +282,8 @@ export interface TermBindings {
  * and forwards the rest unchanged into downstream calls.
  */
 export interface TermCompileContext {
+	/** The list filter's operand typing survives a plain WHERE and a ranked bracket alike. */
+	readonly operandPosition?: RecordQueryContext["operandPosition"];
 	/** Search results made from index hits omit any same-key custom metadata. */
 	indexedResultIds?: readonly string[];
 	readonly showColumnOwnerName?: boolean;
@@ -466,6 +468,7 @@ export function recordQueryContextFor(
 	return recordQueryContext({
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		currentCaseType: ctx.currentCaseType,
+		operandPosition: ctx.operandPosition,
 		caseRoot: ctx.reading === "search" ? undefined : ctx.reading,
 		lookupTables: new Map(
 			[...(ctx.lookupTableSchemas ?? [])].map(([tableId, columns]) => [
