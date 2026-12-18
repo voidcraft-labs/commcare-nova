@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=55ec7f0ea6461673690cc0df051f0ee24d3c3ec3
+          base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -39,14 +39,14 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=55ec7f0ea6461673690cc0df051f0ee24d3c3ec3
+          base=073a482ecb6a3fb4659ddcae2c274578dd24adf6
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "ffb912b21fe56437cd2327355ce5bbac0febf7a2"
+          test "$(git write-tree)" = "e4520fc8a0f532736c0a34a0a3ec2302d5bdcaa3"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Read case properties by their saved names and keep the right case on each screen' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Keep linked references reversible and preserve each calculation label through publish' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -67,20 +67,17 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Demonstrate the change in hidden ownership when removing a second field
+      - name: Check the earlier rename, selection and translation behavior
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
           candidate=$(git rev-parse HEAD)
-          git fetch --no-tags --depth=1 origin b6a515985d1948fffc710bbcd1bde5208bf46f93
-          git switch --detach b6a515985d1948fffc710bbcd1bde5208bf46f93
+          git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show d81d08fda1149df1643a93f4bd8277a63ee49253:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = 31e913300af0bfd3599787f333ed067323f23aea
-          paths=(lib/commcare/reader/caseList/__tests__/shownChoices.roundTrip.test.ts)
+          paths=(lib/doc/__tests__/casePropertyRenames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/mutations/__tests__/columnLayout.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'uses an ordinary visit translation' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'protects a blank reached|would capture another field|keeps the saved property key when a literal parent|active translation when a calculation remints|competing parent sorts|order on the selected case when Visits|competing order choices|allows separate positions for one expression|keeps work proportional when hidden tile fields return to rows' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -109,3 +106,34 @@ jobs:
           lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts
           lib/domain/__tests__/casePropertyName.test.ts
           lib/domain/__tests__/detailTabWording.test.ts
+          lib/commcare/reader/caseManagement/__tests__/linkedRecordExamples.test.ts
+          lib/doc/__tests__/caseOperationMutations.test.ts
+          lib/commcare/__tests__/searchEmission.test.ts
+          lib/doc/__tests__/caseWorkspaceVerdicts.test.ts
+          lib/doc/__tests__/caseListSleep.test.ts
+          lib/doc/__tests__/platformOfferParity.test.ts
+          lib/doc/mutations/__tests__/sequence.test.ts
+          lib/doc/__tests__/appliedBatchEquivalence.test.ts
+          lib/domain/expression/__tests__/typeCheckerCsql.test.ts
+          components/builder/case-list-config/__tests__/sortBlanksChoice.test.ts
+          components/builder/case-list-config/__tests__/sortPriority.test.ts
+          components/builder/case-list-config/__tests__/workspaceProjection.test.ts
+          components/builder/case-list-config/__tests__/searchInputResolution.test.ts
+          components/builder/case-list-config/__tests__/seeds.test.ts
+          lib/commcare/__tests__/appStrings.test.ts
+          lib/doc/mutations/__tests__/columnLayout.test.ts
+      - name: Restore browser cache
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        id: browsers
+        if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
+      - name: Verify saved case properties in Results and Details
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        env:
+          SMOKE_LANE: browser
+        run: npm run test:smoke -- --project=browser --workers=1 --retries=0 --reporter=list e2e/tests/browser/case-workspace-surface.spec.ts -g 'replacing a custom Search match|Unicode property name|older case link|native Default order|native List search matches'
