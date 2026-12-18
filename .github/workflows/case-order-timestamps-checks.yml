@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=fdac595f69fae55a2e5c2e60e82d97b11e764e76
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "40dab678a41121184aa7cde29e63273764326f7c"
+          test "$(git write-tree)" = "286163e76cf3cdf903621bce8295bd2b8a0aee81"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,12 +74,12 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show 7be94df0fef5072fe52dbb0c4b98d8fad71c150f:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = "fb3af0526fb3d9a6b3c76e160532f8a8ff9fa4b9"
+          git show 0c5ccefa19475de2d91aac5c467a854c0d2b01ca:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = "40dab678a41121184aa7cde29e63273764326f7c"
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a stable row selects neither draw|stable calendar correction preserves written|stable calendar correction distinguishes restored' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'stable calendar correction preserves written dates' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"

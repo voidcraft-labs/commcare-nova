@@ -184,10 +184,10 @@ index 4e241fbb0..1b1fff388 100644
  including a rule a worker's Sort by choice replaced. In the same snapshot
 diff --git a/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
 new file mode 100644
-index 000000000..1447d5a38
+index 000000000..963969b5a
 --- /dev/null
 +++ b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-@@ -0,0 +1,1108 @@
+@@ -0,0 +1,1112 @@
 +import { type Kysely, sql } from "kysely";
 +import { expect, test } from "vitest";
 +import {
@@ -816,8 +816,12 @@ index 000000000..1447d5a38
 +	await check("year zero", formatDate(term(dateLiteral("0000-06-15")), "%Y-%m-%d %a"), 0, "0001-06-15 Tue");
 +	// Arithmetic already gives an absolute day. Re-reading those fields
 +	// as a written date would move the result a second time.
-+	const shifted: Expression = { kind: "date-add", date: elapsed, interval: "days", quantity: term(literal(1)) };
-+	await check("date arithmetic", formatDate(shifted, "%Y-%m-%d"), 0, "1500-01-02");
++	const tomorrow = (date:Expression): Expression => ({kind:"date-add",date,interval:"days",quantity:term(literal(1))});
++	await check("elapsed day", formatDate(tomorrow(elapsed), "%Y-%m-%d"), 0, "1500-01-02");
++	await check("written day", formatDate(tomorrow(written), "%Y-%m-%d"), 0, "1500-12-26");
++	const before = term(dateLiteral("1582-10-04"));
++	await check("calendar change", formatDate(tomorrow(before), "%Y-%m-%d"), 0, "1582-10-15");
++	await check("next day", formatDate(tomorrow(tomorrow(before)), "%Y-%m-%d"), 0, "1582-10-16");
 +});
 +
 +test("stable calendar correction distinguishes restored dates from elapsed days", async () => {
@@ -1427,7 +1431,7 @@ index e04fba36e..bb0d97068 100644
  			range: true,
  			selfCount: 1,
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index 58614ec44..42498c4f8 100644
+index 58614ec44..816603f2a 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -68,11 +68,22 @@ import {
@@ -2062,7 +2066,24 @@ index 58614ec44..42498c4f8 100644
  	if (
  		expr.kind === "term" &&
  		expr.term.kind === "form-node" &&
-@@ -3701,6 +4203,8 @@ function compileCondTest(
+@@ -3327,6 +3829,7 @@ const DATE_ADD_INTERVAL_SLOT_INDEX: Readonly<Record<DateAddInterval, number>> =
+ function compileDateAdd(
+ 	expression: Extract<DomainExpression, { kind: "date-add" }>,
+ 	ctx: ExpressionCompileContext,
++	dayBase: (value: DomainExpression, ctx: ExpressionCompileContext) => AliasableExpression<unknown> = compileExpression,
+ ): AliasableExpression<unknown> {
+ 	const { date, interval, quantity, searchResult } = expression;
+ 	const writtenInterval =
+@@ -3351,7 +3854,7 @@ function compileDateAdd(
+ 					},
+ 					ctx,
+ 				)
+-			: blankTemporalOperand(compileExpression(date, ctx));
++			: blankTemporalOperand(baseType === "date" ? dayBase(date, ctx) : compileExpression(date, ctx));
+ 	const knownQuantity =
+ 		ctx.reading === "search" ? boundSearchValue(quantity, ctx) : undefined;
+ 	const numeric =
+@@ -3701,6 +4204,8 @@ function compileCondTest(
  	ctx: ExpressionCompileContext,
  	predicate: NonNullable<ExpressionCompileContext["compilePredicate"]>,
  ): Expression<unknown> {
@@ -2071,7 +2092,7 @@ index 58614ec44..42498c4f8 100644
  	if (condition.kind === "term" || isConditionArm(condition))
  		return predicate(condition, ctx);
  	return compileScalarTest(condition, ctx, "comparison");
-@@ -3755,12 +4259,27 @@ function compileBranchValue(
+@@ -3755,12 +4260,27 @@ function compileBranchValue(
  }
  
  type RowEffect = boolean | ReplayCheck;
@@ -2103,7 +2124,7 @@ index 58614ec44..42498c4f8 100644
  	readonly waits: boolean;
  	readonly draws: RowEffect;
  	/** A wait which is not known to be nonnegative. */
-@@ -3773,7 +4292,10 @@ function eitherEffect(left: RowEffect, right: RowEffect): RowEffect {
+@@ -3773,7 +4293,10 @@ function eitherEffect(left: RowEffect, right: RowEffect): RowEffect {
  	if (!left || left === right) return right;
  	if (!right || left === true) return left;
  	if (right === true) return true;
@@ -2115,7 +2136,7 @@ index 58614ec44..42498c4f8 100644
  }
  
  /** Only a stable test can tell us which arm both visits will reach.
-@@ -3781,16 +4303,20 @@ function eitherEffect(left: RowEffect, right: RowEffect): RowEffect {
+@@ -3781,16 +4304,20 @@ function eitherEffect(left: RowEffect, right: RowEffect): RowEffect {
  function selectedEffects(
  	select: (ctx: ExpressionCompileContext) => Expression<unknown>,
  	arms: readonly RowEffects[],
@@ -2137,7 +2158,7 @@ index 58614ec44..42498c4f8 100644
  		};
  	};
  	return {
-@@ -3833,12 +4359,16 @@ function conditionalEffects(
+@@ -3833,12 +4360,16 @@ function conditionalEffects(
  	if (test.kind === "not")
  		return conditionalEffects(test.clause, no, yes, cache);
  	const condition = rowEffects(test, cache);
@@ -2154,7 +2175,7 @@ index 58614ec44..42498c4f8 100644
  		);
  	// A changing selector can reach either arm. Do not run an arm's
  	// own conditions speculatively, ahead of this selector.
-@@ -3890,6 +4420,7 @@ function branchEffects(
+@@ -3890,6 +4421,7 @@ function branchEffects(
  					...node.cases.map((arm) => rowEffects(arm.then, cache)),
  					rowEffects(node.fallback, cache),
  				],
@@ -2162,7 +2183,7 @@ index 58614ec44..42498c4f8 100644
  			);
  	}
  }
-@@ -3933,9 +4464,29 @@ export function rowEffects(
+@@ -3933,9 +4465,29 @@ export function rowEffects(
  	const known = cache.get(node);
  	if (known) return known;
  	const branches = branchEffects(node, cache);
@@ -2194,7 +2215,7 @@ index 58614ec44..42498c4f8 100644
  	}
  	const pause = node.kind === "call" && CASE_ROW_PAUSE_FUNCTIONS.has(node.fn);
  	const duration = pause ? node.args[0] : undefined;
-@@ -3954,6 +4505,7 @@ export function rowEffects(
+@@ -3954,6 +4506,7 @@ export function rowEffects(
  	let mayFailWait = canFail;
  	let redrawWait: RowEffect = false;
  	let drawnGuard: RowEffect = false;
@@ -2202,7 +2223,7 @@ index 58614ec44..42498c4f8 100644
  	for (const child of expressionChildren(node)) {
  		if (child.kind === "relation") continue;
  		const nested = rowEffects(child.value, cache);
-@@ -3962,26 +4514,36 @@ export function rowEffects(
+@@ -3962,26 +4515,36 @@ export function rowEffects(
  		// Never read a later selector before an earlier failure or
  		// outside its short-circuit guard.
  		const guard = guardsLaterValue(node, child.role);
@@ -2246,7 +2267,7 @@ index 58614ec44..42498c4f8 100644
  	cache.set(node, effects);
  	return effects;
  }
-@@ -3990,6 +4552,67 @@ export function rowEffects(
+@@ -3990,6 +4553,67 @@ export function rowEffects(
  // Stable waits and arguments visited only by the eager pass cost no level.
  const MAX_LIST_REPLAYS = 6;
  
@@ -2314,7 +2335,7 @@ index 58614ec44..42498c4f8 100644
  /** A fallback chain can ask the same question at every level. Give each
   * stable choice one name, in dependency order, so even alternating choices
   * and fallbacks print each check once. A scalar reference inside CASE keeps
-@@ -3999,6 +4622,7 @@ function replayPlan(
+@@ -3999,6 +4623,7 @@ function replayPlan(
  	index: number,
  	effect: RowEffect,
  	selected: Expression<unknown>,
@@ -2322,7 +2343,7 @@ index 58614ec44..42498c4f8 100644
  ) {
  	const row = operandRow(ctx);
  	const existing = ctx.replayChecks?.row.every((key, i) => key === row[i])
-@@ -4010,9 +4634,9 @@ function replayPlan(
+@@ -4010,9 +4635,9 @@ function replayPlan(
  		if (typeof check === "boolean") return eb.lit(check);
  		const ref = (checks ?? existing)?.get(check);
  		if (ref) return ref;
@@ -2334,7 +2355,7 @@ index 58614ec44..42498c4f8 100644
  		);
  		declarations.push(
  			sql`${name} as materialized (select (${value}) as active)`,
-@@ -4026,13 +4650,103 @@ function replayPlan(
+@@ -4026,13 +4651,103 @@ function replayPlan(
  		effect === true
  			? selected
  			: sql`case when ${selected} then ${read(effect)} else false end`;
@@ -2438,7 +2459,7 @@ index 58614ec44..42498c4f8 100644
  /** Skip blank values while preserving the result's SQL type. Casting only
   * the blank check avoids comparing numbers, dates or booleans with `''`. */
  function compileCoalesce(
-@@ -4043,14 +4757,51 @@ function compileCoalesce(
+@@ -4043,14 +4758,51 @@ function compileCoalesce(
  ): AliasableExpression<unknown> {
  	const cache = parent.rowEffects ?? new Map<ExpressionNode, RowEffects>();
  	const ctx = parent.rowEffects ? parent : { ...parent, rowEffects: cache };
@@ -2495,7 +2516,7 @@ index 58614ec44..42498c4f8 100644
  		const v = values[index];
  		// A standalone SELECT resolves an untyped NULL to text. Omit literal
  		// nulls instead, retaining the original positions for blank handling.
-@@ -4060,73 +4811,55 @@ function compileCoalesce(
+@@ -4060,73 +4812,55 @@ function compileCoalesce(
  		// looking for the first nonblank one. Even the fallback can fail a
  		// wait. A stable value serves both passes. A draw can take a different
  		// branch on the second pass, which runs only if this value is needed.
@@ -2613,7 +2634,7 @@ index 58614ec44..42498c4f8 100644
  			valueExprs.push(compiled);
  			break;
  		}
-@@ -4144,7 +4877,7 @@ function compileCoalesce(
+@@ -4144,7 +4878,7 @@ function compileCoalesce(
  			? query.crossJoinLateral(projection)
  			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
  		const value = branchValueRef(alias);
@@ -2622,7 +2643,7 @@ index 58614ec44..42498c4f8 100644
  			valueExprs.push(value);
  			break;
  		}
-@@ -4157,9 +4890,20 @@ function compileCoalesce(
+@@ -4157,9 +4891,20 @@ function compileCoalesce(
  					? sql<SqlBool>`(${value} is null or octet_length(${value}) = 0)`
  					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
  		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
@@ -2644,7 +2665,7 @@ index 58614ec44..42498c4f8 100644
  		);
  	}
  	return query
-@@ -4187,7 +4931,10 @@ function ifTest(
+@@ -4187,7 +4932,10 @@ function ifTest(
  			}),
  		);
  	}
@@ -2656,7 +2677,7 @@ index 58614ec44..42498c4f8 100644
  }
  
  function compileIf(
-@@ -4273,6 +5020,97 @@ function switchDispatch(
+@@ -4273,6 +5021,97 @@ function switchDispatch(
  	ctx: ExpressionCompileContext,
  ) {
  	const drawn = drawsPerCaseRowCheck(on);
@@ -2754,7 +2775,7 @@ index 58614ec44..42498c4f8 100644
  	if (ctx.caseDatumPosition !== undefined) {
  		if (drawn) {
  			const clauses = cases.map(
-@@ -4685,6 +5523,8 @@ function compileDateFormattingInstant(
+@@ -4685,6 +5524,8 @@ function compileDateFormattingInstant(
  	date: DomainExpression,
  	ctx: ExpressionCompileContext,
  ): AliasableExpression<unknown> {
@@ -2763,7 +2784,7 @@ index 58614ec44..42498c4f8 100644
  	if (date.kind === "if")
  		return compileIf(
  			date.cond,
-@@ -4708,8 +5548,23 @@ function compileDateFormattingInstant(
+@@ -4708,8 +5549,23 @@ function compileDateFormattingInstant(
  	if (date.kind === "call" && date.fn === "sleep")
  		return compileSleep(date.args, ctx, compileDateFormattingInstant);
  	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
@@ -2789,7 +2810,7 @@ index 58614ec44..42498c4f8 100644
  	// A text or a number reaches Core's `format-date` as itself, which
  	// `FunctionUtils.java::toDate` reads: text through
  	// `DateUtils.java::parseDateTime` (its own calendar day, an offset's clock
-@@ -4717,7 +5572,7 @@ function compileDateFormattingInstant(
+@@ -4717,7 +5573,7 @@ function compileDateFormattingInstant(
  	// seconds) and then `getDate` at that wall clock (a repeated hour at its
  	// later reading), a number as that many days after 1970, and NaN as no
  	// date, which formats as `''` (`XPathFormatDateFunc.java::dateStr`). A
@@ -2798,7 +2819,7 @@ index 58614ec44..42498c4f8 100644
  	const held = heldTypeOf(date, recordQueryContextFor(ctx));
  	const scalar = typeof held === "object" ? held.nodes : held;
  	if (
-@@ -4728,10 +5583,53 @@ function compileDateFormattingInstant(
+@@ -4728,10 +5584,56 @@ function compileDateFormattingInstant(
  	return compilePinnedInstant(compileExpression(date, ctx), zone);
  }
  
@@ -2825,6 +2846,9 @@ index 58614ec44..42498c4f8 100644
 +	if (selected !== undefined) return selected;
 +	if (value.kind === "date-coerce" && readsCalendarDay(value.value, ctx))
 +		return formattingDay(value.value, ctx);
++	// Add elapsed days only after placing the written base on the
++	// device calendar. This also handles a shift across the cutover.
++	if (value.kind === "date-add") return compileDateAdd(value, ctx, formattingDay);
 +	if (value.kind !== "term" && value.kind !== "project" && value.kind !== "table-lookup")
 +		return compileExpression(value, ctx);
 +	// A quoted year 0000 cannot pass through a PostgreSQL date cast.
@@ -2852,7 +2876,7 @@ index 58614ec44..42498c4f8 100644
  ): AliasableExpression<unknown> {
  	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
  	const wirePattern = fixedDatePattern(pattern);
-@@ -4759,40 +5657,59 @@ function compileFormatDate(
+@@ -4759,40 +5661,59 @@ function compileFormatDate(
  			segment.token !== "%" &&
  			segment.token !== "Z",
  	);
@@ -2931,7 +2955,7 @@ index 58614ec44..42498c4f8 100644
  /**
   * Compile one JavaRosa token without exposing its pattern to Postgres.
   * `wallClock` is the viewer-zone `timestamp` every wall-clock token
-@@ -4805,6 +5722,7 @@ function compileCommCareDateToken(
+@@ -4805,6 +5726,7 @@ function compileCommCareDateToken(
  	instant: AliasableExpression<unknown>,
  	zone: string,
  	token: CommCareDateFormatToken,
@@ -2939,7 +2963,7 @@ index 58614ec44..42498c4f8 100644
  ): AliasableExpression<unknown> {
  	const wall = (): AliasableExpression<unknown> => {
  		if (wallClock !== undefined) return wallClock;
-@@ -4819,20 +5737,25 @@ function compileCommCareDateToken(
+@@ -4819,20 +5741,25 @@ function compileCommCareDateToken(
  	};
  	const toChar = (postgresPattern: string) =>
  		eb.fn<string>("to_char", [wall(), sqlTextValue(postgresPattern)]);
@@ -2970,7 +2994,7 @@ index 58614ec44..42498c4f8 100644
  		case "B":
  			return compileIndexedDateName(
  				datePart("month"),
-@@ -4846,9 +5769,9 @@ function compileCommCareDateToken(
+@@ -4846,9 +5773,9 @@ function compileCommCareDateToken(
  				1,
  			);
  		case "d":
