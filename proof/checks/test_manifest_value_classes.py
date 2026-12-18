@@ -10865,6 +10865,11 @@ def _case_list_lookup_shapes():
         [*worker, {"key": "greeting", "value": f"concat('Hi ', {context}/username)"},
          {"key": "shout", "value": "upper-case('hello')"}],
         [{"key": "badge", "value": f"lower-case({context}/username)"}],
+        [{"key": "badge", "value": f"translate({context}/username, 'aeiou', 'AEIOU')"}],
+        [{"key": "length", "value": f"string-length({context}/username)"}],
+        [*worker, {"key": "nearest", "value": "round(1.5)"}],
+        [{"key": "badge", "value": f"if(contains({context}/username, '@'), 'email', 'name')"}],
+        [{"key": "badge", "value": "concat(" + ", ".join([f"{context}/username"] + ["'x'"] * 12) + ")"}],
         [{"key": "badge", "value": f"if(1 = 1, {context}/username, 'guest')"}],
         [{"key": "badge", "value": f"if(-1 < 0, {context}/username, 'guest')"}],
         [{"key": "badge", "value": f"cond(0 < -1, 'guest', -2 <= -2, {context}/userid, 'none')"}],
@@ -10887,6 +10892,11 @@ def _case_list_lookup_shapes():
         [*worker, {"key": "greeting", "value": expression}]
         for expression in (
             "upper-case('hello', 'world')",
+            "translate('hello', 'h')",
+            "string-length()",
+            "round(1.5, 1)",
+            "count('hello')",
+            "missing-function('hello')",
             "substring('hello', 1, 3)",
             "normalize-space(' hi ')",
             "replace(' hi ', ' ')",
