@@ -292,10 +292,14 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
                 assert code.get("loadBehavior") == {"ordinary": None, "cache": "cache", "lazy_load": "defer"}[loading]
 
         check_loading(original)
-        patch = {"label": EDITED_LABEL, "blanks": "last"}
-        # Reversing a deterministic result changes what workers actually see.
+        # Reverse a deterministic result so the edit changes what workers
+        # actually see. The builder omits ordinary placement (descending
+        # already puts blanks last). Check the explicit HQ spelling below.
+        patch = {"label": EDITED_LABEL}
         if calculation == "sleep(0, @case_id)":
             patch["direction"] = "desc"
+        else:
+            patch["blanks"] = "last"
         mutation = {"kind": "updateCalculatedSort", "moduleUuid": menu, "uuid": rule["uuid"], "patch": patch}
         for stage, label, blanks in (("first", SOURCE_LABEL, "first"), ("published", EDITED_LABEL, "last")):
             adopted = outgoing["document"]
@@ -319,7 +323,7 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
             fresh_menu = fresh["moduleOrder"][0]
             fresh_rule = _rule(fresh, fresh_menu)
             assert fresh_menu != menu and fresh_rule["uuid"] != rule["uuid"]
-            assert fresh_rule == {**expected, "uuid": fresh_rule["uuid"]}
+            assert fresh_rule == {**expected, "uuid": fresh_rule["uuid"]}, (stage, fresh_rule, expected)
             check_loading(fresh)
             outgoing = matched_search_read(
                 f"search-order-{stage}-matched", current, adopted,
