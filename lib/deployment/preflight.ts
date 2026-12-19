@@ -1230,6 +1230,76 @@ export async function runDeploymentPreflight(
 				conflicts: [],
 			};
 		}
+		/* Named twice over: the tag is what CommCare HQ shows, and the
+		 * table's own name is what the author will recognize. The
+		 * definitions are the generation the boundary validated, so the
+		 * name printed here is the name the workbook was built from. */
+		const nameByTableId = new Map(
+			boundary.prepared.lookupSnapshot.definitions.map(
+				(definition) => [definition.id, definition.name] as const,
+			),
+		);
+		const blockWorkbook = (
+			detail: string,
+			items: string[],
+		): PreflightResult => {
+			checks.push({
+				id: "project-data",
+				title: "Project data",
+				status: "blocked",
+				detail,
+				items,
+			});
+			return {
+				checks,
+				outcome: blockedOutcome(
+					input.now,
+					"hq_table_content_unsupported",
+					detail,
+					items,
+				),
+				ready: null,
+				projectSpaceCompatibility: null,
+				conflicts: [],
+			};
+		};
+		const remoteIds = new Map(hqTables.map((table) => [table.tag, table.id]));
+		/* A first index can make an ordinary JSON table ineligible for JSON.
+		 * The resulting workbook is still not allowed to replace the ledger's
+		 * table, even after a discard or an adoption. Check every file. */
+		const conflictsWithJson = sentTables.flatMap(({ tableId, tag }) => {
+			const conflict = jsonDestinations.workbookConflict(
+				tableId,
+				tag,
+				remoteIds.get(tag),
+			);
+			if (!conflict) return [];
+			const name = nameByTableId.get(tableId) ?? tag;
+			if (conflict === "interrupted")
+				return [
+					`Nova still needs to check whether CommCare HQ created “${name}”. In Project data, you can restore the original index settings and row sharing, then retry the publish.`,
+				];
+			if (conflict === "pending")
+				return [
+					`Nova still needs to check whether CommCare HQ created “${tag}”. You can retry the original publish before sending “${name}”.`,
+				];
+			if (
+				conflict === "original" &&
+				boundary.prepared.lookupNaming
+					?.tableFor(tableId)
+					.columns.some((column) => column.index === "indexed")
+			)
+				return [indexChangeMessage(name)];
+			return [
+				`Sending “${name}” as a workbook would replace row IDs Nova uses in CommCare HQ. You can choose a new export tag in Project data.`,
+			];
+		});
+		if (conflictsWithJson.length)
+			return blockWorkbook(
+				"A workbook could replace tables or rows Nova needs in CommCare HQ. Nova stopped before sending anything.",
+				conflictsWithJson,
+			);
+
 		/* The Project's standing with each table on this project space, read
 		 * in the same pass as the list: the live mappings of the Project's
 		 * other apps, and the tables' own records of CommCare HQ, of which a
@@ -1265,72 +1335,18 @@ export async function runDeploymentPreflight(
 					: [],
 			),
 		});
-		/* Named twice over: the tag is what CommCare HQ shows, and the
-		 * table's own name is what the author will recognize. The
-		 * definitions are the generation the boundary validated, so the
-		 * name printed here is the name the workbook was built from. */
-		const nameByTableId = new Map(
-			boundary.prepared.lookupSnapshot.definitions.map(
-				(definition) => [definition.id, definition.name] as const,
-			),
-		);
 		/* Content Nova's push would remove refuses before the drift
 		 * comparison and before any conflict, so it never shows a discard or
 		 * an adoption offer: neither keeps that content, and a new export tag
 		 * settles both. */
-		const remoteIds = new Map(hqTables.map((table) => [table.tag, table.id]));
-		/* A first index can make an ordinary JSON table ineligible for JSON.
-		 * The resulting workbook is still not allowed to replace the ledger's
-		 * table, even after a discard or an adoption. Check every file. */
-		const lines = sentTables.flatMap(({ tableId, tag }) => {
-			const conflict = jsonDestinations.workbookConflict(
-				tableId,
-				tag,
-				remoteIds.get(tag),
-			);
-			if (!conflict) return [];
-			const name = nameByTableId.get(tableId) ?? tag;
-			if (conflict === "pending")
-				return [
-					`Nova still needs to check whether CommCare HQ created “${tag}”. You can retry the original publish before sending “${name}”.`,
-				];
-			if (
-				conflict === "original" &&
-				boundary.prepared.lookupNaming
-					?.tableFor(tableId)
-					.columns.some((column) => column.index === "indexed")
-			)
-				return [indexChangeMessage(name)];
-			return [
-				`Sending “${name}” as a workbook would replace row IDs Nova uses in CommCare HQ. You can choose a new export tag in Project data.`,
-			];
-		});
-		if (lines.length || (!plan.ok && "unsupported" in plan)) {
-			if (!plan.ok && "unsupported" in plan)
-				for (const table of plan.unsupported)
-					lines.push(
+		if (!plan.ok && "unsupported" in plan)
+			return blockWorkbook(
+				LOOKUP_CONTENT_UNSUPPORTED_MESSAGE,
+				plan.unsupported.map(
+					(table) =>
 						`The table ${nameByTableId.get(table.tableId) ?? table.tag} holds ${describeUnsupportedLookupContent(table.holds)} in CommCare HQ.`,
-					);
-			checks.push({
-				id: "project-data",
-				title: "Project data",
-				status: "blocked",
-				detail: LOOKUP_CONTENT_UNSUPPORTED_MESSAGE,
-				items: lines,
-			});
-			return {
-				checks,
-				outcome: blockedOutcome(
-					input.now,
-					"hq_table_content_unsupported",
-					LOOKUP_CONTENT_UNSUPPORTED_MESSAGE,
-					lines,
 				),
-				ready: null,
-				projectSpaceCompatibility: null,
-				conflicts: [],
-			};
-		}
+			);
 		if (!plan.ok) {
 			const conflicts: readonly DeploymentResourceConflict[] =
 				plan.conflicts.map((conflict) => ({

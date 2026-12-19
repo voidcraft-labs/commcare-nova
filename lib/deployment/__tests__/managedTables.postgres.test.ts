@@ -731,7 +731,7 @@ describe("Manage in Nova, and the publish after it", () => {
 					),
 				);
 			await withManagedPeer(async (peer) => {
-				serveAdoptedTable(peer, DOMAIN, source);
+				serveTableList(peer, DOMAIN, [source], HOST, true);
 				expect(refusal(await publish(doc))).toMatchObject({
 					phase: "preflight",
 					failure: {

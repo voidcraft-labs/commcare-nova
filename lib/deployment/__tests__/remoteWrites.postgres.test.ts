@@ -1183,6 +1183,25 @@ describe("outbound lookup authority", () => {
 			expect(workbook.kind).toBe(
 				kind === "not-applied" ? "admitted" : "changed",
 			);
+			if (kind === "applied") {
+				/* A different tag can still name the protected table if it
+				 * was renamed on HQ. A genuinely new table can go through. */
+				const copy = await localTable("clinics");
+				const next = await planned(birth, copy.id);
+				const renamed = await admitWorkbookWrite(birth.scope, TARGET, {
+					...next,
+					authority: {
+						...next.authority,
+						workbookRemoteIds: new Map([["clinics", "a".repeat(32)]]),
+					},
+				});
+				if (renamed.kind === "admitted")
+					await settleRemoteWrites(renamed.writeIds, { kind: "settled" });
+				expect(renamed.kind).toBe("changed");
+				const fresh = await admitWorkbookWrite(birth.scope, TARGET, next);
+				if (fresh.kind !== "admitted") throw Error("Expected the new table");
+				await settleRemoteWrites(fresh.writeIds, { kind: "settled" });
+			}
 			expect(await openWrites()).toBe(0);
 		},
 	);

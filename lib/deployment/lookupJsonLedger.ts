@@ -895,9 +895,13 @@ export async function readLookupJsonDestinations(
 	const tags = new Map<string, string>();
 	const remoteIds = new Set<string>();
 	const pending = new Set<string>();
+	const creating = new Map<string, string>();
 	for (const row of await query.execute()) {
 		tableIds.add(row.table_id);
-		if (row.creating !== null) pending.add(row.creating);
+		if (row.creating !== null) {
+			pending.add(row.creating);
+			creating.set(row.table_id, row.creating);
+		}
 		if (row.remote_table_id === null) continue;
 		if (row.retained) retainedTableIds.add(row.table_id);
 		tags.set(row.tag, row.table_id);
@@ -907,6 +911,7 @@ export async function readLookupJsonDestinations(
 		tableIds,
 		retainedTableIds,
 		workbookConflict(tableId: string, tag: string, remoteId?: string) {
+			if (creating.get(tableId) === tag) return "interrupted";
 			if (pending.has(tag)) return "pending";
 			if (tags.get(tag) === tableId) return "original";
 			if (tags.has(tag) || (remoteId && remoteIds.has(remoteId)))

@@ -504,6 +504,11 @@ other changes. If some apps need a different index, **Create a separate table**
 lets you choose which apps use a copy. You can change the index on the copy
 before publishing it. The other apps keep using the original table.
 
+If a publish stopped while Nova was creating the table, Nova may still
+need to check whether HQ saved it. You can restore the index settings
+and row sharing you used for that publish, then try again. Once Nova
+has checked the table, you can make a copy for a different index.
+
 For some tables brought in before Nova read full row details, **Manage in Nova** checks the details before it can transfer management. The current copy remains available while it checks. You can resume from **Manage in Nova** and review the refreshed table before confirming the transfer. If HQ cannot list the rows, **Check source access** can verify them with a fresh workbook downloaded for that table. After the inventory is refreshed, you can open a new workbook review in **Manage in Nova** to confirm the transfer. If the transfer pauses, reopen the workbook review in **Manage in Nova** with the same sign-in to continue with the file you already confirmed. If the table changed in HQ, you can restart the review and download a fresh workbook.
 
 When a publish asks you to review the table's assignments, open **Review
