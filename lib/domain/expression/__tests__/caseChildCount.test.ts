@@ -1,5 +1,14 @@
-import { expect, it } from "vitest";
-import { coalesce, concat, count, eq, literal, prop, term } from "../builders";
+import { expect, it, vi } from "vitest";
+import {
+	coalesce,
+	concat,
+	count,
+	eq,
+	ifExpr,
+	literal,
+	prop,
+	term,
+} from "../builders";
 import { priorCaseChildren } from "../caseChildCount";
 import type { Expression } from "../types";
 
@@ -83,4 +92,88 @@ it("summarizes nested eager fallbacks without replaying the inner calculation at
 		previous: null,
 	});
 	expect(reads).toBeLessThan(100);
+});
+
+it("combines direct and lazy reads only once the surrounding scalar consumes the result", () => {
+	const phone = property("phone");
+	const same = ifExpr(
+		eq(property("case_name"), literal("Ada")),
+		text(phone),
+		phone,
+	);
+	const after = size();
+	const field = (value: Expression) => concat(value, term(literal("/")), after);
+	expect(priorCaseChildren(field(text(same)))?.get(after)).toEqual({
+		name: "phone",
+		previous: null,
+	});
+	expect(priorCaseChildren(field(same))).toBeUndefined();
+	// A read by the guard and a lazy read in the same answer cannot
+	// stand in for the branch which returned without touching phone.
+	const skipped = ifExpr(
+		eq(property("case_name"), literal("Ada")),
+		term(literal("known")),
+		ifExpr(eq(phone, literal("yes")), phone, phone),
+	);
+	expect(priorCaseChildren(field(text(skipped)))).toBeUndefined();
+});
+
+it("compares a fallback's branch keys once for an entire run of child counts", () => {
+	const width = 256;
+	const fields = Array.from({ length: width }, (_, i) =>
+		text(property(`field_${i}`)),
+	);
+	const counts = Array.from({ length: width }, size);
+	const branch = ifExpr(
+		eq(property("case_name"), literal("Ada")),
+		concat(text(property("phone")), ...fields),
+		concat(
+			fields[width - 1],
+			...fields.slice(0, -1).reverse(),
+			text(property("phone")),
+			...counts.map(text),
+		),
+	);
+	const fallback = coalesce(branch, term(literal("x")));
+	// The two passes see the same names in different orders. Measure
+	// actual name comparisons without a machine-dependent time budget.
+	let additions = 0;
+	class MeteredSet<T> extends Set<T> {
+		override add(value: T) {
+			if (typeof value === "string" && value.startsWith("field_")) additions++;
+			return super.add(value);
+		}
+	}
+	vi.stubGlobal("Set", MeteredSet);
+	try {
+		const planned = priorCaseChildren(fallback);
+		expect(planned?.size).toBe(width);
+		expect(additions).toBeLessThan(width * 4);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
+it("stops at the first ambiguous count in an alternating fallback", () => {
+	let reads = 0;
+	const width = 256;
+	const pairs = Array.from({ length: width }, (_, i) => [
+		text(
+			term({
+				kind: "prop",
+				caseType: "visit",
+				get property() {
+					reads++;
+					return `field_${i}`;
+				},
+			}),
+		),
+		text(size()),
+	]);
+	const fallback = coalesce(
+		concat(term(literal("x")), ...pairs.flat()),
+		term(literal("x")),
+	);
+	expect(priorCaseChildren(fallback)).toBeUndefined();
+	expect(reads).toBe(width + 1);
 });

@@ -1148,7 +1148,11 @@ it("uses the completed household Search for required marks and submitted checks"
 	try {
 		expect(screen.queryByText("Required.")).toBeNull();
 		press();
-		await screen.findByText("Choose a pilot household.");
+		// The Search editor combines the authored message and the guard
+		// generated for a case-name query into one message for the worker.
+		await screen.findByText(
+			"Choose a pilot household. This search can't use both single and double quotation marks. Remove one kind and try again",
+		);
 		expect(onSubmit).not.toHaveBeenCalled();
 		rerender(view("Pilot"));
 		await screen.findByText("Required.");

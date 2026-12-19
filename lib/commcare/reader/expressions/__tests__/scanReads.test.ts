@@ -213,7 +213,7 @@ describe("the scan of an app's expressions", () => {
 		expect(await selectedPatientQuery(`${row}[* = 'single']`)).toMatchObject({
 			kind: "account",
 			defects: [],
-			findings: [{ detail: { reason: "row-scope" } }],
+			findings: [{ detail: { reason: "parse:wildcard" } }],
 		});
 	});
 

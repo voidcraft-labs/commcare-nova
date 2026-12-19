@@ -325,11 +325,12 @@ describe("secondary-instance reads in form logic", () => {
 				checkExpression(parse(value, VISIT), context).errors,
 				value,
 			).toEqual([]);
-		for (const value of [`${byId}/*`, `count(${cases}[* = 'ready'])`])
-			expect(
-				checkExpression(parse(value, VISIT), context).errors,
-				value,
-			).toContainEqual(expect.objectContaining({ code: "row-scope" }));
+		expect(
+			checkExpression(parse(`${byId}/*`, VISIT), context).errors,
+		).toContainEqual(expect.objectContaining({ code: "row-scope" }));
+		expect(
+			refusal(`count(${cases}[* = 'ready'])`, VISIT).map(([code]) => code),
+		).toEqual(["wildcard"]);
 		const results =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())]";
 		expect(refusal(`count(${results}/*)`, CHECK_IN)).toHaveLength(1);

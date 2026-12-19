@@ -96,7 +96,10 @@ it("counts only after predictable reads of missing children", async () => {
 	const asked = "string(outcome_note)";
 	const field = (other: string) =>
 		`concat(if(case_name = 'Ada', ${asked}, ${other}), '/', string(count(*)))`;
-	const safe = await readColumns([field(asked)]);
+	const safe = await readColumns([
+		field(asked),
+		`concat(string(if(case_name = 'Ada', ${asked}, outcome_note)), '/', string(count(*)))`,
+	]);
 	if (safe.kind !== "read")
 		throw new Error(
 			JSON.stringify("findings" in safe ? safe.findings : safe.kind),
@@ -104,6 +107,13 @@ it("counts only after predictable reads of missing children", async () => {
 	const conditional = await readColumns([field("'known'")]);
 	if (conditional.kind !== "account") throw new Error(conditional.kind);
 	expect(conditional.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		},
+	]);
+	const deferred = await readColumns([field("outcome_note")]);
+	if (deferred.kind !== "account") throw new Error(deferred.kind);
+	expect(deferred.findings).toMatchObject([
 		{
 			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
 		},

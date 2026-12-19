@@ -17,14 +17,23 @@ function countsChildren(node: ExpressionNode): boolean {
 export type ChildReads = { name: string; previous: ChildReads } | null;
 const NO_COUNTS: ReadonlyMap<Expression, ChildReads> = new Map();
 
+/** Each path contains a name at most once. Compare just the changes
+ * since the shared prefix, allowing reads in a different order. */
 function sameReads(a: ChildReads, b: ChildReads): boolean {
-	if (a === b) return true;
-	const names = new Set<string>();
-	for (let at = a; at; at = at.previous) names.add(at.name);
-	for (let at = b; at; at = at.previous)
-		if (!names.delete(at.name)) return false;
-	return names.size === 0;
+	const unmatched = new Set<string>();
+	while (a !== b) {
+		if (!a || !b) return false;
+		if (a.name !== b.name) {
+			if (!unmatched.delete(a.name)) unmatched.add(a.name);
+			if (!unmatched.delete(b.name)) unmatched.add(b.name);
+		}
+		a = a.previous;
+		b = b.previous;
+	}
+	return unmatched.size === 0;
 }
+
+type Answer = { immediate: Reads; lazy?: Reads };
 
 /** Only the changes a branch makes. true means the key is certain to
  * have been read, false means it was read on some paths. */
@@ -56,21 +65,36 @@ class Reads {
 	/** Every answer inherits the tests reached before that answer. Count
 	 * each new test key once for the entire suffix, and each answer's own
 	 * reads once. No answer visits or copies an earlier answer's keys. */
-	join(answers: readonly Reads[], tests?: Reads) {
+	join(answers: readonly Answer[], pending?: Reads, tests?: Reads) {
 		const reached = new Map<string, number>();
+		const tested = new Set<string>();
+		const onUnpack = new Map<string, number>();
 		let previous = this.head;
-		for (const [index, answer] of answers.entries()) {
-			for (let at = answer.start; at && at !== previous; at = at.previous)
+		for (const [index, { immediate, lazy }] of answers.entries()) {
+			for (let at = immediate.start; at && at !== previous; at = at.previous) {
+				tested.add(at.name);
 				reached.set(
 					at.name,
 					(reached.get(at.name) ?? 0) + answers.length - index,
 				);
-			previous = answer.start;
-			for (const [name, sure] of answer.changes)
+			}
+			previous = immediate.start;
+			for (const [name, sure] of immediate.changes)
 				reached.set(name, (reached.get(name) ?? 0) + Number(sure));
+			// string(if(test, string(phone), phone)) forces the same child
+			// on both paths, but only one arm forces it before unpacking.
+			// Credit each path once, even when it reads the child twice.
+			if (lazy)
+				for (const [name, sure] of lazy.changes) {
+					if (tested.has(name) || immediate.changes.get(name)) continue;
+					onUnpack.set(name, (onUnpack.get(name) ?? 0) + Number(sure));
+				}
 		}
 		for (const [name, visits] of reached)
 			this.add(name, visits === answers.length);
+		if (pending)
+			for (const [name, visits] of onUnpack)
+				pending.add(name, visits + (reached.get(name) ?? 0) === answers.length);
 		if (tests)
 			for (const [name, sure] of tests.changes)
 				if (!sure && !reached.has(name)) this.add(name, false);
@@ -87,10 +111,23 @@ export function priorCaseChildren(
 ): ReadonlyMap<Expression, ChildReads> | undefined {
 	if (!countsChildren(expression)) return NO_COUNTS;
 	const before = new Map<Expression, ChildReads>();
+	const equivalent = new Map<ChildReads, Set<ChildReads>>();
 	let read = new Reads();
 	let ambiguous = false;
 	let coalescePass: "eager" | "selected" | undefined;
 	const presence = new Map<Expression, boolean>();
+
+	// A compound fallback can revisit many counts with the same pair
+	// of paths. Compare their keys only once for the entire calculation.
+	function agrees(earlier: ChildReads, current: ChildReads): boolean {
+		if (earlier === current) return true;
+		const known = equivalent.get(earlier);
+		if (known?.has(current)) return true;
+		if (!sameReads(earlier, current)) return false;
+		if (known) known.add(current);
+		else equivalent.set(earlier, new Set([current]));
+		return true;
+	}
 
 	function alwaysPresent(value: Expression): boolean {
 		const known = presence.get(value);
@@ -117,16 +154,21 @@ export function priorCaseChildren(
 		read = b;
 		right(laterB);
 		read = parent;
-		read.join([a, b]);
-		if (pending && laterA && laterB) pending.join([laterA, laterB]);
+		read.join(
+			[
+				{ immediate: a, lazy: laterA },
+				{ immediate: b, lazy: laterB },
+			],
+			pending,
+		);
 	}
 
 	function choose(args: readonly Expression[], pending?: Reads) {
 		const parent = read;
 		const tests = new Reads(parent);
-		const answers: Reads[] = [];
-		const deferred: Reads[] = [];
+		const answers: Answer[] = [];
 		for (let i = 0; i < args.length; i += 2) {
+			if (ambiguous) break;
 			read = tests;
 			const fallback = i === args.length - 1;
 			if (!fallback) visit(args[i]);
@@ -135,22 +177,21 @@ export function priorCaseChildren(
 			read = new Reads(tests);
 			const later = pending && new Reads(pending);
 			visit(args[fallback ? i : i + 1], later);
-			answers.push(read);
-			if (later) deferred.push(later);
+			answers.push({ immediate: read, lazy: later });
 			if (chosen) break;
 		}
 		read = parent;
-		read.join(answers, tests);
-		pending?.join(deferred);
+		if (!ambiguous) read.join(answers, pending, tests);
 	}
 
 	function visit(node: ExpressionNode, pending?: Reads): void {
+		if (ambiguous) return;
 		if (node.kind === "count") {
 			if (countsRowChildren(node)) {
 				const earlier = before.get(node);
 				if (
 					read.uncertain ||
-					(earlier !== undefined && !sameReads(earlier, read.head))
+					(earlier !== undefined && !agrees(earlier, read.head))
 				)
 					ambiguous = true;
 				before.set(node, read.head);
@@ -272,7 +313,7 @@ export function priorCaseChildren(
 				for (let i = start; i < values.length - 1; i++) {
 					const value = values[i];
 					consume(i);
-					if (alwaysPresent(value)) return;
+					if (ambiguous || alwaysPresent(value)) return;
 					if (
 						optional ||
 						(value.kind === "term" &&
@@ -322,11 +363,12 @@ export function priorCaseChildren(
 				);
 			const unpack = new Reads();
 			const possible = new Reads();
-			args.forEach((arg, index) => {
+			for (const [index, arg] of args.entries()) {
+				if (ambiguous) return;
 				if (pass?.has(index)) visit(arg, pending);
 				else if (!many?.has(index) || scalar) visit(arg, unpack);
 				else visit(arg, whole ? new Reads() : possible);
-			});
+			}
 			// weighted-checklist reads two whole node-sets together or
 			// unpacks both values. Keep a conditional result uncertain.
 			for (const name of possible.changes.keys()) read.add(name, false);

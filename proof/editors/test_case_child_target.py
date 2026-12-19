@@ -102,10 +102,19 @@ def test_reading_a_missing_child_can_change_a_later_count(core_runner):
             f"count({row}/phone)",
             f"concat(coalesce('known', coalesce({row}/other, 'fallback')), '/', count({row}/*))",
             f"count({row}/other)",
+            # A bare path waits for concat to consume it, after count.
+            # Wrapping the choice in string forces either answer first.
+            f"concat(if({row}/case_name = 'Bea', string({row}/desk), {row}/desk), '/', count({row}/*))",
+            f"count({row}/desk)",
+            f"concat(string(if({row}/case_name = 'Bea', string({row}/home), {row}/home)), '/', count({row}/*))",
+            f"count({row}/home)",
+            f"concat(string(if({row}/case_name = 'Ada', string({row}/work), {row}/work)), '/', count({row}/*))",
+            f"count({row}/work)",
         ],
     )
     assert [item.get("value") for item in found["values"]] == [
         "6", "known/6", "known/6", "known/6", "0", "known/7", "1", "known/8", "1",
+        "/8", "1", "/10", "1", "/11", "1",
     ], found
 
 

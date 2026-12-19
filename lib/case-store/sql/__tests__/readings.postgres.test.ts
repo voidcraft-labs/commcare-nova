@@ -215,6 +215,21 @@ test("filters and displays the current case's child count before and after an un
 		expression: concat(ifExpr(eq(known, known), phone, known), slash, children),
 		deviceText: true as const,
 	};
+	const scalarChoice = {
+		uuid: testUuid("scalar-phone"),
+		expression: concat(
+			text(
+				ifExpr(
+					eq(prop("visit", "case_name"), literal("Ada")),
+					text(phone),
+					phone,
+				),
+			),
+			slash,
+			children,
+		),
+		deviceText: true as const,
+	};
 	const expanded = {
 		uuid: testUuid("expanded-phone"),
 		expression: concat(
@@ -242,6 +257,7 @@ test("filters and displays the current case's child count before and after an un
 			eager,
 			nested,
 			delayed,
+			scalarChoice,
 			expanded,
 			lengthColumn,
 			lengthGuard,
@@ -276,6 +292,7 @@ test("filters and displays the current case's child count before and after an un
 		[eager.uuid]: "known/7",
 		[nested.uuid]: "known/7",
 		[delayed.uuid]: "/6",
+		[scalarChoice.uuid]: "/7",
 		[expanded.uuid]: "/6",
 	});
 	// The second conjunct sees the empty child created by the first.

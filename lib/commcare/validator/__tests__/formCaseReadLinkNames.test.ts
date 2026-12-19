@@ -1484,26 +1484,28 @@ describe("a saved case ID beside another connection", () => {
 		expect(memberForm(doc).relevant).toBe(printed("home"));
 	});
 
-	it("uses the checked clinic when parent is a household ID labelled as a clinic", () => {
+	it("uses the checked household when parent is a clinic ID labelled as a household", () => {
 		const linked = members([
 			[
-				{ identifier: "parent", targetType: "clinic", removes: "lookup" },
+				{ identifier: "parent", removes: "lookup" },
 				{ identifier: "home" },
 				{ identifier: "site", targetType: "clinic" },
 			],
 		]);
 		const doc = editDoc(linked, (draft) => {
+			delete draft.modules[MEMBERS].parentCaseModuleUuid;
 			const links = draft.forms[HOUSEHOLD_VISIT].caseOperations?.[1].links;
 			if (!links) throw new Error("Missing the member's links.");
 			const [parent, home, site] = links;
-			parent.nativeIndex = { lookupType: "household" };
-			for (const link of [parent, home])
-				link.target = { kind: "expression", expr: term(literal("house-1")) };
-			site.target = { kind: "expression", expr: term(literal("clinic-1")) };
+			parent.nativeIndex = { lookupType: "clinic" };
+			for (const link of [parent, site])
+				link.target = { kind: "expression", expr: term(literal("clinic-1")) };
+			home.target = { kind: "expression", expr: term(literal("house-1")) };
 		});
 		expect(codes(doc)).toEqual([]);
-		// Home protects the lookup from a miss but requires a household.
-		// Only site connects to the actual clinic.
+		// Site protects the lookup from a miss but requires a clinic.
+		// The note must read the real household through home.
+		expect(memberForm(doc).relevant).toBe(printed("home"));
 		expect(ancestorWalk(doc, "member", "clinic")).toMatchObject({
 			kind: "one",
 			identifier: "site",

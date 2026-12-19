@@ -11738,7 +11738,18 @@ def _standalone_result_detail_shapes():
         }
         return {**_app([module]), "cloudcare_enabled": web_apps}
 
+    def results(button):
+        app = _standalone_result_detail_app("village")
+        menu = app["modules"][0]
+        menu["search_config"]["search_button_display_condition"] = button
+        menu["case_details"]["long"]["columns"][0]["field"] = "count(instance('results')/results/case)"
+        return app
+
     return {
+        "menus-and-case-lists/search-calculation-without-query": (
+            refused("app", results("1 = 0"), key, field),
+            accepted("app", results("1 = 1"), key, field, standing=manifest_usage.HELD),
+        ),
         "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps": (
             refused("app", list_app(False, prompt), key, short),
             accepted("app", list_app(True, prompt), key, short),
