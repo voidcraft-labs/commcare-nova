@@ -256,7 +256,7 @@ import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { isExpression } from "@/lib/domain/expression/types";
 import {
 	drawsPerCaseRowCheck,
-	pausesPerCaseRow,
+	mayDeferCaseCalculation,
 } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import {
 	capturesDeviceLocation,
@@ -402,7 +402,9 @@ function runtimeCalculatedColumns(
 			deviceText: true as const,
 			orderCalculation: true as const,
 			...(order?.deferSortWaits &&
-				pausesPerCaseRow(rule.expression) && { deferredWait: true as const }),
+				mayDeferCaseCalculation(rule.expression) && {
+					deferredWait: true as const,
+				}),
 		})),
 		...(config.detailTabs ?? []).flatMap((tab) =>
 			tab.displayCondition
@@ -1823,7 +1825,7 @@ function sortKeysForRule(
 	if (key.kind === "independent-calculation") {
 		const { expression, uuid } = key.sort;
 		const draws = drawsPerCaseRowCheck(expression);
-		const waits = pausesPerCaseRow(expression);
+		const waits = mayDeferCaseCalculation(expression);
 		if (!draws && !waits) return [expressionKey(expression)];
 		return [
 			{

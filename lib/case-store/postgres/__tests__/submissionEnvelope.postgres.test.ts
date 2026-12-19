@@ -40,6 +40,9 @@ import {
 	arith,
 	coalesce,
 	concat,
+	dateCoerce,
+	dateLiteral,
+	datetimeLiteral,
 	double,
 	eq,
 	fixedLocation,
@@ -8910,6 +8913,143 @@ describe("a date and time saved to a case", () => {
 	const seenWrite = (): CaseOperationWrite[] => [
 		{ property: "seen_at", value: term(formField(SEEN_FIELD)) },
 	];
+
+	it("keeps a calculated short year on the case and formats the restored day", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, {});
+		const day = dateCoerce(term(datetimeLiteral("0021-06-15T05:00:00Z")));
+		const result = await submit(store, {
+			appId: APP_ID,
+			ordinary: followupOrdinary(),
+			operations: {
+				...ownProgram("followup", [
+					ownOp({
+						writes: [
+							{
+								property: "seen_on",
+								value: coalesce(day, term(dateLiteral("2026-06-15"))),
+							},
+							{ property: "notes", value: day },
+							{ property: "copy", value: term(dateLiteral("0021-06-15")) },
+						],
+					}),
+				]),
+				viewerTimeZone: "UTC",
+			},
+		});
+		// The untyped update wraps a calculated day in DateData, including
+		// when coalesce selects it. A quoted date keeps its original text.
+		const expected = {
+			seen_on: "21-06-15",
+			notes: "21-06-15",
+			copy: "0021-06-15",
+		};
+		const stored = await (dbHandle.db as Kysely<Database>)
+			.selectFrom("cases")
+			.select("properties")
+			.where("case_id", "=", SESSION_CASE_ID)
+			.executeTakeFirstOrThrow();
+		expect(stored.properties).toEqual(expected);
+		expect(
+			result.caseDatabasePatch?.rows.find(
+				({ case_id }) => case_id === SESSION_CASE_ID,
+			)?.properties,
+		).toEqual(expected);
+
+		const formatted = calculatedColumn(
+			testUuid("formatted-visit-date"),
+			"Visit date",
+			formatDate(term(prop("patient", "seen_on")), "%Y-%m-%d"),
+		);
+		const [row] = await store.query({
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: SCHEMAS,
+			calculated: [formatted],
+		});
+		expect(row?.calculated?.[formatted.uuid]).toBe("0021-06-15");
+		await expect(
+			store.update({
+				appId: APP_ID,
+				caseId: SESSION_CASE_ID,
+				patch: { properties: { seen_on: "21-02-29" } },
+			}),
+		).rejects.toBeInstanceOf(CasePropertiesValidationError);
+	});
+
+	it("keeps a short year only when the selected field is a verified calculated date", async () => {
+		const store = makeStore();
+		await seedSessionPatient(store, {});
+		const entered = testUuid("entered-day-field");
+		const hidden = term(formField(SEEN_FIELD));
+		const selected = ifExpr(
+			eq(term(formField(FLAG_FIELD)), literal("calculated")),
+			hidden,
+			term(formField(entered)),
+		);
+		const write = (
+			value: DomainExpression,
+			source: "calculated" | "entered",
+			answer = "2026-06-15",
+		) =>
+			submit(store, {
+				appId: APP_ID,
+				ordinary: followupOrdinary(),
+				operations: {
+					...ownProgram("followup", [
+						ownOp({ writes: [{ property: "seen_on", value }] }),
+					]),
+					scopes: [
+						{
+							iterations: [
+								{
+									formFields: new Map([
+										[SEEN_FIELD, "21-06-15"],
+										[entered, answer],
+										[FLAG_FIELD, source],
+									]),
+									calculatedClasses: new Map([[SEEN_FIELD, "date"]]),
+								},
+							],
+						},
+					],
+					formFieldCalculations: new Map([
+						[SEEN_FIELD, dateCoerce(term(dateLiteral("0021-06-15")))],
+					]),
+					formFieldTypes: new Map([
+						[SEEN_FIELD, "date"],
+						[entered, "date"],
+						[FLAG_FIELD, "text"],
+					]),
+					formFieldKinds: new Map([
+						[SEEN_FIELD, "hidden"],
+						[entered, "date"],
+						[FLAG_FIELD, "text"],
+					]),
+					formFieldHeld: new Map([
+						[SEEN_FIELD, "date"],
+						[entered, "date"],
+						[FLAG_FIELD, "string"],
+					]),
+					viewerTimeZone: "UTC",
+				},
+			});
+		const storedDay = async () =>
+			(await patientRow(store, SESSION_CASE_ID))?.properties.seen_on;
+		await write(hidden, "calculated");
+		expect(await storedDay()).toBe("21-06-15");
+		await write(selected, "entered");
+		expect(await storedDay()).toBe("2026-06-15");
+		// The same bytes from an ordinary answer must still pass the date
+		// schema, even if the other branch holds a verified calculated day.
+		await expect(write(selected, "entered", "21-06-15")).rejects.toBeInstanceOf(
+			CasePropertiesValidationError,
+		);
+		expect(await storedDay()).toBe("2026-06-15");
+		await write(selected, "calculated");
+		expect(await storedDay()).toBe("21-06-15");
+	});
 
 	it.for([
 		// A wall clock entered in Nairobi (+03:00).

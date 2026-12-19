@@ -22,6 +22,7 @@ import {
 	LIST_REPLAY_LIMIT,
 	SLEEP_NEGATIVE,
 } from "@/lib/case-store/sql/sleepWait";
+import { mixedClock } from "@/lib/commcare/__tests__/instantDraws";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
@@ -42,10 +43,15 @@ import {
 	between,
 	coalesce,
 	concat,
+	dateCoerce,
+	dateLiteral,
+	datetimeCoerce,
+	datetimeLiteral,
 	eq,
 	ifExpr,
 	literal,
 	lt,
+	now,
 	or,
 	prop,
 	switchCase,
@@ -1077,6 +1083,98 @@ it("charges only the reached arm of a stable choice inside repeated fallbacks", 
 	);
 });
 
+it.each(["literal", "current", "property"] as const)(
+	"defers a clock replay limit without a wait until two names tie (%s)",
+	async (source) => {
+		const clock =
+			source === "current"
+				? now()
+				: source === "property"
+					? term(prop(CASE_TYPE, "last_modified"))
+					: term(datetimeLiteral("2026-01-15T08:00:00Z"));
+		const draw = lt({ kind: "call", fn: "random", args: [] }, literal(0.5));
+		let expression: CalculatedSort["expression"] =
+			source === "literal" ? mixedClock(0.5) : ifExpr(draw, clock, clock);
+		for (let level = 0; level < 7; level++)
+			expression = coalesce(expression, clock);
+		if (source !== "literal")
+			expression = ifExpr(
+				eq(expression, clock),
+				term(literal("a")),
+				term(literal("b")),
+			);
+		const rule = { ...negativeWait, priority: 1, expression };
+		const { read, store } = await memberSearch(
+			{ a: "Ana", b: "Ben" },
+			rule,
+			columnSort("asc", 0),
+		);
+		const page = () =>
+			read("web-apps", "defer", LIST_ORDER, { offset: 0, limit: 1 });
+		const { ids, rows } = await page();
+		expect(ids).toEqual(["a"]);
+		expect(rows[0].calculated[rule.uuid]).toBeNull();
+		expect(rows[0].replayLimits).toEqual([rule.uuid]);
+		expect(rows[0].invalidWaits ?? []).toEqual([]);
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: "c",
+				case_type: CASE_TYPE,
+				case_name: "Ben",
+				status: "open",
+				properties: {},
+			},
+		});
+		await expect(page()).rejects.toMatchObject({
+			code: "22P02",
+			message: expect.stringContaining(LIST_REPLAY_LIMIT),
+		});
+	},
+);
+
+it("a deferred wait stays ahead of a later calendar selector", async () => {
+	const name = prop(CASE_TYPE, "case_name");
+	const early = term(datetimeLiteral("2026-01-15T05:00:00Z"));
+	const wait: CalculatedSort["expression"] = {
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(-1)), early],
+	};
+	const first = ifExpr(eq(name, literal("Draw")), mixedClock(0.5), wait);
+	const later = ifExpr(
+		eq(dateCoerce(term(name)), dateLiteral("2026-01-15")),
+		mixedClock(0.5),
+		early,
+	);
+	const rule = {
+		...negativeWait,
+		priority: 1,
+		expression: coalesce(first, later),
+	};
+	const { read, store } = await memberSearch(
+		{ a: "Ana", b: "Ben" },
+		rule,
+		columnSort("asc", 0),
+	);
+	const page = () =>
+		read("web-apps", "defer", LIST_ORDER, { offset: 0, limit: 1 });
+	const { rows } = await page();
+	expect(rows[0].invalidWaits).toEqual([rule.uuid]);
+	expect(rows[0].replayLimits ?? []).toEqual([]);
+	await store.insert({
+		appId: APP_ID,
+		row: {
+			case_id: "c",
+			case_type: CASE_TYPE,
+			case_name: "Ben",
+			status: "open",
+			properties: {},
+		},
+	});
+	await expect(page()).rejects.toMatchObject(negativeWaitError);
+});
+
 it("keeps a deferred replay limit separate from a negative wait until Web Apps needs the key", async () => {
 	const rule = replayOrder(0);
 	const { read, config, store } = await memberSearch({ a: "Ana" }, rule);
@@ -1757,9 +1855,22 @@ it("stops deferred Search calculations at a failed wait but reports a chosen fal
 			value: concat(term(literal("2026-02-")), wait(term(literal("10")))),
 		},
 	};
+	const localDay = ifExpr(
+		lt({ kind: "call", fn: "random", args: [] }, literal(1)),
+		term(literal("10T12:00:00")),
+		term(literal("11T12:00:00")),
+	);
+	const clock: CalculatedSort = {
+		...date,
+		uuid: testUuid("deferred-clock-with-wait"),
+		priority: 3,
+		expression: dateCoerce(
+			datetimeCoerce(concat(term(literal("2026-02-")), wait(localDay))),
+		),
+	};
 	const { read } = await memberSearch(
 		{ a: "Ana", b: "Ben", c: "Cal" },
-		[rule, date],
+		[rule, date, clock],
 		columnSort("asc", 0),
 	);
 	const page = (offset: number) =>
@@ -1770,11 +1881,18 @@ it("stops deferred Search calculations at a failed wait but reports a chosen fal
 			row.case_id,
 			row.calculated[rule.uuid],
 			row.calculated[date.uuid],
+			row.calculated[clock.uuid],
 			row.invalidWaits ?? [],
 		]),
 	).toEqual([
-		["a", null, null, expect.arrayContaining([rule.uuid, date.uuid])],
-		["b", "ok", "2026-02-10", []],
+		[
+			"a",
+			null,
+			null,
+			null,
+			expect.arrayContaining([rule.uuid, date.uuid, clock.uuid]),
+		],
+		["b", "ok", "2026-02-10", "2026-02-10", []],
 	]);
 	// Cal really is a false comparison, so its oversized uuid must fail.
 	await expect(page(2)).rejects.toMatchObject({

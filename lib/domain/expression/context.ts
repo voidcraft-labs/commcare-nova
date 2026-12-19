@@ -624,6 +624,11 @@ export type RecordQueryRowScope =
 export interface RecordQueryContext {
 	readonly kind: "record-query";
 	readonly ruleSet: "record";
+	/** A device row test can select branches of different scalar types. */
+	readonly operandPosition?: "case-node-test";
+	/** Use the branch type the printer sees before SQL chooses a
+	 * common numeric representation for the selected value. */
+	readonly branchReading?: "wire";
 	readonly facts: Pick<
 		ExpressionFacts,
 		"caseTypes" | "userPropertySlugs" | "organizationLevels"
@@ -910,6 +915,7 @@ function addStandardCaseProperties(
 export function recordQueryContext(input: {
 	readonly caseTypes: readonly CaseType[];
 	readonly currentCaseType?: string;
+	readonly operandPosition?: RecordQueryContext["operandPosition"];
 	/** A device row can hold a calendar day where HQ compares instants. */
 	readonly caseRoot?: CaseRowScope["root"];
 	readonly lookupTables?: LookupTypeIndex;
@@ -934,6 +940,7 @@ export function recordQueryContext(input: {
 	return {
 		kind: "record-query",
 		ruleSet: "record",
+		operandPosition: input.operandPosition,
 		facts: {
 			caseTypes: withStandardCaseProperties(input.caseTypes),
 			userPropertySlugs: input.userPropertySlugs ?? new Map(),

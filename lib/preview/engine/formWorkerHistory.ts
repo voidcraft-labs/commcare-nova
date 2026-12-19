@@ -8,7 +8,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
-	fieldCaseWriteViews,
+	formCaseWriteViews,
 	rawCaseFacetSlot,
 } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -108,35 +108,56 @@ export function caseCalculationRoots(
 	const { fields } = form;
 	const saved = savedCalculationSources(doc, doc.forms[formUuid]);
 	const requiresReplay = new Map<Uuid, boolean>();
-	const needsAnswerClass = (uuid: Uuid): boolean => {
+	const requiresDayReplay = new Map<Uuid, boolean>();
+	// A copy can inherit a timestamp's inferred type while Core wraps
+	// the answer as a day. Only the receiving bind keeps the clock.
+	const clockBinds = new Map<Uuid, boolean>();
+	let views: ReturnType<typeof formCaseWriteViews> | undefined;
+	const keepsClock = (uuid: Uuid) => {
+		const known = clockBinds.get(uuid);
+		if (known !== undefined) return known;
+		views ??= formCaseWriteViews(doc, formUuid);
+		const clock =
+			fieldValueType(
+				doc.fields[uuid],
+				effectiveCaseTypes(doc),
+				views.get(uuid) ?? [],
+			) === "datetime";
+		clockBinds.set(uuid, clock);
+		return clock;
+	};
+	const needsAnswerClass = (uuid: Uuid, copiedAsDay = false): boolean => {
 		const field = fields.get(uuid);
 		if (field?.held === "number" || field?.held === "boolean") return true;
 		if (field?.hiddenValueSource !== "calculate") return false;
-		const cached = requiresReplay.get(uuid);
+		// A Hidden Value bound as a timestamp may also supply a day
+		// through another calculation. Keep the two uses independent
+		// and visit each at most once, even through a chain of copies.
+		const dayText =
+			copiedAsDay ||
+			((field.type === "date" || field.held === "date") && !keepsClock(uuid));
+		const cache = dayText ? requiresDayReplay : requiresReplay;
+		const cached = cache.get(uuid);
 		if (cached !== undefined) return cached;
-		requiresReplay.set(uuid, false);
+		cache.set(uuid, false);
 		const ref = { entity: "field", uuid, slot: "calculate" } as const;
 		const calculation = form.expressionAt(ref);
 		if (!calculation) return false;
 		// A day calculation can share a date-and-time bind with text.
 		// Replay that choice before projecting the worker's local day.
-		// A calculation known to return a Date needs no extra history.
-		const ambiguousClock = () =>
-			field.held !== "date" &&
-			fieldValueType(
-				doc.fields[uuid],
-				effectiveCaseTypes(doc),
-				fieldCaseWriteViews(doc, uuid),
-			) === "datetime";
+		const ambiguousClock = () => field.held !== "date" && keepsClock(uuid);
 		let context: ExpressionContext | undefined;
 		let found = false;
 		const inspect = (value: Expression) => {
 			visitAssignmentOutputs(value, [], (output) => {
 				if (found) return;
 				if (output.kind === "term" && output.term.kind === "field") {
+					const source = fields.get(output.term.uuid);
 					found =
-						needsAnswerClass(output.term.uuid) ||
-						(fields.get(output.term.uuid)?.held === "date" && ambiguousClock());
+						needsAnswerClass(output.term.uuid, dayText) ||
+						(source?.held === "date" &&
+							(ambiguousClock() ||
+								(dayText && source.hiddenValueSource !== "calculate")));
 					return;
 				}
 				if (output.kind === "term" && output.term.kind === "form-node") {
@@ -175,20 +196,27 @@ export function caseCalculationRoots(
 						return;
 					}
 				}
+				// DateData can submit a year outside four digits. A direct
+				// reading of the current clock needs no history for that.
+				const variableDay =
+					dayText && output.kind !== "today" && output.kind !== "now";
 				// The whole calculation already has its class in the form
 				// facts. Only its alternatives need typing individually.
-				if (output === calculation) return;
+				if (output === calculation) {
+					found = variableDay;
+					return;
+				}
 				context ??= slotContext(doc, ref, new Map());
 				const held = context && typeOf(output, context)?.held;
 				const scalar = typeof held === "object" ? held.nodes : held;
 				found =
 					scalar === "number" ||
 					scalar === "boolean" ||
-					(scalar === "date" && ambiguousClock());
+					(scalar === "date" && (variableDay || ambiguousClock()));
 			});
 		};
 		inspect(calculation);
-		requiresReplay.set(uuid, found);
+		cache.set(uuid, found);
 		return found;
 	};
 	for (const uuid of consumedFields) {

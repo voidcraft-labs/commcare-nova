@@ -282,6 +282,8 @@ export interface TermBindings {
  * and forwards the rest unchanged into downstream calls.
  */
 export interface TermCompileContext {
+	/** The list filter's operand typing survives a plain WHERE and a ranked bracket alike. */
+	readonly operandPosition?: RecordQueryContext["operandPosition"];
 	/** Search results made from index hits omit any same-key custom metadata. */
 	indexedResultIds?: readonly string[];
 	readonly showColumnOwnerName?: boolean;
@@ -466,6 +468,7 @@ export function recordQueryContextFor(
 	return recordQueryContext({
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		currentCaseType: ctx.currentCaseType,
+		operandPosition: ctx.operandPosition,
 		caseRoot: ctx.reading === "search" ? undefined : ctx.reading,
 		lookupTables: new Map(
 			[...(ctx.lookupTableSchemas ?? [])].map(([tableId, columns]) => [
@@ -1517,7 +1520,7 @@ function jsonbColumnRead(args: {
 				else to_jsonb(nullif(${text}, '')) end`;
 		}
 		if (dataType === "datetime") return compileStoredInstant(text);
-		if (dataType === "date") return compileStoredDate(text);
+		if (dataType === "date") return compileStoredDate(text, "device");
 		return text;
 	}
 	const cast = POSTGRES_CAST_FOR_DATA_TYPE[dataType];
@@ -1563,7 +1566,11 @@ function jsonbColumnRead(args: {
 			then to_jsonb(string_to_array(nullif(${leaf} #>> '{}', ''), ' '))
 			else ${leaf} end`,
 		);
-	if (dataType === "date") return compileStoredDate(jsonRead);
+	if (dataType === "date")
+		return compileStoredDate(
+			jsonRead,
+			args.reading === "results" ? "device" : "fixed",
+		);
 	if (dataType === "time")
 		return readOnce(
 			"time_leaf",

@@ -16,6 +16,7 @@
 import { partAnswerBy } from "../answers";
 import {
 	type ExpressionContext,
+	type RecordQueryContext,
 	recordFieldHeld,
 	type TypingContext,
 } from "./context";
@@ -392,6 +393,45 @@ export type InstantOperand =
 			readonly fallback: InstantOperand;
 	  };
 
+/** Whether any leaf of `operand` can hold date-and-time text with a written
+ * offset, which Core's date-and-time parse misreads on a device whose date
+ * for the moment is not the written one (`deviceInstantText`). A typed leaf
+ * holds a `Date`, and a value that names no moment holds no such text. */
+export function mayHoldInstantText(operand: InstantOperand): boolean {
+	switch (operand.kind) {
+		case "if":
+			return (
+				mayHoldInstantText(operand.whenTrue) ||
+				mayHoldInstantText(operand.whenFalse)
+			);
+		case "coalesce":
+			return operand.values.some(mayHoldInstantText);
+		case "switch":
+			return (
+				operand.cases.some(mayHoldInstantText) ||
+				mayHoldInstantText(operand.fallback)
+			);
+		case "leaf":
+			break;
+	}
+	switch (operand.class) {
+		case "typed":
+		case "clock-lost":
+		case "not-instant":
+			return false;
+		case "day-only":
+		case "unknown":
+			return operand.held !== "date";
+		case "literal-instant":
+		case "text":
+		case "coerced-date-typed":
+		case "coerced-date-text":
+		case "coerced-text":
+		case "epoch-days":
+			return true;
+	}
+}
+
 const INSTANT_CLASSES: ReadonlySet<InstantLeafClass> = new Set([
 	"literal-instant",
 	"text",
@@ -696,6 +736,21 @@ const classifiedOperand = partAnswerBy(
 		heldWhileDeriving: true,
 	},
 );
+// A row query can use one numeric column for integer and decimal arms.
+// The printer still sees two types in a pass-through call and reads its
+// result as text. Share that reading for every leaf in the same context.
+const wireQueries = new WeakMap<RecordQueryContext, RecordQueryContext>();
+function wireQuery(ctx: RecordQueryContext): RecordQueryContext {
+	if (ctx.operandPosition !== "case-node-test" || ctx.branchReading === "wire")
+		return ctx;
+	let wire = wireQueries.get(ctx);
+	if (!wire) {
+		wire = { ...ctx, branchReading: "wire" };
+		wireQueries.set(ctx, wire);
+	}
+	return wire;
+}
+
 function classifyOperand(
 	expression: Expression,
 	ctx: TypingContext,
@@ -704,7 +759,9 @@ function classifyOperand(
 	const typeOfLeaf =
 		typing.typeOf ??
 		((value: Expression) =>
-			"kind" in ctx ? inferRecordQuery(value, ctx).type : typeOf(value, ctx));
+			"kind" in ctx
+				? inferRecordQuery(value, wireQuery(ctx)).type
+				: typeOf(value, ctx));
 	const branch = (value: Expression): InstantOperand =>
 		instantOperand(value, ctx, typing);
 	switch (expression.kind) {

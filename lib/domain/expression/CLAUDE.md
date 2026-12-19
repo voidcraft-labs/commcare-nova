@@ -179,6 +179,9 @@ kept for a settled node, by its context's identity and the reading it is asked
 in. A read that comes back round to an outcome still being worked out is
 unknown, and nothing worked out under that stand-in is kept, so no outcome
 depends on which slot was checked first.
+It retains the case node test position for a device list filter, so an
+operand the printer classifies on its own has the held class it had at the
+gate. Server Search and other positions keep their own admission rules.
 Its `NodeType` separates semantic `data`, Core's native `held` class, and optional
 record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row
@@ -205,8 +208,17 @@ reading, which Preview's form worker evaluates and waits in.
 A `RecordQueryContext` is the separate SQL/query inference boundary. It holds
 catalog, binding and lexical row facts. A device query names the row's
 `casedb` or `results` root so a restored calendar date keeps its held class
-when a formula selects it. HQ request conditions and writer inference omit
-the root. There is no authored slot, source form node, profile or supplies.
+when a formula selects it. Device list filters also carry the
+`case-node-test` position when inferring an operand. In this position a
+`cond` choosing between a day and a timestamp loses its specific type.
+Query inference keeps an integer and a decimal on the same numeric path.
+When matching a printed date and time conversion, `instantOperand`
+uses the printer's branch reading. A pass-through call with those two
+result types has no single type on the wire.
+The case store retains the chosen value's actual class, including a
+restored property that supplies text even with a numeric declaration.
+HQ request conditions and writer inference omit both the root and the
+position. There is no authored slot, source form node, profile or supplies.
 Internal `inferRecordQuery` exposes
 errors for writer inference and retained scalar rules. It is not an alternative
 stored-slot admission entry point. Its bindings carry each answer's held class
@@ -463,6 +475,11 @@ NaN. Equality compares two Dates by ISO day and two strings by exact text.
 The checker still checks both operands and their slot. It refuses the flag
 outside these comparisons. An edit around the test keeps the flag, and a
 new comparison uses Nova's rules.
+
+`instantFields.ts` builds the field reads both the printer and the case
+store use for instant comparisons and local clock conversions. A term may
+appear more than once. Each use evaluates its source, so a fresh value
+can change between reading the hour and reading the minute.
 
 `instantOperand.ts` is the one classification of a comparison over dates and
 times, read by the checker and by the on-device emitter

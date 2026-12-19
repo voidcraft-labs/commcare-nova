@@ -108,6 +108,14 @@ and retype. Every newly entered number and calculated numeric result still
 passes the destination validator. The permission comes from the SQL
 evaluation over the opening records. Public case insert and update take no
 such permission.
+A calculated day has a second, narrow case. Core writes the integer year
+of a DateData answer. For a year outside four digits the SQL evaluation
+marks that selected day as a retained leaf after checking the calendar.
+A Hidden Value needs both the verified DateData answer class and a
+valid calendar day to receive the same treatment.
+Text reads keep the spelling. Device date reads pad a short year before
+the cast. A quoted date and a fresh typed answer still take the normal
+gate, and Date opened has its own acceptance rule.
 A signed device journal keeps worker-visible case rows after a submission.
 Each receipt records its run and monotonic order in the same transaction as
 its case effects. A case whose text, links, transaction day or identity

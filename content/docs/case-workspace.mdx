@@ -223,8 +223,13 @@ chooses a case, Web Apps checks it against the condition again and may answer
 **Could not select case**, while Android opens the case the list showed.
 Preview follows the platform you choose. CommCare reads some parts of a
 condition more than once, such as the center of a distance test or the
-selection a choice test checks, and draws again at each read. Preview draws as
-often, so a list whose distance test reads a center it can't use stops as a
+selection a choice test checks, and draws again at each read. If the condition
+uses a fresh value to choose a date and time, CommCare can read the hour
+from one choice and the minutes from another. When `coalesce()` chooses a
+date, CommCare reads every option and then reads again up to the first
+nonblank one. A date that can't be read can stop the list even when it's
+only a fallback. Preview draws just as often,
+so a list whose distance test reads a center it can't use stops as a
 phone stops it. To keep the list steady, you can filter on a case property
 instead.
 
@@ -1731,12 +1736,17 @@ waits each time it runs the calculation, so the list can take longer to open.
 Preview uses the same values without waiting. A negative wait can stop the
 list from opening.
 
-When a random choice can change whether a wait fails, a formula with
-`coalesce()` inside another `coalesce()` can repeat the same calculation
-many times for each case. Preview and App Tests stop and explain when
-the calculation needs more than six nested repetitions that each double
-the work. You can simplify the fallbacks around `sleep()`. You can still
-bring in, edit and publish the original formula.
+When a random choice affects a date and time or whether a wait fails,
+CommCare can repeat a calculation many times for each case. For example,
+it can read the same formula again for the hour and the minutes.
+Preview and App Tests stop and explain if a case needs more repetitions
+than Nova allows. You can simplify nested date calculations or use fewer
+`coalesce()` calls around `sleep()`. You can still bring in, edit, export
+and publish the original formula.
+
+If Nova asks you to start a new App Test after an update, the new test
+uses the same calculation rules from the first page through case selection.
+Your saved app stays the same.
 
 When a Results column uses **Work it out after the list shows** or **Both**,
 Web Apps can skip a calculation if it already has enough information to sort

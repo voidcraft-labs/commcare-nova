@@ -105,7 +105,8 @@ function tokenValue(
 		case "Y":
 			return pad(fields.year, 4);
 		case "y":
-			return pad(fields.year, 4).slice(-2);
+			// DateUtils.format drops the first two digits even past year 9999.
+			return pad(fields.year, 4).slice(2);
 		case "m":
 			return pad(fields.month, 2);
 		case "n":

@@ -4,11 +4,14 @@ import { buildDoc } from "@/lib/__tests__/docHelpers";
 import type { CaseOperation } from "@/lib/domain";
 import {
 	count,
+	dateCoerce,
+	dateLiteral,
 	eq,
 	formField,
 	ifExpr,
 	literal,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import type { SubmissionMutation } from "../caseDataBindingTypes";
 import { operationFormFieldRefs } from "../caseOperationInputs";
@@ -219,6 +222,73 @@ it.each([
 		expect(caseCalculationRoots(doc, form, new Set([copy]))).toEqual(
 			new Set(needsHistory ? [copy] : []),
 		);
+	},
+);
+
+it.each([
+	[false, false, false],
+	[true, false, false],
+	[false, true, false],
+	[true, true, false],
+	[false, true, true],
+	[true, true, true],
+] as const)(
+	"checks the source of a copied day (variable day %s, timestamp source %s, automatic copy %s)",
+	(calculated, clock, automatic) => {
+		const form = testUuid("day-comparison");
+		const name = testUuid("name");
+		const source = testUuid("day-source");
+		const copy = testUuid("day-copy");
+		const doc = buildDoc({
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							closeCondition: eq(formField(copy), dateLiteral("0021-06-15")),
+							fields: [
+								{ uuid: name, kind: "text", id: "name" },
+								{
+									uuid: source,
+									kind: "hidden",
+									id: "day_source",
+									...(clock && { answerType: "datetime" as const }),
+									calculate: ifExpr(
+										eq(formField(name), literal("Ada")),
+										today(),
+										calculated
+											? dateCoerce(term(literal("0021-06-15")))
+											: today(),
+									),
+								},
+								{
+									uuid: copy,
+									kind: "hidden",
+									id: "day_copy",
+									...(!automatic && { answerType: "date" as const }),
+									calculate: term(formField(source)),
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+		expect(formNeedsWorkerHistory(doc, form)).toBe(calculated);
+		// Reading the original timestamp first must not hide a later day use.
+		for (const order of [
+			[source, copy],
+			[copy, source],
+		]) {
+			expect(caseCalculationRoots(doc, form, new Set(order))).toEqual(
+				new Set(calculated ? (clock ? [copy] : [copy, source]) : []),
+			);
+		}
 	},
 );
 

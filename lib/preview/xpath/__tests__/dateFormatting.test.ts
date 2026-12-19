@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { toDateRounding, xpathToString } from "../coerce";
 import {
 	formatCommCareDate,
 	formatConcreteCommCareDate,
@@ -121,12 +122,27 @@ describe("formatCommCareDate", () => {
 		// like "0021-06-15" parses, formats, and filters normally on
 		// device — Preview must parse it too. (A `Date.UTC(21, ...)`
 		// construction would remap the year to 1921 and reject it.)
-		const parsed = XPathDate.parse("0021-06-15");
-		expect(parsed).not.toBeNull();
-		expect(parsed?.toISOString()).toBe("21-06-15");
+		const parsed = requireDate("0021-06-15");
+		expect(xpathToString(parsed)).toBe("21-06-15");
+		expect(formatCommCareDate(parsed, "%Y %y")).toEqual({
+			kind: "formatted",
+			text: "0021 21",
+		});
 		expect(XPathDate.parse("0099-12-31")).not.toBeNull();
 		// The calendar-validity guard still applies within the range.
 		expect(XPathDate.parse("0021-02-30")).toBeNull();
+	});
+
+	it("drops the first two digits of a calculated five-digit year for %y", () => {
+		const calculated = toDateRounding(2_932_897);
+		if (!(calculated instanceof XPathDate)) {
+			throw new Error("Expected date(2932897) to return a date");
+		}
+		expect(xpathToString(calculated)).toBe("10000-01-01");
+		expect(formatCommCareDate(calculated, "%Y %y")).toEqual({
+			kind: "formatted",
+			text: "10000 000",
+		});
 	});
 });
 
