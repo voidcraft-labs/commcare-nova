@@ -1,8 +1,22 @@
 diff --git a/lib/case-store/sql/CLAUDE.md b/lib/case-store/sql/CLAUDE.md
-index 8e5d48df5..20ad65596 100644
+index 8e5d48df5..d7a0febe8 100644
 --- a/lib/case-store/sql/CLAUDE.md
 +++ b/lib/case-store/sql/CLAUDE.md
-@@ -823,6 +823,10 @@ Selected branch indices and preceding coalesce values use private one-row projec
+@@ -591,8 +591,11 @@ day. A held clock can display a Julian leap day. When counting days,
+ `DateUtils.dateAdd` rounds the result through `DateFields.check` and
+ returns Java null for a day such as February 29, 1500. Coalesce can
+ skip that value in a filter, formatter, column or submission. A comparison
+-or formatter that must consume it fails. A case update cannot save the
+-invalid date. Keep direct property ranges on their indexes.
++or formatter that must consume it fails. Check the selected day on
++the formatter's own calendar fields, including for a time-only pattern.
++Only an intermediate coalesce candidate needs to check before selection.
++A case update cannot save the invalid date. Keep direct property ranges
++on their indexes.
+ An absent clock supplies empty text for each field, including the sign
+ of an offset whose digits may come from a separate read.
+ Core treats a missing numeric field as unordered in a calendar guard.
+@@ -823,6 +826,10 @@ Selected branch indices and preceding coalesce values use private one-row projec
  with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,
  so numeric fallback chains do not recursively duplicate parameters and a switch
  relation count executes once per row. Keep nested projection aliases distinct.
@@ -79,10 +93,48 @@ index a4095ee9c..ebd3c4ac0 100644
  			"1500-03-10T07:00:00Z",
  			"UTC",
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index b38a6dffc..4c158cae6 100644
+index b38a6dffc..a83e12328 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
-@@ -5274,11 +5274,12 @@ function compileCoalescePass(
+@@ -2166,14 +2166,11 @@ function unroundableDay(day: AliasableExpression<unknown>) {
+ 	return sql`(right(${day}, 6) = '-02-29' and not pg_input_is_valid(${day}, 'date'))`;
+ }
+ 
+-/** A projected day can be missing when dateAdd cannot rebuild midnight.
+- * Preserve the original moment and the worker's offset through selection.
+- * A non-final fallback skips null. Only a selected formatter asks for a
+- * date and raises the same conversion failure as the clock reader. */
+-function projectedDayClock(
++/** A non-final fallback skips a day when dateAdd cannot rebuild midnight.
++ * Preserve the original moment and the worker's offset through selection. */
++function fallbackDayClock(
+ 	moment: AliasableExpression<unknown>,
+ 	ctx: ExpressionCompileContext,
+-	use: "candidate" | "selected",
+ ) {
+ 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
+ 	return bindOnce("projected_clock", moment, (value) => {
+@@ -2182,9 +2179,7 @@ function projectedDayClock(
+ 			${bindOnce(
+ 				"projected_label",
+ 				label,
+-				(day) => sql`case when ${unroundableDay(day)}
+-				then ${use === "candidate" ? sql`null::timestamptz` : javaWallInstant(zone, sql`public.nova_device_date_text(${day})::timestamp`)}
+-				else ${value} end`,
++				(day) => sql`case when not ${unroundableDay(day)} then ${value} end`,
+ 			)}
+ 			else ${value} end`;
+ 	});
+@@ -5199,7 +5194,7 @@ function compileCoalescePass(
+ 				inner.reading !== "search" &&
+ 				returnsCalculatedDay(v, inner) &&
+ 				readsCalendarDay(v, inner)
+-				? projectedDayClock(value, inner, "candidate")
++				? fallbackDayClock(value, inner)
+ 				: value;
+ 		};
+ 		let compiled: AliasableExpression<unknown>;
+@@ -5274,11 +5269,12 @@ function compileCoalescePass(
  		}
  		const alias = branchAlias(ctx, `coalesce_${index}`);
  		const projection = projectBranchValue(afterWait(ctx, compiled), alias, ctx);
@@ -98,7 +150,7 @@ index b38a6dffc..4c158cae6 100644
  			valueExprs.push(value);
  			break;
  		}
-@@ -5300,13 +5301,31 @@ function compileCoalescePass(
+@@ -5300,13 +5296,31 @@ function compileCoalescePass(
  		} else if (replay && effects.draws !== true) {
  			// No fresh choice before this nonblank, stable argument can
  			// make the next one win. Its eager evaluation still matters.
@@ -132,7 +184,76 @@ index b38a6dffc..4c158cae6 100644
  	}
  	return query
  		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
-@@ -6434,31 +6453,16 @@ function timezoneOffsetText(
+@@ -6169,13 +6183,12 @@ function compileFormatDate(
+ ): AliasableExpression<unknown> {
+ 	const moment = compileDateFormattingInstant(date, ctx);
+ 	return formatInstant(
+-		ctx.reading !== "search" &&
+-			returnsCalculatedDay(date, ctx) &&
+-			readsCalendarDay(date, ctx)
+-			? projectedDayClock(moment, ctx, "selected")
+-			: moment,
++		moment,
+ 		pattern,
+ 		ctx,
++		ctx.reading !== "search" &&
++			returnsCalculatedDay(date, ctx) &&
++			readsCalendarDay(date, ctx),
+ 	);
+ }
+ 
+@@ -6183,6 +6196,7 @@ function formatInstant(
+ 	source: AliasableExpression<unknown>,
+ 	pattern: string | DomainExpression,
+ 	ctx: ExpressionCompileContext,
++	checkMidnight = false,
+ ): AliasableExpression<unknown> {
+ 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
+ 	const wirePattern = fixedDatePattern(pattern);
+@@ -6232,9 +6246,23 @@ function formatInstant(
+ 						calendar,
+ 					),
+ 		);
+-		return parts.length === 0
++		const rendered = parts.length === 0
+ 			? sqlTextValue("")
+ 			: eb.fn<string>("concat", parts);
++		if (!checkMidnight) return rendered;
++		// Core checks the selected day even for a time-only pattern.
++		// Reuse the formatter's own calendar and zone conversion. Compute
++		// missing fields only before the Gregorian cutover.
++		const day = calendar
++			? calendarDayText(calendar)
++			: deviceDayText(wallClock ?? javaLocalTimestamp(zone, instant));
++		const canRound = bindOnce("checked_day", day, (label) =>
++			sql`case when ${unroundableDay(label)}
++				then public.nova_device_date_text(${label}) is not null else true end`,
++		);
++		return sql<string>`case when (case
++			when ${instant} < timestamptz '1582-10-16 00:00:00+00' then ${canRound}
++			else true end) then ${rendered} end`;
+ 	};
+ 	return bindOnce("moment", source, (instant) =>
+ 		eb
+@@ -6277,12 +6305,15 @@ function deviceDayText(day: AliasableExpression<unknown>) {
+ 		bindOnce(
+ 			"instant_label",
+ 			deviceCalendarDate(date),
+-			(label) =>
+-				sql`left(${label}, -4) || '-' || left(right(${label}, 4), 2) || '-' || right(${label}, 2)`,
++			calendarDayText,
+ 		),
+ 	);
+ }
+ 
++function calendarDayText(label: AliasableExpression<unknown>) {
++	return sql`left(${label}, -4) || '-' || left(right(${label}, 4), 2) || '-' || right(${label}, 2)`;
++}
++
+ /**
+  * Compile one JavaRosa token without exposing its pattern to Postgres.
+  * `wallClock` is the viewer-zone `timestamp` every wall-clock token
+@@ -6434,31 +6465,16 @@ function timezoneOffsetText(
  	return eb.fn<string>("concat", [head, minutesSuffix]);
  }
  
@@ -171,7 +292,7 @@ index b38a6dffc..4c158cae6 100644
  
  /** Postgres cannot infer `unknown` parameters passed to variadic `concat`. */
 diff --git a/lib/commcare/__tests__/instantDraws.ts b/lib/commcare/__tests__/instantDraws.ts
-index 01cc8c2d9..5f8573eda 100644
+index 01cc8c2d9..951f93666 100644
 --- a/lib/commcare/__tests__/instantDraws.ts
 +++ b/lib/commcare/__tests__/instantDraws.ts
 @@ -90,6 +90,21 @@ const passThrough = (
@@ -196,7 +317,16 @@ index 01cc8c2d9..5f8573eda 100644
  const local = datetimeCoerce(concat(text("2026-01-15T"), text("05:00:00")));
  const crossing = datetimeCoerce(concat(text("2026-01-15T"), text("01:00:00Z")));
  const stableClock = (clock: string) =>
-@@ -832,6 +847,8 @@ export const instantProofFilters = {
+@@ -723,6 +738,8 @@ export const missingLeapFilters = {
+ 	leapEquality: eq(missingLeapDay, february),
+ 	leapText: eq(concat(missingLeapDay, text("")), literal("1500-02-28")),
+ 	leapFormat: eq(formatDate(missingLeapDay, "%Y-%m-%d"), literal("1500-02-28")),
++	leapTime: eq(formatDate(missingLeapDay, "%H:%M"), literal("00:00")),
++	leapOffset: eq(formatDate(missingLeapDay, "%Z"), literal("Z")),
+ };
+ const matchesDay = switchCase(newYear, text("same"));
+ const missingDay = switchCase(literal(null), text("blank"));
+@@ -832,6 +849,8 @@ export const instantProofFilters = {
  			datetimeLiteral("1500-12-25T00:00:00Z"),
  		),
  		mixed: eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
@@ -206,10 +336,19 @@ index 01cc8c2d9..5f8573eda 100644
  };
  
 diff --git a/proof/native/core/InstantOrderingRuntimeTest.java b/proof/native/core/InstantOrderingRuntimeTest.java
-index 24dc0a95f..5c9e0ae7c 100644
+index 24dc0a95f..de98363a8 100644
 --- a/proof/native/core/InstantOrderingRuntimeTest.java
 +++ b/proof/native/core/InstantOrderingRuntimeTest.java
-@@ -400,6 +400,7 @@ public class InstantOrderingRuntimeTest {
+@@ -357,6 +357,8 @@ public class InstantOrderingRuntimeTest {
+         Map<String, String> failures = Map.of(
+             "leapRange", "converting 'null' to numeric",
+             "leapFormat", "converting unexpected type null to date",
++            "leapTime", "converting unexpected type null to date",
++            "leapOffset", "converting unexpected type null to date",
+             "leapText", "attempt to cast null value to string",
+             "leapEquality", "attempt to cast null value to string");
+         for (Map.Entry<String, String> entry : failures.entrySet()) {
+@@ -400,6 +402,7 @@ public class InstantOrderingRuntimeTest {
                  assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
              }
              assertDraws(setup, "mixed clock", input.getString("mixed"), 23, null);
@@ -217,7 +356,7 @@ index 24dc0a95f..5c9e0ae7c 100644
              // The reader parses the worker's clock, but fractional days
              // use java.util.Date's JVM zone (UTC on Formplayer).
              boolean fraction = LocalDate.of(2026, 1, 15).atTime(19, 0)
-@@ -445,6 +446,9 @@ public class InstantOrderingRuntimeTest {
+@@ -445,6 +448,9 @@ public class InstantOrderingRuntimeTest {
              XPathExpression negative = XPathParseTool.parseXPath(input.getString("negativeBeforeParse"));
              assertThrows("the wait fails before format-date", IllegalArgumentException.class,
                  () -> negative.eval(instance, context(instance, setup.clock)));

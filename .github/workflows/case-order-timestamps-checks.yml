@@ -41,12 +41,12 @@ jobs:
           set -euo pipefail
           base=b7e2ae6e0b47883a980e4a7ae886dce0b6c3b979
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "02f90ab3206373e9939794370087e3501aba9a73"
+          test "$(git write-tree)" = "c3ba3d74f52560271c0a381a6270f5c19d5bf4c6"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Reuse fallback decisions and bind month and weekday names once' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Reuse fallback decisions and local calendar fields in list calculations' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -72,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           sed -i '/for (const measure of \["blanks", "bytes"\]/i\  console.log("Fallback growth", JSON.stringify(sizes));' lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-          sed -i '/expect(query.sql.length, .*: SQL bytes/ i\ if (comparisons === 1 && query.sql.length > 14000) console.log("Date calculation", label, query.sql.length);' lib/case-store/sql/__tests__/operandBinding.test.ts
+          sed -i '/expect(query.sql.length, .*: SQL bytes/ i\ if (comparisons === 1 && query.sql.length > 12500) console.log("Date calculation", label, query.sql.length);' lib/case-store/sql/__tests__/operandBinding.test.ts
       - name: Check operand counts, query size and clock results
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
@@ -122,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "02f90ab3206373e9939794370087e3501aba9a73"
+          test "$(git write-tree)" = "c3ba3d74f52560271c0a381a6270f5c19d5bf4c6"
           node proof/run.mjs --workers 1 proof/native/test_core_runtime.py -k "InstantOrderingRuntimeTest or RestoredCaseDayRuntimeTest"
       - name: Seal the run's output
         if: ${{ !cancelled() }}
