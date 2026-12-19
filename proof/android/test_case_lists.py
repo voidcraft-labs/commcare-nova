@@ -1553,6 +1553,61 @@ def test_android_does_not_supply_the_prompt_to_a_wrapped_results_column(
         "submitted": submitted,
     }], observation
 
+
+def test_android_sorted_inline_answer_survives_both_publishes(
+    android_documents, hq, editor_driver, android_evidence,
+):
+    from proof.android import observe
+    from proof.matrix import inline_search_order as inline
+    from proof.matrix.search_order_calculations import returned_cases
+    from proof.observe import services
+    from proof.observe.record import Blobs
+    from proof.observe.search_address import enable_address_search
+    from proof.webapps import hq as webapps_hq
+
+    document = android_documents["hq-search"]
+    database = inline.database(document)
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        for stage, header in inline.stages(project, editor_driver, android_evidence):
+            with project.released(services.formplayer(), database=database, label=stage) as release:
+                archive = observe.release_archive(release)
+                command = inline.check_suite(archive, stage)
+                for village in ("safe", "10"):
+                    label = f"inline-{stage}-{village}"
+                    blobs = Blobs()
+                    fixtures = []
+                    submitted = {"village": village}
+                    record = observe.app(
+                        release, blobs, label=label, archive=archive, commands=[command], views=True,
+                        search_answers={inline.STORAGE: submitted}, search_fixtures=fixtures,
+                    )
+                    answer = blobs.get_json(record["answer"])
+                    searches = returned_cases(fixtures)
+                    android_evidence(label, {"answer": answer, "searches": searches})
+                    assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+                    *probes, request = searches
+                    assert all(not probe["returned"] for probe in probes), probes
+                    inline.check_hits(request, village)
+                    assert answer["completedSearches"] == [{
+                        "query": inline.STORAGE, "submitted": submitted,
+                        "sources": {inline.STORAGE: True, "search-input:results:inline": False},
+                    }]
+                    walk = answer["walks"][command]
+                    assert not walk.get("raised"), walk
+                    step = next(step for step in walk["steps"] if step["screen"] == LIST)
+                    if village == "safe":
+                        listing = step["list"]
+                        assert listing and not listing["alert"] and listing["order"] == ["ada-safe"], step
+                        assert _texts(listing["header"][0]) == ["Name", header]
+                        assert [_texts(row) for row in listing["rows"]] == [["Ada", "2"]]
+                    else:
+                        # The guard counts rows of the same unloaded instance as the original expression.
+                        assert step["list"] is None and step["alert"]["title"] == "List failed to load", step
+                        message = step["alert"]["msg"]
+                        assert "instance(search-input:results:inline)" in message and "has not been loaded" in message
+                        assert not any(step.get("form", {}).get("loaded") for step in walk["steps"]), walk
+
+
 @pytest.mark.parametrize("inline, held, prompt_read", [
     (False, True, None), (False, True, "unguarded"), (False, True, "row-only"),
     (True, True, None), (True, False, None),
