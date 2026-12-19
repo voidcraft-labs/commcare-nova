@@ -265,18 +265,24 @@ export interface XPathFormText {
 export type XPathResultSlot = { value?: XPathRuntimeValue; failure?: Error };
 export type XPathResultCache = ReadonlyMap<string, XPathResultSlot>;
 
+/** Observations during one Search check or Results cell. A clock, draw or
+ * wait makes the current argument unsafe to reuse. A new blank case
+ * property can also change the result of an earlier argument. */
+export interface XPathFallbackReads {
+	observations: number;
+	caseVersion: number;
+	observe(offset: number, path: string): void;
+}
+
 /** Context for evaluating XPath expressions within a form. */
 export interface EvalContext {
 	observeVolatile?: ObserveVolatile;
-	/** Invariant values belong to one Search response. The counters track
-	 * changes within one row's evaluation, including nested predicates. */
-	result?: {
-		readonly cache?: XPathResultCache;
-		observations: number;
-		caseVersion: number;
-		observe(offset: number, path: string): void;
-	};
-	inResultFallback?: boolean;
+	/** Invariant values belong to one Search response. */
+	result?: XPathFallbackReads & { readonly cache?: XPathResultCache };
+	/** A Search screen runs against its own instances, without a Results row. */
+	searchScreen?: boolean;
+	/** Shared only inside the reached coalesce, including nested predicates. */
+	fallback?: XPathFallbackReads;
 	/** The form's own text, for `jr:itext` and `jr:choice-name`. Absent
 	 * outside a form, where Core installs neither handler. */
 	formText?: XPathFormText;

@@ -6,6 +6,7 @@ import {
 } from "@/lib/commcare/xpath/functionCapabilities";
 import { parser } from "@/lib/commcare/xpath/parser";
 import { compareEqual, toBoolean, toNumber, xpathToString } from "./coerce";
+import { fallbackScope, observeFallback } from "./fallbackReads";
 import {
 	compileXPathTranslation,
 	expandPreviewDate,
@@ -402,7 +403,7 @@ function evalNode(
 				new XPathNodeSet([ctx.contextNode]),
 				name,
 				false,
-				ctx.result,
+				ctx.fallback ?? ctx.result,
 			);
 		}
 		// Try as a path relative to context
@@ -422,7 +423,7 @@ function evalNode(
 				new XPathNodeSet([ctx.contextNode]),
 				node,
 				source,
-				ctx.result,
+				ctx.fallback ?? ctx.result,
 			);
 		}
 		return "";
@@ -740,19 +741,16 @@ function invokeBody(
 	if (fnName === "coalesce") {
 		// Pinned Core's coalesce() is unusual: XPathFuncExpr first evaluates every
 		// argument eagerly, then XpathCoalesceFunc evaluates candidate arms again
-		// while selecting the first nonblank scalar. Only immutable Results
+		// while selecting the first nonblank scalar. Only stable Search
 		// arguments reuse the first pass. A path can still be deferred until
 		// selection, and an eager failure in any arm still wins.
-		const result = ctx.result;
-		const scope =
-			result && !ctx.inResultFallback
-				? { ...ctx, inResultFallback: true }
-				: ctx;
-		const eager = result
+		const scope = fallbackScope(ctx);
+		const reads = scope.fallback;
+		const eager = reads
 			? argNodes.map((arg) => {
-					const { observations, caseVersion } = result;
+					const { observations, caseVersion } = reads;
 					const value = resultOf(arg, source, scope);
-					return observations === result.observations
+					return observations === reads.observations
 						? { value, caseVersion }
 						: undefined;
 				})
@@ -760,7 +758,7 @@ function invokeBody(
 		if (!eager) for (const arg of argNodes) evaluateArgument(arg, source, ctx);
 		const select = (i: number) => {
 			const saved = eager?.[i];
-			return saved && saved.caseVersion === result?.caseVersion
+			return saved && saved.caseVersion === reads?.caseVersion
 				? saved.value
 				: resultOf(argNodes[i], source, scope);
 		};
@@ -890,16 +888,10 @@ function invokeBody(
 	 * multi-node argument before count() can observe it. */
 	const formTextInvocation = invokeFormTextFunction(fnName, args, ctx.formText);
 	if (formTextInvocation.kind === "handled") return formTextInvocation.value;
-	const fallback = ctx.inResultFallback && ctx.result;
 	const invocation = invokeFunction(fnName, args, {
 		locale: ctx.locale,
 		dayNumberEpoch: dayNumberEpochOf(ctx),
-		observeVolatile: fallback
-			? (name, values, read) => {
-					fallback.observe(node.from, ctx.contextNode?.path ?? ctx.contextPath);
-					return ctx.observeVolatile?.(name, values, read) ?? read();
-				}
-			: ctx.observeVolatile,
+		observeVolatile: observeFallback(ctx, node.from),
 	});
 	if (invocation.kind === "handled") return invocation.value;
 	const generatedInvocation = ctx.invokeGeneratedFunction?.(
@@ -1149,8 +1141,9 @@ function selectPathStep(
 	context: EvalContext,
 ): XPathNodeSet {
 	const childName = childStepName(step, source);
+	const reads = context.fallback ?? context.result;
 	if (childName === undefined)
-		return applyStructuralStep(base, step, source, context.result);
+		return applyStructuralStep(base, step, source, reads);
 	const { root, filtered } = pathRoot(path);
 	const rootName = root?.getChild(T.FunctionName.id);
 	const contextualNode =
@@ -1163,7 +1156,7 @@ function selectPathStep(
 		!contextualNode ||
 		contextualNode.instanceId !== parent.instanceId
 	)
-		return selectChildren(base, childName, filtered, context.result);
+		return selectChildren(base, childName, filtered, reads);
 	const prefix = indexedPathSegments(parent.path);
 	const coordinates = indexedPathSegments(contextualNode.path);
 	const child = coordinates[prefix.length];
@@ -1171,7 +1164,7 @@ function selectPathStep(
 		!child ||
 		!prefix.every((segment, index) => segment.name === coordinates[index]?.name)
 	)
-		return selectChildren(base, childName, filtered, context.result);
+		return selectChildren(base, childName, filtered, reads);
 	const localName = child.name.startsWith("@")
 		? child.name.slice(1)
 		: child.name;
@@ -1191,7 +1184,7 @@ function selectPathStep(
 		contextualNode.parent()?.parent() === parent.parent()
 	)
 		return new XPathNodeSet([contextualNode], base.validity);
-	const selected = selectChildren(base, selectedName, filtered, context.result);
+	const selected = selectChildren(base, selectedName, filtered, reads);
 	return path.parent?.type === T.Filtered || selectedName !== child.name
 		? selected
 		: selectMultiplicity(selected, child.multiplicity ?? 0);

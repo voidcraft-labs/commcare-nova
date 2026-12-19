@@ -12,6 +12,7 @@ import {
 } from "./asyncEvaluator";
 import { xpathToString } from "./coerce";
 import { type CaseBlank, setCasePropertyBlanks } from "./evaluator";
+import { XPathReplayLimitError } from "./fallbackReads";
 import { initializationContextNode } from "./initializationContext";
 import { javaRosaSleep } from "./javaRosaSleep";
 import {
@@ -405,6 +406,10 @@ class XPathWorkerEvaluationFailure extends Error {
 		super("The XPath worker evaluation failed.", { cause });
 		this.name = "XPathWorkerEvaluationFailure";
 		this.reason = reason;
+		if (cause instanceof XPathReplayLimitError) {
+			this.refusal = { kind: "search-replay-limit" };
+			return;
+		}
 		this.refusal =
 			cause instanceof XPathInvalidCaseOpenedDateError
 				? { kind: "invalid-case-opened-date" }
@@ -537,6 +542,7 @@ export async function evaluateXPathWorkerRequest(
 		}
 		const formText = request.instances.formText ?? world?.formText;
 		const context: EvalContext = {
+			searchScreen: request.profile === "search",
 			dayNumberEpoch: request.dayNumberEpoch,
 			observeVolatile: tools.observeVolatile,
 			...(request.instances.locale === undefined

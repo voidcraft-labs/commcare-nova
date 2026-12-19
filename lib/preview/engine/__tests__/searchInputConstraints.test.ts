@@ -17,7 +17,9 @@ import {
 } from "@/lib/domain";
 import {
 	and,
+	coalesce,
 	count,
+	type Expression,
 	eq,
 	gt,
 	input,
@@ -30,6 +32,7 @@ import {
 	prop,
 	sessionContext,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import {
 	ANDROID_RULES,
@@ -41,6 +44,7 @@ import {
 	XPathInvalidPathError,
 	type XPathNode,
 } from "../../xpath/runtimeValues";
+import { readPreviewScreen } from "../dataRefusal";
 import type { PreviewSearchSessionValues } from "../identity";
 import * as runtimeBindings from "../runtimeBindings";
 import { searchCheckEvaluation } from "../searchCheckEvaluation";
@@ -109,6 +113,27 @@ const ssn = simpleSearchInputDef(SSN, "ssn", "SSN", "text", "ssn", {
 const INPUTS = [name, phone, ssn];
 
 describe("the full device function vocabulary on Search", () => {
+	it("stops a repeated clock read only where the Search check runs", () => {
+		let value: Expression = { kind: "call", fn: "string", args: [today()] };
+		for (let i = 0; i < 7; i++) value = coalesce(term(literal("")), value);
+		const fields = [{ ...name, required: { when: isBlank(value) } }];
+		const world = constraintEnvironment(fields);
+		const args = [fields, new Map<string, string>(), SESSION, world] as const;
+		const limit = {
+			kind: "refused",
+			refusal: { reason: { kind: "search-replay-limit" } },
+		};
+		expect(
+			readPreviewScreen(() => readSearchScreenConditionsAtOpen(...args)),
+		).toMatchObject(limit);
+		expect(
+			readPreviewScreen(() =>
+				searchInputRequiredMarks(WEB_APPS_RULES, ...args),
+			),
+		).toMatchObject(limit);
+		expect(searchInputRequiredMarks(ANDROID_RULES, ...args).size).toBe(0);
+	});
+
 	it("joins answer text synchronously and keeps both kinds of asynchronous calls on the worker", async () => {
 		const fields: SearchInputDef[] = [
 			{
@@ -941,9 +966,8 @@ describe("searchInputConstraintErrors", () => {
 });
 
 describe("search field checks on Android", () => {
-	/* Android's search screen draws no required marks and runs no field
-	 * checks (no reader of `QueryPrompt`'s `required` or `validation` in
-	 * commcare-android), so Search runs whatever was typed. */
+	/* Core checks starting answers when the screen opens. Android draws
+	 * no required marks and runs no field checks on submission. */
 	it("reports no errors and no marks, on either path", async () => {
 		const answers = new Map([["ssn", "12-345"]]);
 		expect(

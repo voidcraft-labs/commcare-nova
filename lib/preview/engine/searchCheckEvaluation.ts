@@ -315,6 +315,7 @@ function evaluateCheck(
 	try {
 		return toBoolean(
 			evaluate(printed.text, {
+				searchScreen: true,
 				contextPath: "",
 				position: 1,
 				getValue: () => undefined,

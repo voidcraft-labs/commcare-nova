@@ -2477,9 +2477,11 @@ In a Search field's validation, `.` reads that field's current answer. Nova
 keeps the reference by field UUID and publishes the native spelling. Preview
 reads the same answer from the live Search draft. Required conditions run
 without a current answer node and may refer to Search answers by field.
-Formplayer stops when a check evaluates a bare `current()` call. Android
-sends the answer without evaluating Search checks. A declaration that
-includes Web Apps therefore requires an executable check.
+Both platforms evaluate requirements and checks on seeded answers when
+Search opens. An evaluation error can stop the screen from opening. On
+submission Android sends the answer without enforcing field checks.
+Formplayer stops when a check evaluates a bare `current()` call. A declaration
+that includes Web Apps therefore requires an executable check.
 
 The Search prompt has one validation slot on Core. When publication needs
 a transport guard, Nova keeps the authored condition and checks both

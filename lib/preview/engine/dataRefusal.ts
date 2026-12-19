@@ -27,6 +27,7 @@ import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uu
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import type { FormSelectionSource } from "@/lib/domain/formEntryCases";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
+import { XPathReplayLimitError } from "../xpath/fallbackReads";
 import { PreviewXPathRuntimeError } from "../xpath/runtimeError";
 import {
 	XPathInvalidCaseOpenedDateError,
@@ -55,6 +56,8 @@ export type PreviewDataRefusalReason =
 	| { readonly kind: "negative-list-wait" }
 	/** Preview stopped repeated calculations before the list was ready. */
 	| { readonly kind: "list-replay-limit" }
+	/** Preview stopped repeated calculations while checking a Search field. */
+	| { readonly kind: "search-replay-limit" }
 	/** Android reached a failed calculation in Search Results or Details. */
 	| { readonly kind: "android-result-calculation" }
 	/** A decoded null character cannot enter a Postgres text or JSONB value. */
@@ -146,8 +149,11 @@ export class PreviewDataRefusal extends Error {
 				? "Android couldn’t calculate a value in these Search results."
 				: reason.kind === "search-result-nul"
 					? "A Search calculation returned a null character."
-					: reason.kind === "list-replay-limit"
-						? "Nova reached the limit for repeated case list calculations."
+					: reason.kind === "list-replay-limit" ||
+							reason.kind === "search-replay-limit"
+						? reason.kind === "search-replay-limit"
+							? "Nova reached the limit for repeated Search calculations."
+							: "Nova reached the limit for repeated case list calculations."
 						: reason.kind === "negative-list-wait"
 							? "A case list calculation has a negative wait time."
 							: reason.kind === "project-search"
@@ -206,6 +212,8 @@ export function previewDataRefusalOf(
 	error: unknown,
 ): PreviewDataRefusal | undefined {
 	if (error instanceof PreviewDataRefusal) return error;
+	if (error instanceof XPathReplayLimitError)
+		return new PreviewDataRefusal({ kind: "search-replay-limit" });
 	if (error instanceof XPathInvalidCaseOpenedDateError)
 		return new PreviewDataRefusal({ kind: "invalid-case-opened-date" });
 	if (error instanceof XPathInvalidPathError && error.missedIn !== null) {
@@ -255,6 +263,11 @@ export function readPreviewScreen<T>(read: () => T): PreviewScreenRead<T> {
 export function workerFailureError(failure: XPathRuntimeFailure): Error {
 	if (failure.refusal === undefined)
 		return new PreviewXPathRuntimeError(failure.error);
+	if (
+		"kind" in failure.refusal &&
+		failure.refusal.kind === "search-replay-limit"
+	)
+		return new PreviewDataRefusal(failure.refusal);
 	return "instanceId" in failure.refusal
 		? new XPathInvalidPathError(
 				failure.refusal.instanceId,
@@ -268,6 +281,7 @@ export function workerFailureError(failure: XPathRuntimeFailure): Error {
 export type PreviewDataRefusalSubject =
 	| { readonly kind: "negative-list-wait" }
 	| { readonly kind: "list-replay-limit" }
+	| { readonly kind: "search-replay-limit" }
 	| { readonly kind: "android-result-calculation" }
 	| { readonly kind: "search-result-nul" }
 	| { readonly kind: "invalid-case-location" }
@@ -323,6 +337,7 @@ export function previewDataRefusalSubject(
 		return reason;
 	if (
 		reason.kind === "project-search" ||
+		reason.kind === "search-replay-limit" ||
 		reason.kind === "search-opening-check" ||
 		reason.kind === "search-answers-not-loaded"
 	)

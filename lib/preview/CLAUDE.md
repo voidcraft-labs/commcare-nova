@@ -744,9 +744,10 @@ properties. Index lookups can be satisfied by Core's storage index without
 reading a child. A blank property never changes a stored row or creates a case.
 Web Apps starts with a fresh case tree on each Formplayer request, including
 submission. Android retains the tree while the form stays open. Worker
-protocol 15 keeps the blanks introduced in version 14, identified by
-restore position and property name, and distinguishes missing session
-choices from missing worker information.
+protocol 16 reports a Search calculation that passed the replay limit.
+It keeps the blanks introduced in version 14, identified by restore
+position and property name, and version 15's distinction between missing
+session choices and missing worker information.
 The engine supplies them again when a worker revision or a repeat rebuilds
 the world. Even when a warning falls back after an evaluation error, replay
 needs the case reads and random draws consumed before the error.
@@ -2164,6 +2165,16 @@ clock again on every visit. Preview and App Tests count actual readings
 inside a reached fallback, separately for each occurrence and predicate
 candidate in a cell. A 65th visit stops the list even if it uses optimized
 loading. Other cells and rows start with their own allowance.
+Search screen checks report `search-replay-limit` at that same threshold
+for clock reads, random draws, encryption and waits. The calling thread
+and the XPath worker share the rule. Core evaluates every `coalesce`
+argument before selecting one
+(`XPathFuncExpr.evaluateArguments`, `XpathCoalesceFunc.evalBody`). Reuse
+only stable arguments from that pass. A later failure still wins, a
+deferred path stays deferred and a new blank on a restored case invalidates
+an earlier read. Keep the scope inside one check, including its predicates.
+Both platforms evaluate required conditions and checks on starting answers
+when Search opens. Android skips field checks on submission.
 
 Web Apps keeps the filter on a sort pick (`CloudcareUrl.setSort`).
 The next read takes `filterBeforeSort` without the text. When the entire

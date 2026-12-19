@@ -416,6 +416,7 @@ function searchScreenEvalContext(
 	session: PreviewSearchSessionValues,
 ): EvalContext {
 	return {
+		searchScreen: true,
 		contextPath: "",
 		position: 1,
 		getValue: () => undefined,
