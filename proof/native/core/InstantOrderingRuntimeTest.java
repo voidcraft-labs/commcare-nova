@@ -21,6 +21,7 @@ import org.javarosa.core.model.condition.IFunctionHandler;
 import org.javarosa.core.model.data.DateData;
 import org.javarosa.core.model.data.DateTimeData;
 import org.javarosa.core.model.data.StringData;
+import org.javarosa.core.model.data.UncastData;
 import org.javarosa.core.model.instance.FormInstance;
 import org.javarosa.core.model.instance.TreeElement;
 import org.javarosa.core.model.utils.DateUtils;
@@ -317,12 +318,83 @@ public class InstantOrderingRuntimeTest {
         assertEquals(setup.label + ": " + label, expected, calls[0]);
     }
 
+    // A restored custom property holds UncastData even for a number.
+    // Exercise the predicate in its list position so the relative path
+    // resolves to a node set, just as it does on a restored case.
+    private static Object matchingRows(String filter, Map<String, String> values) throws Exception {
+        TreeElement root = new TreeElement("data", 0);
+        TreeElement row = new TreeElement("case", 0);
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            TreeElement field = new TreeElement(entry.getKey(), 0);
+            if (!entry.getValue().isEmpty()) field.setValue(new UncastData(entry.getValue()));
+            row.addChild(field);
+        }
+        root.addChild(row);
+        FormInstance instance = new FormInstance(root);
+        return XPathParseTool.parseXPath("count(/data/case[" + filter + "])")
+            .eval(instance, new EvaluationContext(instance));
+    }
+
+    private static void assertMissingLeapDay(Setup setup, JSONObject input) throws Exception {
+        // Calendar reaches Julian February 29 at noon. When dateAdd rounds
+        // it back to midnight, DateFields.check applies Gregorian leap years.
+        int days = -171596;
+        Date noon = Date.from(LocalDate.ofEpochDay(days).atTime(12, 0).toInstant(ZoneOffset.UTC));
+        DateUtils.DateFields fields = DateUtils.getFields(noon);
+        assertEquals(1500, fields.year);
+        assertEquals(2, fields.month);
+        assertEquals(29, fields.day);
+        assertFalse(fields.check());
+        assertNull(DateUtils.roundDate(noon));
+        assertNull(DateUtils.dateAdd(DateUtils.getDate(1970, 1, 1), days));
+
+        // A fallback can skip null. A range needs a number, while equality
+        // with a quoted day needs text. Each conversion fails in Core.
+        for (String name : new String[] {"leapFallback", "leapUnused", "leapNeighbors",
+                "leapSelectedClock", "leapUnusedClock", "leapSelectedText"}) {
+            assertDraws(setup, name, input.getString(name), 0, null);
+        }
+        Map<String, String> failures = Map.of(
+            "leapRange", "converting 'null' to numeric",
+            "leapFormat", "converting unexpected type null to date",
+            "leapText", "attempt to cast null value to string",
+            "leapEquality", "attempt to cast null value to string");
+        for (Map.Entry<String, String> entry : failures.entrySet()) {
+            String name = entry.getKey();
+            FormInstance instance = new FormInstance(new TreeElement("data", 0));
+            XPathExpression filter = XPathParseTool.parseXPath(input.getString(name));
+            XPathTypeMismatchException failure = assertThrows(name, XPathTypeMismatchException.class,
+                () -> filter.eval(instance, context(instance, setup.clock)));
+            assertTrue(name + ": " + failure.getMessage(), failure.getMessage().contains(entry.getValue()));
+        }
+    }
+
     @Test public void aListFilterReadsFreshTextForEachFieldItReaches() throws Exception {
         JSONObject input = corpus();
         try {
             Setup setup = new Setup(Instant.parse(input.getString("fixedClock")));
             JSONArray rows = input.getJSONArray("draws");
             assertTrue("Missing date and time filters", rows.length() > 0);
+            String fallback = input.getString("savedDayInFallback");
+            assertEquals(1.0, matchingRows(input.getString("savedDayDirect"), Map.of("days", "10957")));
+            assertEquals(1.0, matchingRows(fallback, Map.of("days", "2000-01-01")));
+            assertEquals(0.0, matchingRows(fallback, Map.of("days", "")));
+            XPathTypeMismatchException badDay = assertThrows(XPathTypeMismatchException.class,
+                () -> matchingRows(fallback, Map.of("days", "10957")));
+            assertTrue(badDay.getMessage(), badDay.getMessage().contains("converting string 10957 to date"));
+            for (String operation : new String[]{"switch", "in"}) {
+                String first = input.getString(operation + "MomentFirst");
+                String last = input.getString(operation + "BlankFirst");
+                assertEquals(operation, 1.0, matchingRows(first, Map.of("days", "10957")));
+                XPathTypeMismatchException reached = assertThrows(XPathTypeMismatchException.class,
+                    () -> matchingRows(last, Map.of("days", "10957")));
+                assertTrue(reached.getMessage(), reached.getMessage().contains("converting string 10957 to date"));
+                assertEquals(operation, operation.equals("in") ? 1.0 : 0.0, matchingRows(last, Map.of("days", "")));
+            }
+            String mixed = input.getString("savedClockOrCode");
+            String stamp = "2026-01-15T05:00:00.000000Z";
+            assertEquals(1.0, matchingRows(mixed, Map.of("raw_text", "go", "stamp", stamp)));
+            assertEquals(0.0, matchingRows(mixed, Map.of("raw_text", "wait", "stamp", stamp)));
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.getJSONObject(i);
                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
@@ -339,6 +411,10 @@ public class InstantOrderingRuntimeTest {
             int offset = setup.reader.getRules().getOffset(setup.clock).getTotalSeconds();
             int offsetReads = offset == 0 ? 2 : offset % 3600 == 0 ? 7 : 11;
             assertDraws(setup, "typed clock", input.getString("typedClock"), 2 * (19 + offsetReads + 2), null);
+            // A mixed conditional is a single text operand on the wire.
+            // The text 10957 has no clock fields to compare.
+            assertDraws(setup, "conditional number", input.getString("conditionalNumber"), 0, null, false);
+            assertDraws(setup, "delayed number", input.getString("delayedNumber"), 0, null, false);
             // Mixed cond branches skip format-date. Core converts the
             // chosen Date to a day, leaving the clock fields empty.
             assertDraws(setup, "mixed clock in a bracket", input.getString("mixedDrawClock"), 21, null, false);
@@ -357,20 +433,41 @@ public class InstantOrderingRuntimeTest {
             }
             assertEquals(setup.label, 8, checked);
             JSONArray failing = input.getJSONArray("failingFallbacks");
-            assertEquals(6, failing.length());
+            assertEquals(7, failing.length());
             for (int i = 0; i < failing.length(); i++) {
                 JSONObject row = failing.getJSONObject(i);
                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"),
                     row.getString("invalidText"));
             }
+            // date("nope") inside sleep fails above. Returning "pending"
+            // needs no parse until format-date, after the negative wait.
+            FormInstance instance = new FormInstance(new TreeElement("data", 0));
+            XPathExpression negative = XPathParseTool.parseXPath(input.getString("negativeBeforeParse"));
+            assertThrows("the wait fails before format-date", IllegalArgumentException.class,
+                () -> negative.eval(instance, context(instance, setup.clock)));
             // Two draws each for the T, zone marker and day. The first %Z
             // must reject pending before the next draw selects sleep(-1).
             assertDraws(setup, "first offset parse", input.getString("invalidFirstOffset"), 8, "pending", true,
                 draw -> draw == 8 ? 0.25 : draw == 9 ? 0.5 : 0.75);
+            if (setup.reader.getId().equals("Pacific/Kiritimati")) {
+                // Empty text has no minus sign. The next read supplies +14.
+                assertDraws(setup, "empty offset sign", input.getString("missingOffsetSign"), 59, null, true,
+                    draw -> draw == 4 ? 0.25 : 0.75);
+            }
             if (setup.reader.getId().equals("UTC")) {
+                // The first day check consumes draws 3 through 12. The next
+                // day is not a number, so it cannot exceed January's length.
+                assertDraws(setup, "month boundary", input.getString("missingComparisonDay"), 59, null, true,
+                    draw -> draw == 13 ? 0.25 : 0.75);
                 // Both Dates display December 25 on Core's calendar, even
                 // though their proleptic Gregorian day is January 4, 1501.
                 assertDraws(setup, "typed historical day", input.getString("historicalMidnight"), 0, null);
+                assertDraws(setup, "bare historical day", input.getString("historicalBareDay"), 0, null);
+                assertDraws(setup, "historical day in text", input.getString("historicalDayText"), 0, null);
+                for (String name : new String[] {"beforeNextDay", "afterDay", "onDay"}) {
+                    assertDraws(setup, name, input.getString(name), 0, null);
+                }
+                assertMissingLeapDay(setup, input);
                 assertDraws(setup, "nested day number", input.getString("historicalDayNumber"), 0, null);
             }
             if (setup.reader.getId().equals("America/New_York")) {

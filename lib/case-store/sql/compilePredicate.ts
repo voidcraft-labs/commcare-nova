@@ -156,7 +156,8 @@ import {
 	caseScalarEquality,
 	compileCaseScalar,
 	compileComparisonValues,
-	compileDeviceInstantComparison,
+	compileDeviceComparison,
+	compileDeviceInstantMembership,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileHeldComparison,
@@ -166,6 +167,7 @@ import {
 	deviceNumbersEqual,
 	deviceSelectionText,
 	type ExpressionCompileContext,
+	mixedCaseScalars,
 	multiSelectComparisonText,
 	orderedCaseNumber,
 	rowEffects,
@@ -382,7 +384,8 @@ export function compilePredicate(
 		const context = expressionContextFor(ctx);
 		if (
 			ctx.reading !== "search" &&
-			canReturnNumericCaseText(pred, context, "comparison")
+			(canReturnNumericCaseText(pred, context, "comparison") ||
+				mixedCaseScalars(pred, context))
 		)
 			return compileScalarTest(pred, context, "comparison");
 		return compileExpression(pred, context) as Expression<SqlBool>;
@@ -823,13 +826,13 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
-	const instant = compileDeviceInstantComparison(
+	const device = compileDeviceComparison(
 		left,
 		"=",
 		right,
 		expressionContextFor(ctx),
 	);
-	if (instant !== undefined) return instant;
+	if (device !== undefined) return device;
 	if (ctx.reading !== "search") {
 		for (const [property, value] of [
 			[left, right],
@@ -1552,13 +1555,13 @@ function compileOrderedComparison(
 	searchMatch?: "keyword",
 ): Expression<SqlBool> {
 	if (operator !== "=") {
-		const instant = compileDeviceInstantComparison(
+		const device = compileDeviceComparison(
 			left,
 			operator,
 			right,
 			expressionContextFor(ctx),
 		);
-		if (instant !== undefined) return instant;
+		if (device !== undefined) return device;
 	}
 	if (
 		ctx.reading === "search" &&
@@ -1965,6 +1968,11 @@ function compileIn(
 	pred: Extract<DomainExpression, { kind: "in" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
+	const instant = compileDeviceInstantMembership(
+		pred,
+		expressionContextFor(ctx),
+	);
+	if (instant !== undefined) return instant;
 	return compileArmsReadingLeft(
 		pred.left,
 		pred.values.map(

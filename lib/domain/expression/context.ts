@@ -626,6 +626,9 @@ export interface RecordQueryContext {
 	readonly ruleSet: "record";
 	/** A device row test can select branches of different scalar types. */
 	readonly operandPosition?: "case-node-test";
+	/** Use the branch type the printer sees before SQL chooses a
+	 * common numeric representation for the selected value. */
+	readonly branchReading?: "wire";
 	readonly facts: Pick<
 		ExpressionFacts,
 		"caseTypes" | "userPropertySlugs" | "organizationLevels"

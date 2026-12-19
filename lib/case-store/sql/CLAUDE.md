@@ -519,7 +519,10 @@ a pause per row would hold a connection of the database every Project shares
 (blank, text and NaN are 0, fractions truncate, the 32-bit range saturates),
 and a negative one fails the read with a failing cast that reads the listed
 row's ID (`sleepWait.ts::SLEEP_NEGATIVE`), as `Thread.sleep` throws on the
-device: a list with no cases still reads empty.
+device. Core evaluates the duration and then the value before it rejects a
+negative duration. A failing date calculation in the value therefore fails
+first. Only a successful return reaches a parser around the call. A list
+with no cases still reads empty.
 `uuid(n)` past `lib/domain/expression/vocabulary/uuidLength.ts::PREVIEW_UUID_LENGTH_LIMIT`
 characters stops the read with a failing cast `uuidLength.ts::isUuidLengthOverLimitError`
 recognizes, which Preview shows as its own sentence: the series runs for every
@@ -545,7 +548,7 @@ selection in each value's `selected` (`compileMultiSelectContains`). A
 distance's radius, printed once, is bound once.
 `postgres/__tests__/volatileListFilter.postgres.test.ts` holds each to the
 rate a device keeps cases at. A comparison that parses fresh instant text
-uses `compileDeviceInstantComparison` in the predicate, a positional test and
+uses `compileDeviceComparison` in the predicate, a positional test and
 a switch case. Each field reads the text anew, including each guard and
 each reached use of the offset and fraction. A local day or formatted clock
 reads fresh text through `deviceLocalInstant`. Both share their arithmetic
@@ -582,10 +585,38 @@ which occurrence of a repeated hour it holds. A clock field parses its
 source before the next draw. An invalid date must fail before any later
 wait can run. Formatting a typed day or day number for a UTC midnight
 comparison uses Core's calendar, including before the Gregorian cutover.
+The same spelling applies when a calculated day becomes text or meets
+a quoted date in equality. Arithmetic and ordering use the absolute
+day. A held clock can display a Julian leap day. When counting days,
+`DateUtils.dateAdd` rounds the result through `DateFields.check` and
+returns Java null for a day such as February 29, 1500. Coalesce can
+skip that value in a filter, formatter, column or submission. A comparison
+or formatter that must consume it fails. A case update cannot save the
+invalid date. Keep direct property ranges on their indexes.
+An absent clock supplies empty text for each field, including the sign
+of an offset whose digits may come from a separate read.
+Core treats a missing numeric field as unordered in a calendar guard.
+The comparison returns false and the selected branch still reads its own
+fields. A later draw can supply a valid day.
+Comparing a day number directly scales it from the UTC epoch. Inside a
+fallback the wire calls `date(value)` first. Core counts days for a
+calculated number and parses a restored case property as date text.
 Both an ordinary list filter and a positional test keep the device row's
 `case-node-test` position through operand inference. When `cond` chooses
 between a day and a timestamp, the printer omits the typed formatter. A
 selected Date then reaches `substr` as an ISO day with no clock fields.
+An integer and a decimal still share a numeric reading. This keeps
+Core's numeric tolerance and its epoch-day conversion, while a restored
+number such as `007` compared with another text leaf keeps its spelling.
+For a date and time comparison, the printer distributes a conversion
+over `if` branches. A pass-through call such as `cond` or `sleep` is
+one operand. When it can return either an integer or a decimal, the
+printed conversion reads text even if SQL can store both as numbers.
+For a selection with different result types, follow its result leaves.
+An enclosing branch can hide the mixture. In a bare comparison both
+quoted timestamps and restored custom properties are text. Use
+`compileHeldComparison` to convert the selected value, retaining its
+class across membership tests. A lowered comparison still reads moments.
 `date()` also retains a clock it parses from text. When it receives a Date
 instead, `FunctionUtils.toDate` rounds it to the worker's midnight. Keep that
 distinction until a surrounding formatter or fractional day calculation
@@ -609,8 +640,19 @@ Without a draw, a predicate whose arms each read one operand (`in`'s
 equalities, `between`'s two bounds, the typed and both-blank arms of a
 two-operand `=`) compiles it once for all of them.
 For an instant that needs the printed field calculation, `compileInstantMicros`
-shares the parsed value across all such comparisons. A switch whose tests
-all compare moments binds the same stable calculation once before dispatch.
+shares the parsed value across all such comparisons. When a switch or a
+membership test mixes timestamps with a blank, `instantDispatch` keeps
+the stable source text for the blank test and binds its parsed instant
+once at the first timestamp test reached. Text like `pending` matches
+neither. A blank check alone reads the device spelling without attempting
+a database timestamp cast.
+For an epoch day the bare test first checks for an empty source, then
+calls `date()` on a present value. A restored `10957` can match a
+timestamp before that test. Reversing their order asks Core to parse
+`10957` as date text, which fails.
+For a conversion to midnight, the blank guard reads the original day.
+Core treats `date(NaN)` as a number at that point. Unpacking it later leaves
+just the midnight suffix, so a fallback still sees a nonempty string.
 Sharing works so (`compilePredicate.ts::compileSharingOperands`,
 `bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
 reference and records what the operand compiled to, and the predicate binds it
@@ -851,7 +893,7 @@ settles:
   into the viewer's zone, milliseconds truncated from the binary64 seconds,
   a repeated hour at its later reading), and NaN formats as `''`.
 - `date(n)` of a NaN is no day, and a column or sort key of `date(n)` reads
-  as `NaN` there (`compileExpression.ts::deviceDayNumberText`).
+  as `NaN` there (`compileExpression.ts::deviceCalculatedDayText`).
 
 A call that fails does so for a row, never for the statement. A device
 evaluates a list's filter, columns and sort keys per case

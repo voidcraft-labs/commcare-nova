@@ -388,6 +388,13 @@ function fieldUnits(value: Value) {
 	return sql`regexp_replace((${value})::text collate "C", ${supplementary}, '??', 'g')`;
 }
 
+// XPathCmpExpr returns false when either field is NaN. Postgres sorts NaN
+// after all finite numbers. A NULL guard would suppress both continuations
+// in the recursive plan, so keep the result two-valued.
+function orderedField(a: Value, op: Value, b: Value) {
+	return sql`coalesce(nullif(${a}, 'NaN'::float8) ${op} nullif(${b}, 'NaN'::float8), false)`;
+}
+
 /** Emit each occurrence, including repeated uses of a compound term.
  * Bind only within a single field operation. Source text is non-null and
  * an absent separator leaves the full text after it and nothing before it.
@@ -407,10 +414,10 @@ export const instantSql: Omit<InstantFields<Value>, "clock"> = {
 	flag: (condition) => sql`(${condition})::int`,
 	eq: (a, b) => sql`(${a} = ${b})`,
 	ne: (a, b) => sql`(${a} <> ${b})`,
-	lt: (a, b) => sql`(${a} < ${b})`,
-	lte: (a, b) => sql`(${a} <= ${b})`,
-	gt: (a, b) => sql`(${a} > ${b})`,
-	gte: (a, b) => sql`(${a} >= ${b})`,
+	lt: (a, b) => orderedField(a, sql`<`, b),
+	lte: (a, b) => orderedField(a, sql`<=`, b),
+	gt: (a, b) => orderedField(a, sql`>`, b),
+	gte: (a, b) => orderedField(a, sql`>=`, b),
 	and: (a, b) => sql`(case when ${a} then ${b} else false end)`,
 	or: (a, b) => sql`(case when ${a} then true else ${b} end)`,
 	choose: (condition, yes, no) =>

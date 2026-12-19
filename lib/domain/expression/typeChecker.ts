@@ -4864,7 +4864,23 @@ function branchResult(
 		}
 		const a = scalarDataType(result.data),
 			b = scalarDataType(type.data);
-		if (position === "case-node-test" && a !== b) return scalar(ANY_TYPE);
+		if (position === "case-node-test" && a !== b) {
+			// The device can select unlike values. In a query, integer
+			// and decimal branches still share one numeric reading for
+			// equality, switch and date(). Keep the ordinary record
+			// inference for that pair. The case store separately tracks
+			// whether the selected value is a restored text leaf.
+			if (
+				"kind" in ctx &&
+				ctx.branchReading !== "wire" &&
+				a !== undefined &&
+				b !== undefined &&
+				isNumeric(a) &&
+				isNumeric(b)
+			)
+				continue;
+			return scalar(ANY_TYPE);
+		}
 		if (ctx.ruleSet === "record" && a !== undefined && b !== undefined)
 			accumulateBranchType(a, b, errors, path, message);
 		if (ctx.ruleSet !== "form") continue;

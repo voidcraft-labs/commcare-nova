@@ -211,6 +211,12 @@ catalog, binding and lexical row facts. A device query names the row's
 when a formula selects it. Device list filters also carry the
 `case-node-test` position when inferring an operand. In this position a
 `cond` choosing between a day and a timestamp loses its specific type.
+Query inference keeps an integer and a decimal on the same numeric path.
+When matching a printed date and time conversion, `instantOperand`
+uses the printer's branch reading. A pass-through call with those two
+result types has no single type on the wire.
+The case store retains the chosen value's actual class, including a
+restored property that supplies text even with a numeric declaration.
 HQ request conditions and writer inference omit both the root and the
 position. There is no authored slot, source form node, profile or supplies.
 Internal `inferRecordQuery` exposes

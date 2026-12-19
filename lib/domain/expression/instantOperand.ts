@@ -16,6 +16,7 @@
 import { partAnswerBy } from "../answers";
 import {
 	type ExpressionContext,
+	type RecordQueryContext,
 	recordFieldHeld,
 	type TypingContext,
 } from "./context";
@@ -735,6 +736,21 @@ const classifiedOperand = partAnswerBy(
 		heldWhileDeriving: true,
 	},
 );
+// A row query can use one numeric column for integer and decimal arms.
+// The printer still sees two types in a pass-through call and reads its
+// result as text. Share that reading for every leaf in the same context.
+const wireQueries = new WeakMap<RecordQueryContext, RecordQueryContext>();
+function wireQuery(ctx: RecordQueryContext): RecordQueryContext {
+	if (ctx.operandPosition !== "case-node-test" || ctx.branchReading === "wire")
+		return ctx;
+	let wire = wireQueries.get(ctx);
+	if (!wire) {
+		wire = { ...ctx, branchReading: "wire" };
+		wireQueries.set(ctx, wire);
+	}
+	return wire;
+}
+
 function classifyOperand(
 	expression: Expression,
 	ctx: TypingContext,
@@ -743,7 +759,9 @@ function classifyOperand(
 	const typeOfLeaf =
 		typing.typeOf ??
 		((value: Expression) =>
-			"kind" in ctx ? inferRecordQuery(value, ctx).type : typeOf(value, ctx));
+			"kind" in ctx
+				? inferRecordQuery(value, wireQuery(ctx)).type
+				: typeOf(value, ctx));
 	const branch = (value: Expression): InstantOperand =>
 		instantOperand(value, ctx, typing);
 	switch (expression.kind) {

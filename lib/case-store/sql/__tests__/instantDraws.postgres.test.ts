@@ -5,22 +5,35 @@ import {
 	failingInstantFilters,
 	freshClock,
 	freshFraction,
+	historicalDayFilters,
 	instantBranchFilters,
 	instantDrawFilters,
+	instantProofFilters,
+	leapLast,
+	leapSelection,
+	missingComparisonDay,
+	missingLeapFilters,
+	missingOffsetSign,
 	mixedClock,
 	mixedDrawClockFilter,
 	mixedStableClockFilter,
+	nanMidnightSwitch,
 	nestedClockFilter,
 	passedClockFilters,
+	passedNumberFilters,
+	savedClockOrCode,
+	savedDayFilters,
 	stableFraction,
 	typedClockFilter,
 } from "@/lib/commcare/__tests__/instantDraws";
 import type { CaseType } from "@/lib/domain";
 import {
 	and,
+	arith,
 	between,
 	coalesce,
 	concat,
+	dateAdd,
 	dateCoerce,
 	dateLiteral,
 	datetimeCoerce,
@@ -28,12 +41,14 @@ import {
 	eq,
 	formatDate,
 	ifExpr,
+	isBlank,
 	isIn,
 	literal,
 	lt,
 	neq,
 	now,
 	prop,
+	qualifiedLiteral,
 	switchCase,
 	switchExpr,
 	term,
@@ -44,6 +59,8 @@ import {
 	compileCaseDatumNodeTest,
 	compileDeviceTextExpression,
 	compileExpression,
+	compileRecordColumnValue,
+	compileSubmissionValue,
 } from "../compileExpression";
 import { compileListFilter, expressionContextFor } from "../compilePredicate";
 import type { Database } from "../database";
@@ -511,6 +528,11 @@ test("membership, bounds and switch read a stable clock once across their arms",
 	for (const count of [2, times.length]) {
 		const [first, ...rest] = times.slice(0, count);
 		await check(isIn(stamp, first, ...rest), count > 2, count);
+		await check(
+			isIn(stamp, literal(null), first, ...rest),
+			count > 2,
+			count + 1,
+		);
 		const branch = (when: ReturnType<typeof hour>) =>
 			switchCase(when, term(literal(when.value)));
 		await check(
@@ -535,6 +557,63 @@ test("membership, bounds and switch read a stable clock once across their arms",
 			count > 2 ? "2026-01-15T05:00:00Z" : "other",
 			count + 1,
 		);
+	}
+});
+
+test("membership with a blank reads one stable source and parses the clock once", async () => {
+	const { db, ctx } = await fixture();
+	const value = datetimeCoerce(
+		concat(term(prop("visit", "raw_text")), term(literal(""))),
+	);
+	const blank = literal(null);
+	const same = datetimeLiteral("2026-01-15T05:00:00Z");
+	const misses = Array.from({ length: 12 }, (_, i) =>
+		datetimeLiteral(`2026-01-15T${i + 10}:00:00Z`),
+	);
+	const rows = [
+		"pending",
+		"",
+		"2026-01-15T06:00:00+01:00",
+		undefined,
+		"2026-01-15T05:00Z",
+	].map((raw_text, index) => ({
+		case_id: String(index),
+		case_type: "visit",
+		properties: { raw_text },
+	}));
+	const read = async (expr: Expression) => {
+		const query = sql<{
+			result: boolean;
+		}>`select ${compileListFilter(expr, ctx)} as result
+			from jsonb_populate_recordset(null::cases, ${JSON.stringify(rows)}::jsonb) as c order by c.case_id`;
+		const { sql: statement, parameters } = query.compile(db);
+		expect((await query.execute(db)).rows.map((row) => row.result)).toEqual([
+			false,
+			true,
+			true,
+			true,
+			false,
+		]);
+		return {
+			keys:
+				statement.split("'raw_text'").length -
+				1 +
+				parameters.filter((p) => p === "raw_text").length,
+			bytes: Buffer.byteLength(statement),
+			binds: parameters.length,
+		};
+	};
+	const once = await read(isIn(value, blank, same));
+	expect(once.keys).toBeGreaterThan(0);
+	for (const expr of [
+		isIn(value, blank, ...misses, same),
+		isIn(value, misses[0], blank, ...misses.slice(1), same),
+		isIn(value, same, ...misses, blank),
+	]) {
+		const many = await read(expr);
+		expect(many.keys).toBe(once.keys);
+		expect(many.bytes).toBeLessThan(once.bytes + misses.length * 3000);
+		expect(many.binds).toBeLessThan(once.binds + misses.length * 20);
 	}
 });
 
@@ -621,6 +700,23 @@ test("stable datetime conversions use device fields in switch and bracket compar
 			term(literal("other")),
 		);
 		await check("switch", selected, 0, expected, "sort");
+		const blank = literal(null);
+		await check("absence", isBlank(value), 0, expected === "blank");
+		await check("blank equality", eq(value, blank), 0, expected === "blank");
+		await check("blank inequality", neq(blank, value), 0, expected !== "blank");
+		await check(
+			"blank membership",
+			isIn(value, blank),
+			0,
+			expected === "blank",
+		);
+		await check(
+			"bracket membership",
+			isIn(value, same, blank),
+			0,
+			expected !== "other",
+			"bracket",
+		);
 		await check(
 			"bracket switch",
 			eq(selected, literal(expected)),
@@ -679,12 +775,16 @@ test("a blank switch arm preserves folded instants and reads nullable epoch days
 		name: "visit",
 		properties: [{ name: "days", label: proseText("Days"), data_type: "int" }],
 	};
-	const answer = compileExpression(select(datetimeCoerce(days)), {
+	const context = {
 		...ctx,
 		caseTypeSchemas: new Map([["visit", visit]]),
-		devicePropertyTypes: { visit: { days: "int" } },
+		devicePropertyTypes: { visit: { days: "int" as const } },
 		bindings: { ...ctx.bindings, viewerTimeZone },
-	});
+	};
+	const answer = compileExpression(
+		select(datetimeCoerce(days), false),
+		context,
+	);
 	const rows = [
 		{ case_id: "a", case_type: "visit", properties: { days: 10957 } },
 		{ case_id: "b", case_type: "visit", properties: {} },
@@ -698,16 +798,274 @@ test("a blank switch arm preserves folded instants and reads nullable epoch days
 	).toHaveLength(1);
 	expect((await query.execute(db)).rows.map((row) => row.result)).toEqual([
 		"same",
-		"blank",
+		"other",
 		"other",
 		"other",
 	]);
+	// A bare comparison calls date() on present text. A matching
+	// lowered comparison first must skip that conversion altogether.
+	for (const [name, filter] of Object.entries(savedDayFilters)) {
+		const read = async (row: (typeof rows)[number]) => {
+			const query = sql<{
+				matched: boolean;
+			}>`select ${compileListFilter(filter, context)} as matched
+				from jsonb_populate_record(null::cases, ${JSON.stringify(row)}::jsonb) as c`;
+			expect(
+				query.compile(db).parameters.filter((p) => p === SLEEP_NEGATIVE),
+			).toHaveLength(1);
+			return (await query.execute(db)).rows[0].matched;
+		};
+		if (name.endsWith("MomentFirst"))
+			expect(await read(rows[0]), name).toBe(true);
+		else
+			await expect(read(rows[0]), name).rejects.toMatchObject({
+				code: "22007",
+			});
+		expect(await read(rows[1]), name).toBe(name.startsWith("in"));
+		await expect(read(rows[3]), name).rejects.toMatchObject({ code: "22007" });
+	}
+});
+
+test("an integer and a decimal keep numeric tolerance and epoch days in a row test", async () => {
+	const { check } = await fixture();
+	const choose = (n: number) =>
+		ifExpr(
+			eq(literal("a"), literal("a")),
+			term(literal(n)),
+			term(literal(1.5)),
+		);
+	const value = choose(7);
+	const near = literal(7.0000000000005);
+	const selected = switchExpr(
+		value,
+		[switchCase(near, term(literal("yes")))],
+		term(literal("no")),
+	);
+	for (const mode of ["list", "bracket"] as const) {
+		await check("numeric equality", eq(value, near), 0, true, mode);
+		await check(
+			"numeric membership",
+			isIn(value, literal(1), near),
+			0,
+			true,
+			mode,
+		);
+		await check("numeric switch", eq(selected, literal("yes")), 0, true, mode);
+		await check(
+			"epoch day",
+			eq(dateCoerce(choose(10957)), dateLiteral("2000-01-01")),
+			0,
+			true,
+			mode,
+		);
+	}
+});
+
+test("a pass-through number keeps the printed clock conversion", async () => {
+	const { check } = await fixture();
+	for (const mode of ["list", "bracket"] as const)
+		for (const [name, filter] of Object.entries(passedNumberFilters))
+			await check(name, filter, 0, false, mode);
+});
+
+test("a comparison reads the chosen text or number even without a property", async () => {
+	const { check } = await fixture();
+	const yes = eq(literal("a"), literal("a"));
+	const nested = ifExpr(
+		yes,
+		ifExpr(yes, term(literal("pending")), term(literal(7))),
+		term(literal(8)),
+	);
+	await check("nested text", eq(nested, literal(7)), 0, false, "list");
+	for (const first of [true, false]) {
+		const value = ifExpr(
+			eq(literal("a"), literal(first ? "a" : "b")),
+			term(literal(7)),
+			term(literal("007")),
+		);
+		const delayed: Expression = {
+			kind: "call",
+			fn: "sleep",
+			args: [term(literal(0)), value],
+		};
+		const day = ifExpr(
+			value.cond,
+			term(literal("2000-01-01")),
+			term(literal(10957)),
+		);
+		for (const mode of ["list", "bracket"] as const) {
+			await check(
+				"mixed day",
+				eq(dateCoerce(day), dateLiteral("2000-01-01")),
+				0,
+				true,
+				mode,
+			);
+			await check("numeric match", eq(value, literal(7)), 0, true, mode);
+			await check("text comparison", eq(value, literal("7")), 0, first, mode);
+			await check(
+				"membership",
+				isIn(delayed, literal(1), literal(7)),
+				0,
+				true,
+				mode,
+			);
+			const selected = switchExpr(
+				value,
+				[switchCase(literal(7), term(literal("yes")))],
+				term(literal("no")),
+			);
+			await check("switch", eq(selected, literal("yes")), 0, true, mode);
+		}
+	}
+});
+
+test("a choice and plain text keep their spelling until compared with a number", async () => {
+	const { check } = await fixture();
+	for (const first of [true, false]) {
+		const value = ifExpr(
+			eq(literal("a"), literal(first ? "a" : "b")),
+			term(literal("007")),
+			term(qualifiedLiteral("7", "single_select")),
+		);
+		await check("numeric match", eq(value, literal(7)), 0, true, "list");
+		await check("text comparison", eq(value, literal("7")), 0, !first, "list");
+		await check(
+			"membership",
+			isIn(value, literal(1), literal(7)),
+			0,
+			true,
+			"list",
+		);
+	}
+});
+
+test("bare comparisons preserve quoted dates and times selected alongside text", async () => {
+	const { check } = await fixture();
+	for (const timestamp of [
+		dateLiteral("2026-01-15"),
+		qualifiedLiteral("05:00:00", "time"),
+		datetimeLiteral("2026-01-15T05:00:00Z"),
+	]) {
+		for (const first of [true, false]) {
+			const value: Expression = {
+				kind: "call",
+				fn: "cond",
+				args: [
+					eq(literal("a"), literal(first ? "a" : "b")),
+					term(literal("007")),
+					term(timestamp),
+				],
+			};
+			await check("numeric match", eq(value, literal(7)), 0, first, "list");
+			await check(
+				"membership",
+				isIn(value, literal(1), literal(7)),
+				0,
+				first,
+				"list",
+			);
+		}
+	}
+});
+
+test("a bare comparison reads a custom timestamp as text like a quoted timestamp", async () => {
+	const { db, ctx } = await fixture();
+	const rows = ["go", "wait"].map((raw_text) => ({
+		case_id: raw_text,
+		case_type: "visit",
+		properties: { raw_text, stamp: "2026-01-15T05:00:00.000000Z" },
+	}));
+	const value = savedClockOrCode;
+	const read = async (predicate: Expression) => {
+		const query = sql<{
+			matched: boolean;
+		}>`select ${compileListFilter(predicate, ctx)} as matched
+			from jsonb_populate_recordset(null::cases, ${JSON.stringify(rows)}::jsonb) as c order by c.case_id`;
+		expect((await query.execute(db)).rows.map((row) => row.matched)).toEqual([
+			true,
+			false,
+		]);
+		const { sql: statement, parameters } = query.compile(db);
+		return (
+			statement.split("'stamp'").length -
+			1 +
+			parameters.filter((p) => p === "stamp").length
+		);
+	};
+	const once = await read(eq(value, literal(7)));
+	expect(once).toBeGreaterThan(0);
+	expect(await read(isIn(value, literal(5), literal(6), literal(7)))).toBe(
+		once,
+	);
+	await read(
+		eq(
+			switchExpr(
+				value,
+				[switchCase(literal(7), term(literal("yes")))],
+				term(literal("no")),
+			),
+			literal("yes"),
+		),
+	);
+});
+
+test("a nested midnight reads a restored day as text and a calculated day as a number", async () => {
+	const { db, ctx } = await fixture();
+	const visit: CaseType = {
+		name: "visit",
+		properties: [{ name: "days", label: proseText("Days"), data_type: "int" }],
+	};
+	const days = term(prop("visit", "days"));
+	const zero = term(literal(0));
+	const fallback = datetimeLiteral("2026-01-15T05:00:00Z");
+	const target = datetimeLiteral("2000-01-01T00:00:00Z");
+	for (const guarded of [true, false]) {
+		const read = async (
+			value: Expression,
+			expected: typeof target,
+			stored?: string | number,
+		) => {
+			const date = datetimeCoerce(value);
+			const nested = guarded
+				? coalesce(date, term(fallback))
+				: ifExpr(eq(zero, zero), date, term(fallback));
+			const result = compileExpression(eq(nested, expected), {
+				...ctx,
+				caseTypeSchemas: new Map([["visit", visit]]),
+				devicePropertyTypes: { visit: { days: "int" } },
+			});
+			const row = {
+				case_id: "v",
+				case_type: "visit",
+				properties: { days: stored },
+			};
+			const query = sql<{ matches: boolean }>`select ${result} as matches
+				from jsonb_populate_record(null::cases, ${JSON.stringify(row)}::jsonb) as c`;
+			return (await query.execute(db)).rows[0].matches;
+		};
+		// date(days) parses the restored spelling. Arithmetic first converts
+		// the same leaf to a number, which date() counts from the epoch.
+		await expect(read(days, target, 10957)).rejects.toMatchObject({
+			code: "22007",
+		});
+		expect(await read(days, target, "2000-01-01")).toBe(true);
+		expect(await read(arith("+", days, zero), target, 10957)).toBe(true);
+		// Only a guarded blank falls back. NaN always leaves the suffix.
+		expect(await read(days, fallback)).toBe(guarded);
+		expect(await read(arith("quotient", zero, zero), fallback)).toBe(false);
+	}
 });
 
 test("a branch reads a numeric test once and coalesce runs both passes", async () => {
 	const { check } = await fixture();
-	for (const { clock, filter, draws, reader } of instantBranchFilters)
-		await check(clock, filter, draws, true, "bracket", reader);
+	for (const { clock, filter, draws, reader } of instantBranchFilters) {
+		try {
+			await check(clock, filter, draws, true, "bracket", reader);
+		} catch (cause) {
+			throw new Error(`Failed to check ${clock}`, { cause });
+		}
+	}
 	await check("typed clock in UTC", typedClockFilter, 2 * 23, true, "bracket");
 });
 
@@ -802,6 +1160,89 @@ test("stable calendar correction displays Core’s date and the absolute weekday
 	}
 });
 
+test("a missing leap day cannot displace the selected day in a case update", async () => {
+	const { db, ctx } = await fixture();
+	const result = await sql`select
+		${compileSubmissionValue(leapSelection, ctx, true)} as selected,
+		${compileSubmissionValue(leapLast, ctx, true)} as first,
+		${compileRecordColumnValue(leapSelection, ctx)} as displayed
+		from (values ('row')) as c(case_id)`.execute(db);
+	expect(result.rows).toEqual([
+		{ selected: "1500-03-01", first: "1500-02-28", displayed: "1500-03-01" },
+	]);
+});
+
+test("a missing leap day fails when compared but yields to a fallback", async () => {
+	const { check } = await fixture();
+	for (const mode of ["list", "bracket"] as const)
+		for (const [name, filter] of Object.entries(missingLeapFilters))
+			await expect(
+				check(name, filter, 0, false, mode),
+				name,
+			).rejects.toMatchObject({ code: "22007" });
+});
+
+test("a calculated day and a quoted bound use the same calendar in a range", async () => {
+	const { check } = await fixture();
+	for (const mode of ["list", "bracket"] as const) {
+		for (const [name, filter] of Object.entries(historicalDayFilters))
+			await check(name, filter, 0, true, mode);
+		const day = dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")));
+		await check(
+			"strict bound",
+			lt(dateLiteral("1500-12-25"), day),
+			0,
+			false,
+			mode,
+		);
+	}
+});
+
+test("a calculated day compares and prints on Core’s calendar while arithmetic keeps the absolute day", async () => {
+	const { db, ctx, check } = await fixture();
+	const day = dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")));
+	const written = dateLiteral("1500-12-25");
+	const absolute = dateLiteral("1501-01-04");
+	const selected = ifExpr(eq(literal(1), literal(1)), day, term(absolute));
+	const zero = term(literal(0));
+	const noDay = dateCoerce(arith("div", zero, zero));
+	for (const mode of ["list", "bracket"] as const) {
+		await check(mode, eq(day, written), 0, true, mode);
+		await check(mode, eq(absolute, selected), 0, false, mode);
+		await check(mode, eq(noDay, literal("")), 0, false, mode);
+	}
+	await check("joined", concat(day, term(literal(""))), 0, "1500-12-25");
+	await check("sorted", selected, 0, "1500-12-25", "sort");
+	await check(
+		"switch",
+		switchExpr(
+			day,
+			[switchCase(written, term(literal("yes")))],
+			term(literal("no")),
+		),
+		0,
+		"yes",
+	);
+	const number: Expression = { kind: "call", fn: "number", args: [day] };
+	const next = dateAdd(day, "days", term(literal(1)));
+	const result = await sql`select
+		${compileRecordColumnValue(next, { ...ctx, reading: "results" })} as tomorrow,
+		${compileRecordColumnValue(dateCoerce(term(literal(-171296))), ctx)} as elapsed,
+		${compileSubmissionValue(day, ctx, true)} as direct,
+		${compileSubmissionValue(selected, ctx, true)} as selected,
+		${compileExpression(number, ctx)} as days
+		from (values ('a')) as c(case_id)`.execute(db);
+	expect(result.rows).toEqual([
+		{
+			tomorrow: "1500-12-26",
+			elapsed: "1500-12-25",
+			direct: "1500-12-25",
+			selected: "1500-12-25",
+			days: -171296,
+		},
+	]);
+});
+
 test("a typed date supplies its displayed day to a UTC midnight comparison", async () => {
 	const { check } = await fixture();
 	const day = dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")));
@@ -814,6 +1255,11 @@ test("a typed date supplies its displayed day to a UTC midnight comparison", asy
 		true,
 		"bracket",
 	);
+});
+
+test("a calculated sort keeps the midnight suffix of a numeric NaN", async () => {
+	const { check } = await fixture();
+	await check("mixed switch", nanMidnightSwitch, 0, "other", "sort");
 });
 
 test("a day number in a fallback supplies the same displayed day at midnight", async () => {
@@ -1213,6 +1659,39 @@ test("a fresh choice of a Date keeps the first occurrence of a repeated hour", a
 	expect(next.rows[0]).toEqual(baseline[2]);
 });
 
+test("an unreadable day in a month guard cannot move January into February", async () => {
+	const { db, ctx, baseline, reset } = await fixture(59);
+	const predicate = compileListFilter(
+		missingComparisonDay(baseline[12].draw),
+		ctx,
+	);
+	await reset();
+	const result =
+		await sql`select ${predicate} as matches from (values ('row')) as c(case_id)`.execute(
+			db,
+		);
+	expect(result.rows).toEqual([{ matches: true }]);
+	const next = await sql`select random() as draw`.execute(db);
+	expect(next.rows[0]).toEqual(baseline[59]);
+});
+
+test("an empty zone sign does not negate a later positive offset", async () => {
+	const { db, ctx, baseline, reset } = await fixture(59);
+	const predicate = compileListFilter(missingOffsetSign(baseline[3].draw), {
+		...ctx,
+		bindings: { ...ctx.bindings, viewerTimeZone: "Pacific/Kiritimati" },
+	});
+	await reset();
+	const result =
+		await sql`select ${predicate} as matches from (values ('row')) as c(case_id)`.execute(
+			db,
+		);
+	expect(result.rows).toEqual([{ matches: true }]);
+	expect((await sql`select random() as draw`.execute(db)).rows[0]).toEqual(
+		baseline[59],
+	);
+});
+
 test("a fresh clock fails its first zone parse before the next draw can wait", async () => {
 	const { db, ctx, baseline, reset } = await fixture(8);
 	const random: Expression = { kind: "call", fn: "random", args: [] };
@@ -1248,16 +1727,23 @@ test("a fresh clock fails its first zone parse before the next draw can wait", a
 	expect(next.rows[0]).toEqual(baseline[8]);
 });
 
-test("a later calendar selector cannot mask a failed earlier wait", async () => {
+test("sleep evaluates its arguments in order before rejecting the wait or letting its caller parse the result", async () => {
 	const { db, ctx } = await fixture();
 	const input = prop("visit", "raw_text");
 	const early = term(datetimeLiteral("2026-01-15T05:00:00Z"));
-	const fail: Expression = {
+	const sleep = (
+		value: Expression,
+		duration: Expression = term(literal(-1)),
+	): Expression => ({
 		kind: "call",
 		fn: "sleep",
-		args: [term(literal(-1)), early],
-	};
-	const first = ifExpr(eq(input, literal("draw")), mixedClock(0.5), fail);
+		args: [duration, value],
+	});
+	const first = ifExpr(
+		eq(input, literal("draw")),
+		mixedClock(0.5),
+		sleep(early),
+	);
 	const later = ifExpr(
 		eq(dateCoerce(term(input)), dateLiteral("2026-01-15")),
 		mixedClock(0.5),
@@ -1268,25 +1754,33 @@ test("a later calendar selector cannot mask a failed earlier wait", async () => 
 		case_id: "case",
 		properties: { raw_text: "bad" },
 	};
-	const nested: Expression = {
-		kind: "call",
-		fn: "sleep",
-		args: [term(literal(-1)), later],
-	};
-	for (const value of [coalesce(first, later), coalesce(nested, early)]) {
-		const filter = compileCaseDatumNodeTest(eq(value, early), {
+	const read = (expression: Expression) => {
+		const filter = compileCaseDatumNodeTest(expression, {
 			...ctx,
 			caseDatumPosition: sql<number>`1`,
 		});
-		await expect(
-			sql`select ${filter} from jsonb_populate_record(null::cases,${JSON.stringify(row)}::jsonb) as c`.execute(
-				db,
-			),
-		).rejects.toMatchObject({
+		return sql`select ${filter} from jsonb_populate_record(null::cases,${JSON.stringify(row)}::jsonb) as c`.execute(
+			db,
+		);
+	};
+	// A failing sibling or a failure inside the duration stops before the
+	// selector. A parser around the whole call must also wait for its result.
+	for (const expression of [
+		eq(coalesce(first, later), early),
+		eq(sleep(later, sleep(term(literal(0)))), early),
+		instantProofFilters.single.negativeBeforeParse,
+	]) {
+		await expect(read(expression)).rejects.toMatchObject({
 			code: "22P02",
 			message: expect.stringContaining(SLEEP_NEGATIVE),
 		});
 	}
+	// A negative number alone still reaches that same selector.
+	const nested = coalesce(sleep(later), early);
+	await expect(read(eq(nested, early))).rejects.toMatchObject({
+		code: "22007",
+		message: expect.stringContaining("could not be converted to a date"),
+	});
 });
 
 test("a single case fails only when it reaches a negative wait", async () => {

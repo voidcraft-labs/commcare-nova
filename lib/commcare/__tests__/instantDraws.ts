@@ -1,18 +1,26 @@
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
+	arith,
+	between,
 	coalesce,
 	concat,
 	dateCoerce,
+	dateLiteral,
 	datetimeCoerce,
 	datetimeLiteral,
 	eq,
 	formatDate,
 	gt,
 	ifExpr,
+	isIn,
 	literal,
 	lt,
 	neq,
+	not,
 	now,
+	prop,
+	switchCase,
+	switchExpr,
 	term,
 	today,
 } from "@/lib/domain/expression/builders";
@@ -63,6 +71,14 @@ const epoch = datetimeLiteral("1970-01-01T00:00:00Z");
 const midnight = datetimeCoerce(dateCoerce(random));
 const early = datetimeLiteral("2026-01-15T05:00:00Z");
 const late = datetimeLiteral("2026-01-15T06:00:00Z");
+const zero = term(literal(0));
+const nan = arith("div", zero, zero);
+const noDay = datetimeCoerce(dateCoerce(nan));
+export const nanMidnightSwitch = switchExpr(
+	noDay,
+	[switchCase(literal(null), text("blank")), switchCase(early, text("same"))],
+	text("other"),
+);
 const badDate = datetimeCoerce(dateCoerce(text("nope")));
 const pending = datetimeCoerce(concat(text("pen"), text("ding")));
 const passThrough = (
@@ -417,6 +433,55 @@ export const instantBranchFilters = [
 		filter: eq(coalesce(midnight, term(late)), epoch),
 	},
 	{
+		clock: "date of NaN leaves a midnight suffix before a fallback",
+		draws: 0,
+		filter: neq(coalesce(noDay, term(early)), early),
+	},
+	{
+		clock: "the first date of NaN still reaches both unpacking reads",
+		// The suffix alone ends before the offset field. Each of the
+		// 21 reads runs both coalesce passes and each guard sees NaN.
+		draws: 21 * 2 * (1 + 2),
+		filter: neq(
+			coalesce(
+				datetimeCoerce(dateCoerce(ifExpr(random, nan, zero))),
+				term(early),
+			),
+			early,
+		),
+	},
+	{
+		clock: "a midnight suffix matches neither blank nor a clock",
+		draws: 0,
+		filter: eq(nanMidnightSwitch, literal("other")),
+	},
+	{
+		clock: "pending matches neither a blank nor a timestamp",
+		draws: 0,
+		filter: not(isIn(pending, literal(null), early, late)),
+	},
+	{
+		clock: "a whole-number quotient can supply NaN before a fallback",
+		draws: 0,
+		filter: neq(
+			coalesce(datetimeCoerce(arith("quotient", zero, zero)), term(early)),
+			early,
+		),
+	},
+	{
+		clock:
+			"a bare numeric comparison reads the selected text beside a quoted clock",
+		draws: 0,
+		filter: eq(
+			{
+				kind: "call",
+				fn: "cond",
+				args: [term(literal(1)), text("007"), term(early)],
+			},
+			literal(7),
+		),
+	},
+	{
 		clock: "unselected fresh fallback",
 		draws: 23 * 2,
 		filter: eq(coalesce(term(early), freshClock("06:00:00Z")), early),
@@ -503,6 +568,15 @@ export const mixedStableClockFilter = conditionalClock(now(), today());
 
 export const failingInstantFilters = [
 	{
+		clock: "sleep evaluates a failing date before rejecting a negative wait",
+		invalidText: "nope",
+		draws: 0,
+		filter: eq(
+			formatDate(passThrough(badDate, term(literal(-1))), "%Y"),
+			literal("2026"),
+		),
+	},
+	{
 		clock:
 			"a comparison formats the typed fallback during the outer eager pass",
 		invalidText: "pending",
@@ -550,6 +624,121 @@ export const failingInstantFilters = [
 	},
 ];
 
+/** Only the day of the second month boundary check is not a number.
+ * A later read supplies January 31 again. */
+export function missingComparisonDay(thirteenth: number) {
+	return eq(
+		formatDate(
+			ifExpr(
+				eq(random, literal(thirteenth)),
+				pending,
+				term(datetimeLiteral("2026-01-31T05:00:00Z")),
+			),
+			"%Y-%m-%d",
+		),
+		literal("2026-01-31"),
+	);
+}
+
+/** Only the sign check sees an empty clock. The next read still
+ * supplies the hours of the worker's positive offset. */
+export function missingOffsetSign(fourth: number) {
+	return eq(
+		formatDate(
+			ifExpr(
+				eq(random, literal(fourth)),
+				datetimeCoerce(concat(text(""), text(""))),
+				term(datetimeLiteral("2026-01-01T05:00:00Z")),
+			),
+			"%Y-%m-%d",
+		),
+		literal("2026-01-01"),
+	);
+}
+
+export const savedClockOrCode: Expression = {
+	kind: "call",
+	fn: "cond",
+	args: [
+		eq(prop("visit", "raw_text"), literal("go")),
+		text("007"),
+		term(prop("visit", "stamp")),
+	],
+};
+
+const savedDay = datetimeCoerce(passThrough(term(prop("visit", "days"))));
+const newYear = datetimeLiteral("2000-01-01T00:00:00Z");
+const dayOrFraction: Expression = {
+	kind: "call",
+	fn: "cond",
+	args: [term(literal(1)), term(literal(10957)), term(literal(1.5))],
+};
+export const passedNumberFilters = {
+	conditionalNumber: eq(datetimeCoerce(dayOrFraction), newYear),
+	delayedNumber: eq(
+		datetimeCoerce({
+			kind: "call",
+			fn: "sleep",
+			args: [term(literal(0)), dayOrFraction],
+		}),
+		newYear,
+	),
+};
+const decemberDay = dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")));
+// The absolute day falls on Julian February 29. DateUtils.roundDate
+// checks the fields again against Gregorian leap years and returns null.
+const missingLeapDay = dateCoerce(term(literal(-171596)));
+const march = dateLiteral("1500-03-01");
+const february = dateLiteral("1500-02-28");
+export const leapSelection = coalesce(missingLeapDay, term(march));
+export const leapLast = coalesce(term(february), missingLeapDay);
+export const historicalDayFilters = {
+	beforeNextDay: lt(decemberDay, dateLiteral("1500-12-26")),
+	afterDay: gt(dateLiteral("1500-12-26"), decemberDay),
+	onDay: between(decemberDay, {
+		lower: dateLiteral("1500-12-25"),
+		upper: dateLiteral("1500-12-25"),
+	}),
+	leapNeighbors: between(dateCoerce(term(literal(-171595))), {
+		lower: february,
+		upper: march,
+		lowerInclusive: false,
+	}),
+	leapFallback: eq(leapSelection, march),
+	leapUnused: eq(leapLast, february),
+	leapSelectedClock: eq(
+		formatDate(leapSelection, "%Y-%m-%d"),
+		literal("1500-03-01"),
+	),
+	leapUnusedClock: eq(formatDate(leapLast, "%Y-%m-%d"), literal("1500-02-28")),
+	leapSelectedText: eq(concat(leapSelection, text("")), literal("1500-03-01")),
+};
+export const missingLeapFilters = {
+	leapRange: between(missingLeapDay, {
+		lower: february,
+		upper: march,
+		lowerInclusive: false,
+		upperInclusive: false,
+	}),
+	leapEquality: eq(missingLeapDay, february),
+	leapText: eq(concat(missingLeapDay, text("")), literal("1500-02-28")),
+	leapFormat: eq(formatDate(missingLeapDay, "%Y-%m-%d"), literal("1500-02-28")),
+};
+const matchesDay = switchCase(newYear, text("same"));
+const missingDay = switchCase(literal(null), text("blank"));
+export const savedDayFilters = {
+	switchBlankFirst: eq(
+		switchExpr(savedDay, [missingDay, matchesDay], text("other")),
+		literal("same"),
+	),
+	switchMomentFirst: eq(
+		switchExpr(savedDay, [matchesDay, missingDay], text("other")),
+		literal("same"),
+	),
+	inBlankFirst: isIn(savedDay, literal(null), newYear),
+	inMomentFirst: isIn(savedDay, newYear, literal(null)),
+};
+
 /** Every filter the instant proof emits, including the inputs whose
  * evaluation must fail on the device after the app passes validation. */
 export const instantProofFilters = {
@@ -573,6 +762,25 @@ export const instantProofFilters = {
 	failingFallbacks: failingInstantFilters,
 	passedClocks: passedClockFilters,
 	single: {
+		...savedDayFilters,
+		...passedNumberFilters,
+		...historicalDayFilters,
+		...missingLeapFilters,
+		missingComparisonDay: missingComparisonDay(0.25),
+		missingOffsetSign: missingOffsetSign(0.25),
+		savedClockOrCode: eq(savedClockOrCode, literal(7)),
+		savedDayInFallback: eq(
+			coalesce(datetimeCoerce(term(prop("visit", "days"))), term(early)),
+			datetimeLiteral("2000-01-01T00:00:00Z"),
+		),
+		savedDayDirect: eq(
+			datetimeCoerce(term(prop("visit", "days"))),
+			datetimeLiteral("2000-01-01T00:00:00Z"),
+		),
+		negativeBeforeParse: eq(
+			formatDate(passThrough(pending, term(literal(-1))), "%Y"),
+			literal("2026"),
+		),
 		stableFraction,
 		freshFraction,
 		typedClock: typedClockFilter,
@@ -601,6 +809,17 @@ export const instantProofFilters = {
 			),
 			literal("05:00 Z"),
 		),
+		historicalBareDay: eq(
+			dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z"))),
+			dateLiteral("1500-12-25"),
+		),
+		historicalDayText: eq(
+			concat(
+				dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z"))),
+				text(""),
+			),
+			literal("1500-12-25"),
+		),
 		historicalMidnight: eq(
 			datetimeCoerce(dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")))),
 			datetimeLiteral("1500-12-25T00:00:00Z"),
@@ -618,7 +837,20 @@ export const instantProofFilters = {
 
 export function instantFilterDoc(filter: Expression) {
 	return buildDoc({
-		caseTypes: [{ name: "visit", properties: [] }],
+		caseTypes: [
+			{
+				name: "visit",
+				properties: [
+					{ name: "days", label: proseText("Days"), data_type: "int" },
+					{ name: "raw_text", label: proseText("Status"), data_type: "text" },
+					{
+						name: "stamp",
+						label: proseText("Visit time"),
+						data_type: "datetime",
+					},
+				],
+			},
+		],
 		modules: [
 			{
 				name: "Visits",
