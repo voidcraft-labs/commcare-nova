@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          test "$(git rev-parse HEAD^)" = 5d7eb1b0890b81344f263127b5805b246ae420c1
+          test "$(git rev-parse HEAD^)" = 45f4662a13679f1fec711e55f6d385f3ab7341a7
           git show HEAD^:.github/topic-changes.patch > "$RUNNER_TEMP/prior.patch"
           base=f95550956075f11e5edee0f74429d7215fe04462
           prior=$(git rev-parse HEAD)
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           base=f95550956075f11e5edee0f74429d7215fe04462
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "21f04b0dcc84cf14c783c10d6662ddb7b5a40cfa"
+          test "$(git write-tree)" = "ee7828d89cb0b7e05dce7d0f3017523cee1ac71f"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -77,7 +77,7 @@ jobs:
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
           git apply --index "$RUNNER_TEMP/prior.patch"
-          test "$(git write-tree)" = 87a80648bf5cc819a03e117327efb3b40c782c8e
+          test "$(git write-tree)" = 21f04b0dcc84cf14c783c10d6662ddb7b5a40cfa
           paths=(lib/preview/engine/__tests__/formWorkerHistory.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0

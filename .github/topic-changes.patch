@@ -1,8 +1,8 @@
 diff --git a/lib/preview/CLAUDE.md b/lib/preview/CLAUDE.md
-index ebe1160e0..c7ca49726 100644
+index ebe1160e0..243bb22de 100644
 --- a/lib/preview/CLAUDE.md
 +++ b/lib/preview/CLAUDE.md
-@@ -43,7 +43,11 @@ as numeric operands and any calculated Hidden Value that can return a
+@@ -43,7 +43,13 @@ as numeric operands and any calculated Hidden Value that can return a
  number or Boolean, even through a copy. It also includes a Hidden Value
  saved as an untyped answer or used to supply saved metadata, even if
  it can return only a date or text. A calculated calendar day read by
@@ -10,13 +10,15 @@ index ebe1160e0..c7ca49726 100644
 +a case change, including a condition, needs replay when its year can
 +come from the calculation. Reading only today's date or the current
 +time, even through a copy, needs no extra history for the year.
-+Follow a copied day through intermediate date and time bindings.
++Follow a copied day through intermediate date and time bindings. The
++receiving bind decides whether the copy retains the clock, even when
++the copy inherits its source's inferred type.
 +Each source is checked at most once for each of those uses.
  Only a verified DateData may submit a year outside the usual four
  digits. A Boolean and the text `0` can
  both submit `0` while only the Boolean tests false. A Hidden Value copying
 diff --git a/lib/preview/engine/__tests__/formWorkerHistory.test.ts b/lib/preview/engine/__tests__/formWorkerHistory.test.ts
-index a51311ac8..f17db1fe4 100644
+index a51311ac8..37bd46c55 100644
 --- a/lib/preview/engine/__tests__/formWorkerHistory.test.ts
 +++ b/lib/preview/engine/__tests__/formWorkerHistory.test.ts
 @@ -4,11 +4,14 @@ import { buildDoc } from "@/lib/__tests__/docHelpers";
@@ -34,11 +36,15 @@ index a51311ac8..f17db1fe4 100644
  } from "@/lib/domain/expression";
  import type { SubmissionMutation } from "../caseDataBindingTypes";
  import { operationFormFieldRefs } from "../caseOperationInputs";
-@@ -222,6 +225,34 @@ it.each([
+@@ -222,6 +225,38 @@ it.each([
  	},
  );
  
-+it.each([[false, false], [true, false], [false, true], [true, true]] as const)("checks the source of a copied day (variable day %s, timestamp source %s)", (calculated, clock) => {
++it.each([
++	[false, false, false], [true, false, false],
++	[false, true, false], [true, true, false],
++	[false, true, true], [true, true, true],
++] as const)("checks the source of a copied day (variable day %s, timestamp source %s, automatic copy %s)", (calculated, clock, automatic) => {
 +	const form = testUuid("day-comparison");
 +	const name = testUuid("name");
 +	const source = testUuid("day-source");
@@ -53,7 +59,7 @@ index a51311ac8..f17db1fe4 100644
 +				{uuid: source, kind: "hidden", id: "day_source", ...(clock && {answerType: "datetime" as const}), calculate:
 +					ifExpr(eq(formField(name), literal("Ada")), today(),
 +						calculated ? dateCoerce(term(literal("0021-06-15"))) : today())},
-+				{uuid: copy, kind: "hidden", id: "day_copy", answerType: "date", calculate: term(formField(source))},
++				{uuid: copy, kind: "hidden", id: "day_copy", ...(!automatic && {answerType: "date" as const}), calculate: term(formField(source))},
 +			],
 +		}]}],
 +	});
@@ -141,15 +147,38 @@ index c72bc88c1..372f6558b 100644
  		};
  		await expect(submitted(device, changed, visit)).rejects.toThrow(CALCULATED);
 diff --git a/lib/preview/engine/formWorkerHistory.ts b/lib/preview/engine/formWorkerHistory.ts
-index 10d7ebc96..d36f84be9 100644
+index 10d7ebc96..dff3bf854 100644
 --- a/lib/preview/engine/formWorkerHistory.ts
 +++ b/lib/preview/engine/formWorkerHistory.ts
-@@ -108,20 +108,25 @@ export function caseCalculationRoots(
+@@ -8,7 +8,7 @@ import {
+ 	type Uuid,
+ } from "@/lib/domain";
+ import {
+-	fieldCaseWriteViews,
++	formCaseWriteViews,
+ 	rawCaseFacetSlot,
+ } from "@/lib/domain/caseWriteViews";
+ import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+@@ -108,36 +108,51 @@ export function caseCalculationRoots(
  	const { fields } = form;
  	const saved = savedCalculationSources(doc, doc.forms[formUuid]);
  	const requiresReplay = new Map<Uuid, boolean>();
 -	const needsAnswerClass = (uuid: Uuid): boolean => {
 +	const requiresDayReplay = new Map<Uuid, boolean>();
++	// A copy can inherit a timestamp's inferred type while Core wraps
++	// the answer as a day. Only the receiving bind keeps the clock.
++	const clockBinds = new Map<Uuid, boolean>();
++	let views: ReturnType<typeof formCaseWriteViews> | undefined;
++	const keepsClock = (uuid: Uuid) => {
++		const known = clockBinds.get(uuid);
++		if (known !== undefined) return known;
++		views ??= formCaseWriteViews(doc, formUuid);
++		const clock = fieldValueType(
++			doc.fields[uuid], effectiveCaseTypes(doc), views.get(uuid) ?? [],
++		) === "datetime";
++		clockBinds.set(uuid, clock);
++		return clock;
++	};
 +	const needsAnswerClass = (uuid: Uuid, copiedAsDay = false): boolean => {
  		const field = fields.get(uuid);
  		if (field?.held === "number" || field?.held === "boolean") return true;
@@ -158,8 +187,8 @@ index 10d7ebc96..d36f84be9 100644
 +		// A Hidden Value bound as a timestamp may also supply a day
 +		// through another calculation. Keep the two uses independent
 +		// and visit each at most once, even through a chain of copies.
-+		const dayText = copiedAsDay || field.type === "date" ||
-+			(field.held === "date" && field.type !== "datetime");
++		const dayText = copiedAsDay ||
++			((field.type === "date" || field.held === "date") && !keepsClock(uuid));
 +		const cache = dayText ? requiresDayReplay : requiresReplay;
 +		const cached = cache.get(uuid);
  		if (cached !== undefined) return cached;
@@ -172,10 +201,17 @@ index 10d7ebc96..d36f84be9 100644
  		// Replay that choice before projecting the worker's local day.
 -		// A calendar answer that can supply its own day text is handled
 -		// separately below. A known timestamp needs no extra replay.
- 		const ambiguousClock = () =>
- 			field.held !== "date" &&
- 			fieldValueType(
-@@ -135,9 +140,11 @@ export function caseCalculationRoots(
+-		const ambiguousClock = () =>
+-			field.held !== "date" &&
+-			fieldValueType(
+-				doc.fields[uuid],
+-				effectiveCaseTypes(doc),
+-				fieldCaseWriteViews(doc, uuid),
+-			) === "datetime";
++		const ambiguousClock = () => field.held !== "date" && keepsClock(uuid);
+ 		let context: ExpressionContext | undefined;
+ 		let found = false;
+ 		const inspect = (value: Expression) => {
  			visitAssignmentOutputs(value, [], (output) => {
  				if (found) return;
  				if (output.kind === "term" && output.term.kind === "field") {
@@ -189,7 +225,7 @@ index 10d7ebc96..d36f84be9 100644
  					return;
  				}
  				if (output.kind === "term" && output.term.kind === "form-node") {
-@@ -176,35 +183,35 @@ export function caseCalculationRoots(
+@@ -176,35 +191,35 @@ export function caseCalculationRoots(
  						return;
  					}
  				}
