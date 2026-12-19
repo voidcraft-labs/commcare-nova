@@ -1,368 +1,446 @@
+diff --git a/lib/case-store/CLAUDE.md b/lib/case-store/CLAUDE.md
+index b7a164cb0..d14a573a7 100644
+--- a/lib/case-store/CLAUDE.md
++++ b/lib/case-store/CLAUDE.md
+@@ -108,6 +108,12 @@ and retype. Every newly entered number and calculated numeric result still
+ passes the destination validator. The permission comes from the SQL
+ evaluation over the opening records. Public case insert and update take no
+ such permission.
++A calculated day has a second, narrow case. Core writes the integer year
++of a DateData answer. For a year outside four digits the SQL evaluation
++marks that selected day as a retained leaf after checking the calendar.
++Text reads keep the spelling. Device date reads pad a short year before
++the cast. A quoted date and a fresh typed answer still take the normal
++gate, and Date opened has its own acceptance rule.
+ A signed device journal keeps worker-visible case rows after a submission.
+ Each receipt records its run and monotonic order in the same transaction as
+ its case effects. A case whose text, links, transaction day or identity
+diff --git a/lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts b/lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
+index 09dade1f8..d6016bf25 100644
+--- a/lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
++++ b/lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
+@@ -40,6 +40,9 @@ import {
+ 	arith,
+ 	coalesce,
+ 	concat,
++	dateCoerce,
++	dateLiteral,
++	datetimeLiteral,
+ 	double,
+ 	eq,
+ 	fixedLocation,
+@@ -8911,6 +8914,70 @@ describe("a date and time saved to a case", () => {
+ 		{ property: "seen_at", value: term(formField(SEEN_FIELD)) },
+ 	];
+ 
++	it("keeps a calculated short year on the case and formats the restored day", async () => {
++		const store = makeStore();
++		await seedSessionPatient(store, {});
++		const day = dateCoerce(term(datetimeLiteral("0021-06-15T05:00:00Z")));
++		const result = await submit(store, {
++			appId: APP_ID,
++			ordinary: followupOrdinary(),
++			operations: {
++				...ownProgram("followup", [
++					ownOp({
++						writes: [
++							{
++								property: "seen_on",
++								value: coalesce(day, term(dateLiteral("2026-06-15"))),
++							},
++							{ property: "notes", value: day },
++							{ property: "copy", value: term(dateLiteral("0021-06-15")) },
++						],
++					}),
++				]),
++				viewerTimeZone: "UTC",
++			},
++		});
++		// The untyped update wraps a calculated day in DateData, including
++		// when coalesce selects it. A quoted date keeps its original text.
++		const expected = {
++			seen_on: "21-06-15",
++			notes: "21-06-15",
++			copy: "0021-06-15",
++		};
++		const stored = await (dbHandle.db as Kysely<Database>)
++			.selectFrom("cases")
++			.select("properties")
++			.where("case_id", "=", SESSION_CASE_ID)
++			.executeTakeFirstOrThrow();
++		expect(stored.properties).toEqual(expected);
++		expect(
++			result.caseDatabasePatch?.rows.find(
++				({ case_id }) => case_id === SESSION_CASE_ID,
++			)?.properties,
++		).toEqual(expected);
++
++		const formatted = calculatedColumn(
++			testUuid("formatted-visit-date"),
++			"Visit date",
++			formatDate(term(prop("patient", "seen_on")), "%Y-%m-%d"),
++		);
++		const [row] = await store.query({
++			reading: CASEDB_READING,
++			appId: APP_ID,
++			caseType: "patient",
++			caseTypeSchemas: SCHEMAS,
++			calculated: [formatted],
++		});
++		expect(row?.calculated?.[formatted.uuid]).toBe("0021-06-15");
++		await expect(
++			store.update({
++				appId: APP_ID,
++				caseId: SESSION_CASE_ID,
++				patch: { properties: { seen_on: "21-02-29" } },
++			}),
++		).rejects.toBeInstanceOf(CasePropertiesValidationError);
++	});
++
+ 	it.for([
+ 		// A wall clock entered in Nairobi (+03:00).
+ 		["2026-01-02T12:30:00.000", "2026-01-02T09:30:00.000000Z"],
 diff --git a/lib/case-store/sql/CLAUDE.md b/lib/case-store/sql/CLAUDE.md
-index 8e5d48df5..d7a0febe8 100644
+index d7a0febe8..d500964f7 100644
 --- a/lib/case-store/sql/CLAUDE.md
 +++ b/lib/case-store/sql/CLAUDE.md
-@@ -591,8 +591,11 @@ day. A held clock can display a Julian leap day. When counting days,
+@@ -585,9 +585,12 @@ which occurrence of a repeated hour it holds. A clock field parses its
+ source before the next draw. An invalid date must fail before any later
+ wait can run. Formatting a typed day or day number for a UTC midnight
+ comparison uses Core's calendar, including before the Gregorian cutover.
+-The same spelling applies when a calculated day becomes text or meets
+-a quoted date in equality. Arithmetic and ordering use the absolute
+-day. A held clock can display a Julian leap day. When counting days,
++When a calculated day becomes text or meets a quoted date in equality,
++Core prints the year as an integer. A DateData case update sends that
++same text. A literal keeps its spelling. The formatter pads the year to
++at least four digits for `%Y` and drops the first two for `%y`.
++Arithmetic and ordering use the absolute day. A held clock can display
++a Julian leap day. When counting days,
  `DateUtils.dateAdd` rounds the result through `DateFields.check` and
  returns Java null for a day such as February 29, 1500. Coalesce can
  skip that value in a filter, formatter, column or submission. A comparison
--or formatter that must consume it fails. A case update cannot save the
--invalid date. Keep direct property ranges on their indexes.
-+or formatter that must consume it fails. Check the selected day on
-+the formatter's own calendar fields, including for a time-only pattern.
-+Only an intermediate coalesce candidate needs to check before selection.
-+A case update cannot save the invalid date. Keep direct property ranges
-+on their indexes.
- An absent clock supplies empty text for each field, including the sign
- of an offset whose digits may come from a separate read.
- Core treats a missing numeric field as unordered in a calendar guard.
-@@ -823,6 +826,10 @@ Selected branch indices and preceding coalesce values use private one-row projec
- with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,
- so numeric fallback chains do not recursively duplicate parameters and a switch
- relation count executes once per row. Keep nested projection aliases distinct.
-+A wide fallback projects whether the next argument is reached and whether
-+an earlier value fixes the result for the current case. Each new argument
-+adds one decision. Reprinting all prior tests at each argument makes the
-+SQL and work per case grow quadratically, including on the second visit.
- Keep the final coalesce fallback inside `COALESCE`, where an unknown bound input
- inherits the preceding SQL type. Switch dispatch retains its authored comparison
- context. A numeric question with numeric matches carries an explicit numeric
 diff --git a/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-index a4095ee9c..ebd3c4ac0 100644
+index bd0519efc..1255e1b41 100644
 --- a/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
 +++ b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-@@ -25,6 +25,7 @@ import {
+@@ -23,9 +23,11 @@ import {
+ 	passedNumberFilters,
+ 	savedClockOrCode,
  	savedDayFilters,
++	shortYearDay,
  	stableFraction,
  	typedClockFilter,
-+	wideClockFilter,
+ 	wideClockFilter,
++	yearWidthFilters,
  } from "@/lib/commcare/__tests__/instantDraws";
  import type { CaseType } from "@/lib/domain";
  import {
-@@ -164,6 +165,35 @@ async function fixture(draws = 400) {
- 	return { db, ctx, baseline, reset, check };
+@@ -1277,6 +1279,23 @@ test("a calculated day compares and prints on Core’s calendar while arithmetic
+ 	]);
+ });
+ 
++test("a calculated year keeps the spelling of its consumer", async () => {
++	const { db, ctx, check } = await fixture();
++	for (const mode of ["list", "bracket"] as const)
++		for (const [name, filter] of Object.entries(yearWidthFilters))
++			await check(name, filter, 0, true, mode);
++	const quoted = term(dateLiteral("0021-06-15"));
++	const result = await sql`select
++		${compileRecordColumnValue(shortYearDay, ctx)} as displayed,
++		${compileSubmissionValue(shortYearDay, ctx, true)} as direct,
++		${compileSubmissionValue(coalesce(shortYearDay, quoted), ctx, true)} as calculated,
++		${compileSubmissionValue(coalesce(quoted, shortYearDay), ctx, true)} as quoted
++		from (values ('a')) as c(case_id)`.execute(db);
++	expect(result.rows).toEqual([
++		{ displayed: "21-06-15", direct: "21-06-15", calculated: "21-06-15", quoted: "0021-06-15" },
++	]);
++});
++
+ test("a typed date supplies its displayed day to a UTC midnight comparison", async () => {
+ 	const { check } = await fixture();
+ 	const day = dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")));
+diff --git a/lib/case-store/sql/__tests__/readings.postgres.test.ts b/lib/case-store/sql/__tests__/readings.postgres.test.ts
+index 73af9ab32..7bb951780 100644
+--- a/lib/case-store/sql/__tests__/readings.postgres.test.ts
++++ b/lib/case-store/sql/__tests__/readings.postgres.test.ts
+@@ -802,6 +802,33 @@ for (const retained of [
+ 	});
  }
  
-+test("a wide clock fallback keeps eager waits and shares preceding decisions", async () => {
-+	const { db, ctx, check } = await fixture();
-+	// The first clock wins on both visits. Core reads its 23 fields twice.
-+	await check("wide clock", wideClockFilter(5), 46, true, "list");
-+	const failing = compileListFilter(instantProofFilters.single.wideNegative, ctx);
-+	await expect(
-+		sql`select ${failing} from (values ('a')) as c(case_id)`.execute(db),
-+	).rejects.toMatchObject({
-+		code: "22P02",
-+		message: expect.stringContaining(SLEEP_NEGATIVE),
-+	});
-+	// Tripling the number of added arguments should triple the added
-+	// work. Repeating the prefix for each wait grows it ninefold.
-+	const sizes = [6, 18, 54].map((width) => {
-+		const filter = compileListFilter(wideClockFilter(width), ctx);
-+		const query = sql`select ${filter} from (values ('a')) as c(case_id)`.compile(db);
-+		return {
-+			blanks: query.sql.match(/\bis null\b/gi)?.length ?? 0,
-+			bytes: Buffer.byteLength(query.sql),
-+		};
-+	});
-+	for (const measure of ["blanks", "bytes"] as const) {
-+		const [small, medium, large] = sizes.map((size) => size[measure]);
-+		expect(large - medium, JSON.stringify(sizes)).toBeLessThan(
-+			3.6 * (medium - small),
-+		);
++test("a restored calendar year keeps its digits without a session date guess", async ({ db }) => {
++	const caseType: CaseType = {
++		name: "visit",
++		properties: [{ name: "observed", label: proseText("Observed"), data_type: "date" }],
++	};
++	for (const reading of ["casedb", "results", "search"] as const) {
++		const value = compileExpression(term(prop("visit", "observed")), {
++			...context(db, "UTC", reading),
++			devicePropertyTypes: { visit: { observed: "date" } },
++			caseTypeSchemas: new Map([["visit", caseType]]),
++		});
++		const rows = await sql`select (${value})::text as day
++			from unnest(array['21-06-15','0021-06-15','10000-01-01','21-02-29','12-31-23'])
++				with ordinality raw(v, n)
++			cross join lateral jsonb_populate_record(null::cases, jsonb_build_object(
++				'case_type', 'visit', 'properties', jsonb_build_object('observed', raw.v))) c
++			order by raw.n`.execute(db);
++		expect(rows.rows, reading).toEqual([
++			{ day: reading === "search" ? null : "0021-06-15" },
++			{ day: "0021-06-15" },
++			{ day: reading === "search" ? null : "10000-01-01" },
++			{ day: null },
++			{ day: null },
++		]);
 +	}
 +});
 +
- test("a stored date range leaves the other case filter visible to the planner", async () => {
- 	const { db, ctx } = await fixture();
- 	const active = eq(prop("visit", "raw_text"), literal("active"));
-@@ -1412,6 +1442,16 @@ test("a held clock can display a Julian leap day", async () => {
- 	// formatted even when the same day entered as text fails validation.
- 	const start: Expression = { kind: "now", clock: "form-start" };
- 	for (const [formStartedAt, viewerTimeZone, expected] of [
-+		[
-+			"2023-01-01T00:00:00Z",
-+			"UTC",
-+			"2023 23 01 1 January Jan 01 1 Sunday Sun 0 00:00 Z",
-+		],
-+		[
-+			"2023-12-30T23:59:00Z",
-+			"UTC",
-+			"2023 23 12 12 December Dec 30 30 Saturday Sat 6 23:59 Z",
-+		],
- 		[
- 			"1500-03-10T07:00:00Z",
- 			"UTC",
+ test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
+ 	db,
+ }) => {
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index b38a6dffc..8cbbe06bd 100644
+index 8945b2f2e..3547bb0c0 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
-@@ -2166,14 +2166,11 @@ function unroundableDay(day: AliasableExpression<unknown>) {
+@@ -2030,7 +2030,7 @@ function compileCaseNodeTestValue(
+ 				(d) =>
+ 					sql`case when ${d} = 'NaN' then jsonb_build_array(${d})
+ 						when ${unroundableDay(d)} then jsonb_build_object('unroundedDay', ${d})
+-						else to_jsonb(${d}) end`,
++						else to_jsonb(${dateAnswerText(d)}) end`,
+ 			);
+ 		const text = heldComparisonText(expr, ctx, scalar === "date");
+ 		if (text !== undefined) return sql`to_jsonb((${text})::text)`;
+@@ -2166,6 +2166,12 @@ function unroundableDay(day: AliasableExpression<unknown>) {
  	return sql`(right(${day}, 6) = '-02-29' and not pg_input_is_valid(${day}, 'date'))`;
  }
  
--/** A projected day can be missing when dateAdd cannot rebuild midnight.
-- * Preserve the original moment and the worker's offset through selection.
-- * A non-final fallback skips null. Only a selected formatter asks for a
-- * date and raises the same conversion failure as the clock reader. */
--function projectedDayClock(
-+/** A non-final fallback skips a day when dateAdd cannot rebuild midnight.
-+ * Preserve the original moment and the worker's offset through selection. */
-+function fallbackDayClock(
- 	moment: AliasableExpression<unknown>,
- 	ctx: ExpressionCompileContext,
--	use: "candidate" | "selected",
- ) {
- 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
- 	return bindOnce("projected_clock", moment, (value) => {
-@@ -2182,9 +2179,7 @@ function projectedDayClock(
- 			${bindOnce(
- 				"projected_label",
- 				label,
--				(day) => sql`case when ${unroundableDay(day)}
--				then ${use === "candidate" ? sql`null::timestamptz` : javaWallInstant(zone, sql`public.nova_device_date_text(${day})::timestamp`)}
--				else ${value} end`,
-+				(day) => sql`case when not ${unroundableDay(day)} then ${value} end`,
- 			)}
- 			else ${value} end`;
- 	});
-@@ -5199,7 +5194,7 @@ function compileCoalescePass(
- 				inner.reading !== "search" &&
- 				returnsCalculatedDay(v, inner) &&
- 				readsCalendarDay(v, inner)
--				? projectedDayClock(value, inner, "candidate")
-+				? fallbackDayClock(value, inner)
- 				: value;
- 		};
- 		let compiled: AliasableExpression<unknown>;
-@@ -5274,11 +5269,12 @@ function compileCoalescePass(
- 		}
- 		const alias = branchAlias(ctx, `coalesce_${index}`);
- 		const projection = projectBranchValue(afterWait(ctx, compiled), alias, ctx);
--		query = query
--			? query.crossJoinLateral(projection)
--			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
-+		const append = (part: AliasedExpression<{ value: unknown }, string>): DynamicBranchQuery =>
-+			query ? query.crossJoinLateral(part)
-+				: (eb.selectFrom(part) as unknown as DynamicBranchQuery);
- 		const value = branchValueRef(alias);
- 		if (replayTail || index === values.length - 1) {
-+			query = append(projection);
- 			valueExprs.push(value);
- 			break;
- 		}
-@@ -5300,13 +5296,31 @@ function compileCoalescePass(
- 		} else if (replay && effects.draws !== true) {
- 			// No fresh choice before this nonblank, stable argument can
- 			// make the next one win. Its eager evaluation still matters.
--			const fixed = sql<SqlBool>`(not (${missing}) and not ${replay.active[index - start]})`;
--			settled = settled ? eb.or([settled, fixed]) : fixed;
-+			settled = sql<SqlBool>`case when ${settled ?? eb.lit(false)} then true
-+				when ${missing} then false else not ${replay.active[index - start]} end`;
- 		}
- 		valueContext = withNumericBranchCondition(
- 			valueContext,
- 			eager ? eb.or([missing, eager]) : missing,
- 		);
-+		// A two-value fallback has only one preceding test. For a wider
-+		// one, store the running decisions alongside this argument. Both
-+		// its successor and a nested replay then read one column instead
-+		// of repeating every earlier blank check and selector.
-+		if (values.length - start <= 2) {
-+			query = append(projection);
-+			continue;
-+		}
-+		query = append(eb.selectFrom(projection).select([
-+			value.as("value"),
-+			sql<SqlBool>`${valueContext.numericBranchCondition}`.as("reached"),
-+			...(settled ? [sql<SqlBool>`${settled}`.as("settled")] : []),
-+		]).offset(eb.lit(0)).as(alias));
-+		if (settled) settled = sql.ref<SqlBool>(`${alias}.settled`);
-+		valueContext = {
-+			...valueContext,
-+			numericBranchCondition: sql.ref<SqlBool>(`${alias}.reached`),
-+		};
- 	}
- 	return query
- 		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
-@@ -6169,13 +6183,12 @@ function compileFormatDate(
- ): AliasableExpression<unknown> {
- 	const moment = compileDateFormattingInstant(date, ctx);
- 	return formatInstant(
--		ctx.reading !== "search" &&
--			returnsCalculatedDay(date, ctx) &&
--			readsCalendarDay(date, ctx)
--			? projectedDayClock(moment, ctx, "selected")
--			: moment,
-+		moment,
- 		pattern,
- 		ctx,
-+		ctx.reading !== "search" &&
-+			returnsCalculatedDay(date, ctx) &&
-+			readsCalendarDay(date, ctx),
- 	);
- }
- 
-@@ -6183,6 +6196,7 @@ function formatInstant(
- 	source: AliasableExpression<unknown>,
- 	pattern: string | DomainExpression,
- 	ctx: ExpressionCompileContext,
-+	checkMidnight = false,
- ): AliasableExpression<unknown> {
- 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
- 	const wirePattern = fixedDatePattern(pattern);
-@@ -6232,9 +6246,23 @@ function formatInstant(
- 						calendar,
- 					),
- 		);
--		return parts.length === 0
-+		const rendered = parts.length === 0
- 			? sqlTextValue("")
- 			: eb.fn<string>("concat", parts);
-+		if (!checkMidnight) return rendered;
-+		// Core checks the selected day even for a time-only pattern.
-+		// Reuse the formatter's own calendar and zone conversion. Compute
-+		// missing fields only before the Gregorian cutover.
-+		const day = calendar
-+			? deviceCalendarLabel(calendar)
-+			: deviceDayText(wallClock ?? javaLocalTimestamp(zone, instant));
-+		const canRound = bindOnce("checked_day", day, (label) =>
-+			sql`case when ${unroundableDay(label)}
-+				then public.nova_device_date_text(${label}) is not null else true end`,
-+		);
-+		return sql<string>`case when (case
-+			when ${instant} < timestamptz '1582-10-16 00:00:00+00' then ${canRound}
-+			else true end) then ${rendered} end`;
- 	};
- 	return bindOnce("moment", source, (instant) =>
- 		eb
-@@ -6277,12 +6305,15 @@ function deviceDayText(day: AliasableExpression<unknown>) {
- 		bindOnce(
- 			"instant_label",
- 			deviceCalendarDate(date),
--			(label) =>
--				sql`left(${label}, -4) || '-' || left(right(${label}, 4), 2) || '-' || right(${label}, 2)`,
-+			deviceCalendarLabel,
- 		),
- 	);
- }
- 
-+function deviceCalendarLabel(label: AliasableExpression<unknown>) {
-+	return sql`left(${label}, -4) || '-' || left(right(${label}, 4), 2) || '-' || right(${label}, 2)`;
++/** DateData and FunctionUtils.toString use the year of era as an integer.
++ * Keep the padded calendar fields for validation and format-date(%Y). */
++function dateAnswerText(label: AliasableExpression<unknown>) {
++	return sql<string>`ltrim(${label}, '0')`;
 +}
 +
- /**
-  * Compile one JavaRosa token without exposing its pattern to Postgres.
-  * `wallClock` is the viewer-zone `timestamp` every wall-clock token
-@@ -6434,31 +6465,16 @@ function timezoneOffsetText(
- 	return eb.fn<string>("concat", [head, minutesSuffix]);
+ /** A non-final fallback skips a day when dateAdd cannot rebuild midnight.
+  * Preserve the original moment and the worker's offset through selection. */
+ function fallbackDayClock(
+@@ -3221,6 +3227,14 @@ function compileCaseCopyWrite(
+ 	const bound = submittedBinding(expr, ctx);
+ 	if (bound) return bound;
+ 	const text = submittedTextOutput(expr, ctx);
++	// A DateData calculated here can have a year outside the four-digit
++	// storage form. Retain that verified leaf only on the chosen branch.
++	// A literal or a supplied answer still takes the normal write gate.
++	if (text !== undefined && calculatedDay(expr, ctx))
++		return bindOnce("date_leaf", text, (value) =>
++			sql`case when length(${value}) <> 10 then jsonb_build_object('caseLeaf', ${value})
++				else to_jsonb(${value}) end`,
++		);
+ 	if (text !== undefined) return eb.fn("to_jsonb", [text]);
+ 	if (expr.kind === "call" && expr.fn === "cond")
+ 		return compileCond(expr.args, ctx, compileCaseCopyWrite);
+@@ -3327,6 +3341,9 @@ export function compileSubmissionValue(
+ 	const outputContext = savedAsText
+ 		? { ...ctx, submissionLiteralText: true as const }
+ 		: ctx;
++	if (keepsCaseLeaf && !ctx.submissionDateTimeBinding &&
++		ctx.reading !== "search" && returnsCalculatedDay(expr, ctx))
++		return compileCaseCopyWrite(expr, outputContext);
+ 	const text = submittedTextOutput(expr, outputContext, "direct");
+ 	if (text !== undefined) return text;
+ 	if (keepsCaseLeaf) {
+@@ -3411,7 +3428,7 @@ function submittedTextOutput(
+ 		return bindOnce(
+ 			"submitted_day",
+ 			deviceDayText(formattingDay(value, ctx)),
+-			(day) => sql`case when not ${unroundableDay(day)} then ${day} end`,
++			(day) => sql`case when not ${unroundableDay(day)} then ${dateAnswerText(day)} end`,
+ 		);
+ 	if (value.kind !== "term") return;
+ 	const term = value.term;
+@@ -6363,7 +6380,7 @@ function compileCommCareDateToken(
+ 		case "Y":
+ 			return calendar ? sql`left(${calendar},-4)` : toChar("YYYY");
+ 		case "y":
+-			return calendar ? sql`right(left(${calendar},-4),2)` : toChar("YY");
++			return calendar ? sql`substr(left(${calendar},-4),3)` : toChar("YY");
+ 		case "m":
+ 			return month();
+ 		case "n":
+diff --git a/lib/case-store/sql/compileTerm.ts b/lib/case-store/sql/compileTerm.ts
+index 85927bc36..74edb51d5 100644
+--- a/lib/case-store/sql/compileTerm.ts
++++ b/lib/case-store/sql/compileTerm.ts
+@@ -1520,7 +1520,7 @@ function jsonbColumnRead(args: {
+ 				else to_jsonb(nullif(${text}, '')) end`;
+ 		}
+ 		if (dataType === "datetime") return compileStoredInstant(text);
+-		if (dataType === "date") return compileStoredDate(text);
++		if (dataType === "date") return compileStoredDate(text, "device");
+ 		return text;
+ 	}
+ 	const cast = POSTGRES_CAST_FOR_DATA_TYPE[dataType];
+@@ -1566,7 +1566,7 @@ function jsonbColumnRead(args: {
+ 			then to_jsonb(string_to_array(nullif(${leaf} #>> '{}', ''), ' '))
+ 			else ${leaf} end`,
+ 		);
+-	if (dataType === "date") return compileStoredDate(jsonRead);
++	if (dataType === "date") return compileStoredDate(jsonRead, args.reading === "results" ? "device" : "fixed");
+ 	if (dataType === "time")
+ 		return readOnce(
+ 			"time_leaf",
+diff --git a/lib/case-store/sql/restoredCaseText.ts b/lib/case-store/sql/restoredCaseText.ts
+index 708a0bc72..681f68aac 100644
+--- a/lib/case-store/sql/restoredCaseText.ts
++++ b/lib/case-store/sql/restoredCaseText.ts
+@@ -144,14 +144,22 @@ export function restoredPropertyText(
+ /** A lexical calendar day. A retained value that cannot name one never
+  * participates in a date comparison or aborts the rest of the query. The
+  * text is read once (`readOnce`): every path tests its shape first. */
+-export function compileStoredDate(text: AliasableExpression<unknown>) {
++export function compileStoredDate(text: AliasableExpression<unknown>, year: "fixed" | "device" = "fixed") {
+ 	return readOnce(
+ 		"stored_date_text",
+ 		text,
+-		(stored) => sql<Date | null>`case
+-		when (${stored}) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+-			and pg_input_is_valid(${stored}, 'date')
+-		then (${stored})::date
+-	end`,
++		(stored) => {
++			// DateData submits the integer year. PostgreSQL can read a
++			// short year as a month or a modern year. Pad only for this
++			// typed read, retaining the original case text everywhere else.
++			const shape = year === "device"
++				? sql`'^([0-9]{4}|[1-9][0-9]{0,2}|[1-9][0-9]{4,5})-[0-9]{2}-[0-9]{2}$'`
++				: sql`'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`;
++			const date = year === "device"
++				? sql`lpad(${stored}, greatest(10, length(${stored})), '0')`
++				: stored;
++			return sql<Date | null>`case when (${stored}) ~ ${shape}
++				and pg_input_is_valid(${date}, 'date') then (${date})::date end`;
++		},
+ 	);
  }
- 
--/**
-- * Month/day names are pinned to JavaRosa's English defaults with a CASE over
-- * the numeric calendar field. Postgres's `Month` / `Day` tokens depend on
-- * `lc_time`, so using them would reintroduce environment-dependent drift.
-- */
-+/** Bind the pinned JavaRosa names as one array per token. A month or
-+ * weekday then takes one indexed read, independent of lc_time. Postgres
-+ * arrays start at one. Only the weekday has a zero-based calendar index. */
- function compileIndexedDateName(
- 	index: AliasableExpression<unknown>,
- 	names: readonly string[],
--	firstIndex: number,
-+	firstIndex: 0 | 1,
- ): AliasableExpression<unknown> {
--	let builder = eb.case(index as Expression<unknown>);
--	for (const [offset, name] of names.entries()) {
--		builder = builder
--			.when(eb.val(firstIndex + offset))
--			.then(sqlTextValue(name)) as unknown as typeof builder;
--	}
--	return (
--		builder as unknown as {
--			else: (value: AliasableExpression<unknown>) => {
--				end: () => AliasableExpression<unknown>;
--			};
--		}
--	)
--		.else(sqlTextValue(""))
--		.end();
-+	const position = firstIndex === 0 ? sql`${index} + 1` : index;
-+	return sql<string>`coalesce((${names}::text[])[${position}], '')`;
- }
- 
- /** Postgres cannot infer `unknown` parameters passed to variadic `concat`. */
 diff --git a/lib/commcare/__tests__/instantDraws.ts b/lib/commcare/__tests__/instantDraws.ts
-index 01cc8c2d9..951f93666 100644
+index 951f93666..57532695d 100644
 --- a/lib/commcare/__tests__/instantDraws.ts
 +++ b/lib/commcare/__tests__/instantDraws.ts
-@@ -90,6 +90,21 @@ const passThrough = (
- 	args: [wait, value],
+@@ -700,6 +700,14 @@ export const passedNumberFilters = {
+ 	),
+ };
+ const decemberDay = dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")));
++export const shortYearDay = dateCoerce(term(datetimeLiteral("0021-06-15T05:00:00Z")));
++export const yearWidthFilters = {
++	shortYearText: eq(concat(shortYearDay, text("")), literal("21-06-15")),
++	shortYearFormat: eq(formatDate(shortYearDay, "%Y-%m-%d"), literal("0021-06-15")),
++	shortYearEquality: neq(shortYearDay, dateLiteral("0021-06-15")),
++	shortYearMidnight: eq(datetimeCoerce(shortYearDay), datetimeLiteral("0021-06-15T00:00:00Z")),
++	longYearFormat: eq(formatDate(dateCoerce(term(literal(2_932_897))), "%Y %y"), literal("10000 000")),
++};
+ // The absolute day falls on Julian February 29. DateUtils.roundDate
+ // checks the fields again against Gregorian leap years and returns null.
+ const missingLeapDay = dateCoerce(term(literal(-171596)));
+@@ -782,6 +790,7 @@ export const instantProofFilters = {
+ 		...savedDayFilters,
+ 		...passedNumberFilters,
+ 		...historicalDayFilters,
++		...yearWidthFilters,
+ 		...missingLeapFilters,
+ 		missingComparisonDay: missingComparisonDay(0.25),
+ 		missingOffsetSign: missingOffsetSign(0.25),
+diff --git a/lib/preview/CLAUDE.md b/lib/preview/CLAUDE.md
+index 7b6b28d46..bb49dae67 100644
+--- a/lib/preview/CLAUDE.md
++++ b/lib/preview/CLAUDE.md
+@@ -965,6 +965,9 @@ its menu).
+ XPath values include a `XPathDate` alongside string/number/boolean. It holds its local calendar date (`calendarDays`) and, for a date and time, its instant (`timeMilliseconds`). `today()` returns a date, so `today() + 1` yields tomorrow, not `NaN`. CommCare's arithmetic converts dates to day numbers, and Preview's day number is Core's: `xpath/coreDays.ts::coreDaysSinceEpoch` and `coreDateAdd` compute it from the browser's zone as `DateUtils.daysSinceEpoch` and `dateAdd` do (the device-zone midnight of 1 January 1970, fixed 24-hour days, half-day rounding). The zone's offset is Java's, never the browser's own: `java.util.TimeZone` keeps a zone's history only from 1900-01-01T00:00Z and reads every earlier instant at the zone's current standard offset, so `lib/domain/javaZoneOffset.ts::javaZoneOffsetMs` gives the IANA offset from that instant on and the standard offset before it, and every Preview zone field (`coreDays.ts`, `instantDatetimeValue`, `format-date`'s `%Z`, a setvalue cast's clock, the offset a setvalue's uncast stamps, `string()` of a Date's zone name) reads through it rather than `Date`'s local getters, which follow the IANA history back into local mean time. Kiritimati's +14:00 before 1900 counts one day less there as well, and its clock steps back a day at the cutoff. That is a day off the calendar in `Pacific/Apia`, `Pacific/Enderbury`, `Pacific/Fakaofo`, `Pacific/Kiritimati` and `Pacific/Kwajalein`, as it is on a device. Numeric coercion of a date (`toNumeric`) and `date(<number>)` use it, `date(<number>)` truncating the number toward zero as Core's `toInt` does; a direct date in `toDouble` keeps its fractional days (`DateUtils.fractionalDaysSinceEpoch`, the wall clock), and `toISOString` keeps the calendar date, printed as `DateUtils.formatDate` prints it (the year unpadded). Calendar fields are Java's, `GregorianCalendar`'s: Julian before 1582-10-15 and Gregorian from it, both when fields become a day (`coreDays.ts::javaCalendarDays`, a date in the cutover's gap read as Julian) and when a day is read as fields (`javaCalendarDate`, the year counted in its era), so `format-date`, `format-date-for-calendar` and string coercion all print what Core prints. Core's `DateUtils.roundDate` is not the identity, and Preview runs it wherever Core does (`coreDays.ts::coreRoundDay`: every `daysSinceEpoch`, `dateAdd`, `date()` of a Date, a node's date in `format-date`, a calculated date): it reads `YEAR` without its era and sets it on an AD calendar, so a day before AD 1 folds to the AD date with the same fields (`number(date('0000-06-15'))` counts AD 1 June 15), and its proleptic Gregorian date check refuses a Julian February 29 in a year such as 100 or 1500. That refusal is Java's null: `date()` returns it as `runtimeValues.ts::XPathCoreNull`, which `coalesce` skips, `format-date` of a number or a node reads as no date, and every other read refuses (`types.ts::CoreUnroundableDateError`), as each read on a device throws. Day numbers are integer arithmetic on days, so every `int` Core accepts in `date(<number>)` has its date, past the range of a JavaScript `Date`; before 1900 a zone's offset is constant, so the far past is exact, and beyond the range's future edge the offset is the one at that edge (its final rule), which no zone's rounded day can tell apart. A date-and-time text beyond that range still has no instant in Preview and reads as no date. `date()` rounds a date and time to its local date whether it arrives directly or through a node (`coerce.ts::toDateRounding`, Core's `FunctionUtils.toDate`: a parsed string keeps its clock, `''` and NaN pass through). `format-date` and `format-date-for-calendar` keep a direct date's clock and round a node's (`expandDateSafe`), so `format-date(/data/dt, '%H')` is `00`, as on a device, and a blank node formats as `''`. `coerce.ts::toDate` keeps its name for the callers that read stored text and must not round. A datetime answer is read by the offset its canonical storage text carries, never re-resolved from wall time. A time answer reads as its wall clock with no zone, as Core's `TimeData.uncast` gives it (`engine/dataInstance.ts::answerXPathValue`); a newly submitted time keeps that bare clock in case storage. A wall clock resolves as Java's `Calendar` resolves it (`coreDays.ts::javaWallInstant`): a repeated hour takes its later occurrence and a skipped one moves forward by the gap. `DateTimeData.uncast` stamps a date and time with `TimeZone.getOffset` of its local day (`coreDays.ts::javaOffsetMsOnDay`), which reads the day's midnight less the zone's raw offset as an instant and never resolves the wall clock, so Kiritimati's 1900-01-01 stamps +14 though its midnight there reads -10:29:20. A calculated date is held as the node's runtime value: a datetime bind keeps the instant, any other bind its date. The engine reads an answer by Core's type for its bind (a Hidden Value by its writer destination), never by its field kind alone. The day number's epoch is the platform's (`coreDays.ts::DayNumberEpoch`), and it travels with each evaluation (`EvalContext.dayNumberEpoch`, read once per call site through `types.ts::dayNumberEpochOf`; the worker request carries it; an evaluation that awaits never reads one another left behind): on Android the device-zone midnight above; on Web Apps UTC's 1970 midnight, since Formplayer's `DateUtils.EPOCH_TIME` is computed in its JVM's `Etc/UTC` before the browser's zone is set per request, so a day number is the browser-zone midnight counted from UTC's in fixed days with half-day rounding, one less in zones more than twelve hours ahead of UTC and one more at exactly twelve behind, and `toDouble` of a direct date is its instant in days. `date(<number>)` stays on the browser's local midnight on both, as Formplayer's `date(n)` builds its epoch per call. Every evaluation, synchronous or asynchronous, shares one parse cache per JavaScript realm (`evaluator.ts::parseAdmittedXPath`, 2,048 entries, keyed by the exact source). `lib/preview/xpath/__tests__/coreDateParity.test.ts` holds these rules to the fixture `proof/native/core/CoreDateParityRuntimeTest.java` holds Core to, in four device zones. Compatible typed emitters add the required wire coercion themselves. The experimental raw-XPath transpiler is not a production boundary and Preview must never assume that it ran.
+ 
+ Always use the shared XPath-to-string helper when stringifying results. Native `String()` on a date value gives `[object Object]`.
++Core's ordinary date text has an unpadded year. For `format-date`,
++`%Y` pads to at least four digits and `%y` drops the first two of those
++digits, even when day arithmetic produces a five-digit year.
+ 
+ ## Two `Child` / `Descendant` node types in the grammar
+ 
+diff --git a/lib/preview/xpath/__tests__/dateFormatting.test.ts b/lib/preview/xpath/__tests__/dateFormatting.test.ts
+index 468f2a88d..45079297a 100644
+--- a/lib/preview/xpath/__tests__/dateFormatting.test.ts
++++ b/lib/preview/xpath/__tests__/dateFormatting.test.ts
+@@ -1,4 +1,5 @@
+ import { afterAll, beforeAll, describe, expect, it } from "vitest";
++import { toDateRounding, xpathToString } from "../coerce";
+ import {
+ 	formatCommCareDate,
+ 	formatConcreteCommCareDate,
+@@ -121,13 +122,28 @@ describe("formatCommCareDate", () => {
+ 		// like "0021-06-15" parses, formats, and filters normally on
+ 		// device — Preview must parse it too. (A `Date.UTC(21, ...)`
+ 		// construction would remap the year to 1921 and reject it.)
+-		const parsed = XPathDate.parse("0021-06-15");
+-		expect(parsed).not.toBeNull();
+-		expect(parsed?.toISOString()).toBe("21-06-15");
++		const parsed = requireDate("0021-06-15");
++		expect(xpathToString(parsed)).toBe("21-06-15");
++		expect(formatCommCareDate(parsed, "%Y %y")).toEqual({
++			kind: "formatted",
++			text: "0021 21",
++		});
+ 		expect(XPathDate.parse("0099-12-31")).not.toBeNull();
+ 		// The calendar-validity guard still applies within the range.
+ 		expect(XPathDate.parse("0021-02-30")).toBeNull();
+ 	});
++
++	it("drops the first two digits of a calculated five-digit year for %y", () => {
++		const calculated = toDateRounding(2_932_897);
++		if (!(calculated instanceof XPathDate)) {
++			throw new Error("Expected date(2932897) to return a date");
++		}
++		expect(xpathToString(calculated)).toBe("10000-01-01");
++		expect(formatCommCareDate(calculated, "%Y %y")).toEqual({
++			kind: "formatted",
++			text: "10000 000",
++		});
++	});
  });
  
-+export function wideClockFilter(width: number, lastWait = 0) {
-+	return eq(
-+		coalesce(
-+			mixedClock(1),
-+			...Array.from({ length: width }, (_, index) =>
-+				passThrough(
-+					term(datetimeLiteral("2026-01-15T06:00:00Z")),
-+					term(literal(index === width - 1 ? lastWait : 0)),
-+				),
-+			),
-+		),
-+		early,
-+	);
-+}
-+
- const local = datetimeCoerce(concat(text("2026-01-15T"), text("05:00:00")));
- const crossing = datetimeCoerce(concat(text("2026-01-15T"), text("01:00:00Z")));
- const stableClock = (clock: string) =>
-@@ -723,6 +738,8 @@ export const missingLeapFilters = {
- 	leapEquality: eq(missingLeapDay, february),
- 	leapText: eq(concat(missingLeapDay, text("")), literal("1500-02-28")),
- 	leapFormat: eq(formatDate(missingLeapDay, "%Y-%m-%d"), literal("1500-02-28")),
-+	leapTime: eq(formatDate(missingLeapDay, "%H:%M"), literal("00:00")),
-+	leapOffset: eq(formatDate(missingLeapDay, "%Z"), literal("Z")),
- };
- const matchesDay = switchCase(newYear, text("same"));
- const missingDay = switchCase(literal(null), text("blank"));
-@@ -832,6 +849,8 @@ export const instantProofFilters = {
- 			datetimeLiteral("1500-12-25T00:00:00Z"),
- 		),
- 		mixed: eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
-+		wideClock: wideClockFilter(5),
-+		wideNegative: wideClockFilter(5, -1),
- 	},
- };
- 
+ describe("formatTimezoneOffset", () => {
+diff --git a/lib/preview/xpath/dateFormatting.ts b/lib/preview/xpath/dateFormatting.ts
+index 16541ada4..106ba816b 100644
+--- a/lib/preview/xpath/dateFormatting.ts
++++ b/lib/preview/xpath/dateFormatting.ts
+@@ -105,7 +105,8 @@ function tokenValue(
+ 		case "Y":
+ 			return pad(fields.year, 4);
+ 		case "y":
+-			return pad(fields.year, 4).slice(-2);
++			// DateUtils.format drops the first two digits even past year 9999.
++			return pad(fields.year, 4).slice(2);
+ 		case "m":
+ 			return pad(fields.month, 2);
+ 		case "n":
 diff --git a/proof/native/core/InstantOrderingRuntimeTest.java b/proof/native/core/InstantOrderingRuntimeTest.java
-index 24dc0a95f..de98363a8 100644
+index de98363a8..613b6747f 100644
 --- a/proof/native/core/InstantOrderingRuntimeTest.java
 +++ b/proof/native/core/InstantOrderingRuntimeTest.java
-@@ -357,6 +357,8 @@ public class InstantOrderingRuntimeTest {
-         Map<String, String> failures = Map.of(
-             "leapRange", "converting 'null' to numeric",
-             "leapFormat", "converting unexpected type null to date",
-+            "leapTime", "converting unexpected type null to date",
-+            "leapOffset", "converting unexpected type null to date",
-             "leapText", "attempt to cast null value to string",
-             "leapEquality", "attempt to cast null value to string");
-         for (Map.Entry<String, String> entry : failures.entrySet()) {
-@@ -400,6 +402,7 @@ public class InstantOrderingRuntimeTest {
-                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
-             }
-             assertDraws(setup, "mixed clock", input.getString("mixed"), 23, null);
-+            assertDraws(setup, "wide clock", input.getString("wideClock"), 46, null);
-             // The reader parses the worker's clock, but fractional days
-             // use java.util.Date's JVM zone (UTC on Formplayer).
-             boolean fraction = LocalDate.of(2026, 1, 15).atTime(19, 0)
-@@ -445,6 +448,9 @@ public class InstantOrderingRuntimeTest {
-             XPathExpression negative = XPathParseTool.parseXPath(input.getString("negativeBeforeParse"));
-             assertThrows("the wait fails before format-date", IllegalArgumentException.class,
-                 () -> negative.eval(instance, context(instance, setup.clock)));
-+            XPathExpression lastWait = XPathParseTool.parseXPath(input.getString("wideNegative"));
-+            assertThrows("the last wait runs even when the first clock wins", IllegalArgumentException.class,
-+                () -> lastWait.eval(instance, context(instance, setup.clock)));
-             // Two draws each for the T, zone marker and day. The first %Z
-             // must reject pending before the next draw selects sleep(-1).
-             assertDraws(setup, "first offset parse", input.getString("invalidFirstOffset"), 8, "pending", true,
+@@ -26,6 +26,7 @@ import org.javarosa.core.model.instance.FormInstance;
+ import org.javarosa.core.model.instance.TreeElement;
+ import org.javarosa.core.model.utils.DateUtils;
+ import org.javarosa.core.model.utils.TimezoneProvider;
++import org.javarosa.xform.util.XFormAnswerDataSerializer;
+ import org.javarosa.xpath.XPathParseTool;
+ import org.javarosa.xpath.XPathTypeMismatchException;
+ import org.javarosa.xpath.expr.FunctionUtils;
+@@ -470,6 +471,12 @@ public class InstantOrderingRuntimeTest {
+                 assertDraws(setup, "typed historical day", input.getString("historicalMidnight"), 0, null);
+                 assertDraws(setup, "bare historical day", input.getString("historicalBareDay"), 0, null);
+                 assertDraws(setup, "historical day in text", input.getString("historicalDayText"), 0, null);
++                for (String name : new String[] {"shortYearText", "shortYearFormat",
++                        "shortYearEquality", "shortYearMidnight", "longYearFormat"}) {
++                    assertDraws(setup, name, input.getString(name), 0, null);
++                }
++                DateData day = new DateData(DateUtils.getDate(21, 6, 15));
++                assertEquals("21-06-15", new XFormAnswerDataSerializer().serializeAnswerData(day));
+                 for (String name : new String[] {"beforeNextDay", "afterDay", "onDay"}) {
+                     assertDraws(setup, name, input.getString(name), 0, null);
+                 }

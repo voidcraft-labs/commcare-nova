@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=b7e2ae6e0b47883a980e4a7ae886dce0b6c3b979
+          base=ea1b01d18575cbe347264eb173cd0e5bdf394fa0
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -39,14 +39,14 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=b7e2ae6e0b47883a980e4a7ae886dce0b6c3b979
+          base=ea1b01d18575cbe347264eb173cd0e5bdf394fa0
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "be66e2ef96d5bf6c48a1b3c1829ee12e6fb4de5a"
+          test "$(git write-tree)" = "3e906d3f376d6cee511e628280f71d05f1ab6289"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Reuse fallback decisions and local calendar fields in list calculations' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Keep the year printed by a calculated worker date' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -67,20 +67,86 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Record growth in the synthetic examples
+      - name: Check device clocks with the earlier implementation
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
-          sed -i '/for (const measure of \["blanks", "bytes"\]/i\  console.log("Fallback growth", JSON.stringify(sizes));' lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-          sed -i '/expect(query.sql.length, .*: SQL bytes/ i\ if (comparisons === 1 && query.sql.length > 12500) console.log("Date calculation", label, query.sql.length);' lib/case-store/sql/__tests__/operandBinding.test.ts
-      - name: Check operand counts, query size and clock results
+          candidate=$(git rev-parse HEAD)
+          git switch --detach "$candidate^"
+          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
+          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts lib/preview/xpath/__tests__/dateFormatting.test.ts lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts)
+          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
+          result=0
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a calculated year keeps|drops the first two digits|keeps a calculated short year|a restored calendar year keeps' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
+          test "$result" -eq 1
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
+          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
+      - name: Check clock fields and nested wait limits
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
           lib/case-store/sql/__tests__/operandBinding.test.ts
-          lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
+          lib/case-store/sql/__tests__/coreDayNumber.postgres.test.ts
+          lib/preview/xpath/__tests__/dateFormatting.test.ts
+          lib/commcare/__tests__/temporalPrintPaths.test.ts
           lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
+          lib/case-store/__tests__/followupTouch.postgres.test.ts
+          lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
           lib/case-store/sql/__tests__/readings.postgres.test.ts
           lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts
           lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts
+          lib/case-store/sql/__tests__/recordCoercions.postgres.test.ts
+          lib/preview/app-tests/__tests__/dataRefusal.postgres.test.ts
           lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+      - name: Check out the tested base before installing dependencies
+        run: |
+          set -euo pipefail
+          cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
+          base=ea1b01d18575cbe347264eb173cd0e5bdf394fa0
+          prior=$(git rev-parse HEAD)
+          git fetch --no-tags --depth=1 origin "$base"
+          git switch --detach "$base"
+          git config user.name "$(git show -s --format=%an "$prior")"
+          git config user.email "$(git show -s --format=%ae "$prior")"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Compare the selected clock with CommCare Core
+        if: ${{ !cancelled() }}
+        env:
+          PROOF_READERS: '0'
+          PROOF_OUT_DIR: ${{ runner.temp }}/retained-out
+        run: |
+          set -euo pipefail
+          git apply --index "$RUNNER_TEMP/changes.patch"
+          test "$(git write-tree)" = "3e906d3f376d6cee511e628280f71d05f1ab6289"
+          node proof/run.mjs --workers 1 proof/native/test_core_runtime.py -k "InstantOrderingRuntimeTest or RestoredCaseDayRuntimeTest"
+      - name: Seal the run's output
+        if: ${{ !cancelled() }}
+        id: seal
+        run: node proof/run.mjs --seal "$RUNNER_TEMP/retained-out"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        with:
+          name: retained
+          path: ${{ runner.temp }}/retained-out/
+          if-no-files-found: error
+          retention-days: 3
