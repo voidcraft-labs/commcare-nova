@@ -176,10 +176,10 @@ index 09dade1f8..85aff8ec4 100644
  		// A wall clock entered in Nairobi (+03:00).
  		["2026-01-02T12:30:00.000", "2026-01-02T09:30:00.000000Z"],
 diff --git a/lib/case-store/sql/CLAUDE.md b/lib/case-store/sql/CLAUDE.md
-index d7a0febe8..61a153257 100644
+index d7a0febe8..bc02a2ca7 100644
 --- a/lib/case-store/sql/CLAUDE.md
 +++ b/lib/case-store/sql/CLAUDE.md
-@@ -585,9 +585,14 @@ which occurrence of a repeated hour it holds. A clock field parses its
+@@ -585,9 +585,16 @@ which occurrence of a repeated hour it holds. A clock field parses its
  source before the next draw. An invalid date must fail before any later
  wait can run. Formatting a typed day or day number for a UTC midnight
  comparison uses Core's calendar, including before the Gregorian cutover.
@@ -190,7 +190,9 @@ index d7a0febe8..61a153257 100644
 +Core prints the year as an integer. A DateData case update sends that
 +same text. A literal or a restored custom date keeps its spelling, even
 +when selected by a branch or returned in Search results. Only the typed
-+read pads a short year for Postgres. The formatter pads the year to
++read pads a short year for Postgres. A Hidden Value verified as a
++calculated day follows that same rule when a case change reads it.
++The formatter pads the year to
 +at least four digits for `%Y` and drops the first two for `%y`.
 +Arithmetic and ordering use the absolute day. A held clock can display
 +a Julian leap day. When counting days,
@@ -282,10 +284,18 @@ index 45b993a7f..da5225753 100644
  			for (const number of [5, 2026, 1.5])
  				expectBounded(
 diff --git a/lib/case-store/sql/__tests__/readings.postgres.test.ts b/lib/case-store/sql/__tests__/readings.postgres.test.ts
-index 73af9ab32..20b640569 100644
+index 73af9ab32..e40a76a32 100644
 --- a/lib/case-store/sql/__tests__/readings.postgres.test.ts
 +++ b/lib/case-store/sql/__tests__/readings.postgres.test.ts
-@@ -46,12 +46,14 @@ import {
+@@ -22,6 +22,7 @@ import {
+ 	datetimeLiteral,
+ 	eq,
+ 	formatDate,
++	formField,
+ 	gt,
+ 	gte,
+ 	ifExpr,
+@@ -46,12 +47,14 @@ import {
  } from "@/lib/domain/expression/temporalType";
  import type { Expression } from "@/lib/domain/expression/types";
  import { proseText } from "@/lib/domain/prose";
@@ -300,7 +310,7 @@ index 73af9ab32..20b640569 100644
  	type ExpressionCompileContext,
  } from "../compileExpression";
  import { compilePredicate } from "../compilePredicate";
-@@ -802,6 +804,110 @@ for (const retained of [
+@@ -802,6 +805,151 @@ for (const retained of [
  	});
  }
  
@@ -408,11 +418,52 @@ index 73af9ab32..20b640569 100644
 +	}
 +});
 +
++test("a calculated form day compares with the case as written and still supports arithmetic", async ({db}) => {
++	const id = testUuid("calculated-visit-day");
++	const field = term(formField(id));
++	const original = term({...formField(id), spelling: "current"});
++	const observed = term(prop("visit", "observed"));
++	const selected = coalesce(field, term(dateLiteral("1999-06-15")));
++	const ctx: ExpressionCompileContext = {
++		...context(db, "UTC"),
++		formFieldCalculations: new Map([[id, dateCoerce(term(literal("0021-06-15")))]]),
++		formFieldHeld: new Map([[id, "date"]]),
++		originFormFieldHeld: new Map([[id, "date"]]),
++		formFieldTypes: new Map([[id, "date"]]),
++		bindings: {
++			viewerTimeZone: "UTC",
++			formFields: new Map([[id, "21-06-15"]]),
++			originFormFields: new Map([[id, "22-06-15"]]),
++			calculatedFieldClasses: new Map([[id, "date"]]),
++		},
++		devicePropertyTypes: {visit: {observed: "date"}},
++		caseTypeSchemas: new Map([["visit", {name: "visit", properties: [
++			{name: "observed", label: proseText("Observed"), data_type: "date"},
++		]}]]),
++	};
++	const label = concat(selected, term(literal("/")), original);
++	const tomorrow = formatDate(dateAdd(field, "days", term(literal(1))), "%Y-%m-%d");
++	const rows = await sql`select
++		${compilePredicate(eq(observed, field), ctx)} as direct,
++		${compilePredicate(eq(selected, observed), ctx)} as selected,
++		${compilePredicate(eq(observed, original), ctx)} as original,
++		${compilePredicate(eq(field, dateLiteral("0021-06-15")), ctx)} as padded,
++		${compileExpression(label, ctx)} as shown,
++		${compileExpression(tomorrow, ctx)} as tomorrow,
++		(${compileExpression(dateCoerce(field), ctx)})::text as typed
++		from jsonb_populate_record(null::cases, jsonb_build_object(
++			'case_type', 'visit', 'properties', jsonb_build_object('observed', '21-06-15'))) c`.execute(db);
++	expect(rows.rows).toEqual([{
++		direct: true, selected: true, original: false, padded: false,
++		shown: "21-06-15/22-06-15", tomorrow: "0021-06-16", typed: "0021-06-15",
++	}]);
++});
++
  test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
  	db,
  }) => {
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index 8945b2f2e..2e46ffc6f 100644
+index 8945b2f2e..79a6fbbb6 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -209,7 +209,7 @@ import {
@@ -424,7 +475,23 @@ index 8945b2f2e..2e46ffc6f 100644
  import { LIST_REPLAY_LIMIT, SLEEP_NEGATIVE } from "./sleepWait";
  import { UUID_TOO_LONG } from "./uuidLength";
  import { resolveViewerTimeZone, sqlViewerTimeZone } from "./viewerTimeZone";
-@@ -989,7 +989,7 @@ export function canReturnMultiSelect(
+@@ -343,8 +343,14 @@ export function compileExpression(
+ 	if (expr.kind === "call" && expr.fn === "cond")
+ 		return compileCond(expr.args, ctx);
+ 	switch (expr.kind) {
+-		case "term":
++		case "term": {
++			// PostgreSQL can interpret a two-digit year as a month. A
++			// typed read of DateData uses calendar fields, just as it
++			// does when reading the same day back from a case.
++			const answer = calculatedDayAnswer(expr, ctx);
++			if (answer !== undefined) return compileStoredDate(eb.val(answer), "device");
+ 			return compileTerm(expr.term, ctx);
++		}
+ 		case "today":
+ 			if (expr.clock === "project-space") {
+ 				const zone = ctx.bindings.projectTimeZone;
+@@ -989,7 +995,7 @@ export function canReturnMultiSelect(
  	expr: DomainExpression,
  	ctx: ExpressionCompileContext,
  ): boolean {
@@ -433,7 +500,7 @@ index 8945b2f2e..2e46ffc6f 100644
  }
  
  /** A quoted date or clock reaches the device as written. The storage
-@@ -1003,23 +1003,23 @@ function quotedTemporal(term: Literal) {
+@@ -1003,23 +1009,24 @@ function quotedTemporal(term: Literal) {
  	);
  }
  
@@ -461,11 +528,12 @@ index 8945b2f2e..2e46ffc6f 100644
  		);
  	if (expr.kind === "term" && expr.term.kind === "field")
 -		return holdsMultipleChoices(expr.term, ctx);
-+		return mode !== "stored-day" && holdsMultipleChoices(expr.term, ctx);
++		return (mode !== "choices" && calculatedDayAnswer(expr, ctx) !== undefined) ||
++			(mode !== "stored-day" && holdsMultipleChoices(expr.term, ctx));
  	if (expr.kind === "term" && expr.term.kind === "prop") {
  		if (
  			mode === "device-text" &&
-@@ -1027,18 +1027,25 @@ function returnsChoicesOrInstant(
+@@ -1027,18 +1034,25 @@ function returnsChoicesOrInstant(
  		)
  			return true;
  		const data = storedTextDataType(expr.term, ctx);
@@ -494,7 +562,16 @@ index 8945b2f2e..2e46ffc6f 100644
  	);
  }
  
-@@ -1238,8 +1245,12 @@ export function compileDeviceComparison(
+@@ -1150,6 +1164,8 @@ function deviceAnswerOrLiteral(
+ ): AliasableExpression<unknown> | undefined {
+ 	if (ctx.reading === "search" || expr.kind !== "term") return;
+ 	const term = expr.term;
++	const day = calculatedDayAnswer(expr, ctx);
++	if (day !== undefined) return sql`to_jsonb(${day}::text)`;
+ 	if (term.kind === "literal") {
+ 		if (term.value === null) return sql`null::jsonb`;
+ 		return typeof term.value === "number"
+@@ -1238,8 +1254,12 @@ export function compileDeviceComparison(
  ): Expression<SqlBool> | undefined {
  	if (ctx.reading === "search") return undefined;
  	const mixed = mixedCaseScalars(left, ctx) || mixedCaseScalars(right, ctx);
@@ -508,7 +585,7 @@ index 8945b2f2e..2e46ffc6f 100644
  	if (
  		!mixed &&
  		!calendar &&
-@@ -1257,6 +1268,21 @@ export function compileDeviceComparison(
+@@ -1257,6 +1277,21 @@ export function compileDeviceComparison(
  	const a = instantOperand(left, types);
  	const b = instantOperand(right, types);
  	const plan = comparisonPlan(operator === "=" ? "eq" : "lt", a, b);
@@ -530,7 +607,16 @@ index 8945b2f2e..2e46ffc6f 100644
  	if ((mixed || calendar) && plan === "bare")
  		return compileHeldComparison(left, operator, right, ctx);
  	// A restored day has no clock on the device. Keep the typed
-@@ -2030,7 +2056,7 @@ function compileCaseNodeTestValue(
+@@ -1826,6 +1861,8 @@ function heldComparisonText(
+ ): AliasableExpression<unknown> | undefined {
+ 	if (expr.kind === "term") {
+ 		const term = expr.term;
++		const answer = calculatedDayAnswer(expr, ctx);
++		if (answer !== undefined) return eb.val(answer);
+ 		if (term.kind === "literal" && typeof term.value === "string")
+ 			return eb.val(term.value);
+ 		if (term.kind === "table-column")
+@@ -2030,7 +2067,7 @@ function compileCaseNodeTestValue(
  				(d) =>
  					sql`case when ${d} = 'NaN' then jsonb_build_array(${d})
  						when ${unroundableDay(d)} then jsonb_build_object('unroundedDay', ${d})
@@ -539,7 +625,7 @@ index 8945b2f2e..2e46ffc6f 100644
  			);
  		const text = heldComparisonText(expr, ctx, scalar === "date");
  		if (text !== undefined) return sql`to_jsonb((${text})::text)`;
-@@ -2166,6 +2192,12 @@ function unroundableDay(day: AliasableExpression<unknown>) {
+@@ -2166,6 +2203,12 @@ function unroundableDay(day: AliasableExpression<unknown>) {
  	return sql`(right(${day}, 6) = '-02-29' and not pg_input_is_valid(${day}, 'date'))`;
  }
  
@@ -552,7 +638,16 @@ index 8945b2f2e..2e46ffc6f 100644
  /** A non-final fallback skips a day when dateAdd cannot rebuild midnight.
   * Preserve the original moment and the worker's offset through selection. */
  function fallbackDayClock(
-@@ -3030,6 +3062,8 @@ export function compileRecordColumnValue(
+@@ -2974,6 +3017,8 @@ export function compileReadingText(
+ 	expr: DomainExpression,
+ 	ctx: ExpressionCompileContext,
+ ): AliasableExpression<unknown> {
++	const answer = calculatedDayAnswer(expr, ctx);
++	if (answer !== undefined) return eb.cast(eb.val(answer), "text");
+ 	if (expr.kind === "call" && expr.fn === "sleep")
+ 		return compileSleep(expr.args, ctx, compileReadingText);
+ 	if (
+@@ -3030,6 +3075,8 @@ export function compileRecordColumnValue(
  ): AliasableExpression<unknown> {
  	const day = deviceCalculatedDayText(expr, ctx);
  	if (day !== undefined) return day;
@@ -561,7 +656,7 @@ index 8945b2f2e..2e46ffc6f 100644
  	return canReturnNumericCaseText(expr, ctx)
  		? caseScalarText(expr, ctx)
  		: compileExpression(expr, ctx);
-@@ -3144,7 +3178,7 @@ export function compileDeviceTextExpression(
+@@ -3144,7 +3191,7 @@ export function compileDeviceTextExpression(
  	if (
  		ctx.reading !== "search" &&
  		selectedValues(expr).some((value) =>
@@ -570,7 +665,7 @@ index 8945b2f2e..2e46ffc6f 100644
  		)
  	)
  		return caseScalarTextValue(selectedDeviceScalar(expr, ctx));
-@@ -3164,6 +3198,17 @@ export function compileDeviceTextExpression(
+@@ -3164,6 +3211,17 @@ export function compileDeviceTextExpression(
  		if (expr.term.data_type === "multi_select")
  			return caseScalarText(expr, ctx);
  	}
@@ -588,7 +683,7 @@ index 8945b2f2e..2e46ffc6f 100644
  	const compiled = compileReadingText(expr, ctx);
  	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
  	if (
-@@ -3211,6 +3256,19 @@ function keepsCalculatedNumberText(
+@@ -3211,6 +3269,22 @@ function keepsCalculatedNumberText(
  	);
  }
  
@@ -596,23 +691,26 @@ index 8945b2f2e..2e46ffc6f 100644
 + * calculated DateData with an integer year outside the storage spelling
 + * needs special treatment. A date question never receives this exception. */
 +function calculatedDayAnswer(expr: DomainExpression, ctx: ExpressionCompileContext) {
-+	if (ctx.submissionDateTimeBinding || expr.kind !== "term" ||
++	if (ctx.reading === "search" || expr.kind !== "term" ||
 +		expr.term.kind !== "field" || expr.term.filters || expr.term.role) return;
 +	const id = expr.term.uuid;
-+	if (ctx.bindings.calculatedFieldClasses?.get(id) !== "date" ||
++	const held = expr.term.spelling === "current" && ctx.originFormFieldHeld
++		? ctx.originFormFieldHeld.get(id)
++		: ctx.bindings.calculatedFieldClasses?.get(id);
++	if (held !== "date" ||
 +		!ctx.formFieldCalculations?.has(id)) return;
-+	const value = ctx.bindings.formFields?.get(id);
-+	if (typeof value === "string" && value.length !== 10 && value !== "" && !value.includes("T")) return value;
++	const value = formAnswersFor(expr.term, ctx.bindings)?.get(id);
++	if (typeof value === "string" && value.length !== 10 && /^[1-9]\d{0,5}-\d{2}-\d{2}$/.test(value)) return value;
 +}
 +
  /** Keep the source of a final case leaf when saving to a typed property.
   * A selection carries the chosen branch's provenance. Arithmetic, casts and
   * worker answers supply new values and undergo normal destination validation. */
-@@ -3220,7 +3278,21 @@ function compileCaseCopyWrite(
+@@ -3220,7 +3294,21 @@ function compileCaseCopyWrite(
  ): AliasableExpression<unknown> {
  	const bound = submittedBinding(expr, ctx);
  	if (bound) return bound;
-+	const answer = calculatedDayAnswer(expr, ctx);
++	const answer = ctx.submissionDateTimeBinding ? undefined : calculatedDayAnswer(expr, ctx);
 +	if (answer !== undefined) {
 +		const value = eb.cast(eb.val(answer), "text");
 +		return sql`case when ${compileStoredDate(value, "device")} is not null
@@ -630,7 +728,7 @@ index 8945b2f2e..2e46ffc6f 100644
  	if (text !== undefined) return eb.fn("to_jsonb", [text]);
  	if (expr.kind === "call" && expr.fn === "cond")
  		return compileCond(expr.args, ctx, compileCaseCopyWrite);
-@@ -3327,19 +3399,20 @@ export function compileSubmissionValue(
+@@ -3327,19 +3415,20 @@ export function compileSubmissionValue(
  	const outputContext = savedAsText
  		? { ...ctx, submissionLiteralText: true as const }
  		: ctx;
@@ -656,7 +754,7 @@ index 8945b2f2e..2e46ffc6f 100644
  			return compileCaseCopyWrite(expr, outputContext);
  	}
  	// A calculated answer already carries the lexical form written by Core's
-@@ -3411,7 +3484,7 @@ function submittedTextOutput(
+@@ -3411,7 +3500,7 @@ function submittedTextOutput(
  		return bindOnce(
  			"submitted_day",
  			deviceDayText(formattingDay(value, ctx)),
@@ -665,7 +763,16 @@ index 8945b2f2e..2e46ffc6f 100644
  		);
  	if (value.kind !== "term") return;
  	const term = value.term;
-@@ -5658,7 +5731,8 @@ function switchDispatch(
+@@ -3454,6 +3543,8 @@ function submittedTextOutput(
+ 			);
+ 	}
+ 	if (!ctx.submissionLiteralText) return;
++	const day = calculatedDayAnswer(value, ctx);
++	if (day !== undefined) return eb.cast(eb.val(day), "text");
+ 	if (ctx.submittedUpdateAnswer) {
+ 		const read = caseWriteValueField(value);
+ 		if (read?.link === false) {
+@@ -5658,7 +5749,8 @@ function switchDispatch(
  	if (selected !== undefined) return selected;
  	const held =
  		mixedCaseScalars(on, ctx) ||
@@ -675,7 +782,7 @@ index 8945b2f2e..2e46ffc6f 100644
  	if (ctx.caseDatumPosition !== undefined || held) {
  		const subject = () =>
  			compileCaseNodeTestValue(on, ctx, held ? "comparison" : undefined);
-@@ -6363,7 +6437,7 @@ function compileCommCareDateToken(
+@@ -6363,7 +6455,7 @@ function compileCommCareDateToken(
  		case "Y":
  			return calendar ? sql`left(${calendar},-4)` : toChar("YYYY");
  		case "y":
@@ -767,7 +874,7 @@ index 951f93666..57532695d 100644
  		missingComparisonDay: missingComparisonDay(0.25),
  		missingOffsetSign: missingOffsetSign(0.25),
 diff --git a/lib/preview/CLAUDE.md b/lib/preview/CLAUDE.md
-index 7b6b28d46..954161ac5 100644
+index 7b6b28d46..ebe1160e0 100644
 --- a/lib/preview/CLAUDE.md
 +++ b/lib/preview/CLAUDE.md
 @@ -42,7 +42,10 @@ Values a case change reads, the Hidden Values a property calculation uses
@@ -775,8 +882,8 @@ index 7b6b28d46..954161ac5 100644
  number or Boolean, even through a copy. It also includes a Hidden Value
  saved as an untyped answer or used to supply saved metadata, even if
 -it can return only a date or text. A Boolean and the text `0` can
-+it can return only a date or text. A calculated day that directly
-+supplies a property, including a selected branch, needs replay too.
++it can return only a date or text. A calculated calendar day read by
++a case change, including a condition, needs replay too.
 +Only a verified DateData may submit a year outside the usual four
 +digits. A Boolean and the text `0` can
  both submit `0` while only the Boolean tests false. A Hidden Value copying
@@ -793,22 +900,23 @@ index 7b6b28d46..954161ac5 100644
  ## Two `Child` / `Descendant` node types in the grammar
  
 diff --git a/lib/preview/engine/__tests__/workerHistoryReplay.test.ts b/lib/preview/engine/__tests__/workerHistoryReplay.test.ts
-index 96e6737dc..ceefcacd0 100644
+index 96e6737dc..3c3985375 100644
 --- a/lib/preview/engine/__tests__/workerHistoryReplay.test.ts
 +++ b/lib/preview/engine/__tests__/workerHistoryReplay.test.ts
-@@ -27,6 +27,7 @@ import {
+@@ -27,6 +27,8 @@ import {
  	and,
  	arith,
  	count,
 +	dateCoerce,
++	dateLiteral,
  	eq,
  	formatDate,
  	formField,
-@@ -2809,6 +2810,78 @@ it("replays no row added to a repeat the form hid at that step", async () => {
+@@ -2809,6 +2811,84 @@ it("replays no row added to a repeat the form hid at that step", async () => {
  	);
  }, 30_000);
  
-+it("replays a calculated date with a short year before saving it to a Date property", async () => {
++it.each(["write", "comparison"] as const)("replays a calculated date with a short year for a case %s", async (use) => {
 +	const visited = testUuid("replay-short-year");
 +	const visit = buildDoc(
 +		{
@@ -818,6 +926,7 @@ index 96e6737dc..ceefcacd0 100644
 +					name: "patient",
 +					properties: [
 +						{ name: "visited", label: "Visited", data_type: "date" },
++						{ name: "label", label: "Visit label", data_type: "text" },
 +					],
 +				},
 +			],
@@ -851,7 +960,12 @@ index 96e6737dc..ceefcacd0 100644
 +					caseType: "patient",
 +					target: { kind: "new" },
 +					name: term(literal("Visit")),
-+					writes: [{ property: "visited", value: term(formField(visited)) }],
++					writes: [use === "write"
++						? { property: "visited", value: term(formField(visited)) }
++						: { property: "label", value: ifExpr(
++							eq(formField(visited), dateLiteral("0021-06-15")),
++							term(literal("Padded")), term(literal("Other")),
++						) }],
 +				},
 +			];
 +		},
@@ -884,7 +998,7 @@ index 96e6737dc..ceefcacd0 100644
   * name with no slash, an `Area/Location` name, or a fixed offset. The replay
   * reads the same zone, so a value whose calendar day or hour depends on it
 diff --git a/lib/preview/engine/formWorkerHistory.ts b/lib/preview/engine/formWorkerHistory.ts
-index cc574a68d..528327d33 100644
+index cc574a68d..24b0fc431 100644
 --- a/lib/preview/engine/formWorkerHistory.ts
 +++ b/lib/preview/engine/formWorkerHistory.ts
 @@ -120,7 +120,8 @@ export function caseCalculationRoots(
@@ -892,30 +1006,28 @@ index cc574a68d..528327d33 100644
  		// A day calculation can share a date-and-time bind with text.
  		// Replay that choice before projecting the worker's local day.
 -		// A calculation known to return a Date needs no extra history.
-+		// A Date written directly to a case also needs its verified
-+		// spelling, handled below at the write rather than at every use.
++		// A calendar answer that can supply its own day text is handled
++		// separately below. A known timestamp needs no extra replay.
  		const ambiguousClock = () =>
  			field.held !== "date" &&
  			fieldValueType(
-@@ -204,6 +205,18 @@ export function caseCalculationRoots(
- 	}
- 	for (const operation of doc.forms[formUuid].caseOperations ?? []) {
- 		for (const write of operation.writes ?? []) {
-+			// DateData can submit a year with fewer or more than four
-+			// digits. Only replay can establish that a Hidden Value really
-+			// calculated that answer. Conditions and format-date inputs
-+			// don't supply a final day, so leave them out.
-+			visitAssignmentOutputs(write.value, [], (output) => {
-+				const read = caseWriteValueField(output);
-+				if (read?.link !== false || !consumedFields.has(read.field)) return;
-+				const field = fields.get(read.field);
-+				if (field?.hiddenValueSource === "calculate" &&
-+					(field.held === "date" || field.type === "date"))
-+					roots.add(read.field);
-+			});
- 			const calculation = caseWriteNumberText(
- 				write.value,
- 				(uuid) => fields.get(uuid)?.type,
+@@ -193,11 +194,16 @@ export function caseCalculationRoots(
+ 	};
+ 	for (const uuid of consumedFields) {
+ 		const field = fields.get(uuid);
++		// A DateData can submit a year outside four digits. Verify
++		// that text and its class whether the change copies the answer
++		// or compares it with a case value before choosing what to save.
+ 		if (
+ 			field?.kind === "hidden" &&
+ 			(saved.has(uuid) ||
+ 				field.type === "decimal" ||
+ 				field.type === "int" ||
++				(field.hiddenValueSource === "calculate" &&
++					(field.type === "date" || (field.held === "date" && field.type !== "datetime"))) ||
+ 				needsAnswerClass(uuid))
+ 		)
+ 			roots.add(uuid);
 diff --git a/lib/preview/xpath/__tests__/dateFormatting.test.ts b/lib/preview/xpath/__tests__/dateFormatting.test.ts
 index 468f2a88d..45079297a 100644
 --- a/lib/preview/xpath/__tests__/dateFormatting.test.ts
