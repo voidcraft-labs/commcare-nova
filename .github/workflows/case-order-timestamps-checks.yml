@@ -16,6 +16,8 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
+          test "$(git rev-parse HEAD^)" = 5d7eb1b0890b81344f263127b5805b246ae420c1
+          git show HEAD^:.github/topic-changes.patch > "$RUNNER_TEMP/prior.patch"
           base=f95550956075f11e5edee0f74429d7215fe04462
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
@@ -41,7 +43,7 @@ jobs:
           set -euo pipefail
           base=f95550956075f11e5edee0f74429d7215fe04462
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "87a80648bf5cc819a03e117327efb3b40c782c8e"
+          test "$(git write-tree)" = "21f04b0dcc84cf14c783c10d6662ddb7b5a40cfa"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,10 +76,12 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          paths=(lib/preview/engine/__tests__/formWorkerHistory.test.ts)
+          git apply --index "$RUNNER_TEMP/prior.patch"
+          test "$(git write-tree)" = 87a80648bf5cc819a03e117327efb3b40c782c8e
+          paths=(lib/preview/engine/__tests__/formWorkerHistory.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'checks the source of a copied day' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'checks the source of a copied day|replays a calculated date with a short year' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"

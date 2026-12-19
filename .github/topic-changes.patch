@@ -1,8 +1,8 @@
 diff --git a/lib/preview/CLAUDE.md b/lib/preview/CLAUDE.md
-index ebe1160e0..35b8edebe 100644
+index ebe1160e0..c7ca49726 100644
 --- a/lib/preview/CLAUDE.md
 +++ b/lib/preview/CLAUDE.md
-@@ -43,7 +43,9 @@ as numeric operands and any calculated Hidden Value that can return a
+@@ -43,7 +43,11 @@ as numeric operands and any calculated Hidden Value that can return a
  number or Boolean, even through a copy. It also includes a Hidden Value
  saved as an untyped answer or used to supply saved metadata, even if
  it can return only a date or text. A calculated calendar day read by
@@ -10,11 +10,13 @@ index ebe1160e0..35b8edebe 100644
 +a case change, including a condition, needs replay when its year can
 +come from the calculation. Reading only today's date or the current
 +time, even through a copy, needs no extra history for the year.
++Follow a copied day through intermediate date and time bindings.
++Each source is checked at most once for each of those uses.
  Only a verified DateData may submit a year outside the usual four
  digits. A Boolean and the text `0` can
  both submit `0` while only the Boolean tests false. A Hidden Value copying
 diff --git a/lib/preview/engine/__tests__/formWorkerHistory.test.ts b/lib/preview/engine/__tests__/formWorkerHistory.test.ts
-index a51311ac8..fbee61264 100644
+index a51311ac8..f17db1fe4 100644
 --- a/lib/preview/engine/__tests__/formWorkerHistory.test.ts
 +++ b/lib/preview/engine/__tests__/formWorkerHistory.test.ts
 @@ -4,11 +4,14 @@ import { buildDoc } from "@/lib/__tests__/docHelpers";
@@ -32,11 +34,11 @@ index a51311ac8..fbee61264 100644
  } from "@/lib/domain/expression";
  import type { SubmissionMutation } from "../caseDataBindingTypes";
  import { operationFormFieldRefs } from "../caseOperationInputs";
-@@ -222,6 +225,31 @@ it.each([
+@@ -222,6 +225,34 @@ it.each([
  	},
  );
  
-+it.each([false, true])("checks the source of a copied day when a branch can supply a calendar date (%s)", (calculated) => {
++it.each([[false, false], [true, false], [false, true], [true, true]] as const)("checks the source of a copied day (variable day %s, timestamp source %s)", (calculated, clock) => {
 +	const form = testUuid("day-comparison");
 +	const name = testUuid("name");
 +	const source = testUuid("day-source");
@@ -48,27 +50,123 @@ index a51311ac8..fbee61264 100644
 +			closeCondition: eq(formField(copy), dateLiteral("0021-06-15")),
 +			fields: [
 +				{uuid: name, kind: "text", id: "name"},
-+				{uuid: source, kind: "hidden", id: "day_source", calculate:
++				{uuid: source, kind: "hidden", id: "day_source", ...(clock && {answerType: "datetime" as const}), calculate:
 +					ifExpr(eq(formField(name), literal("Ada")), today(),
 +						calculated ? dateCoerce(term(literal("0021-06-15"))) : today())},
-+				{uuid: copy, kind: "hidden", id: "day_copy", calculate: term(formField(source))},
++				{uuid: copy, kind: "hidden", id: "day_copy", answerType: "date", calculate: term(formField(source))},
 +			],
 +		}]}],
 +	});
 +	expect(formNeedsWorkerHistory(doc, form)).toBe(calculated);
-+	expect(caseCalculationRoots(doc, form, new Set([copy]))).toEqual(
-+		new Set(calculated ? [copy] : []),
-+	);
++	// Reading the original timestamp first must not hide a later day use.
++	for (const order of [[source, copy], [copy, source]]) {
++		expect(caseCalculationRoots(doc, form, new Set(order))).toEqual(
++			new Set(calculated ? clock ? [copy] : [copy, source] : []),
++		);
++	}
 +});
 +
  it("keeps a narrative's complete edit history within the form submission body limit", () => {
  	const path = "/data/visits[0]/worker_narrative";
  	const narrative = "Visit detail 😀 ".repeat(200);
+diff --git a/lib/preview/engine/__tests__/workerHistoryReplay.test.ts b/lib/preview/engine/__tests__/workerHistoryReplay.test.ts
+index c72bc88c1..372f6558b 100644
+--- a/lib/preview/engine/__tests__/workerHistoryReplay.test.ts
++++ b/lib/preview/engine/__tests__/workerHistoryReplay.test.ts
+@@ -2811,10 +2811,12 @@ it("replays no row added to a repeat the form hid at that step", async () => {
+ 	);
+ }, 30_000);
+ 
+-it.each(["write", "comparison"] as const)(
++it.each(["write", "comparison", "copy"] as const)(
+ 	"replays a calculated date with a short year for a case %s",
+ 	async (use) => {
+ 		const visited = testUuid("replay-short-year");
++		const clock = testUuid("replay-short-year-clock");
++		const day = dateCoerce(term(literal("0021-06-15")));
+ 		const visit = buildDoc(
+ 			{
+ 				appId: "worker-history-replay",
+@@ -2836,11 +2838,16 @@ it.each(["write", "comparison"] as const)(
+ 								name: "Record a visit",
+ 								type: "survey",
+ 								fields: [
++									...(use === "copy" ? [{
++										uuid: clock, kind: "hidden" as const, id: "clock",
++										answerType: "datetime" as const, calculate: day,
++									}] : []),
+ 									{
+ 										uuid: visited,
+ 										kind: "hidden",
+ 										id: "visited",
+-										calculate: dateCoerce(term(literal("0021-06-15"))),
++										...(use === "copy" && {answerType: "date" as const}),
++										calculate: use === "copy" ? term(formField(clock)) : day,
+ 									},
+ 								],
+ 							},
+@@ -2858,7 +2865,7 @@ it.each(["write", "comparison"] as const)(
+ 						target: { kind: "new" },
+ 						name: term(literal("Visit")),
+ 						writes: [
+-							use === "write"
++							use !== "comparison"
+ 								? { property: "visited", value: term(formField(visited)) }
+ 								: {
+ 										property: "label",
+@@ -2873,11 +2880,12 @@ it.each(["write", "comparison"] as const)(
+ 				];
+ 			},
+ 		);
++		expect(runValidation(visit, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+ 		const device = webAppsDevice();
+ 		const mutation = await recordEntry(device, async () => {}, visit);
+ 		const answers = mutation.operationAnswers;
+ 		if (!answers) throw new Error("Expected the visit's submitted answers.");
+-		expect(answers.root).toEqual([
++		expect(answers.root.filter(answer => answer.fieldUuid === visited)).toEqual([
+ 			{ fieldUuid: visited, value: "21-06-15", calculatedClass: "date" },
+ 		]);
+ 		const { program } = await submitted(device, mutation, visit);
+@@ -2891,10 +2899,7 @@ it.each(["write", "comparison"] as const)(
+ 			...mutation,
+ 			operationAnswers: {
+ 				...answers,
+-				root: answers.root.map((answer) => ({
+-					...answer,
+-					value: "0021-06-15",
+-				})),
++				root: answers.root.map((answer) => answer.fieldUuid === visited ? { ...answer, value: "0021-06-15" } : answer),
+ 			},
+ 		};
+ 		await expect(submitted(device, changed, visit)).rejects.toThrow(CALCULATED);
 diff --git a/lib/preview/engine/formWorkerHistory.ts b/lib/preview/engine/formWorkerHistory.ts
-index 10d7ebc96..fcd093ae2 100644
+index 10d7ebc96..d36f84be9 100644
 --- a/lib/preview/engine/formWorkerHistory.ts
 +++ b/lib/preview/engine/formWorkerHistory.ts
-@@ -120,8 +120,6 @@ export function caseCalculationRoots(
+@@ -108,20 +108,25 @@ export function caseCalculationRoots(
+ 	const { fields } = form;
+ 	const saved = savedCalculationSources(doc, doc.forms[formUuid]);
+ 	const requiresReplay = new Map<Uuid, boolean>();
+-	const needsAnswerClass = (uuid: Uuid): boolean => {
++	const requiresDayReplay = new Map<Uuid, boolean>();
++	const needsAnswerClass = (uuid: Uuid, copiedAsDay = false): boolean => {
+ 		const field = fields.get(uuid);
+ 		if (field?.held === "number" || field?.held === "boolean") return true;
+ 		if (field?.hiddenValueSource !== "calculate") return false;
+-		const cached = requiresReplay.get(uuid);
++		// A Hidden Value bound as a timestamp may also supply a day
++		// through another calculation. Keep the two uses independent
++		// and visit each at most once, even through a chain of copies.
++		const dayText = copiedAsDay || field.type === "date" ||
++			(field.held === "date" && field.type !== "datetime");
++		const cache = dayText ? requiresDayReplay : requiresReplay;
++		const cached = cache.get(uuid);
+ 		if (cached !== undefined) return cached;
+-		requiresReplay.set(uuid, false);
++		cache.set(uuid, false);
+ 		const ref = { entity: "field", uuid, slot: "calculate" } as const;
+ 		const calculation = form.expressionAt(ref);
  		if (!calculation) return false;
  		// A day calculation can share a date-and-time bind with text.
  		// Replay that choice before projecting the worker's local day.
@@ -77,37 +175,30 @@ index 10d7ebc96..fcd093ae2 100644
  		const ambiguousClock = () =>
  			field.held !== "date" &&
  			fieldValueType(
-@@ -129,15 +127,23 @@ export function caseCalculationRoots(
- 				effectiveCaseTypes(doc),
- 				fieldCaseWriteViews(doc, uuid),
- 			) === "datetime";
-+		// DateData can submit a year outside four digits. Check the
-+		// calculation that supplied it, whether a case change copies
-+		// the day or compares it before choosing what to save. Reading
-+		// the current clock alone doesn't require this extra history.
-+		const dayText = field.type === "date" ||
-+			(field.held === "date" && field.type !== "datetime");
- 		let context: ExpressionContext | undefined;
- 		let found = false;
- 		const inspect = (value: Expression) => {
+@@ -135,9 +140,11 @@ export function caseCalculationRoots(
  			visitAssignmentOutputs(value, [], (output) => {
  				if (found) return;
  				if (output.kind === "term" && output.term.kind === "field") {
 +					const source = fields.get(output.term.uuid);
  					found =
- 						needsAnswerClass(output.term.uuid) ||
+-						needsAnswerClass(output.term.uuid) ||
 -						(fields.get(output.term.uuid)?.held === "date" && ambiguousClock());
++						needsAnswerClass(output.term.uuid, dayText) ||
 +						(source?.held === "date" && (ambiguousClock() ||
 +							(dayText && source.hiddenValueSource !== "calculate")));
  					return;
  				}
  				if (output.kind === "term" && output.term.kind === "form-node") {
-@@ -178,14 +184,18 @@ export function caseCalculationRoots(
+@@ -176,35 +183,35 @@ export function caseCalculationRoots(
+ 						return;
+ 					}
  				}
++				// DateData can submit a year outside four digits. A direct
++				// reading of the current clock needs no history for that.
++				const variableDay = dayText && output.kind !== "today" && output.kind !== "now";
  				// The whole calculation already has its class in the form
  				// facts. Only its alternatives need typing individually.
 -				if (output === calculation) return;
-+				const variableDay = dayText && output.kind !== "today" && output.kind !== "now";
 +				if (output === calculation) {
 +					found = variableDay;
 +					return;
@@ -123,7 +214,9 @@ index 10d7ebc96..fcd093ae2 100644
  			});
  		};
  		inspect(calculation);
-@@ -194,17 +204,11 @@ export function caseCalculationRoots(
+-		requiresReplay.set(uuid, found);
++		cache.set(uuid, found);
+ 		return found;
  	};
  	for (const uuid of consumedFields) {
  		const field = fields.get(uuid);
