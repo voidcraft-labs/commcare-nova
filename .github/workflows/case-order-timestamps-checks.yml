@@ -16,7 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           cp .github/topic-changes.patch "$RUNNER_TEMP/changes.patch"
-          base=ea1b01d18575cbe347264eb173cd0e5bdf394fa0
+          base=f95550956075f11e5edee0f74429d7215fe04462
           prior=$(git rev-parse HEAD)
           git fetch --no-tags --depth=1 origin "$base"
           git switch --detach "$base"
@@ -39,14 +39,14 @@ jobs:
         id: candidate
         run: |
           set -euo pipefail
-          base=ea1b01d18575cbe347264eb173cd0e5bdf394fa0
+          base=f95550956075f11e5edee0f74429d7215fe04462
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "cdeae0f2973515d1fab07ff8820b1e8c53168f6a"
+          test "$(git write-tree)" = "87a80648bf5cc819a03e117327efb3b40c782c8e"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Keep the year printed by a calculated worker date' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Keep ordinary clock answers out of calendar replay' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -74,31 +74,20 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts lib/preview/xpath/__tests__/dateFormatting.test.ts lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts)
+          paths=(lib/preview/engine/__tests__/formWorkerHistory.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a calculated form day compares|replays a calculated date with a short' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'checks the source of a copied day' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'a calculated form day compares' "$RUNNER_TEMP/earlier.log"
+          grep -q 'checks the source of a copied day' "$RUNNER_TEMP/earlier.log"
       - name: Check clock fields and nested wait limits
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/case-store/sql/__tests__/operandBinding.test.ts
-          lib/case-store/sql/__tests__/coreDayNumber.postgres.test.ts
-          lib/preview/xpath/__tests__/dateFormatting.test.ts
           lib/preview/engine/__tests__/formWorkerHistory.test.ts
           lib/preview/engine/__tests__/workerHistoryReplay.test.ts
-          lib/case-store/sql/__tests__/functionVectors.postgres.test.ts
-          lib/commcare/__tests__/temporalPrintPaths.test.ts
-          lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-          lib/case-store/__tests__/followupTouch.postgres.test.ts
-          lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
+          lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
           lib/case-store/sql/__tests__/readings.postgres.test.ts
-          lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts
-          lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts
-          lib/case-store/sql/__tests__/recordCoercions.postgres.test.ts
-          lib/preview/app-tests/__tests__/dataRefusal.postgres.test.ts
-          lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
+          lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
