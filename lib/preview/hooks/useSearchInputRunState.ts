@@ -15,11 +15,14 @@ import {
 	type SearchInputDef,
 	searchAddressReceiverSources,
 	searchChoiceExpressions,
+	searchInputScreenExpressions,
 	searchPromptStartingExpression,
 	type Uuid,
 } from "@/lib/domain";
+import type { Expression } from "@/lib/domain/expression";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { PLATFORMS } from "@/lib/domain/platforms";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { PreviewDataRefusal, readPreviewScreen } from "../engine/dataRefusal";
 import {
 	awaitsPreviewIdentity,
@@ -130,40 +133,55 @@ const DEFAULT_RULES = previewPlatformRules(
 );
 
 /** A Search press, Clear and the arrival of Results all rebuild the route's
- * answer map and form command. Only a queried choice reads earlier answers.
+ * answer map and form command. Choices, checks and the device's request
+ * guards can all read answers from a completed named Search.
  * A named field reads its own value, while a collection reads the entire
  * record in order, including explicitly blank answers. */
-function useOpeningEnvironment(
-	scopeKey: string,
+export function useEarlierSearchAnswers(
 	environment: PreviewSearchEnvironment,
 	inputs: readonly SearchInputDef[],
 	keepsAnswers: boolean,
+	condition: Expression | undefined,
+	includeChoices: boolean,
 ) {
-	const { doc, earlierSearchAnswers, searchFormCommand } = environment;
+	const { doc, earlierSearchAnswers, moduleUuid } = environment;
+	const filters = doc.modules[moduleUuid]?.caseListConfig?.searchFilters;
 	const suppliers = useMemo(() => {
 		if (!keepsAnswers) return [];
 		const reads = new Map<Uuid, Set<Uuid> | "all">();
+		const include = (expression: Expression) => {
+			walkExpressionTerms(expression, (ref) => {
+				if (
+					(ref.kind !== "input" && ref.kind !== "search-field-nodes") ||
+					ref.supplier === undefined
+				)
+					return;
+				const fields = reads.get(ref.supplier);
+				if (fields === "all") return;
+				if (ref.kind === "search-field-nodes") {
+					// The whole collection already includes every named read.
+					reads.set(ref.supplier, "all");
+					return;
+				}
+				if (fields) fields.add(ref.searchInputUuid);
+				else reads.set(ref.supplier, new Set([ref.searchInputUuid]));
+			});
+		};
 		for (const field of inputs) {
-			if (!("options" in field) || field.options.kind !== "query") continue;
-			for (const expression of searchChoiceExpressions(field.options)) {
-				walkExpressionTerms(expression, (ref) => {
-					if (
-						(ref.kind !== "input" && ref.kind !== "search-field-nodes") ||
-						ref.supplier === undefined
-					)
-						return;
-					const fields = reads.get(ref.supplier);
-					if (fields === "all") return;
-					if (ref.kind === "search-field-nodes") {
-						// The whole collection already includes every named read.
-						reads.set(ref.supplier, "all");
-						return;
-					}
-					if (fields) fields.add(ref.searchInputUuid);
-					else reads.set(ref.supplier, new Set([ref.searchInputUuid]));
-				});
-			}
+			if (
+				includeChoices &&
+				"options" in field &&
+				field.options.kind === "query"
+			)
+				for (const expression of searchChoiceExpressions(field.options))
+					include(expression);
+			for (const check of searchInputScreenExpressions(field))
+				include(check.predicate);
+			if (field.kind === "advanced") include(field.predicate);
 		}
+		if (condition) include(condition);
+		for (const filter of filters ?? [])
+			if ("value" in filter) include(filter.value);
 		return Array.from(reads, ([supplier, fields]) => {
 			if (fields === "all") return { supplier, fields: undefined };
 			const source = doc.modules[supplier]?.caseListConfig;
@@ -172,8 +190,8 @@ function useOpeningEnvironment(
 			);
 			return { supplier, fields: Array.from(fields, (id) => names.get(id)) };
 		});
-	}, [doc, inputs, keepsAnswers]);
-	const choiceAnswers = useMemo(
+	}, [doc, inputs, keepsAnswers, condition, filters, includeChoices]);
+	const earlierValues = useMemo(
 		() =>
 			JSON.stringify(
 				suppliers.map(({ supplier, fields }) => {
@@ -191,9 +209,31 @@ function useOpeningEnvironment(
 			),
 		[earlierSearchAnswers, suppliers],
 	);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only the answer values identified above reach the check.
+	return useMemo(
+		() => (suppliers.length ? earlierSearchAnswers : undefined),
+		[suppliers, earlierValues],
+	);
+}
+
+function useOpeningEnvironment(
+	scopeKey: string,
+	environment: PreviewSearchEnvironment,
+	inputs: readonly SearchInputDef[],
+	keepsAnswers: boolean,
+	config: Module["caseListConfig"],
+) {
+	const { doc, searchFormCommand } = environment;
+	const earlierSearchAnswers = useEarlierSearchAnswers(
+		environment,
+		inputs,
+		keepsAnswers,
+		searchConditionOf(config),
+		true,
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the route contributes the values above and the form's two identities.
 	return useMemo(
-		() => environment,
+		() => ({ ...environment, earlierSearchAnswers }),
 		[
 			scopeKey,
 			doc,
@@ -206,7 +246,7 @@ function useOpeningEnvironment(
 			environment.installationProfileUuid,
 			searchFormCommand?.module,
 			searchFormCommand?.form,
-			choiceAnswers,
+			earlierSearchAnswers,
 		],
 	);
 }
@@ -244,14 +284,17 @@ export function useSearchInputRunState(args: {
 	 * session still waiting for its worker, or for the lookup data those
 	 * reads read, is read not at all. */
 	const waitingForWorker = awaitsPreviewIdentity(args.session);
+	const menu =
+		args.projectedModule ??
+		args.environment.doc.modules[args.environment.moduleUuid];
 	const environment = useOpeningEnvironment(
 		args.scopeKey,
 		args.environment,
 		args.searchInputs,
 		args.session.keepsSearchAnswersAfterQuery !== false,
+		menu?.caseListConfig,
 	);
 	const { doc, moduleUuid } = environment;
-	const menu = args.projectedModule ?? doc.modules[moduleUuid];
 	const rules = args.rules ?? DEFAULT_RULES;
 	const drawnInputs = useMemo(
 		() => drawnSearchInputs(args.searchInputs, rules),

@@ -105,6 +105,7 @@ import {
 	type SearchInputDef,
 	searchInputRequestKey,
 	searchInputRuntimeValueType,
+	searchPromptStartingExpression,
 } from "../modules";
 import {
 	type LocationProperty,
@@ -136,6 +137,7 @@ import { userPropertySlugsByUuid } from "../users";
 import type { Uuid } from "../uuid";
 import { formField, term } from "./builders";
 import { expressionChildren } from "./children";
+import { fixedChoiceText } from "./choiceValue";
 import type { FormNodeGraph } from "./formNodes";
 import {
 	type FormStructure,
@@ -635,6 +637,8 @@ export interface ExpressionContext {
 	readonly searchResultsName?: string;
 	/** Completed inline queries whose answers remain visible on this Search. */
 	readonly searchChoiceSuppliers?: ReadonlyMap<Uuid, string>;
+	/** Core can evaluate this validation while initializing the Search. */
+	readonly validatesOnSearchOpening?: true;
 	/** The query instance a companion formula can read when its result list is open. */
 	readonly companionSearchStorage?: "results" | `results:${string}`;
 	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
@@ -1855,6 +1859,7 @@ function resolveSlotContext(
 	let profile: SlotProfile;
 	let companionSearchStorage: ExpressionContext["companionSearchStorage"];
 	let searchChoiceSuppliers: ExpressionContext["searchChoiceSuppliers"];
+	let validatesOnSearchOpening = false;
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
 	let projectedNode: ExpressionContext["projectedNode"];
@@ -2370,6 +2375,17 @@ function resolveSlotContext(
 			searchInputUuid !== undefined
 				? caseListMemberOf(module.caseListConfig?.searchInputs, searchInputUuid)
 				: undefined;
+		if (slot.slot === "search_input_validation_rule" && input) {
+			const start = searchPromptStartingExpression(input);
+			validatesOnSearchOpening =
+				start !== undefined &&
+				fixedChoiceText(start) !== "" &&
+				!(
+					start.kind === "term" &&
+					start.term.kind === "literal" &&
+					start.term.value === null
+				);
+		}
 		if (
 			"member" in slot &&
 			"searchInputUuid" in slot.member &&
@@ -2819,6 +2835,9 @@ function resolveSlotContext(
 			}),
 		...(companionSearchStorage !== undefined && { companionSearchStorage }),
 		...(searchChoiceSuppliers?.size && { searchChoiceSuppliers }),
+		...(validatesOnSearchOpening && {
+			validatesOnSearchOpening: true as const,
+		}),
 		...(lookupCountSource && { caseListLookupCountSource: lookupCountSource }),
 		...(slot.entity === "module" &&
 			slot.slot === "case_detail_tab_condition" &&

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import {
@@ -10,8 +10,12 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain/modules";
 import { contentRunsOn } from "@/lib/domain/platformUses";
+import * as projections from "../../../formLinkProjection";
+import * as placements from "../../../suite/case-list/inlineResultPropertyPlacements";
 import { moduleCaseListOrderPlan } from "../../../suite/case-list/orderPlanOptions";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import * as candidates from "../../candidate";
+import { heldAppOf } from "../../held";
 import { readHqApp } from "../../index";
 import { sameXPathText } from "../../syntaxCompare";
 import { uuid } from "./fixtures";
@@ -130,6 +134,134 @@ async function readAnswers(
 	expect(result.defects).toEqual([]);
 	return result;
 }
+
+it("settles projected properties and separate sort targets in batches across menus", async () => {
+	async function count(size: number) {
+		const source = buildDoc({
+			caseTypes: [
+				{
+					name: "client",
+					properties: [
+						{ name: "village", label: "Village", data_type: "text" },
+						{ name: "dob", label: "Born", data_type: "date" },
+					],
+				},
+			],
+			modules: Array.from({ length: size }, (_, index) => {
+				const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+				list.searchInputs.push(
+					simpleSearchInputDef(
+						uuid(index + 1),
+						"village",
+						"Village",
+						"text",
+						"village",
+					),
+				);
+				return {
+					name: `Clients ${index}`,
+					caseType: "client",
+					caseListConfig: list,
+					caseSearchConfig: { formsReadSearch: true },
+					forms: [
+						{
+							name: "Visit",
+							type: "followup" as const,
+							fields: [{ id: "note", kind: "text" as const }],
+						},
+					],
+				};
+			}),
+		});
+		const body = exportedBody(source, {
+			root: { cloudcare_enabled: true },
+		}) as AppJson;
+		const born =
+			"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/dob";
+		for (const {
+			case_details: { short },
+		} of body.modules) {
+			for (const [field, label] of [
+				[guarded, "First"],
+				[village, "Second"],
+				[born, "Born"],
+			])
+				short.columns.push({
+					...short.columns[0],
+					field,
+					header: { en: label },
+					useXpathExpression: true,
+				});
+			short.sort_elements = [1, 2, 3].map(positionalSort);
+		}
+		const input = await inputFor(body, {
+			held: heldAppOf(source),
+			recordDialect: recordDialectRoundTrip,
+		});
+		const proposals = vi.spyOn(candidates, "withCandidate");
+		const entries = vi.spyOn(projections, "entrySessionDatums");
+		const routes = vi.spyOn(
+			placements,
+			"inlineResultPropertyPlacementsSupported",
+		);
+		let changes = 0;
+		let visits = 0;
+		try {
+			const result = readHqApp(input, {
+				onStage() {
+					// Observe the real stage checking the inline routes, without
+					// depending on a stage number or timing a busy CI worker.
+					if (routes.mock.calls.length) {
+						visits += entries.mock.calls.length;
+						for (const [index, proposal] of proposals.mock.results.entries())
+							if (
+								proposal.type === "return" &&
+								proposal.value.modules !==
+									proposals.mock.calls[index][0].modules
+							)
+								changes++;
+					}
+					proposals.mockClear();
+					entries.mockClear();
+					routes.mockClear();
+				},
+			});
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const { doc } = result.draft;
+			expect(doc.moduleOrder).toHaveLength(size);
+			for (const id of doc.moduleOrder) {
+				const menu = doc.modules[id];
+				expect(menu.caseListConfig?.columns.slice(1)).toMatchObject([
+					{ header: "First" },
+					{ header: "Second", separateSortGroup: 1 },
+					{
+						header: "Born",
+						searchResultCalculation: {
+							expression: { kind: "project", value: { property: "dob" } },
+						},
+					},
+				]);
+				expect(
+					moduleCaseListOrderPlan(menu, doc, true).authored.map(
+						({ landsOn }) => landsOn,
+					),
+				).toEqual([1, 2, 3]);
+			}
+			return { changes, visits };
+		} finally {
+			routes.mockRestore();
+			entries.mockRestore();
+			proposals.mockRestore();
+		}
+	}
+	const one = await count(1);
+	expect(one.changes).toBeGreaterThan(0);
+	expect(one.visits).toBeGreaterThan(0);
+	const many = await count(12);
+	expect(many.changes).toBe(one.changes);
+	expect(many.visits).toBeLessThanOrEqual(one.visits * 12);
+});
 
 it.each([
 	["the sorted answer", guarded, village, [2]],

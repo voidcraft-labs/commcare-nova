@@ -752,7 +752,8 @@ export function compileExpression(
 			}
 			if (expr.kind === "call" && expr.fn === "string-length") {
 				const selected = printedColumnChoice(expr.args[0], ctx, true);
-				if (selected) return sql<number>`octet_length(${selected}) / 2`;
+				if (selected)
+					return sql<number>`coalesce(octet_length(${selected}) / 2, 0)`;
 				if (carriesCaseUtf16(expr.args[0]))
 					return sql<number>`coalesce(octet_length(${compileCaseUtf16(expr.args[0], ctx)}) / 2, 0)`;
 				const value =

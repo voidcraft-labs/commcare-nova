@@ -24,15 +24,20 @@ export async function listAppTestsAction(appId: string) {
 	return listAppTests(await scope(appId));
 }
 
+export type AppTestEvidence = Awaited<ReturnType<typeof readAppTestSteps>>;
+
 export async function readAppTestAction(
 	appId: string,
 	testId: string,
 	window: AppTestReadWindow = {},
 ) {
 	z.uuid().parse(testId);
-	return readAppTestSteps({
+	const evidence = await readAppTestSteps({
 		...(await withCurrentAppTestProof(await scope(appId), { testId })),
 		testId,
 		...appTestReadWindowSchema.parse(window),
 	});
+	// A bounded page or an inspected fragment can hold case properties
+	// anywhere inside its JSON. Flight drops an own __proto__ on objects.
+	return JSON.stringify(evidence);
 }

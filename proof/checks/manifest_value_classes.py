@@ -10845,14 +10845,25 @@ def distance_without_coordinates(use, manifest):
     if (kind != "short" or column is None or not column.get("useXpathExpression") or _format(column) != "plain"
             or at.key != "field" or not isinstance(at.value, str)):
         return False
-    sorts = [row for row in (detail.get("sort_elements") or []) if isinstance(row, dict)
-             and row.get("type") == "distance" and row.get("field")]
-    if not sorts:
+    # HQ's get_sort_and_sort_only_columns keeps the last row for a field,
+    # then applies positional aliases after matching literal fields. The
+    # first occurrence of each alias determines its application order.
+    sorts = {row["field"]: row for row in (detail.get("sort_elements") or [])
+             if isinstance(row, dict) and isinstance(row.get("field"), str) and row["field"]}
+    if not any(row.get("type") == "distance" for row in sorts.values()):
         return False
     columns = _columns(detail)
     if next((one for one in columns if one.get("field") == at.value), None) is not column:
         return False
-    if not any((named := _sorted_column(columns, row["field"])) and named.get("field") == at.value for row in sorts):
+    direct = {one.get("field") for one in columns if isinstance(one.get("field"), str)}
+    winning = sorts.get(at.value)
+    for field, row in sorts.items():
+        if field in direct:
+            continue
+        match = CALCULATED_SORT_FIELD.match(field)
+        if match and int(match.group(1)) < len(columns) and columns[int(match.group(1))].get("field") == at.value:
+            winning = row
+    if not winning or winning.get("type") != "distance":
         return False
 
     properties = {**_case_properties(use), "case_name": "text"}

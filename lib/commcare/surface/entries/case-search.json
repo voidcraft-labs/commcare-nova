@@ -4355,7 +4355,7 @@
 		"surfaceKeys": ["schema:Assertion.test"],
 		"valueClass": "outside-the-screen-rule-set",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: Web Apps evaluates the test against an unavailable answer instance. Android skips these tests. A current answer, a supplied earlier answer, a table count and a join over answers retain their own bindings.",
+		"dispositionCell": "**REFUSED**: Web Apps and Android evaluate the test as Search opens. An unavailable answer instance prevents the worker from reaching the results. A current answer, a supplied earlier answer, a table count and a join over answers retain their own bindings.",
 		"subject": "search-expressions",
 		"platforms": {
 			"kind": "none",
@@ -4369,7 +4369,7 @@
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "Web Apps evaluates the test against an unavailable answer instance. Android skips these tests. A current answer, a supplied earlier answer, a table count and a join over answers retain their own bindings."
+				"named": "Web Apps and Android evaluate the test as Search opens. An unavailable answer instance prevents the worker from reaching the results. A current answer, a supplied earlier answer, a table count and a join over answers retain their own bindings."
 			}
 		]
 	},

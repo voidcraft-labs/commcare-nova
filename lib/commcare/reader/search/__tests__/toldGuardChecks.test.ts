@@ -750,7 +750,7 @@ it("retains a disabled check on an old inline Search but stops if it becomes rea
 		"count(instance('search-input:results:inline')/input/field) > 0";
 	const test = `if(false(), ${stale}, true())`;
 	const { doc } = await readsBack(checked(body(false), 1, test, OWN), "phone");
-	const rule = inputNamed(doc, "phone").validation?.rule;
+	const rule = inputNamed(doc, "phone")?.validation?.rule;
 	if (rule?.kind !== "if")
 		throw new Error("Missing condition on the phone check");
 	expect(rule.then).toMatchObject({

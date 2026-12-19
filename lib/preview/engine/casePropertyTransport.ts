@@ -1,4 +1,5 @@
 import type {
+	CaseRowWithCalculated,
 	LoadCaseDataResult,
 	LoadCasesResult,
 	LoadFilterPreviewResult,
@@ -76,10 +77,17 @@ function mapCaseReply<T extends Reply>(
 				};
 	}
 
-	function rows<R extends Row>(values: readonly R[]): readonly R[] {
+	function rows<R extends Row>(
+		values: readonly R[],
+		shared?: WeakMap<R, R>,
+	): readonly R[] {
 		let changed: R[] | undefined;
 		for (const [index, value] of values.entries()) {
-			const next = row(value);
+			let next = shared?.get(value);
+			if (!next) {
+				next = row(value);
+				shared?.set(value, next);
+			}
 			if (next !== value) {
 				changed ??= values.slice();
 				changed[index] = next;
@@ -94,11 +102,15 @@ function mapCaseReply<T extends Reply>(
 			...value,
 			rows: rows(value.rows),
 			...(propertyTypes && {
-				propertyTypes: Object.fromEntries(
-					Object.entries(propertyTypes).map(([type, names]) => [
-						type,
-						map(names),
-					]),
+				// Both the case type and a name within that type can be
+				// exactly __proto__.
+				propertyTypes: map(
+					Object.fromEntries(
+						Object.entries(propertyTypes).map(([type, names]) => [
+							type,
+							map(names),
+						]),
+					),
 				),
 			}),
 		};
@@ -107,8 +119,27 @@ function mapCaseReply<T extends Reply>(
 	switch (reply.kind) {
 		case "data":
 			return { ...reply, snapshot: snapshot(reply.snapshot) };
-		case "rows":
-			return { ...reply, rows: rows(reply.rows) };
+		case "rows": {
+			if (!("grouped" in reply) || !reply.grouped)
+				return { ...reply, rows: rows(reply.rows) };
+			// Tiles read the groups. Other consumers read the same cases as
+			// a flat page. Preserve that sharing in both directions over Flight.
+			const shared = new WeakMap<
+				CaseRowWithCalculated,
+				CaseRowWithCalculated
+			>();
+			return {
+				...reply,
+				rows: rows(reply.rows, shared),
+				grouped: {
+					...reply.grouped,
+					groups: reply.grouped.groups.map((group) => ({
+						...group,
+						rows: rows(group.rows, shared),
+					})),
+				},
+			};
+		}
 		case "row":
 			return {
 				...reply,

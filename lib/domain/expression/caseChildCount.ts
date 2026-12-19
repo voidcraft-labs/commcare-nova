@@ -30,11 +30,13 @@ function sameReads(a: ChildReads, b: ChildReads): boolean {
  * have been read, false means it was read on some paths. */
 class Reads {
 	readonly changes = new Map<string, boolean>();
+	readonly start: ChildReads;
 	head: ChildReads;
 	uncertain: number;
 
 	constructor(private readonly parent?: Reads) {
-		this.head = parent?.head ?? null;
+		this.start = parent?.head ?? null;
+		this.head = this.start;
 		this.uncertain = parent?.uncertain ?? 0;
 	}
 
@@ -51,11 +53,27 @@ class Reads {
 		this.changes.set(name, sure);
 	}
 
-	join(a: Reads, b: Reads) {
-		for (const [name, sure] of a.changes)
-			this.add(name, sure && b.changes.get(name) === true);
-		for (const name of b.changes.keys())
-			if (!a.changes.has(name)) this.add(name, false);
+	/** Every answer inherits the tests reached before that answer. Count
+	 * each new test key once for the entire suffix, and each answer's own
+	 * reads once. No answer visits or copies an earlier answer's keys. */
+	join(answers: readonly Reads[], tests?: Reads) {
+		const reached = new Map<string, number>();
+		let previous = this.head;
+		for (const [index, answer] of answers.entries()) {
+			for (let at = answer.start; at && at !== previous; at = at.previous)
+				reached.set(
+					at.name,
+					(reached.get(at.name) ?? 0) + answers.length - index,
+				);
+			previous = answer.start;
+			for (const [name, sure] of answer.changes)
+				reached.set(name, (reached.get(name) ?? 0) + Number(sure));
+		}
+		for (const [name, visits] of reached)
+			this.add(name, visits === answers.length);
+		if (tests)
+			for (const [name, sure] of tests.changes)
+				if (!sure && !reached.has(name)) this.add(name, false);
 	}
 }
 
@@ -71,6 +89,19 @@ export function priorCaseChildren(
 	const before = new Map<Expression, ChildReads>();
 	let read = new Reads();
 	let ambiguous = false;
+	let coalescePass: "eager" | "selected" | undefined;
+	const presence = new Map<Expression, boolean>();
+
+	function alwaysPresent(value: Expression): boolean {
+		const known = presence.get(value);
+		if (known !== undefined) return known;
+		const result =
+			value.kind === "coalesce"
+				? value.values.some(alwaysPresent)
+				: clockAnswerAlwaysPresent(value);
+		presence.set(value, result);
+		return result;
+	}
 
 	// A branch can return a lazy nodeset. If its consumer unpacks only
 	// after evaluating other operands, keep that read separate until then.
@@ -86,24 +117,31 @@ export function priorCaseChildren(
 		read = b;
 		right(laterB);
 		read = parent;
-		read.join(a, b);
-		if (pending && laterA && laterB) pending.join(laterA, laterB);
+		read.join([a, b]);
+		if (pending && laterA && laterB) pending.join([laterA, laterB]);
 	}
 
 	function choose(args: readonly Expression[], pending?: Reads) {
-		function next(i: number, later?: Reads): void {
-			visit(args[i]);
-			const chosen = calculationTruth(args[i]);
-			if (chosen === true) visit(args[i + 1], later);
-			else if (chosen === false) step(later);
-			else either((out) => visit(args[i + 1], out), step, later);
-
-			function step(out?: Reads) {
-				if (i + 2 < args.length - 1) next(i + 2, out);
-				else visit(args[i + 2], out);
-			}
+		const parent = read;
+		const tests = new Reads(parent);
+		const answers: Reads[] = [];
+		const deferred: Reads[] = [];
+		for (let i = 0; i < args.length; i += 2) {
+			read = tests;
+			const fallback = i === args.length - 1;
+			if (!fallback) visit(args[i]);
+			const chosen = fallback || calculationTruth(args[i]);
+			if (chosen === false) continue;
+			read = new Reads(tests);
+			const later = pending && new Reads(pending);
+			visit(args[fallback ? i : i + 1], later);
+			answers.push(read);
+			if (later) deferred.push(later);
+			if (chosen) break;
 		}
-		next(0, pending);
+		read = parent;
+		read.join(answers, tests);
+		pending?.join(deferred);
 	}
 
 	function visit(node: ExpressionNode, pending?: Reads): void {
@@ -202,30 +240,57 @@ export function priorCaseChildren(
 		}
 		if (node.kind === "coalesce") {
 			const { values } = node;
-			for (let i = 0; i < values.length - 1; i++) {
-				const value = values[i];
-				visit(value);
-				if (clockAnswerAlwaysPresent(value)) return;
-				if (
-					value.kind === "term" &&
-					value.term.kind === "literal" &&
-					value.term.value === ""
-				)
-					continue;
-				either(
-					(out) => {
-						for (let j = i + 1; j < values.length - 1; j++) {
-							visit(values[j]);
-							if (clockAnswerAlwaysPresent(values[j])) return;
-						}
-						visit(values[values.length - 1], out);
-					},
-					() => {},
-					pending,
-				);
-				return;
+			// XpathCoalesceFunc sets evaluateArgsFirst. All arguments
+			// evaluate, even after a known answer. Bare paths can still be
+			// lazy. The body then unpacks the prefix and passes the last
+			// value back to its consumer. During the eager pass a nested
+			// fallback can consume the lazy reads already collected for it.
+			// On the selected pass visit only the prefix. A scalar read that
+			// already created a blank can't create the same blank twice.
+			const outer = coalescePass;
+			let deferred: Reads[] | undefined;
+			if (outer !== "selected") {
+				coalescePass = "eager";
+				deferred = values.map((value) => {
+					const later = new Reads();
+					visit(value, later);
+					return later;
+				});
 			}
-			visit(values[values.length - 1], pending);
+			if (!outer) coalescePass = "selected";
+			function consume(i: number, later?: Reads) {
+				if (outer === "eager" && deferred) {
+					for (const [name, sure] of deferred[i].changes)
+						(later ?? read).add(name, sure);
+				} else visit(values[i], later);
+			}
+			function prefix(
+				start: number,
+				later: Reads | undefined,
+				optional: boolean,
+			) {
+				for (let i = start; i < values.length - 1; i++) {
+					const value = values[i];
+					consume(i);
+					if (alwaysPresent(value)) return;
+					if (
+						optional ||
+						(value.kind === "term" &&
+							value.term.kind === "literal" &&
+							value.term.value === "")
+					)
+						continue;
+					either(
+						(out) => prefix(i + 1, out, true),
+						() => {},
+						later,
+					);
+					return;
+				}
+				consume(values.length - 1, later);
+			}
+			prefix(0, pending, false);
+			coalescePass = outer;
 			return;
 		}
 		// Ordinary function arguments are evaluated before consumption.

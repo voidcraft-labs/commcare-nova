@@ -44,6 +44,10 @@ import {
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { settledCopyOf } from "@/lib/domain/settled";
 import {
+	hasRestoredCaseFallback,
+	RESTORED_CASE_ATTRIBUTE_FALLBACKS,
+} from "@/lib/domain/standardCaseProperties";
+import {
 	moduleCaseProperties,
 	unplacedTileOrigins,
 } from "./moduleCaseProperties";
@@ -268,7 +272,8 @@ export function planCasePropertyRenames(
 	const relations = caseTypesWithRelations(doc);
 	// A literal child of a restored row can belong to any case type,
 	// including one outside the catalog. Moving either endpoint would
-	// drop a value or fill a previously blank read. Attributes are separate.
+	// drop a value or fill a previously blank read. Two optional metadata
+	// attributes also depend on properties, including their legacy aliases.
 	const restoredRead = (
 		name: string,
 		dependent: string,
@@ -423,11 +428,17 @@ export function planCasePropertyRenames(
 			})) {
 				let conflict: CasePropertyRenamePlanIssue | undefined;
 				walkExpressionTerms(slot.expression, (term) => {
-					if (!conflict && term.kind === "restored-property" && !term.attribute)
-						conflict = restoredRead(
-							term.name,
-							"name" in owner ? owner.name : owner.id,
-						);
+					if (!conflict && term.kind === "restored-property") {
+						const dependent = "name" in owner ? owner.name : owner.id;
+						if (!term.attribute) conflict = restoredRead(term.name, dependent);
+						else if (hasRestoredCaseFallback(term.name))
+							conflict =
+								restoredRead(term.name, dependent) ??
+								restoredRead(
+									RESTORED_CASE_ATTRIBUTE_FALLBACKS[term.name],
+									dependent,
+								);
+					}
 					if (
 						!conflict &&
 						term.kind === "prop" &&

@@ -1484,6 +1484,36 @@ describe("a saved case ID beside another connection", () => {
 		expect(memberForm(doc).relevant).toBe(printed("home"));
 	});
 
+	it("uses the checked clinic when parent is a household ID labelled as a clinic", () => {
+		const linked = members([
+			[
+				{ identifier: "parent", targetType: "clinic", removes: "lookup" },
+				{ identifier: "home" },
+				{ identifier: "site", targetType: "clinic" },
+			],
+		]);
+		const doc = editDoc(linked, (draft) => {
+			const links = draft.forms[HOUSEHOLD_VISIT].caseOperations?.[1].links;
+			if (!links) throw new Error("Missing the member's links.");
+			const [parent, home, site] = links;
+			parent.nativeIndex = { lookupType: "household" };
+			for (const link of [parent, home])
+				link.target = { kind: "expression", expr: term(literal("house-1")) };
+			site.target = { kind: "expression", expr: term(literal("clinic-1")) };
+		});
+		expect(codes(doc)).toEqual([]);
+		// Home protects the lookup from a miss but requires a household.
+		// Only site connects to the actual clinic.
+		expect(ancestorWalk(doc, "member", "clinic")).toMatchObject({
+			kind: "one",
+			identifier: "site",
+		});
+		expect(ancestorWalk(doc, "member", "household")).toMatchObject({
+			kind: "one",
+			identifier: "home",
+		});
+	});
+
 	it.each([
 		{ initial: "home", selection: undefined, expected: undefined },
 		{
@@ -1620,6 +1650,16 @@ describe("a saved case ID beside another connection", () => {
 			});
 		});
 		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+		// When home also looks for a pet, both links select the same ID
+		// and the earlier update makes it a household before the write.
+		const aligned = editDoc(doc, (draft) => {
+			const update = draft.forms[HOUSEHOLD_VISIT].caseOperations?.[3];
+			const home = update?.links?.find((link) => link.identifier === "home");
+			if (!home) throw new Error("Missing the member's home link.");
+			home.nativeIndex = { lookupType: "pet" };
+		});
+		expect(codes(aligned)).toEqual([]);
+		expect(memberForm(aligned).relevant).toBe(printed("home"));
 	});
 
 	it.each([

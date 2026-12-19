@@ -4598,12 +4598,12 @@
 		"surfaceKeys": ["mug:SaveToCase", "xform:model/bind@calculate"],
 		"valueClass": "expressions-outside-typed-vocabularies",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: A case change needs one typed value in its row. A root case name reading a repeat fails on the second row (`XPathNodeset.unpack`). An update cannot choose a case in an unrelated repeat without a row identity. A captured file link needs a custom property. A fixed blank owner conflicts with a guard requiring that owner.",
+		"dispositionCell": "**REFUSED**: A case change needs one typed value in its row. A name taken from an entire repeat can have several answers and identifies no particular row. Core can submit a name in that situation even though the formula never chooses a member. An update cannot choose a case in an unrelated repeat without a row identity. A captured file link needs a custom property. A fixed blank owner conflicts with a guard requiring that owner.",
 		"subject": "save-to-case",
 		"reasons": [
 			{
 				"kind": "untypeable",
-				"named": "A case change needs one typed value in its row. A root case name reading a repeat fails on the second row (`XPathNodeset.unpack`). An update cannot choose a case in an unrelated repeat without a row identity. A captured file link needs a custom property. A fixed blank owner conflicts with a guard requiring that owner."
+				"named": "A case change needs one typed value in its row. A name taken from an entire repeat can have several answers and identifies no particular row. Core can submit a name in that situation even though the formula never chooses a member. An update cannot choose a case in an unrelated repeat without a row identity. A captured file link needs a custom property. A fixed blank owner conflicts with a guard requiring that owner."
 			}
 		],
 		"platforms": {

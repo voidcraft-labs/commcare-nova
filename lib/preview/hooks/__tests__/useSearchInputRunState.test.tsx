@@ -78,8 +78,8 @@ const session = previewSessionValues(
 	webAppsDevice(),
 );
 
-it.each(["named", "collection"] as const)(
-	"reads an earlier Search once as more pickers use its %s answers",
+it.each(["named", "collection", "validation", "filter"] as const)(
+	"indexes the earlier answers once as more fields read them by %s",
 	(mode) => {
 		if (promptLookupContext.kind !== "available")
 			throw new Error("The prompt fixture needs its lookup tables.");
@@ -106,32 +106,62 @@ it.each(["named", "collection"] as const)(
 			});
 			const choices = Array.from(
 				{ length: size * 2 },
-				(_, index): SearchInputDef => ({
-					kind: "simple",
-					type: "select",
-					uuid: testUuid(`picker-${index}`),
-					name: `picker_${index}`,
-					label: `Picker ${index}`,
-					property: "case_name",
-					options: {
-						kind: "query",
-						tableId,
-						rows:
-							mode === "collection" && index % 2
-								? term({ kind: "search-field-nodes", supplier: parent })
-								: term({
-										kind: "input",
-										searchInputUuid: fields[index % size].uuid,
-										supplier: parent,
-									}),
-						rowLabel: term({
-							kind: "choice-row-node",
-							detail: "search-field-name",
-						}),
-						rowValue: term({ kind: "choice-row-node" }),
-						rowSort: term({ kind: "choice-row-node" }),
-					},
-				}),
+				(_, index): SearchInputDef => {
+					const answer = term({
+						kind: "input",
+						searchInputUuid: fields[index % size].uuid,
+						supplier: parent,
+					});
+					const test = eq(answer, literal("north"));
+					if (mode === "validation")
+						return simpleSearchInputDef(
+							testUuid(`checked-${index}`),
+							`checked_${index}`,
+							`Checked ${index}`,
+							"text",
+							"case_name",
+							{
+								validation: {
+									rule: test,
+									message: "Choose a northern cohort.",
+								},
+							},
+						);
+					if (mode === "filter")
+						return advancedSearchInputDef(
+							testUuid(`filtered-${index}`),
+							`filtered_${index}`,
+							`Filtered ${index}`,
+							"text",
+							ifExpr(
+								test,
+								eq(prop("member", "case_name"), literal("North")),
+								matchAll(),
+							),
+						);
+					return {
+						kind: "simple",
+						type: "select",
+						uuid: testUuid(`picker-${index}`),
+						name: `picker_${index}`,
+						label: `Picker ${index}`,
+						property: "case_name",
+						options: {
+							kind: "query",
+							tableId,
+							rows:
+								mode === "collection" && index % 2
+									? term({ kind: "search-field-nodes", supplier: parent })
+									: answer,
+							rowLabel: term({
+								kind: "choice-row-node",
+								detail: "search-field-name",
+							}),
+							rowValue: term({ kind: "choice-row-node" }),
+							rowSort: term({ kind: "choice-row-node" }),
+						},
+					};
+				},
 			);
 			const doc = buildDoc({
 				modules: [

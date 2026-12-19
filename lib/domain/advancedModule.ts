@@ -23,7 +23,7 @@ import {
 	layoutFreeLinkTypes,
 	uncarriedLinkTypes,
 } from "./caseLinkOwners";
-import { caseLinkCanClear } from "./caseOperationLinks";
+import { caseLinkCanMissTarget } from "./caseOperationLinks";
 import {
 	implicitSelectionChain,
 	ownFormSelectionIndex,
@@ -599,7 +599,7 @@ const stableTargetsOf = documentAnswerBy(
 				const unstable =
 					link.targetType === "" ||
 					(previous !== undefined && previous !== link.targetType) ||
-					caseLinkCanClear(doc, formUuid, operation, link);
+					caseLinkCanMissTarget(doc, formUuid, operation, link);
 				targets.set(link.identifier, unstable ? null : link.targetType);
 			}
 		return targets;

@@ -42,6 +42,7 @@ GEORGIAN_VALUE = "Georgian value"
 STAMP = "2025-12-01T08:00:00.000Z"
 NOTE = "Reviewed"
 LITERAL_CHILDREN = ("name", "owner_id", "status", "userid")
+OPTIONAL_ATTRIBUTES = {"external_id": "lookup-1", "state": "active", "category": "adult"}
 VALUES = {
     ORIGINAL: "original value", OTHER: "other value", "aOprobe": "Latin O",
     "Ωprobe": "x", "_probe": "underscored", "first.name": "dotted", "first_name": "plain",
@@ -50,16 +51,17 @@ VALUES = {
 }
 DATABASE = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
     casedata.CaseRecord(
-        "excluded-member", "member", "A different member", casedata.USER_ID, STAMP, STAMP, None,
+        "excluded-member", "member", "A different member", casedata.USER_ID, STAMP, STAMP, "lookup-1",
         (("Ωprobe", "no"), ("probe", "x"), (ORIGINAL, "wrong member"), (MISSING, "wrong record"),
-         ("travel_zone", "north")),
+         ("travel_zone", "north"), ("current_status", "active"), ("patient_type", "adult")),
     ),
     casedata.CaseRecord(
         SELECTED, "member", "Selected member", casedata.USER_ID, STAMP, STAMP, None, tuple(VALUES.items()),
     ),
     casedata.CaseRecord(
         "another-record", "outreach", "Outside the menu", casedata.USER_ID, STAMP, STAMP, None,
-        (("travel_zone", "north"),),
+        (("travel_zone", "north"), ("state", "active"), ("category", "adult"),
+         ("current_status", "other"), ("patient_type", "other")),
     ),
 ))
 
@@ -77,10 +79,22 @@ def _source(title, web_only):
         form.new_question("web_loaded", "Other recorded value")
     selected = "instance('commcaresession')/session/data/case_id"
     row = f"instance('casedb')/casedb/case[@case_id = {selected}]"
+    other = "instance('casedb')/casedb/case[@case_id = 'another-record']"
+    form.new_question("loaded_children", None, None, calculate=f"count({other}/*)")
+    form.new_question("enough_children", None, None, calculate=f"count({other}[count(*) > 10])")
     for zone in ("north", "west"):
         form.new_question(
             f"count_{zone}", None, None,
             calculate=f"count(instance('casedb')/casedb/case[travel_zone = '{zone}'])",
+        )
+    for name, value in OPTIONAL_ATTRIBUTES.items():
+        form.new_question(
+            f"matches_{name}", None, None,
+            calculate=f"count(instance('casedb')/casedb/case[@{name} = '{value}'])",
+        )
+        form.new_question(
+            f"present_{name}", None, None,
+            calculate=f"count(instance('casedb')/casedb/case/@{name})",
         )
     for field, key in (
         ("calculated", ORIGINAL), ("unchanged", ORIGINAL), ("alternative", OTHER), ("missing", MISSING),
@@ -157,13 +171,34 @@ def _check_reads(doc, key, base):
     assert doc["appSettings"].get("runsOnlyOn") == base.declaration.runs_only_on
     [form] = doc["forms"].values()
     fields = {field["id"]: field for field in doc["fields"].values()}
+    children = {"kind": "choice-row-node", "detail": "children"}
+    loaded = fields["loaded_children"]["calculate"]
+    assert loaded["kind"] == "count" and loaded["via"]["kind"] == "project"
+    assert loaded["via"]["of"]["source"] == "casedb" and loaded["via"]["value"] == children
+    enough = fields["enough_children"]["calculate"]
+    assert enough["kind"] == "count" and enough["via"]["source"] == "casedb"
+    key_test, limit = enough["via"]["where"]
+    assert [key_test] == loaded["via"]["of"]["where"]
+    assert key_test["right"]["term"]["value"] == "another-record"
+    assert limit["kind"] == "gt" and limit["right"]["term"]["value"] == 10
+    assert limit["left"] == {"kind": "count", "via": {"kind": "term", "term": children}}
     for zone in ("north", "west"):
         count = fields[f"count_{zone}"]["calculate"]
         assert count["kind"] == "count" and count["via"]["source"] == "casedb"
         [condition] = count["via"]["where"]
         assert condition["left"]["term"] == {"kind": "restored-property", "name": "travel_zone"}
         assert condition["right"]["term"]["value"] == zone
-    assert all(prop["name"] != "travel_zone" for owner in doc["caseTypes"] for prop in owner["properties"])
+    for name, value in OPTIONAL_ATTRIBUTES.items():
+        attribute = {"kind": "restored-property", "name": name, "attribute": True}
+        count = fields[f"matches_{name}"]["calculate"]
+        assert count["kind"] == "count" and count["via"]["source"] == "casedb"
+        [condition] = count["via"]["where"]
+        assert condition["left"]["term"] == attribute and condition["right"]["term"]["value"] == value
+        present = fields[f"present_{name}"]["calculate"]
+        assert present["kind"] == "count" and present["via"]["kind"] == "project"
+        assert present["via"]["of"]["source"] == "casedb" and present["via"]["value"] == attribute
+    declared = {prop["name"] for owner in doc["caseTypes"] for prop in owner["properties"]}
+    assert declared.isdisjoint({"travel_zone", "state", "current_status", "category", "patient_type"}), declared
     loads = {"loaded": key, "absent": MISSING}
     if base.declaration == WEB.declaration:
         loads["web_loaded"] = GEORGIAN
@@ -341,6 +376,15 @@ def _journey(author, worker, observe, *, base=BASE):
             # The member hidden by the filter and a case of another type
             # both appear in the restore, but the selected case is south.
             "count_north": "2", "count_west": "0",
+            # Name, two dates, userid, index and attachment, plus the
+            # outreach case's five stored properties. Attributes do not count.
+            "loaded_children": "11", "enough_children": "1",
+            # The other member has only the legacy spellings. The outreach
+            # case has conflicting legacy values, and the selected case
+            # supplies none of these attributes, even as empty strings.
+            "matches_external_id": "1", "present_external_id": "1",
+            "matches_state": "2", "present_state": "2",
+            "matches_category": "2", "present_category": "2",
         }
         if web_only:
             expected.update(web_loaded=GEORGIAN_VALUE, web_calculated=GEORGIAN_VALUE)

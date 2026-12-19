@@ -4836,14 +4836,13 @@ function markIndexLookups(
 
 interface IndexGuardCandidate {
 	readonly identifier: string;
-	readonly needsGuard: boolean;
 	readonly held: boolean;
 	matches(check: FormSyntax): boolean;
 }
 
 /** Split the ordered checks at the middle link of a best assignment.
  * score[j] is the most held names we can keep for checks from j onwards,
- * or -1 if a check or a required link would go unmatched. Walk links
+ * or -1 if a check would go unmatched. Walk links
  * backwards and checks forwards so the next link's scores are still
  * available. At a tie take the earlier link. Carry only the position at
  * the midpoint, so reconstructing the match never needs a quadratic table. */
@@ -4863,7 +4862,7 @@ function splitIndexChecks(
 		const last = Math.min(i, count);
 		chargeWork("visit", last - first + 1);
 		for (let j = first; j <= last; j++) {
-			const skip = link.needsGuard ? -1 : score[j];
+			const skip = score[j];
 			const rest = j === count ? -1 : score[j + 1];
 			const take = rest + (link.held ? 1 : 0);
 			if (rest >= 0 && take >= skip && link.matches(checks[j])) {
@@ -4876,8 +4875,8 @@ function splitIndexChecks(
 	return score[0] < 0 ? undefined : split[0];
 }
 
-/** First imports without required names and unchanged checks each need
- * only one pass. On edits, match all checks and all required links while
+/** First imports and unchanged checks each need only one pass.
+ * On edits, match all checks to eligible links while
  * keeping as many of the previously checked names as the order permits. */
 function matchIndexChecks(
 	links: readonly IndexGuardCandidate[],
@@ -4886,7 +4885,7 @@ function matchIndexChecks(
 ): boolean {
 	if (checks.length === 0) return true;
 	chargeWork("visit", links.length);
-	const preferred = links.filter((link) => link.held || link.needsGuard);
+	const preferred = links.filter((link) => link.held);
 	if (preferred.length === 0) {
 		let next = 0;
 		for (const link of links) {
@@ -4922,6 +4921,7 @@ function retainMixedIndexLookups(
 	proposal: NonNullable<BlockRead["proposal"]>,
 	guards: readonly ReadSaveToCaseBlock[],
 	held: ReadonlySet<string> | undefined,
+	earlierChanges: ReadonlyMap<string, readonly TypeEffect[]>,
 ): NonNullable<BlockRead["proposal"]> {
 	const lookups = proposal.links.filter(isIndexLookup);
 	if (lookups.length < 2) return proposal;
@@ -4939,40 +4939,50 @@ function retainMixedIndexLookups(
 	}
 	if (checks.length === 0 || checks.length >= lookups.length) return proposal;
 	const binds = bindsUnder(xform, proposal.block.path);
-	const candidatesFor = (contextualize: boolean) =>
-		lookups.map(({ identifier, target, targetType }): IndexGuardCandidate => {
-			const selector = parse(
-				binds.get(`case/index/${identifier}`)?.attribs.calculate,
+	// A check asserts the destination type. A link may submit another
+	// label for exactly the same lookup, including an empty label. That
+	// label is only eligible if the same ID changed type before this block.
+	const eligible = lookups.flatMap(({ identifier, target, targetType }) => {
+		if (target?.kind !== "expression" || !target.caseType || !targetType)
+			return [];
+		const selector = parse(
+			binds.get(`case/index/${identifier}`)?.attribs.calculate,
+		);
+		const path = [...proposal.block.path, "case", "index", identifier];
+		const preceding = earlierChanges.get(target.caseType) ?? [];
+		chargeWork("visit", preceding.length);
+		const changes = preceding.filter((change) => {
+			if (!enclosingCaseEffect(change.block, proposal.block)) return false;
+			const idBind = bindsUnder(xform, change.block.path).get("case/@case_id");
+			const id = parse(idBind?.attribs.calculate);
+			if (!id) return false;
+			const at = [...change.block.path, "case", "@case_id"];
+			return (
+				sameAtGeneratedBinds(id, at, selector, path) ||
+				sameAtGeneratedBinds(id, at, selector, path, true)
 			);
-			const path = [...proposal.block.path, "case", "index", identifier];
-			return {
+		});
+		const types = changes.length
+			? caseTypesAfterChanges(xform, [target.caseType], proposal.block, changes)
+			: [target.caseType];
+		if (!types.includes(targetType)) return [];
+		return [{ identifier, selector, path }];
+	});
+	// Preserve an exact route match first, even when a second connection
+	// reaches the same answer by returning through a repeat.
+	for (const contextualize of [false, true]) {
+		const candidates = eligible.map(
+			({ identifier, selector, path }): IndexGuardCandidate => ({
 				identifier,
-				// Prefer a checked link when a prior change could have given
-				// the case its new type. This keeps a guarded retype intact.
-				needsGuard:
-					target?.kind === "expression" && target.caseType !== targetType,
 				held: held?.has(identifier) ?? false,
 				matches: (check) =>
 					sameAtGeneratedBinds(check, guardBind, selector, path) ||
 					(contextualize &&
 						sameAtGeneratedBinds(check, guardBind, selector, path, true)),
-			};
-		});
-	// Preserve an exact route match first, even when a second connection
-	// reaches the same answer by returning through a repeat.
-	for (const contextualize of [false, true]) {
-		const candidates = candidatesFor(contextualize);
+			}),
+		);
 		const guarded = new Set<string>();
 		if (matchIndexChecks(candidates, checks, guarded))
-			return markIndexLookups(proposal, guarded);
-		// A label may also be independent of its lookup. In that case a
-		// different link can own the check, in the same saved order.
-		guarded.clear();
-		const independent = candidates.map((link) => ({
-			...link,
-			needsGuard: false,
-		}));
-		if (matchIndexChecks(independent, checks, guarded))
 			return markIndexLookups(proposal, guarded);
 	}
 	return proposal;
@@ -5771,6 +5781,7 @@ export function readSaveToCaseBlocks(
 		...(knownIds?.values() ?? []),
 	]);
 	const counts = new Map<string, number>();
+	const earlierChanges = new Map<string, TypeEffect[]>();
 	for (const { read } of proposed) {
 		const shared = read === sharedCandidate?.read;
 		const own =
@@ -5879,8 +5890,20 @@ export function readSaveToCaseBlocks(
 			read,
 			guards,
 			ctx.input.held?.guardedIndexLinks.get(priorUpdate ?? uuid),
+			earlierChanges,
 		);
 		reading.proposals.push({ ...guarded, writes, uuid, id, action });
+		if (
+			read.target.kind === "expression" &&
+			read.target.caseType !== undefined &&
+			(read.retype !== undefined ||
+				read.retypeExpression !== undefined ||
+				read.lastGuard !== undefined)
+		) {
+			const changes = earlierChanges.get(read.target.caseType) ?? [];
+			changes.push(read);
+			earlierChanges.set(read.target.caseType, changes);
+		}
 		if (read.block.authoredScopeLength !== undefined) {
 			const node = xform.nodes.get(read.block.path.join("/"));
 			if (node !== undefined) xform.attachCaseChange(node, uuid);

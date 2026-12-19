@@ -62,7 +62,6 @@ import {
 	type PropertyRef,
 	propertyRefSchema,
 	type RelationStep,
-	type SearchInputRef,
 	type Term,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
@@ -2384,8 +2383,9 @@ function hqDispatchSpelling(node: FormSyntax): FormSyntax {
 	}
 }
 
-/** A run of parts bound under `rowType`: a presence at the root as
- *  `when-input-present`, anything else as the CSQL its text holds. */
+/** A run of parts bound under `rowType`. A count of one named answer
+ *  spells `when-input-present`. Other answer paths keep Core's count
+ *  and the worker's actual decision about whether to send this clause. */
 function bindCsqlParts(
 	parts: readonly SkeletonPart[],
 	state: BindState,
@@ -2395,17 +2395,23 @@ function bindCsqlParts(
 		const [only] = parts;
 		if (parts.length === 1 && only?.kind === "presence") {
 			const input = bindDevice(only.input, state);
-			if (input.kind !== "term" || input.term.kind !== "input")
-				unrecognizedRow();
 			const clause = bindCsqlParts(
 				only.body,
 				{ ...state, rejects: [...state.rejects, ...only.rejects] },
 				rowType,
 			);
 			if (!("kind" in clause)) return clause;
+			if (input.kind !== "term" || input.term.kind !== "input")
+				return {
+					kind: "if",
+					cond: { kind: "count", via: input },
+					// biome-ignore lint/suspicious/noThenProperty: A query branch, never awaited.
+					then: clause,
+					else: { kind: "match-all" },
+				};
 			return {
 				kind: "when-input-present",
-				input: input.term as SearchInputRef,
+				input: input.term,
 				clause,
 			};
 		}

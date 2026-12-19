@@ -410,6 +410,26 @@ describe("a search filter row's CSQL", () => {
 		});
 	});
 
+	it("keeps a presence test on the full collection of answers", () => {
+		const source = `if(count(instance('search-input:results')/input/field), "village = 'north'", 'match-all()')`;
+		const read = readSearchFilterRow(source, condition, env);
+		if (!read.ok) throw new Error(JSON.stringify(read));
+		expect(read.predicate).toMatchObject({
+			kind: "if",
+			cond: {
+				kind: "count",
+				via: { kind: "term", term: { kind: "search-field-nodes" } },
+			},
+			else: { kind: "match-all" },
+		});
+		expect(
+			readSearchFilterRow(novaRow(read.predicate, condition), condition, env),
+		).toMatchObject({
+			ok: true,
+			predicate: read.predicate,
+		});
+	});
+
 	it("preserves a short-circuited test against an unavailable inline Search", () => {
 		const stale =
 			"count(instance('search-input:results:inline')/input/field) > 0";

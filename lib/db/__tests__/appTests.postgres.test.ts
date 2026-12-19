@@ -1,6 +1,7 @@
 import { Kysely, PostgresDialect, type PostgresPool, sql } from "kysely";
 import { Pool } from "pg";
 import { describe, expect, it, vi } from "vitest";
+import { readAppTestAction } from "@/lib/preview/app-tests/actions";
 import { AppAccessError } from "../appAccess";
 import {
 	AppTestUnavailableError,
@@ -19,6 +20,14 @@ const scope = {
 	projectId: "test-project",
 	actorUserId: "author",
 };
+
+vi.mock("@/lib/auth-utils", async (original) => ({
+	...(await original<typeof import("@/lib/auth-utils")>()),
+	getSession: async () => ({
+		user: { id: scope.actorUserId },
+		session: { id: "test-history-session" },
+	}),
+}));
 
 async function setup() {
 	await h.seedApp({
@@ -425,6 +434,38 @@ it("counts every batch action at the 200-step boundary while keeping finish avai
 		},
 	});
 	expect(finished).toMatchObject({ step: 201, observation: { ended: true } });
+});
+
+it("carries prototype-named properties through the builder history and its evidence inspector", async () => {
+	await setup();
+	const properties = { ["__proto__"]: "exact", constructor: "ordinary" };
+	const observation = {
+		effects: { caseDatabasePatch: { rows: [{ properties }] } },
+	};
+	const { testId } = await createAppTestSession({
+		...scope,
+		requestId: "case-values",
+		requestDigest: "case-values",
+		expectedBlueprintSeq: 0,
+		initialize: async () => ({ snapshot: {}, state: {}, observation }),
+	});
+	const page = await readAppTestAction(scope.appId, testId);
+	expect(typeof page).toBe("string");
+	expect(JSON.parse(page).steps[0].observation).toEqual(observation);
+	const part = await readAppTestAction(scope.appId, testId, {
+		inspect: {
+			step: 0,
+			path: [
+				"observation",
+				"effects",
+				"caseDatabasePatch",
+				"rows",
+				0,
+				"properties",
+			],
+		},
+	});
+	expect(JSON.parse(part).inspection.value).toEqual(properties);
 });
 
 it("keeps paged evidence on one upper bound and preserves access to oversized Unicode observations", async () => {

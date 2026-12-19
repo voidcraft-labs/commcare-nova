@@ -122,8 +122,20 @@ def test_installed_search_stops_on_missing_inline_answers(
         assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
         walk = answer["walks"][COMMAND]
         android_walk_evidence({"slot": slot, "walk": walk, "completed": answer["completedSearches"]})
-        assert not answer["completedSearches"] and not any("list" in step for step in walk["steps"]), walk
-        assert_missing_instance(str(walk))
+        assert not answer["completedSearches"] and "steps" not in walk, walk
+        error = walk["raised"]
+        if slot == "filter":
+            assert error["class"] == "org.javarosa.xpath.XPathMissingInstanceException", error
+            assert_missing_instance(error["message"])
+        else:
+            # The paired Core session asserts the missing instance in the
+            # opening check itself. QueryRequestActivity catches that XPath
+            # error and returns without creating its UI controller. Android
+            # then fails in onCreate, before the worker can start a query.
+            assert error["class"] == "java.lang.NullPointerException", error
+            assert "CommCareActivity.getUIManager()" in error["message"], error
+            assert "CommCareActivity.isManagedUiActivity" in error["stack"], error
+            assert "Queries.open" in error["stack"], error
 
     exercise_stale_answer(android_documents["hq-search"], editor_driver, slot, worker)
 

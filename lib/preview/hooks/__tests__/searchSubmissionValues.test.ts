@@ -79,6 +79,10 @@ import { useSearchResultsSnapshot } from "../useSearchResultsSnapshot";
 
 const device = androidDevice();
 const worker = previewAsMe({ id: "worker", name: "Worker" });
+const emptyHistory = new Map();
+vi.mock("../usePreviewStandingSearch", () => ({
+	useCompletedStandingSearchAnswers: () => emptyHistory,
+}));
 vi.mock("@/lib/session/hooks", () => ({
 	usePreviewDevice: vi.fn(() => device),
 	usePreviewMenuCaseSelections: vi.fn(() => ({})),
@@ -112,6 +116,102 @@ vi.mock("@/lib/preview/engine/useLookupPreviewData", () => ({
 vi.mock("@/lib/preview/engine/caseDataBinding", () => ({
 	loadSearchResultsSnapshotAction: vi.fn(),
 }));
+
+it("uses the completed parent Search when a submitted filter chooses a clause", async () => {
+	const parent = testUuid("submitted-parent");
+	const child = testUuid("submitted-child");
+	const id = testUuid("submitted-cohort");
+	const config = {
+		...caseListConfig([]),
+		searchInputs: [
+			simpleSearchInputDef(
+				testUuid("submitted-name"),
+				"name",
+				"Name",
+				"text",
+				"case_name",
+			),
+		],
+		searchCondition: ifExpr(
+			eq(
+				term({ kind: "input", searchInputUuid: id, supplier: parent }),
+				literal("Pilot"),
+			),
+			eq(prop("member", "case_name"), literal("North")),
+			eq(prop("member", "case_name"), literal("South")),
+		),
+	};
+	const doc = editDoc(
+		buildDoc({
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{ name: "member", parent_type: "household", properties: [] },
+			],
+			modules: [
+				{
+					uuid: parent,
+					name: "Households",
+					caseType: "household",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...caseListConfig([]),
+						searchInputs: [
+							simpleSearchInputDef(id, "cohort", "Cohort", "text", "case_name"),
+						],
+					},
+				},
+				{
+					uuid: child,
+					name: "Members",
+					caseType: "member",
+					parentCaseModuleUuid: parent,
+					caseListConfig: config,
+				},
+			],
+		}),
+		(doc) => {
+			doc.modules[parent].searchResultsName = "households";
+		},
+	);
+	vi.mocked(usePreviewDevice).mockReturnValue(webAppsDevice());
+	const { result, rerender, unmount } = renderHook(
+		({ cohort }) =>
+			useSubmittedSearchDeviceValues({
+				doc,
+				moduleUuid: child,
+				sessionData: {},
+				earlierSearchAnswers: new Map([[parent, { cohort }]]),
+				submission: { key: cohort, answers: new Map() },
+			}),
+		{ initialProps: { cohort: "Pilot" } },
+	);
+	try {
+		for (const [cohort, name] of [
+			["Pilot", "North"],
+			["Regular", "South"],
+		]) {
+			rerender({ cohort });
+			await waitFor(() => expect(result.current.kind).toBe("ready"));
+			if (result.current.kind !== "ready")
+				throw new Error("Missing Search response");
+			expect(
+				searchCsqlForRead({
+					keyed: false,
+					doc,
+					moduleUuid: child,
+					caseListConfig: config,
+					wire: result.current.value,
+				}),
+			).toMatchObject({
+				unfoldedDeviceRead: false,
+				query: eq(prop("member", "case_name"), literal(name)),
+			});
+		}
+	} finally {
+		unmount();
+		vi.mocked(usePreviewDevice).mockReset();
+	}
+});
 
 it("rebuilds a Search action in both directions when a live edit changes the request behind the same answers", async () => {
 	const moduleUuid = testUuid("edited-action");

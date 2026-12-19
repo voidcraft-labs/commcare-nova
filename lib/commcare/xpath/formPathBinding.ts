@@ -296,7 +296,9 @@ function rowValue(
 		first.where.length === 0 &&
 		anyChild(first.node) &&
 		(isQueriedChoiceSlot(context.slot.slot) ||
-			(row.kind === "case" && listChildCountSlot(context.slot.slot)))
+			(row.kind === "case" &&
+				(listChildCountSlot(context.slot.slot) ||
+					(context.profile.ruleSet === "form" && row.root === "casedb"))))
 	)
 		return { kind: "choice-row-node", detail: "children" };
 	if (row.kind === "worker-group") {
@@ -441,7 +443,8 @@ function rowValue(
 			row.root === "casedb" &&
 			!tail.length &&
 			((restoredCaseAttribute(named.name) &&
-				(isQueriedChoiceSlot(context.slot.slot) ||
+				(context.ruleSet === "form" ||
+					isQueriedChoiceSlot(context.slot.slot) ||
 					isSearchPromptDeviceExpression(context.slot.slot))) ||
 				(isQueriedChoiceSlot(context.slot.slot) &&
 					!CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) &&
@@ -452,7 +455,7 @@ function rowValue(
 			refuse(
 				"case-row-attribute",
 				first.node,
-				`A record's @case_id, @case_type, @owner_id and @status can be read here, and @${named.name} can't. If ${named.name} is a property, you can read it without the @.`,
+				`This record can’t supply @${named.name} here. If ${named.name} is a property, you can read it without the @.`,
 			);
 		if (named.attribute && named.name === "case_type" && tail.length === 0)
 			return { kind: "case-row-type" };
@@ -1459,7 +1462,8 @@ function instancePath(
 			context.slot.slot === "calculate" ||
 			formDefault) &&
 		projected.length === 1 &&
-		projected[0].where.length === 0
+		projected[0].where.length === 0 &&
+		!anyChild(projected[0].node)
 	) {
 		const leaf = name(projected[0].node);
 		const typedId =

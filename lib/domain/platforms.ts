@@ -315,6 +315,7 @@ export const PLATFORM_FEATURE_IDS = [
 	"search-unmatched-heading",
 	"search-missing-heading-wording",
 	"search-original-validation-context",
+	"earlier-search-answers",
 	"hidden-search-field",
 	"search-first",
 	"search",
@@ -360,6 +361,7 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"search-unmatched-heading",
 	"search-missing-heading-wording",
 	"search-original-validation-context",
+	"earlier-search-answers",
 ] as const satisfies readonly PlatformFeatureId[];
 export type RefusablePlatformFeatureId =
 	(typeof REFUSABLE_PLATFORM_FEATURE_IDS)[number];
@@ -1501,6 +1503,21 @@ export const PLATFORM_FEATURES: Readonly<
 			what: "uses the original context in a Search check",
 			why: "Formplayer cannot evaluate the saved check.",
 			alternative: "check the field’s current answer",
+		},
+	},
+	"earlier-search-answers": {
+		label: "Answers from an earlier Search",
+		channel: "expression",
+		webApps: { reading: "runs" },
+		android: {
+			reading: "unavailable",
+			note: "the phone keeps the results of the earlier Search without its answers",
+		},
+		refusal: {
+			what: "reads answers from an earlier Search",
+			why: "Android keeps the results of an earlier Search without the answers the worker entered.",
+			alternative:
+				"use a property of the selected case or an answer from the current Search",
 		},
 	},
 	"hidden-search-field": {

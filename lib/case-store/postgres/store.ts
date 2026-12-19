@@ -4665,7 +4665,10 @@ export class PostgresCaseStore implements CaseStore {
 								...Object.fromEntries(
 									[...fromOpening, ...openedWrittenRows.values()].flatMap(
 										({ case_type: type }) => {
-											const properties = opening?.propertyTypes?.[type];
+											const properties = ownRecordValue(
+												opening?.propertyTypes,
+												type,
+											);
 											return properties === undefined
 												? []
 												: [[type, properties]];

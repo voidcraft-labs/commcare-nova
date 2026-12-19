@@ -196,10 +196,14 @@ A form's `case-index` term retains the case type that owns the link. Its
 `caseIdOf` is the unique declared destination of that index on the device
 case row. A missing or ambiguous link supplies no type to another query.
 The same rule applies when a repeat's row ID comes from an index projection.
-An existing ID equality can instead bind the row to the proven owner of
-the projected index. Its properties keep their reference identities. Only
-an unchanged equality supplies that prior binding when editing. New ID
-operands follow the declared destination.
+An existing ID equality can explicitly bind the row to the proven owner of
+the projected index. An unqualified ID keeps its row untyped and its
+properties keep their saved identities. Only an unchanged equality supplies
+that prior binding when editing. New ID operands follow the declared
+destination. A form can also read the optional restored attributes
+`@external_id`, `@category` and `@state` in a `casedb` predicate or projection.
+These use `restored-property` with `attribute: true` on both typed and
+untyped rows. A Search result need not provide the same attributes.
 In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
 evaluated (`XPathSleepFunc.evalBody`). A calculated sort runs on the device,
 including on Search results. A list filter can also use `sleep()` unless

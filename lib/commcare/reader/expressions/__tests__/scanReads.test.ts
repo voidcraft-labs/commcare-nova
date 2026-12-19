@@ -374,7 +374,7 @@ describe("the scan of an app's expressions", () => {
 	});
 
 	it.each(["unknown", "ambiguous"])(
-		"leaves an %s parent destination untyped",
+		"reads the actual parent's village without assigning a type to an %s destination",
 		(kind) => {
 			const app = produce(doc(true), (draft) => {
 				draft.caseTypes = [
@@ -414,9 +414,32 @@ describe("the scan of an app's expressions", () => {
 			if (!context || !parsed.ok || !parsed.expression)
 				throw new Error("Missing parent ID");
 			expect(typeOf(parsed.expression, context)?.caseIdOf).toBeUndefined();
-			expect(
-				readExpressions(app, [pending], readEnv()).bound[0],
-			).toBeUndefined();
+			const readsVillage = {
+				kind: "gt",
+				left: {
+					kind: "count",
+					via: {
+						kind: "cases",
+						source: "casedb",
+						where: [
+							{
+								kind: "and",
+								clauses: [
+									{ left: { term: { kind: "prop", property: "case_id" } } },
+									{
+										left: {
+											term: { kind: "restored-property", name: "village" },
+										},
+									},
+								],
+							},
+						],
+					},
+				},
+			};
+			const direct = readExpressions(app, [pending], readEnv());
+			expect(direct.declaredProperties).toEqual([]);
+			expect(direct.bound[0]).toMatchObject(readsVillage);
 			const child: SlotContextRef = {
 				entity: "field",
 				uuid: fieldNamed(app, "address"),
@@ -449,6 +472,9 @@ describe("the scan of an app's expressions", () => {
 				),
 			];
 			expect(scanReads(repeated, app, readEnv()).caseProperties).toEqual([]);
+			const repeat = readExpressions(app, repeated, readEnv());
+			expect(repeat.declaredProperties).toEqual([]);
+			expect(repeat.bound[0]).toMatchObject(readsVillage);
 		},
 	);
 

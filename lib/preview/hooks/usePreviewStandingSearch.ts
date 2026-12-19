@@ -61,31 +61,33 @@ export function usePreviewStandingSearchState(
 /** Completed query data retained by this navigation entry. */
 export function useCompletedStandingSearchAnswers(
 	doc: BlueprintDoc,
+	enabled = true,
 ): ReadonlyMap<RecordedPreviewSearch["moduleUuid"], PreviewSearchAnswers> {
 	const session = usePreviewSessionId();
 	const contexts = usePreviewSearchContexts(session);
 	return useMemo(
 		() =>
 			new Map(
-				Object.values(contexts).flatMap(({ moduleUuid, state }) =>
-					state.kind === "completed"
-						? [
-								[
-									moduleUuid,
-									Object.fromEntries(
-										searchInputInstanceValues(
-											doc.modules[moduleUuid]?.caseListConfig?.searchInputs ??
-												[],
-											new Map(Object.entries(state.answers)),
-											{ opening: state.automatic },
+				(enabled ? Object.values(contexts) : []).flatMap(
+					({ moduleUuid, state }) =>
+						state.kind === "completed"
+							? [
+									[
+										moduleUuid,
+										Object.fromEntries(
+											searchInputInstanceValues(
+												doc.modules[moduleUuid]?.caseListConfig?.searchInputs ??
+													[],
+												new Map(Object.entries(state.answers)),
+												{ opening: state.automatic },
+											),
 										),
-									),
-								] as const,
-							]
-						: [],
+									] as const,
+								]
+							: [],
 				),
 			),
-		[contexts, doc],
+		[contexts, doc, enabled],
 	);
 }
 

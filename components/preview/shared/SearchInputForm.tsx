@@ -134,6 +134,7 @@ import {
 	refreshSearchChoices,
 	webSearchChoices,
 } from "@/lib/preview/engine/searchRunState";
+import { useEarlierSearchAnswers } from "@/lib/preview/hooks/useSearchInputRunState";
 import {
 	effectivePreviewPlatform,
 	type PreviewPlatformRules,
@@ -421,9 +422,17 @@ export function SearchInputForm({
 	const awaitingWorker =
 		session !== undefined && awaitsPreviewIdentity(session);
 	const readSession = awaitingWorker ? undefined : session;
-	// Settling older Results rebuilds the route's completed answers and
-	// form command. Only choice lists read those. A change that withdraws
-	// a choice changes the draft below. Checks read these instances alone.
+	// Completing a query rebuilds route data. Keep checks stable unless
+	// the earlier answers they read have changed. A withdrawn choice
+	// changes the draft separately.
+	const condition = searchConditionOf({ filter, searchCondition });
+	const earlierSearchAnswers = useEarlierSearchAnswers(
+		environment,
+		searchInputs,
+		session?.keepsSearchAnswersAfterQuery !== false,
+		condition,
+		false,
+	);
 	const { doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch } =
 		environment;
 	const checkEnvironment = useMemo<PreviewSearchEnvironment>(
@@ -434,10 +443,18 @@ export function SearchInputForm({
 			sessionData,
 			caseDatabase,
 			openingSearch,
+			earlierSearchAnswers,
 		}),
-		[doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch],
+		[
+			doc,
+			moduleUuid,
+			lookup,
+			sessionData,
+			caseDatabase,
+			openingSearch,
+			earlierSearchAnswers,
+		],
 	);
-	const condition = searchConditionOf({ filter, searchCondition });
 	const judgedWorld = useMemo<SearchCheckWorld>(
 		() => ({
 			scopeKey,

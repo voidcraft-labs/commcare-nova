@@ -44,6 +44,7 @@ import {
 	type SearchCsqlRuntimeWire,
 	searchDeviceValuesSource,
 } from "@/lib/preview/engine/searchCsqlRuntime";
+import type { PreviewSearchEnvironment } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
 import {
 	useDeviceCaseDatabaseLoad,
@@ -198,6 +199,7 @@ export function useSubmittedSearchDeviceValues(args: {
 		values: PreviewSearchDeviceValues,
 	) => void;
 	readonly sessionData: Readonly<Record<string, string>>;
+	readonly earlierSearchAnswers?: PreviewSearchEnvironment["earlierSearchAnswers"];
 	readonly waitsForRecord?: boolean;
 	/** A list's Search action can keep the same submitted answers through
 	 * a live edit. Forms and registration returns keep their original run. */
@@ -324,6 +326,7 @@ export function useSubmittedSearchDeviceValues(args: {
 				openingSearch: submission.openingSearch,
 				session: input.session,
 				sessionData: input.args.sessionData,
+				earlierSearchAnswers: input.args.earlierSearchAnswers,
 				caseDatabase: input.deviceCases.snapshot,
 				...(input.lookup === undefined ? {} : { lookup: input.lookup }),
 			},

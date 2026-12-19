@@ -1038,6 +1038,9 @@ its connection even if the form always writes the index.
 When another connection in the same change requires that very lookup
 to succeed, the change cannot save a missing result. The ID calculation
 must be stable and both connections must look in the same case type.
+To use that name as a common route to a parent, the checked connection
+must also assert the type the name declares. A household ID can carry a
+clinic label without a change that turns that household into a clinic.
 Use the type at the time of a write to check its properties. For a
 connection, follow the same case ID through the rest of the submission.
 Later changes to its type, including a saved guard, preserve its indexes.

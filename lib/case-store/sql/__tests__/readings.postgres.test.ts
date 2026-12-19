@@ -142,6 +142,25 @@ test("filters and displays the current case's child count before and after an un
 		deviceText: true as const,
 	};
 	const phone = term(prop("visit", "phone"));
+	const length: Expression = {
+		kind: "call",
+		fn: "string-length",
+		args: [ifExpr(eq(term(literal(1)), literal(1)), phone, term(literal(2)))],
+	};
+	const lengthColumn = {
+		uuid: testUuid("missing-phone-length"),
+		expression: length,
+		deviceText: true as const,
+	};
+	const lengthGuard = {
+		uuid: testUuid("empty-phone"),
+		expression: ifExpr(
+			eq(length, literal(0)),
+			term(literal("empty")),
+			term(literal("set")),
+		),
+		deviceText: true as const,
+	};
 	const forced = {
 		uuid: testUuid("after-phone"),
 		expression: concat(
@@ -161,7 +180,7 @@ test("filters and displays the current case's child count before and after an un
 	const skipped = {
 		uuid: testUuid("skipped-phone"),
 		expression: concat(
-			coalesce(known, text(phone)),
+			coalesce(known, phone),
 			slash,
 			switchExpr(known, [switchCase(literal("other"), text(phone))], known),
 			slash,
@@ -170,6 +189,22 @@ test("filters and displays the current case's child count before and after an un
 				fn: "cond",
 				args: [eq(known, literal("other")), text(phone), known],
 			},
+			slash,
+			children,
+		),
+		deviceText: true as const,
+	};
+	// A scalar in a fallback is evaluated even when the first
+	// argument wins. A bare path above stays lazy.
+	const eager = {
+		uuid: testUuid("eager-phone"),
+		expression: concat(coalesce(known, text(phone)), slash, children),
+		deviceText: true as const,
+	};
+	const nested = {
+		uuid: testUuid("nested-phone"),
+		expression: concat(
+			coalesce(known, coalesce(phone, known)),
 			slash,
 			children,
 		),
@@ -200,9 +235,25 @@ test("filters and displays the current case's child count before and after an un
 		caseType: "visit",
 		caseTypeSchemas: new Map([[visitType.name, visitType]]),
 		reading: CASEDB_READING,
-		calculated: [displayed, forced, skipped, delayed, expanded],
+		calculated: [
+			displayed,
+			forced,
+			skipped,
+			eager,
+			nested,
+			delayed,
+			expanded,
+			lengthColumn,
+			lengthGuard,
+		],
 	};
 	const snapshot = await store.query(query);
+	expect(
+		snapshot.find((row) => row.case_id === "missing")?.calculated,
+	).toMatchObject({
+		[lengthColumn.uuid]: "0",
+		[lengthGuard.uuid]: "empty",
+	});
 	const values = (rows: typeof snapshot) =>
 		Object.fromEntries(
 			rows.map((row) => [row.case_id, row.calculated[displayed.uuid]]),
@@ -222,6 +273,8 @@ test("filters and displays the current case's child count before and after an un
 		snapshot.find((row) => row.case_id === "missing")?.calculated,
 	).toMatchObject({
 		[skipped.uuid]: "known/known/known/6",
+		[eager.uuid]: "known/7",
+		[nested.uuid]: "known/7",
 		[delayed.uuid]: "/6",
 		[expanded.uuid]: "/6",
 	});

@@ -65,6 +65,7 @@ describe("caseRowToFormPreload", () => {
 		const row = { ...buildSyntheticRow(properties), calculated: {} };
 		const propertyTypes = {
 			patient: { ["__proto__"]: "text", village: "text" },
+			["__proto__"]: { ["__proto__"]: "decimal", village: "text" },
 		} as const;
 		const snapshot = { rows: [row], indices: [], propertyTypes };
 		const search = {
@@ -131,6 +132,48 @@ describe("caseRowToFormPreload", () => {
 		expect(
 			caseRowDisplayValue(buildSyntheticRow({}), "__proto__", "casedb"),
 		).toBe("");
+	});
+
+	it("transports a grouped tile page without leaking a reserved property or breaking shared rows", () => {
+		const first = {
+			...buildSyntheticRow({ ["__proto__"]: "exact", village: "South" }),
+			calculated: {},
+		};
+		const second = {
+			...buildSyntheticRow({ village: "North" }),
+			case_id: "second",
+			calculated: {},
+		};
+		const page = {
+			kind: "rows",
+			rows: [first, second],
+			totalCount: 2,
+			constraintSource: "unconstrained",
+			grouped: {
+				groups: [
+					{ key: "east", rows: [first] },
+					{ key: "west", rows: [second] },
+				],
+				listOrder: [second.case_id, first.case_id],
+				pageOffset: 0,
+				pageSize: 10,
+				totalGroupCount: 2,
+			},
+		} as const;
+		const encoded = encodeCaseReply(page);
+		expect(JSON.stringify(encoded)).not.toContain('"__proto__":');
+		expect(encoded.grouped.groups[0].rows[0]).toBe(encoded.rows[0]);
+		expect(encoded.grouped.groups[1].rows[0]).toBe(second);
+		const decoded = decodeCaseReply(encoded);
+		expect(decoded).toEqual(page);
+		expect(decoded.grouped.groups[0].rows[0]).toBe(decoded.rows[0]);
+		expect(
+			caseRowDisplayValue(
+				decoded.grouped.groups[0].rows[0],
+				"__proto__",
+				"casedb",
+			),
+		).toBe("exact");
 	});
 
 	it("validates an explicit App Test population without dropping a prototype key", () => {

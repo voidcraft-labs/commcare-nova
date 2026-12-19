@@ -2316,6 +2316,7 @@ export function CaseListScreen({
 	const deviceValues = useSubmittedSearchDeviceValues({
 		doc: menuSource.doc,
 		moduleUuid,
+		earlierSearchAnswers,
 		liveAction: !formsReadSearch,
 		submission:
 			fixedResultCaseIds !== undefined || activeSearchInputValues === undefined

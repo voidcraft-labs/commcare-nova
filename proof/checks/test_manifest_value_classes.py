@@ -4397,11 +4397,14 @@ def _search_and_menus():
         placed = {"columns": columns} if where == "short" else {"long_columns": columns}
         return details(_detail_module(**placed, doc_type=doc_type, **fields))
 
-    def distance_shape(verdict, expression, *, sort_type="distance", field="_cc_calculated_0"):
+    def distance_shape(verdict, expression, *, sort_type="distance", field="_cc_calculated_0", later=None):
         order = {"doc_type": "SortElement", "field": field, "type": sort_type}
+        sorts = [order]
+        if later:
+            sorts.append({**order, **later})
         source = columns_app(
             _column(expression, useXpathExpression=True), _column("gps"),
-            short={"doc_type": "Detail", "sort_elements": [order]},
+            short={"doc_type": "Detail", "sort_elements": sorts},
         )
         return verdict("app", source, "schema:DetailColumn.field", f"{short}/columns/0/field")
 
@@ -6757,6 +6760,10 @@ def _search_and_menus():
             order_shape(accepted, "type", type="int"),
         ),
         "menus-and-case-lists/distance-on-a-calculation-without-coordinates": (
+            distance_shape(accepted, "'pending'", later={"type": "plain"}),
+            distance_shape(refused, "'pending'", sort_type="plain", later={"type": "distance"}),
+            distance_shape(refused, "'pending'", later={"type": "plain", "field": "'pending'"}),
+            distance_shape(accepted, "'pending'", sort_type="plain", later={"type": "distance", "field": "'pending'"}),
             distance_shape(refused, "if(case_name = 'Ada', '1 2', 'pending')"),
             distance_shape(refused, "if(case_name = 'Ada', 2, case_name = 'Bo')"),
             distance_shape(refused, "concat('pending', ' 2')"),

@@ -3764,9 +3764,14 @@ uncreated repeat on the current page also inserts it, under the controller’s
 atomic topology barrier. Later input cannot interrupt a partially created row.
 
 The `preview` print reads record metadata (`case_id`, `case_type`, `owner_id`,
-`status`) through the attribute steps form export writes. The casedb projection includes external ID as both its
-attribute and copied child, as Core does. Its opening/modification DateData values
-remain calendar dates in expressions, even though Postgres stores timestamps.
+`status`) through the attribute steps form export writes. The casedb
+projection includes external ID as both its attribute and copied child,
+as Core does. It reads `@state` from `state`, falling back to
+`current_status`, and `@category` from `category`, falling back to
+`patient_type`. The child paths use only their literal names. When a
+case supplies none of these values, the optional attributes are absent.
+Its opening/modification DateData values remain calendar dates in
+expressions, even though Postgres stores timestamps.
 
 A case-loading form opened in Edit also defers its first engine activation until
 the selected record and ancestors are ready. The authoring canvas remains

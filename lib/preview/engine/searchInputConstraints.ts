@@ -54,6 +54,7 @@ import {
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
 import {
+	earlierAnswerOnDevice,
 	searchCheckEvaluation,
 	searchPromptGuards,
 } from "./searchCheckEvaluation";
@@ -533,15 +534,20 @@ function constraintJudge(
 		const evaluate = worker
 			? emitPreviewSearchPredicate
 			: evaluatePreviewSearchPredicate;
-		return evaluate(
-			predicate,
-			contexts({ slot, member: { searchInputUuid: inputUuid } }),
-			environment,
-			searchInputs,
-			session,
-			values,
-			instancesFor,
-		);
+		try {
+			return evaluate(
+				predicate,
+				contexts({ slot, member: { searchInputUuid: inputUuid } }),
+				environment,
+				searchInputs,
+				session,
+				values,
+				instancesFor,
+			);
+		} catch (error) {
+			if (earlierAnswerOnDevice(error, environment)) return undefined;
+			throw error;
+		}
 	};
 }
 

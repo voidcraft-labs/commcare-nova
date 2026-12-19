@@ -13,12 +13,18 @@ import {
 } from "@/components/shadcn/dialog";
 import { inPlatform, PLATFORMS } from "@/lib/domain/platforms";
 import {
+	type AppTestEvidence as Evidence,
 	listAppTestsAction,
 	readAppTestAction,
 } from "@/lib/preview/app-tests/actions";
 
 type List = Awaited<ReturnType<typeof listAppTestsAction>>;
-type Evidence = Awaited<ReturnType<typeof readAppTestAction>>;
+
+async function readEvidence(
+	...args: Parameters<typeof readAppTestAction>
+): Promise<Evidence> {
+	return JSON.parse(await readAppTestAction(...args)) as Evidence;
+}
 
 export function AppTestHistory({
 	appId,
@@ -72,7 +78,7 @@ function HistoryBody({ appId }: { appId: string }) {
 	useEffect(() => {
 		if (!selected) return;
 		let current = true;
-		readAppTestAction(appId, selected, {
+		readEvidence(appId, selected, {
 			afterStep: index - 1,
 			limit: 1,
 			throughStep: throughStep.current,
@@ -443,7 +449,7 @@ function EvidenceInspector({
 	useEffect(() => {
 		let current = true;
 		setResult(undefined);
-		readAppTestAction(appId, testId, {
+		readEvidence(appId, testId, {
 			throughStep,
 			inspect: { step, ...address },
 		}).then(

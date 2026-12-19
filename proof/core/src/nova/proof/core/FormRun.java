@@ -200,7 +200,8 @@ final class FormRun {
         String dataPath = reference.genericize().toString(false);
         JSONObject question = new JSONObject();
         question.put("event", "question");
-        question.put("path", reference.toString(true));
+        String path = reference.toString(true);
+        question.put("path", path);
         question.put("dataPath", dataPath);
         question.put("control", CoreNames.control(prompt.getControlType()));
         question.put("dataType", CoreNames.dataType(prompt.getDataType()));
@@ -228,7 +229,7 @@ final class FormRun {
             question.put("answer", "not answered: read-only");
             return question;
         }
-        Answers.Choice choice = answers.valuesFor(prompt, dataPath);
+        Answers.Choice choice = answers.valuesFor(prompt, dataPath, path);
         question.put("valuesFrom", choice.source);
         if (choice.values == null) {
             question.put("unanswerable", "The answer table has no entry for " + choice.source + ".");

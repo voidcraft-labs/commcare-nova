@@ -107,6 +107,9 @@ export interface PreviewSearchEnvironment {
 	readonly moduleUuid: Uuid;
 	/** Core checks initialized answers before Web Apps posts widget values. */
 	readonly openingSearch?: true;
+	/** A Results read has only this Search's posted answers. The device
+	 * already judged any earlier named answers in its own query history. */
+	readonly replayingSubmission?: true;
 	readonly lookup?: PreviewLookupData;
 	/** The session datums chosen before this Search screen, `session/data`:
 	 * the map `entrySessionData.ts::caseListStepSession` builds for the

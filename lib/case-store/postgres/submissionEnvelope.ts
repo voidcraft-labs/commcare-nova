@@ -149,6 +149,7 @@ import {
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
 import { loadUpdateKey } from "@/lib/domain/forms";
+import { ownRecordValue } from "@/lib/domain/records";
 import {
 	calendarDayText,
 	caseDatetimeValue,
@@ -6109,10 +6110,10 @@ async function resolveOperationProgram(
 				const restoredType = row && normalizeCaseScalarTextValue(row.case_type);
 				const storedTypes =
 					row &&
-					(captured?.propertyTypes?.[row.case_type] ??
+					(ownRecordValue(captured?.propertyTypes, row.case_type) ??
 						(restoredType === undefined
 							? undefined
-							: captured?.propertyTypes?.[restoredType]));
+							: ownRecordValue(captured?.propertyTypes, restoredType)));
 				const decimals = storedTypes
 					? Object.keys(storedTypes).filter(
 							(key) => storedTypes[key] === "decimal",

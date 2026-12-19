@@ -61,8 +61,10 @@ final class Answers {
     }
 
     /** The values to try for this question, and which table entry they came from. */
-    Choice valuesFor(FormEntryPrompt prompt, String dataPath) {
-        String kind = questionKinds.optString(dataPath, null);
+    Choice valuesFor(FormEntryPrompt prompt, String dataPath, String path) {
+        // A journey may supply distinct answers in successive repeat rows.
+        // Unspecified rows retain the answer for the generic question path.
+        String kind = questionKinds.optString(path, questionKinds.optString(dataPath, null));
         if (kind != null) {
             JSONArray values = table.getJSONObject("novaKinds").optJSONArray(kind);
             if (values == null) {

@@ -802,9 +802,11 @@ async function prepareRunningCaseRead(
 				message: candidate.message,
 				repair: "settings",
 			};
-		environment = openingSearch
-			? { ...candidate.environment, openingSearch: true }
-			: candidate.environment;
+		environment = {
+			...candidate.environment,
+			replayingSubmission: true,
+			...(openingSearch && { openingSearch: true as const }),
+		};
 	}
 	const requireEnvironment = (): PreviewSearchEnvironment => {
 		if (environment === undefined)

@@ -26,7 +26,7 @@ from proof.observe.hqside import _patched
 from proof.observe.sessions import admitted, unmarked_submission
 
 
-def test_a_single_case_name_cannot_take_several_repeat_rows(hq, core_runner, editor_driver, tmp_path):
+def test_a_case_name_outside_a_repeat_has_no_single_member(hq, core_runner, editor_driver, tmp_path):
     config = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
     with hq_check(config) as (state, record):
         variant = "save_to_case_name_from_several_repeat_rows"
@@ -39,27 +39,24 @@ def test_a_single_case_name_cannot_take_several_repeat_rows(hq, core_runner, edi
         assert name == "/data/members/member_name", name
         with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as opened:
             assert opened["admitted"], opened["problems"]
-            for size in ("1", "2"):
+            for size, first, second in (("1", "One", "Two"), ("2", "One", "Two"), ("2", "Two", "One")):
                 run = _survey_run(core_runner, opened["app"], form, {
                     "/data/full_name": "Household", "/data/age": "30",
-                    "/data/household_size": size, "/data/members/member_name": "Member",
+                    "/data/household_size": size,
+                    "/data/members[1]/member_name[1]": first, "/data/members[2]/member_name[1]": second,
                 })
                 step = form_step(run)
-                write_evidence(f"case-name-{size}-members", step)
-                if size == "2":
-                    assert run["end"] == "form-error", run
-                    error = step["error"]
-                    assert error["class"] == "org.javarosa.xpath.XPathTypeMismatchException", error
-                    assert "XPath nodeset has more than one node" in error["message"], error
-                    continue
+                write_evidence(f"case-name-{size}-members-{first}", step)
                 assert run["end"] == "submitted", run
                 submitted, _ = unmarked_submission(run)
+                members = etree.fromstring(submitted).findall("{*}members/{*}member_name")
+                assert [item.text for item in members] == [first, second][:int(size)]
                 [created] = [case for case in etree.fromstring(submitted).iter(f"{CASE}case")
                              if case.find(f"{CASE}create") is not None]
                 receipt = operations.process_case_blocks(state, submitted)
                 assert receipt.refusal is None, receipt
                 server = receipt.touched[created.attrib["case_id"]].case
-                assert server.name == created.findtext(f"{CASE}create/{CASE}case_name") == "Member"
+                assert server.name == created.findtext(f"{CASE}create/{CASE}case_name") == first, submitted
                 assert server.case_json["head"] == "Household"
 
 
@@ -175,7 +172,7 @@ def test_a_saved_scalar_after_both_publishes(hq, core_runner, editor_driver, tmp
             [read] = retain.run_bundle([{
                 "id": f"{journey}-{stage}", "mode": "first-read", "input": source,
                 "holds": [{"key": "app", "pointer": "", "value": None}],
-                **({"emitApplication": target} if not document else {}),
+                "emitApplication": target,
             }])
             assert read["kind"] == "read", read.get("findings", read)
             fresh = read["held"][0]["found"]
@@ -192,6 +189,8 @@ def test_a_saved_scalar_after_both_publishes(hq, core_runner, editor_driver, tmp
                 assert operation["placement"]["nativeOwnerUpdate"] == {"position": 1, "raw": True}
                 assert operation["owner"]["term"]["value"] == ""
                 assert operation["ownerCondition"]["right"]["term"]["value"] == "transfer"
+            assert set(read["firstPublish"]) == {change["id"] for change in read["firstPublishPlaces"]}
+            assert "forms-and-settings-rewritten" in read["firstPublish"]
             assert set(read["firstPublish"]) <= {
                 "forms-and-settings-rewritten", "incomplete-forms-tile-hidden",
                 "list-settings-respelled", "form-titles-written",

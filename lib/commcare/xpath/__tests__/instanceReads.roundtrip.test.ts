@@ -268,6 +268,61 @@ describe("secondary-instance reads in form logic", () => {
 		});
 	});
 
+	it.each(["external_id", "category", "state"])(
+		"round-trips the optional @%s metadata on restored records only",
+		(name) => {
+			const attribute = { kind: "restored-property", name, attribute: true };
+			const cases = "instance('casedb')/casedb/case";
+			const filter = `count(${cases}[@${name} = 'north'])`;
+			expect(roundTrip(filter, VISIT, filter)).toMatchObject({
+				via: { where: [{ left: { term: attribute } }] },
+			});
+			const projection = `count(${cases}[@case_type = 'patient']/@${name})`;
+			expect(roundTrip(projection, VISIT, projection)).toMatchObject({
+				via: { kind: "project", value: attribute },
+			});
+			const results =
+				"instance('results:inline')/results/case[not(commcare_is_related_case = true())]";
+			expect(
+				refusal(`count(${results}[@${name} = 'north'])`, CHECK_IN).map(
+					([code]) => code,
+				),
+			).toEqual(["case-row-attribute"]);
+		},
+	);
+
+	it("counts only the immediate children of the selected restored cases", () => {
+		const cases = "instance('casedb')/casedb/case";
+		const byId = `${cases}[@case_id = 'selected']`;
+		const children = { kind: "choice-row-node", detail: "children" };
+		const selected = `count(${byId}/*)`;
+		expect(roundTrip(selected, VISIT, selected)).toMatchObject({
+			kind: "count",
+			via: {
+				kind: "project",
+				of: { kind: "cases", source: "casedb" },
+				value: children,
+			},
+		});
+		const enough = `count(${cases}[count(*) > 5])`;
+		expect(roundTrip(enough, VISIT, enough)).toMatchObject({
+			kind: "count",
+			via: {
+				where: [
+					{
+						kind: "gt",
+						left: { kind: "count", via: { kind: "term", term: children } },
+					},
+				],
+			},
+		});
+		expect(refusal(`${byId}/*`, VISIT)).toHaveLength(1);
+		expect(refusal(`count(${cases}[* = 'ready'])`, VISIT)).toHaveLength(1);
+		const results =
+			"instance('results:inline')/results/case[not(commcare_is_related_case = true())]";
+		expect(refusal(`count(${results}/*)`, CHECK_IN)).toHaveLength(1);
+	});
+
 	it("keeps unavailable attributes and the index container out of literal property comparisons", () => {
 		const cases = "instance('casedb')/casedb/case";
 		for (const [path, reason] of [

@@ -200,6 +200,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         evidence("queried-search-reader-source", reading)
     [held] = retain.run_bundle([{
         "id": "read-search-app", "mode": "first-read", "input": reading,
+        **({"emitApplication": {"appId": app_id, "domain": unit.domain}} if observe_table_repair else {}),
         "holds": [{"key": "app", "pointer": "", "value": None}],
     }])
     if expected_finding is not None:
@@ -218,11 +219,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
             return [entry["id"] for entry in result["firstPublishPlaces"] if repair in entry["places"]]
 
         assert changes(held) == ["list-settings-respelled"], held["firstPublishPlaces"]
-        [published] = retain.run_bundle([{
-            "id": "restore-search-editor-table", "mode": "first-read", "input": reading,
-            "emitApplication": {"appId": app_id, "domain": unit.domain},
-        }])
-        application = published["application"]
+        application = held["application"]
         upload = nova_shaped_upload(application, application["name"], app_id=app_id)
         result = operations.apply_upload(unit, upload)
         assert result.status == 200 and result.response["success"], result
@@ -232,6 +229,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         reading = capture(credential)
         [fresh] = retain.run_bundle([{
             "id": "fresh-search-editor-table", "mode": "first-read", "input": reading,
+            "emitApplication": {"appId": app_id, "domain": unit.domain},
             "holds": [{"key": "app", "pointer": "", "value": None}],
         }])
         assert fresh["kind"] == "read" and changes(fresh) == [], fresh

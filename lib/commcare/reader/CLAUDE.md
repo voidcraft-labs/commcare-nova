@@ -1926,6 +1926,11 @@ source. Check the actual exported
 fields too. HQ assigns a positional sort to the first matching field text.
 When a rewrite would move a sort to another header, keep the distinct
 fields grouped with `separateSortGroup` and verify the final landing again.
+Resolve comparisons, implicit rules, Search fields and sort groupings
+in that order. Each pass plans its changes against one settled document
+and applies them to all menus together. The entry datums that supply
+inline Results are indexed once for that document, including entries
+in other menus. Judge every final list against the grouped document.
 Assign ranks in physical field order, reusing one rank for copies of
 the same source. A normalized formula has its ungrouped spelling and
 up to 64 additional sorted aliases. Core's `Parser.parseBalanced`

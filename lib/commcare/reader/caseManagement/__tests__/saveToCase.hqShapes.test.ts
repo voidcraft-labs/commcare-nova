@@ -1281,6 +1281,81 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 		]);
 	});
 
+	it.each(["", "household"])(
+		"keeps the clinic check when another copy of that selector carries label '%s'",
+		async (label) => {
+			const doc = clinicsInARepeat(namedLookups(["j", "j"], ["alternate"]));
+			const body = exportedBody(doc, {
+				xml: (xml) =>
+					removed(xml, (link) => {
+						if (link.name === "contact") link.attribs.case_type = label;
+					}),
+			});
+			const stale = clinicsInARepeat(namedLookups(["j", "j"], ["contact"]));
+			for (const result of [
+				readHqApp(await inputFor(body)),
+				await readBody(doc, body),
+				await readBody(stale, body),
+			]) {
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const read = result.draft.doc;
+				const [form] = Object.values(read.forms);
+				const links = form.caseOperations?.[0].links;
+				expect(links).toMatchObject([
+					{
+						identifier: "contact",
+						targetType: label,
+						nativeIndex: { lookupType: "clinic" },
+					},
+					{ identifier: "alternate", targetType: "clinic" },
+				]);
+				expect(links?.[1].nativeIndex).toBeUndefined();
+				expect(links?.[0].target).toEqual(links?.[1].target);
+				const printed = exportedBody(read);
+				const [xml] = Object.values(
+					printed._attachments as Record<string, string>,
+				);
+				expect(
+					elementsOf(parseXml(xml)).find((node) => node.name === "contact")
+						?.attribs.case_type,
+				).toBe(label);
+				for (const path of [
+					"/case/index/contact",
+					"/case/index/alternate",
+					"nova_guard_make_clinic_type/case/@case_id",
+				])
+					expect(valueBind(printed, path).calculate).toBe(
+						valueBind(body, path).calculate,
+					);
+				const again = await readBody(read, printed);
+				if (again.kind !== "read")
+					throw new Error(JSON.stringify(again.findings));
+				const [reopened] = Object.values(again.draft.doc.forms);
+				expect(reopened.caseOperations?.[0].links).toEqual(links);
+			}
+		},
+	);
+
+	it("keeps the held name among eligible copies of an identical clinic lookup", async () => {
+		const doc = clinicsInARepeat(namedLookups(["j", "j", "j"], ["backup"]));
+		const body = exportedBody(doc, {
+			xml: (xml) =>
+				removed(xml, (link) => {
+					if (link.name === "contact") link.attribs.case_type = "household";
+				}),
+		});
+		const result = await readBody(doc, body);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			result.draft.doc.forms[FORM].caseOperations?.[0].links?.map(
+				(link) => link.nativeIndex,
+			),
+		).toEqual([{ lookupType: "clinic" }, "lookup", undefined]);
+	});
+
 	it.each([
 		{
 			change: "adds a check",

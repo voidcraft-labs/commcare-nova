@@ -42,6 +42,7 @@ import {
 import { runtimeMessage } from "@/lib/preview/runtimeMessages";
 import { projectWorkerModule } from "@/lib/preview/workerModule";
 import { usePreviewDevice } from "@/lib/session/hooks";
+import { useCompletedStandingSearchAnswers } from "./usePreviewStandingSearch";
 import {
 	searchWorld,
 	useCaseListStepSession,
@@ -72,6 +73,10 @@ export function useRegistrationReturnSearch(args: {
 	readonly submission: string | undefined;
 }): RegistrationReturnSearch {
 	const { doc, submission, language, profileUuid } = args;
+	const earlierSearchAnswers = useCompletedStandingSearchAnswers(
+		doc,
+		submission !== undefined,
+	);
 	const moduleUuid = submission === undefined ? undefined : args.moduleUuid;
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
 	// Only the wording of an opening check follows the worker's language.
@@ -128,6 +133,7 @@ export function useRegistrationReturnSearch(args: {
 				moduleUuid,
 				lookup: lookupData,
 				sessionData: step.data,
+				earlierSearchAnswers,
 				caseDatabase: deviceCases.snapshot,
 			};
 			// Default Search still constructs its manager and can fail to
@@ -195,6 +201,7 @@ export function useRegistrationReturnSearch(args: {
 		session,
 		lookupData,
 		step.data,
+		earlierSearchAnswers,
 		deviceCases.snapshot,
 	]);
 	const opened = useLinkedSearchOpening(
@@ -205,6 +212,7 @@ export function useRegistrationReturnSearch(args: {
 	const deviceValues = useSubmittedSearchDeviceValues({
 		doc,
 		moduleUuid,
+		earlierSearchAnswers,
 		submission:
 			submission !== undefined &&
 			opened?.kind === "read" &&

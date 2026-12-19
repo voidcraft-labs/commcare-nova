@@ -85,6 +85,29 @@ def test_reading_a_missing_child_can_change_a_later_count(core_runner):
     )
     assert [item.get("value") for item in found["values"]] == ["", "1", "0", "7", "", "8", "1", "", "8"], found
 
+    # XpathCoalesceFunc requests eager argument evaluation even when its
+    # first value is known. A path alone is lazy, string(path) unpacks it.
+    # Neither if nor cond evaluates the unused arm. Confirm membership as
+    # well as the displayed count after each change.
+    block = _case("selected", _create("household", "Ada"))
+    found = core_runner.evaluate(
+        formBase64=base64.b64encode(LOOKUP_FORM).decode(), restoreBase64=base64.b64encode(_restore(block)).decode(),
+        expressions=[
+            f"count({row}/*)",
+            f"concat(coalesce('known', {row}/phone), '/', count({row}/*))",
+            f"concat(if(false(), string({row}/phone), 'known'), '/', count({row}/*))",
+            f"concat(cond(false(), string({row}/phone), 'known'), '/', count({row}/*))",
+            f"count({row}/phone)",
+            f"concat(coalesce('known', string({row}/phone)), '/', count({row}/*))",
+            f"count({row}/phone)",
+            f"concat(coalesce('known', coalesce({row}/other, 'fallback')), '/', count({row}/*))",
+            f"count({row}/other)",
+        ],
+    )
+    assert [item.get("value") for item in found["values"]] == [
+        "6", "known/6", "known/6", "known/6", "0", "known/7", "1", "known/8", "1",
+    ], found
+
 
 def test_case_position_requires_a_reference_and_sleep_runs_before_display(core_runner):
     """A filter's row ordinal and an optional child's own position are
@@ -255,12 +278,13 @@ def test_typed_household_id_target_survives_both_publishes(hq, core_runner, edit
             [read] = retain.run_bundle([{
                 "id": f"household-target-{stage}", "mode": "first-read", "input": source,
                 "holds": [{"key": "app", "pointer": "", "value": None}],
-                **({"emitApplication": target} if not adopted else {}),
+                "emitApplication": target,
             }])
             assert read["kind"] == "read", read.get("findings", read)
             fresh = _check_target(source, read)
             changes = read["firstPublish"]
             assert "forms-and-settings-rewritten" in changes
+            assert set(changes) == {change["id"] for change in read["firstPublishPlaces"]}
             assert set(changes) <= {"forms-and-settings-rewritten", "incomplete-forms-tile-hidden",
                                     "list-settings-respelled", "form-titles-written"}, changes
             write_evidence(f"household-id-{stage}-review", {"changes": read["firstPublishPlaces"], "doc": fresh})

@@ -20,6 +20,7 @@ import { type LookupRead, lookupReadSchema } from "../lookupRead";
 import { searchResultsNameSchema } from "../searchResultsName";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	hasRestoredCaseFallback,
 	isStandardCaseListProperty,
 } from "../standardCaseProperties";
 import { type Uuid, uuidSchema } from "../uuid";
@@ -763,7 +764,7 @@ const restoredPropertySchema = z.strictObject({
 	parentRow: z.literal(true).optional(),
 });
 export const restoredCaseAttribute = (name: string) =>
-	["external_id", "state", "category"].includes(name);
+	name === "external_id" || hasRestoredCaseFallback(name);
 const linkDetailSchema = z.enum(["record-type", "relationship"]);
 /** The links on one restored case. An unnamed read selects every link carried
  * on the device, including links to record types the app does not manage. */

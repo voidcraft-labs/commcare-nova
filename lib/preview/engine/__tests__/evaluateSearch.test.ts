@@ -55,7 +55,10 @@ import {
 	SearchChoiceUnavailable,
 	searchClaimMemberships,
 } from "../searchClaimSelection";
-import { evaluateSearchCsqlRuntime } from "../searchCsqlRuntime";
+import {
+	evaluateSearchCsqlRuntime,
+	foldSearchCsql,
+} from "../searchCsqlRuntime";
 import {
 	evaluateSearchSnapshot,
 	type SearchEvaluationInput,
@@ -1835,7 +1838,14 @@ it("uses the named parent Search for child choices, validation and filter decisi
 			session,
 			caseDatabase: null,
 		});
-		expect(wire?.choices).toEqual({ "0": cohort === "Pilot" });
+		if (!wire) throw new Error("Missing Search decisions");
+		expect(foldSearchCsql(doc, child, config, wire)).toMatchObject({
+			unfoldedDeviceRead: false,
+			query: eq(
+				term(prop("member", "case_name")),
+				term(literal(cohort === "Pilot" ? "North" : "South")),
+			),
+		});
 	}
 	const withoutInline: typeof doc = editDoc(doc, (draft) => {
 		draft.modules[parent] = {
