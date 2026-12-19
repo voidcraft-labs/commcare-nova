@@ -10,8 +10,6 @@ from proof.checks.xpath_tree import same
 from proof.editors import pages
 from proof.hq import operations
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases.lookups import make_tables
-from proof.matrix.bases.search import DISTRICTS
 from proof.observe import casedata
 
 
@@ -52,6 +50,9 @@ def configure(project, slot):
     [prompt] = child.properties
     assert prompt.name == parent.properties[0].name == "first_name"
     if slot in ("all", "choices"):
+        from proof.matrix.bases.lookups import make_tables
+        from proof.matrix.bases.search import DISTRICTS
+
         # HQ requires the table in the editor. The worker's options come
         # from the parent's submitted answers, which have different keys.
         author = Authoring(project.unit, {}, project.document.id, operation=project.unit.operation)

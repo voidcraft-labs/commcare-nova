@@ -11,7 +11,6 @@ from proof.hq.conftest import nova_shaped_upload
 from proof.hq.seams import also_granted, api_rate_limits
 from proof.matrix import retain
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases.search import BASE
 from proof.matrix.parent_search_answers import MESSAGE, WRONG, configure, records, save, settings
 from proof.matrix.registry import Declaration
 from proof.matrix.search_worker_pattern import matched_search_read
@@ -83,6 +82,7 @@ def test_saved_parent_answers_control_the_child_search(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
     from corehq import privileges
+    from proof.matrix.bases.search import BASE
 
     document = webapps_documents["search-named-parent"]
     database = records(document)

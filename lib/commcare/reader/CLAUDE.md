@@ -1198,6 +1198,12 @@ that device refusal from a named child comparison and a collection count.
 Shapes CommCare HQ can give that the reader refuses rather than holds, each with a true finding.
 A change that holds one removes its line.
 
+- **A case name read from every row of a repeat** has no stable single
+  source. Core's `XPathLazyNodeset.unpack` tries direct resolution first.
+  `DataInstance.resolveReference` can reuse the answer it saw when just one
+  row existed. Without that cache a multi-row expansion can fail, and
+  deleting a repeat clears the cache (`FormDef.deleteRepeat`). Never
+  replace this reference with a fixed first or last row.
 - **A Save to Case block's case ID read from an unrelated repeat** still has no
   proven row binding. A direct path to an earlier create at the root or in the
   same or enclosing repeat is preserved by operation identity. Core binds an

@@ -134,7 +134,7 @@ import {
 	refreshSearchChoices,
 	webSearchChoices,
 } from "@/lib/preview/engine/searchRunState";
-import { useEarlierSearchAnswers } from "@/lib/preview/hooks/useSearchInputRunState";
+import { useEarlierSearchAnswers } from "@/lib/preview/hooks/useEarlierSearchAnswers";
 import {
 	effectivePreviewPlatform,
 	type PreviewPlatformRules,

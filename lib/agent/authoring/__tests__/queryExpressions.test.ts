@@ -18,6 +18,11 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	FIXTURE_INPUT,
+	FIXTURE_MODULE,
+	PLATFORM_FEATURE_FIXTURES,
+} from "@/lib/domain/__tests__/platformFeatureFixtures";
+import {
 	checkExpression,
 	coalesce,
 	concat,
@@ -1128,6 +1133,41 @@ it.each([
 ])("keeps the supplied Search answers in %s", (source) => {
 	const calculated = parseQueryValue(source, scope);
 	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
+});
+
+it("keeps the earlier Search identity through a menu rename and a child check edit", () => {
+	const source = PLATFORM_FEATURE_FIXTURES["earlier-search-answers"].with();
+	const ref = {
+		entity: "module",
+		uuid: FIXTURE_MODULE,
+		slot: "search_input_validation_rule",
+		member: { searchInputUuid: FIXTURE_INPUT },
+	} as const;
+	const initial = recordSlotScope(source, ref, new Map());
+	if (!initial) throw new Error("Missing child Search.");
+	const condition = parseQueryPredicate(
+		"count(search-answers('earlier', 'Households')) > 0 and #search/households/cohort = #search/dob",
+		initial,
+	);
+	const parent = source.modules[FIXTURE_MODULE].parentCaseModuleUuid;
+	if (!parent) throw new Error("Missing household.");
+	const renamed = editDoc(source, (draft) => {
+		draft.modules[parent] = {
+			...draft.modules[parent],
+			name: "Families",
+			id: "families",
+		};
+	});
+	const updated = recordSlotScope(renamed, ref, new Map());
+	if (!updated) throw new Error("Missing renamed Search.");
+	const text = queryPrinter(updated).predicate(condition);
+	expect(text).toContain("search-answers('earlier', 'Families')");
+	expect(text).toContain("#search/families/cohort");
+	expect(text).toContain("#search/dob");
+	expect(parseQueryPredicate(text, updated)).toEqual(condition);
+	expect(
+		recordDialectRoundTrip(renamed, ref, condition, new Map()),
+	).toBeUndefined();
 });
 
 /** A value the device works out in a record rule, outside any search. */

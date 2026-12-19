@@ -1114,6 +1114,14 @@ type. In a calculated column, arithmetic converts the selected value
 to a number. Adding 1 to `2` gives `3`. Adding 1 to `'pending'` gives
 `NaN`. To keep the word visible, add 1 inside the numeric branch.
 
+Search requirements and checks can count answers with
+`count(search-answers())` or test whether a table has any rows with
+`count(table-rows('Districts')) > 0`. In Web Apps a child Search can use
+`search-answers('earlier', 'Households')` after the worker searches for
+and selects a household. Android keeps the earlier results without the
+answers. To open or submit the child Search on both platforms, you can
+read a property of the chosen household instead.
+
 A column's `sort` is one order rule; the rule with the lowest `priority` decides
 first, and the next breaks ties. `blanks` says where cases with no value sort,
 and follows the direction where you leave it out. Every export and Preview

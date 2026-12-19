@@ -1001,7 +1001,7 @@ function compiler(
 						unavailable: source ? { inline: source } : "standalone",
 					}),
 					...(prior && {
-						supplier: bindings.chosenCaseMenu(string(args[1])).module,
+						supplier: bindings.identity("module", string(args[1])),
 					}),
 					...(mode.startsWith("legacy") && { legacySearchInstance: true }),
 					...((mode === "all" || mode.endsWith("-all")) && { anyChild: true }),
