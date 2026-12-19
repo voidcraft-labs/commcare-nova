@@ -14,6 +14,7 @@ import {
 import {
 	type LookupColumnId,
 	type LookupRowId,
+	type LookupTableId,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import { prepareExportBoundary } from "@/lib/export/boundaryValidation";
@@ -71,6 +72,7 @@ import { compileCcz } from "@/lib/commcare/compiler";
 import { decrypt, encrypt } from "@/lib/commcare/encryption";
 import { APP_SHELL_KEYS, expandDoc } from "@/lib/commcare/expander";
 import { parseHqAppSource, readHqAppSource } from "@/lib/commcare/hq/appSource";
+import { toHqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import type { AssetManifest } from "@/lib/commcare/multimedia/assetWirePath";
 import { lookupSessionApp } from "@/lib/commcare/reader/caseList/__tests__/lookupSessionApp";
 import {
@@ -113,7 +115,10 @@ import { attachmentUrlTarget } from "../attachmentTarget";
 import { resolveDownloadTarget } from "../downloadTarget";
 import { getEntryPointLink } from "../entryPointLinks";
 import { firstPublishForUpload } from "../firstPublishApp";
-import { ABSENT_RESOURCE_DIGEST } from "../hqResourceBaseline";
+import {
+	ABSENT_RESOURCE_DIGEST,
+	lookupDefinitionDigest,
+} from "../hqResourceBaseline";
 import { checkInstallationPublish } from "../installationProfilePublish";
 import {
 	pendingLookupRewrites,
@@ -4499,6 +4504,70 @@ async function openTypesRewriteWindow() {
 	expect(expiresAt).toEqual(expect.any(String));
 }
 
+/** Give the table an ordinary tag so only the spaces in “ Clinic ” need JSON. */
+async function retagTypesTable() {
+	const admin = { projectId: PROJECT, actorId: "admin", role: "owner" };
+	await h.seedProjectMember("admin", PROJECT, "owner");
+	const { tableId, tableRevision } = await typesTable();
+	await updateLookupTableTag(admin, {
+		tableId,
+		expectedTableRevision: tableRevision,
+		tag: "kinds",
+	});
+	return tableId;
+}
+
+/** Trim the label when adding the first index so the rows fit a workbook.
+ * Undo just the index so a retry still has to deliver the corrected label. */
+async function setKindsIndex(tableId: LookupTableId, indexed: boolean) {
+	const table = await getLookupTable(editorScope, tableId);
+	const [code, name] = table.columns;
+	const rowOperations: LookupAuthoringRowOperation[] = [];
+	if (indexed)
+		rowOperations.push({
+			kind: "patch",
+			rowId: table.rows[0].id,
+			changes: [{ kind: "cell", columnId: name.id, value: "Clinic" }],
+		});
+	await withAppTx(async (tx) =>
+		applyLookupAuthoringBatchInTransaction(
+			tx,
+			await authorizeLookupWriteInTransaction(tx, editorScope, "edit"),
+			{
+				operationId: v7(),
+				updateTables: [
+					{
+						tableId,
+						expectedTableRevision: table.tableRevision,
+						columnOperations: [{ kind: "update", columnId: code.id, indexed }],
+						rowOperations,
+					},
+				],
+			},
+		),
+	);
+}
+
+/** Let the request's hold expire in both the journal and the remote write. */
+async function expireJsonWriteHold() {
+	await h
+		.db()
+		.updateTable("lookup_json_operations")
+		.set({ admitted_at: sql`now() - interval '1 hour'` })
+		.where("settled_at", "is", null)
+		.execute();
+	await h
+		.db()
+		.updateTable("hq_remote_writes")
+		.set({
+			opened_at: sql`now() - interval '2 hours'`,
+			held_until: sql`now() - interval '1 hour'`,
+		})
+		.where("write_kind", "=", "lookup-json")
+		.where("settled_at", "is", null)
+		.execute();
+}
+
 /** Edit `typesDocument`'s rows in Nova, as its Project data page does. */
 async function editTypesRows(
 	operations: (
@@ -5183,7 +5252,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 		});
 	}, 20_000);
 
-	it("puts a table given a new export tag there as a new table, and names the one under the old tag as left behind", async () => {
+	it("leaves the old tag behind and refuses to replace the new JSON table when an editor adds its first index", async () => {
 		const doc = await seed(await typesDocument());
 		await withPeer(async (peer) => {
 			const hq = jsonLookupPeer(peer);
@@ -5196,32 +5265,26 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			const [old] = hq.tables.values();
 			const oldRows = structuredClone([...hq.rows.values()]);
 
-			/* An admin gives the table a new export tag in Project data. */
-			const admin = { projectId: PROJECT, actorId: "admin", role: "owner" };
-			await h.seedProjectMember("admin", PROJECT, "owner");
-			const { id: tableId } = await h
-				.db()
-				.selectFrom("lookup_tables")
-				.select("id")
-				.where("project_id", "=", PROJECT)
-				.executeTakeFirstOrThrow();
-			const table = await getLookupTable(admin, tableId);
-			await updateLookupTableTag(admin, {
-				tableId,
-				expectedTableRevision: table.tableRevision,
-				tag: "kinds",
-			});
+			const tableId = await retagTypesTable();
 
 			hq.writes.length = 0;
-			serve(peer, SOURCE, "source-after-create-then-update");
+			/* The app stays unchanged through the retag, its read-back and any
+			 * subsequent preflight that reaches the app after checking the table. */
+			const source = retainedPublishRead("source-after-create-then-update");
+			request(peer, SOURCE)
+				.reply(source.status, retainedBodyText(source), {
+					headers: { ...source.headers },
+				})
+				.persist();
 			accepted(peer, 200);
-			serve(peer, SOURCE, "source-after-create-then-update");
 			const again = await publish(doc);
 			expect(again.landed ? null : again.refusal).toBeNull();
-			const created = [...hq.tables.values()].find((t) => t.tag === "kinds");
+			expect((await readAppBaseline(SCOPE, TARGET))?.origin).toBe("push");
+			const kinds = [...hq.tables.values()].find((t) => t.tag === "kinds");
+			const created = toHqLookupTable(kinds) ?? fail();
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
-				`PUT /a/clinic/api/lookup_table/v1/${created?.id}/`,
+				`PUT /a/clinic/api/lookup_table/v1/${created.id}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
@@ -5235,18 +5298,42 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				view.active.filter((resource) => resource.kind === "lookup-table"),
 			).toEqual([
 				expect.objectContaining({
-					remoteId: created?.id,
+					remoteId: created.id,
 					pushedIdentity: "kinds",
 				}),
 			]);
 			expect(leftBehindResources(view, new Map())).toEqual([
 				expect.objectContaining({ kind: "lookup-table", remoteId: old?.id }),
 			]);
+
+			await setKindsIndex(tableId, true);
+			const before = allRequests(peer).length;
+			const stopped = refusal(
+				await publish(doc, [
+					{
+						kind: "lookup-table",
+						novaResourceId: tableId,
+						observedDigest: lookupDefinitionDigest(created),
+					},
+				]),
+			);
+			const writes = allRequests(peer)
+				.slice(before)
+				.filter((request) => !request.startsWith("GET "));
+			expect(stopped, JSON.stringify({ writes })).toMatchObject({
+				phase: "preflight",
+				failure: {
+					code: "hq_table_content_unsupported",
+					details: [expect.stringContaining("different indexed columns")],
+				},
+			});
+			expect(writes).toEqual([]);
 		});
 	});
 
-	it("settles a table creation witness after losing the acknowledgement and its first observation", async () => {
+	it("settles a lost table creation after the editor restores its original index settings", async () => {
 		const doc = await seed(await typesDocument());
+		const tableId = await retagTypesTable();
 		await withPeer(async (peer) => {
 			const tablesPath = "/a/clinic/api/lookup_table/v1/";
 			let createLost = false;
@@ -5274,9 +5361,31 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			});
 			expect(hq.writes).toEqual([`POST ${tablesPath}`]);
 			expect(hq.tables.size).toBe(1);
+			const [createdId] = hq.tables.keys();
+
+			/* Editing is possible once the hold ends. The unanswered create
+			 * still owns this tag, even though Nova has no table ID yet. */
+			await expireJsonWriteHold();
+			await setKindsIndex(tableId, true);
+			const before = allRequests(peer).length;
+			expect(refusal(await publish(doc))).toMatchObject({
+				phase: "preflight",
+				failure: {
+					code: "hq_table_content_unsupported",
+					details: expect.arrayContaining([
+						expect.stringContaining("original index settings"),
+					]),
+				},
+			});
+			expect(
+				allRequests(peer)
+					.slice(before)
+					.filter((request) => !request.startsWith("GET ")),
+			).toEqual([]);
 
 			/* The journal's creation marker proves the table Nova made.
 			 * Resume by removing the marker before sending rows. */
+			await setKindsIndex(tableId, false);
 			hq.writes.length = 0;
 			serve(peer, SOURCE, "source-shell");
 			serve(peer, SOURCE, "source-shell");
@@ -5284,21 +5393,23 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			serve(peer, SOURCE, "source-after-create-then-update");
 			const again = await publish(doc);
 			expect(again.landed ? null : again.refusal).toBeNull();
-			const [table] = hq.tables.values();
 			expect(hq.writes).toEqual([
-				`PUT /a/clinic/api/lookup_table/v1/${table?.id}/`,
+				`PUT /a/clinic/api/lookup_table/v1/${createdId}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
+			expect(
+				[...hq.rows.values()].map((row) => row.fields.name?.[0]?.field_value),
+			).toEqual(["Clinic", "Hospital"]);
 			expect(
 				((await state()) ?? fail()).active.filter(
 					(resource) => resource.kind === "lookup-table",
 				),
 			).toEqual([
 				expect.objectContaining({
-					remoteId: table?.id,
+					remoteId: createdId,
 					ownership: "nova-created",
-					pushedIdentity: "types",
+					pushedIdentity: "kinds",
 				}),
 			]);
 		});
@@ -5566,26 +5677,6 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 					"hq_resource_state_unknown",
 				);
 			};
-			/* The time a request could still land passes: its journal entry's
-			 * and its remote write's. */
-			const holdPassed = async () => {
-				await h
-					.db()
-					.updateTable("lookup_json_operations")
-					.set({ admitted_at: sql`now() - interval '1 hour'` })
-					.where("settled_at", "is", null)
-					.execute();
-				await h
-					.db()
-					.updateTable("hq_remote_writes")
-					.set({
-						opened_at: sql`now() - interval '2 hours'`,
-						held_until: sql`now() - interval '1 hour'`,
-					})
-					.where("write_kind", "=", "lookup-json")
-					.where("settled_at", "is", null)
-					.execute();
-			};
 			const writesOf = async (step: () => Promise<void>) => {
 				hq.writes.length = 0;
 				await step();
@@ -5662,7 +5753,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			expect(await writesOf(stopped)).toEqual([]);
 			const stranger = [...hq.rows.values()].at(-1) ?? fail();
 			hq.edit({ kind: "delete-row", rowId: stranger.id });
-			await holdPassed();
+			await expireJsonWriteHold();
 			expect(await writesOf(landed)).toEqual([`POST ${rowsPath}`]);
 			const r4 = (await typesTable()).rowIds.at(-1) ?? fail();
 
@@ -5681,7 +5772,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			fault = "drop-put";
 			expect(await writesOf(stopped)).toEqual([]);
 			fault = null;
-			await holdPassed();
+			await expireJsonWriteHold();
 			expect(await writesOf(landed)).toHaveLength(1);
 
 			/* A change whose answer is lost is read, found landed, and never sent again. */
@@ -5700,7 +5791,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 			fault = null;
 			/* The write whose answer was lost keeps the table's edits waiting
 			 * until its hold passes, though the read found it landed. */
-			await holdPassed();
+			await expireJsonWriteHold();
 
 			/* A person edits a row in CommCare HQ between Nova's two requests:
 			 * the second, which would write over it, is never sent. */

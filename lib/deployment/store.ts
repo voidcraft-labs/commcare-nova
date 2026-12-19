@@ -97,6 +97,7 @@ import {
 	type LookupJsonJournalEntry,
 	type LookupJsonRewriteRequest,
 	type LookupJsonSettlement,
+	readLookupJsonDestinations,
 	requestLookupJsonRewriteWindow,
 	reviseLookupJsonBaselineForDiscard,
 	settleLookupJsonOperationInTransaction,
@@ -4140,6 +4141,25 @@ export async function admitWorkbookWrite(
 			if (handedBack.length > 0)
 				return { kind: "handed-back", tags: handedBack };
 			if (!matches) return { kind: "changed" };
+			/* Another app can have published through JSON since preflight
+			 * without changing either local table revision. Check again under
+			 * the table locks, before admitting a workbook for these tags.
+			 * The JSON publisher also uses the observation-only check. */
+			const remoteIds = input.authority.workbookRemoteIds;
+			if (!input.observedOnly || remoteIds) {
+				const tags = tables.map((table) => table.tag);
+				const destinations = await readLookupJsonDestinations(
+					tx,
+					{ projectId: scope.projectId, ...target },
+					{ tags, remoteIds: tags.flatMap((tag) => remoteIds?.get(tag) ?? []) },
+				);
+				if (
+					tables.some(({ id, tag }) =>
+						destinations.workbookConflict(id, tag, remoteIds?.get(tag)),
+					)
+				)
+					return { kind: "changed" };
+			}
 			if (input.observedOnly) return { kind: "admitted", writeIds: [] };
 			await scope.requireOperation?.(tx);
 			const writeIds = await admitRemoteWritesInTransaction(

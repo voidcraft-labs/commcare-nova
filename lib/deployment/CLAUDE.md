@@ -2935,6 +2935,16 @@ resources, not to a workbook's rules
 table tagged `types` or holding a value a workbook would trim stands
 `same-equal`.
 
+Adding the first index can make a JSON table ineligible for the JSON
+resources. This does not authorize a workbook to replace the table. Even
+a global table with no retained policy can have a ledger of native row IDs.
+Before offering adoption or discard, preflight checks every workbook against
+this Project's JSON destinations on the target. A matching tag, the same
+remote table under a changed tag, or an unresolved create for that tag
+stops the workbook. The check runs again under the local table locks before
+the upload. A rejected create alone claims no table. An unused new tag can
+still go to a new table.
+
 An exact ownership transfer can establish a JSON destination for the original
 HQ table. The ownership transaction records each Nova row UUID with its HQ
 row ID, rank, and verified content. For a table with native indexes or verified
@@ -2948,7 +2958,19 @@ evidence. The native distribution write omits the field list and retains the
 index declarations, description and owner links. Because these resources
 cannot set an index, a publish stops before sending anything where the
 fields indexed in Nova differ by name from the indexed fields recorded for it,
-and names the index as the cause. A field removed or moved changes no index:
+and names the index as the cause. A workbook cannot preserve that identity
+either. HQ includes `is_indexed` in `TypeField` equality. Its uploader
+replaces a same-tag table with a different field definition and assigns
+fresh row IDs even when every UID is supplied. The other apps still
+reference the same tag. The append and replace controls in
+`proof/hq/test_indexed_lookup.py::test_index_change_replaces_a_shared_table_even_with_every_row_uid`
+check the old IDs, owner links and both installed apps in Core. Before and
+after each upload, each worker can find only the site assigned to them.
+The JSON resource rejects an explicit `is_indexed`, even false. Omitting
+`fields` preserves the indexes. Sending all field definitions again
+clears every index on the existing table. Nova never rewrites the
+definition of a shared table to obtain this side effect.
+A field removed or moved changes no index:
 that stop is the field list's own, named by the definition check. A publish that restricts
 access sends the distribution change before its row edits. A publish that
 expands access verifies the data edits before exposing the table to all

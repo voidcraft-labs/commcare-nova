@@ -850,43 +850,75 @@ export async function selectLookupJsonCreateInTransaction(
 	return Number(updated.numUpdatedRows) === 1;
 }
 
-/** Every Nova table that has a destination on this project space. */
-export async function readLookupJsonDestinationTableIds(
+/** One view of the Project's JSON tables on this target. A workbook can
+ * replace their identities even when the JSON resource can't carry the
+ * proposed edit. A create under a new tag can also be in flight while the
+ * ledger still names the old table. A rejected create alone owns nothing. */
+export async function readLookupJsonDestinations(
 	db: Db,
 	target: {
 		readonly projectId: string;
 		readonly server: string;
 		readonly domain: string;
 	},
-): Promise<ReadonlySet<string>> {
-	const rows = await db
-		.selectFrom("lookup_json_destinations")
-		.select("table_id")
-		.where("project_id", "=", target.projectId)
-		.where("server", "=", target.server)
-		.where("domain", "=", target.domain)
-		.execute();
-	return new Set(rows.map((row) => row.table_id as string));
-}
-
-export async function readRetainedLookupDestinationTableIds(
-	db: Db,
-	target: {
-		readonly projectId: string;
-		readonly server: string;
-		readonly domain: string;
-	},
-): Promise<ReadonlySet<string>> {
-	const rows = await db
-		.selectFrom("lookup_json_destinations")
-		.select("table_id")
-		.where("project_id", "=", target.projectId)
-		.where("server", "=", target.server)
-		.where("domain", "=", target.domain)
-		.where("remote_table_id", "is not", null)
-		.where("retained_policy", "is not", null)
-		.execute();
-	return new Set(rows.map(({ table_id }) => table_id));
+	workbook?: { tags: string[]; remoteIds: string[] },
+) {
+	let query = db
+		.selectFrom("lookup_json_destinations as d")
+		.leftJoin("lookup_json_operations as op", (join) =>
+			join
+				.onRef("op.project_id", "=", "d.project_id")
+				.onRef("op.server", "=", "d.server")
+				.onRef("op.domain", "=", "d.domain")
+				.onRef("op.table_id", "=", "d.table_id")
+				.on("op.state", "in", [...OPEN_STATES])
+				.on("op.kind", "=", "create-table"),
+		)
+		.select([
+			"d.table_id",
+			"d.tag",
+			"d.remote_table_id",
+			sql<boolean>`d.retained_policy IS NOT NULL`.as("retained"),
+			sql<string | null>`op.intended->>'tag'`.as("creating"),
+		])
+		.where("d.project_id", "=", target.projectId)
+		.where("d.server", "=", target.server)
+		.where("d.domain", "=", target.domain);
+	if (workbook)
+		query = query.where(sql<boolean>`(
+			d.tag = ANY(${workbook.tags}::text[]) OR
+			d.remote_table_id = ANY(${workbook.remoteIds}::text[]) OR
+			op.intended->>'tag' = ANY(${workbook.tags}::text[])
+		)`);
+	const tableIds = new Set<string>();
+	const retainedTableIds = new Set<string>();
+	const tags = new Map<string, string>();
+	const remoteIds = new Set<string>();
+	const pending = new Set<string>();
+	const creating = new Map<string, string>();
+	for (const row of await query.execute()) {
+		tableIds.add(row.table_id);
+		if (row.creating !== null) {
+			pending.add(row.creating);
+			creating.set(row.table_id, row.creating);
+		}
+		if (row.remote_table_id === null) continue;
+		if (row.retained) retainedTableIds.add(row.table_id);
+		tags.set(row.tag, row.table_id);
+		remoteIds.add(row.remote_table_id);
+	}
+	return {
+		tableIds,
+		retainedTableIds,
+		workbookConflict(tableId: string, tag: string, remoteId?: string) {
+			if (creating.get(tableId) === tag) return "interrupted";
+			if (pending.has(tag)) return "pending";
+			if (tags.get(tag) === tableId) return "original";
+			if (tags.has(tag) || (remoteId && remoteIds.has(remoteId)))
+				return "shared";
+			return null;
+		},
+	};
 }
 
 /** The journal entry a planned operation is admitted as. */
