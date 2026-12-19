@@ -979,23 +979,40 @@ times its first round at each level, and its estimated cost crossed the JIT
 thresholds of a 60-case restore, which then spent 400 ms compiling. A walk of
 one row per round that carried every case reached so far in that row cost the
 square of a chain's length, one round per link (73 MB of temporary files and
-1.7 s for 3,000 links). A round reads its frontier's edges by index, or, where
-Postgres estimates a scan cheaper (a small edge table, or a frontier that
-reaches most of it), scans the table once for the round; never once per case.
+1.7 s for 3,000 links).
+
+On the plain tables Postgres plans a join to `unnest(round.frontier)` for
+ten keys. A chain needs just one, so on a 2,000-edge table the join chose
+a full scan in each of 1,996 rounds, reading 3,992,000 rows in each of the
+three directions. The chain on a 3,000-edge table got indexed reads.
+`frontierEdges` states the upper bound on each key's one-based position,
+`cardinality(round.frontier)`. Postgres estimates three keys for that
+bounded scan and still sees one join for the whole round. A household
+that holds every extension can read the whole table once for the round.
+A separate per-key arm for narrow rounds pushed a 3,000-member restore
+over the JIT threshold even when the wide round ran only the set join.
+The device overlay keeps its keyed reads at every width. Each far case
+still has to belong to the app and Project.
+
 `postgres/__tests__/deviceRestorePlan.postgres.test.ts` holds restores linear
 in the tenant and the patch: over the device overlay, a list over a device
 holding 300 unsynced rows and a parent column over it; over the plain tables,
 linked parents, hosts and extensions, a household with 3,000 children and one
 with 3,000 extensions, a Search's related cases over such a household, chains
-of 3,000 children and of 3,000 extensions (no temporary files), a 300-case
-chain beside a 3,000-child household with and without the index of extension
-edges, and a 60-case restore planned under the JIT thresholds. An App Test's
+of 3,000 children and of 3,000 extensions (no temporary files), chains of
+60 and 300 cases beside another worker's 3,000-child household, eight
+unrelated cases beside a household of 3,000 extensions, and a
+60-case restore planned under the JIT thresholds. Without the extension
+index the 60-case chain scans the household every round. At 300 cases
+Postgres can still use the general ancestor index. An App Test's
 copy of the edge table carries the same two keys by `ancestor_id`
 (`nova_create_app_test_namespace`), and
 `__tests__/appTestNamespace.postgres.test.ts` holds a 3,000-case chain there
 beside a 5,000-child household (a copy without the keys read 5 million rows
-for a 1,000-case chain alone). On an edge table of a few thousand rows
-Postgres may still scan the table once a round, as it estimates that cheaper.
+for a 1,000-case chain alone). On tables with 1,000, 2,000, 3,000 and 5,000
+edges the device test holds the same restored identities and a bound on rows
+read across a wide household, deep chains of children and extensions, and a
+chain that reaches a household, with links outside the tenant at every size.
 `sql/__tests__/compileRestoreScope.generated.postgres.test.ts` holds the
 closure's membership to the rule, written out in TypeScript, on generated
 graphs over the plain tables, Search seeds and the device overlay.

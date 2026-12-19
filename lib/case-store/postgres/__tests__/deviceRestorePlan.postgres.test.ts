@@ -73,6 +73,10 @@ interface PlanNode {
 	"Actual Rows"?: number;
 	"Actual Loops"?: number;
 	"Rows Removed by Filter"?: number;
+	"Rows Removed by Index Recheck"?: number;
+	"Relation Name"?: string;
+	"Shared Hit Blocks"?: number;
+	"Shared Read Blocks"?: number;
 	"CTE Name"?: string;
 	"Function Name"?: string;
 	Alias?: string;
@@ -640,10 +644,39 @@ for (const relationship of ["child", "extension"] as const) {
 		expect(closureReads).toHaveLength(1);
 		// A walk that scans the edge table once per live case reads
 		// `OWNED` squared rows.
-		for (const plan of await plans(closureReads))
+		for (const plan of await plans(closureReads)) {
 			expect(plan.read, plan.description).toBeLessThan(40 * (OWNED + 1));
+			expect(plan.jit, plan.description).toBe(false);
+		}
 	});
 }
+
+it("avoids scanning a household's extensions per unrelated case in a small round", {
+	timeout: 120_000,
+}, async () => {
+	const { store, statements } = await hubTenant("extension", "someone-else");
+	const seeds = Array.from({ length: 8 }, (_, n) => `seed-${n}`);
+	await database.pool.query(
+		`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+		SELECT id, $1, $2, $3, 'household', 'Seed', '{}'::jsonb
+		FROM unnest($4::text[]) AS id`,
+		[APP, PROJECT, WORKER, seeds],
+	);
+	await database.pool.query("ANALYZE cases");
+	const restored = await store.readDeviceCaseDatabase({
+		appId: APP,
+		restoreScope: { ownerIds: [WORKER] },
+	});
+	expect(restored.rows.map((row) => row.case_id).sort()).toEqual(seeds);
+	const reads = statements.filter((query) => query.sql.includes('"live"'));
+	expect(reads).toHaveLength(1);
+	const result = await bufferedPlan(reads[0]);
+	// All edges point to the same host. A scan for each seed would read
+	// eight households. One seed scan, one pass over the edges and one
+	// pass through a join can each read the household once.
+	expect(result.read, result.description).toBeLessThan(4 * OWNED);
+	expect(result.jit, result.description).toBe(false);
+});
 
 it("reads the cases related to a Search's results with each closure hop looked up by key", {
 	timeout: 120_000,
@@ -732,16 +765,9 @@ it("plans a small restore under Postgres's JIT thresholds", {
 		expect(plan.jit, plan.description).toBe(false);
 });
 
-/** A chain of `length` cases, each the `relationship` member of the one
- * before it, of which the worker owns only the last: the restore closure
- * reaches the whole chain one case a round. With `household`, the tenant also
- * holds a household of someone else's with that many children, so most edges
- * point to one case. Returns the store and every statement it runs. */
-async function chainTenant(
-	length: number,
-	relationship: "child" | "extension",
-	household = 0,
-) {
+/** The worker owns only the last of `length` cases. With `household`, the
+ * tenant also holds someone else's household and that many members. */
+async function linkCases(length: number, household = 0) {
 	const statements: CompiledQuery[] = [];
 	const db = new Kysely<Database>({
 		dialect: new PostgresDialect({
@@ -781,6 +807,17 @@ async function chainTenant(
 		FROM generate_series(1, $5::integer) AS n`,
 		[APP, PROJECT, WORKER, length, household],
 	);
+	return { store, statements };
+}
+
+/** Each case is a member of the one before it, so the restore closure
+ * reaches the whole chain one case a round. */
+async function chainTenant(
+	length: number,
+	relationship: "child" | "extension",
+	household = 0,
+) {
+	const tenant = await linkCases(length, household);
 	await database.pool.query(
 		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
 		SELECT 'link-' || n, 'link-' || (n - 1), 'household', 'parent', $2, 1
@@ -792,7 +829,7 @@ async function chainTenant(
 	);
 	await database.pool.query("ANALYZE cases");
 	await database.pool.query("ANALYZE case_indices");
-	return { store, statements };
+	return tenant;
 }
 
 /** The plan of `statement` run with a fixed `work_mem`, so what it writes to
@@ -811,14 +848,18 @@ async function bufferedPlan(statement: CompiledQuery, withoutIndex?: string) {
 				{
 					Plan: PlanNode & { "Temp Written Blocks"?: number };
 					"Execution Time": number;
+					JIT?: unknown;
 				},
 			];
 		}>(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${statement.sql}`, [
 			...statement.parameters,
 		]);
-		const [{ Plan: plan, "Execution Time": time }] =
+		const [{ Plan: plan, "Execution Time": time, JIT: jit }] =
 			explained.rows[0]["QUERY PLAN"];
 		return {
+			plan,
+			time,
+			jit: jit !== undefined,
 			read: rowsRead(plan),
 			tempWritten: plan["Temp Written Blocks"] ?? 0,
 			description: [
@@ -859,31 +900,144 @@ for (const relationship of ["child", "extension"] as const) {
 	});
 }
 
-it("reads the extensions of each round's cases through the index of extension edges, beside a household that holds most edges", {
-	timeout: 120_000,
-}, async () => {
-	const length = 300;
-	const household = 3000;
-	const { store, statements } = await chainTenant(length, "child", household);
-	const restored = await store.readDeviceCaseDatabase({
-		appId: APP,
-		restoreScope: { ownerIds: [WORKER] },
+for (const length of [60, 300]) {
+	it(`bounds restore reads for a ${length}-case chain beside another worker's large household`, {
+		timeout: 120_000,
+	}, async () => {
+		const household = 3000;
+		const { store, statements } = await chainTenant(length, "child", household);
+		const restored = await store.readDeviceCaseDatabase({
+			appId: APP,
+			restoreScope: { ownerIds: [WORKER] },
+		});
+		expect(restored.rows.map((row) => row.case_id).sort()).toEqual(
+			Array.from({ length }, (_, i) => `link-${i + 1}`).sort(),
+		);
+		const [closure, ...others] = statements.filter((statement) =>
+			statement.sql.includes('"live"'),
+		);
+		expect(others).toEqual([]);
+		const bound = 40 * (length + household + 1);
+		const keyed = await bufferedPlan(closure);
+		expect(keyed.read, keyed.description).toBeLessThan(bound);
+		// With 300 distinct chain keys Postgres can still use the general
+		// ancestor index. With 60, the household accounts for nearly every
+		// edge. Only the extension index avoids a full scan every round.
+		if (length === 60) {
+			const unkeyed = await bufferedPlan(
+				closure,
+				"public.case_indices_extension_host_idx",
+			);
+			expect(unkeyed.read, unkeyed.description).toBeGreaterThan(bound);
+		}
 	});
-	expect(restored.rows).toHaveLength(length);
-	const [closure, ...others] = statements.filter((statement) =>
-		statement.sql.includes('"live"'),
-	);
-	expect(others).toEqual([]);
-	// The household's case is the ancestor of nearly every edge, so a read of
-	// edges by their ancestor through `(ancestor_id, identifier)` is estimated
-	// as most of the table, and Postgres scans the table once a round
-	// instead. The index of extension edges holds none of the household's.
-	const bound = 40 * (length + household + 1);
-	const keyed = await bufferedPlan(closure);
-	expect(keyed.read, keyed.description).toBeLessThan(bound);
-	const unkeyed = await bufferedPlan(
-		closure,
-		"public.case_indices_extension_host_idx",
-	);
-	expect(unkeyed.read, unkeyed.description).toBeGreaterThan(bound);
-});
+}
+
+/** A worktable scan runs once a round. An edge scan may run once a round
+ * or once per case. Postgres rounds per-loop row counts, so report the
+ * approximate total alongside the actual buffer traffic of each scan. */
+function restoreScans(plan: PlanNode, description: string): string {
+	const rounds: string[] = [];
+	const scans: string[] = [];
+	function visit(node: PlanNode) {
+		const loops = node["Actual Loops"];
+		if (node["Node Type"] === "WorkTable Scan")
+			rounds.push(`${node["CTE Name"]}=${loops}`);
+		if (node["Relation Name"] === "case_indices") {
+			const perLoop =
+				(node["Actual Rows"] ?? 0) +
+				(node["Rows Removed by Filter"] ?? 0) +
+				(node["Rows Removed by Index Recheck"] ?? 0);
+			const blocks =
+				(node["Shared Hit Blocks"] ?? 0) + (node["Shared Read Blocks"] ?? 0);
+			scans.push(
+				`${node.Alias}=${node["Node Type"]} loops=${loops} rows/loop~${perLoop} rows~${Math.round(perLoop * (loops ?? 0))} blocks=${blocks}`,
+			);
+		}
+		for (const child of node.Plans ?? []) visit(child);
+	}
+	visit(plan);
+	expect(rounds, description).toHaveLength(2);
+	expect(scans.length, description).toBeGreaterThan(0);
+	return [...rounds, ...scans].join(" | ");
+}
+
+for (const edges of [1000, 2000, 3000, 5000]) {
+	it(`measures restore rounds over ${edges} edges with the same worker and restored cases`, {
+		timeout: 120_000,
+	}, async () => {
+		// Five extra edges test the boundary on every read. A live host must
+		// leave another owner's child out. Its extensions in two other apps
+		// (one in this Project) belong to the worker. Neither seeding them
+		// nor walking to them may relay liveness back to that child.
+		const links = edges - 5;
+		const { store, statements } = await linkCases(links + 1);
+		const expected = Array.from(
+			{ length: links + 1 },
+			(_, n) => `link-${n + 1}`,
+		).sort();
+		const { pool } = database;
+		await pool.query(
+			`INSERT INTO apps (id, owner, project_id, app_name, app_name_lower)
+			VALUES ('sibling', $1, $2, 'Sibling', 'sibling'),
+				('outside', $1, 'other-project', 'Outside', 'outside')`,
+			[WORKER, PROJECT],
+		);
+		await pool.query(
+			`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+			VALUES ('hidden', $1, $2, 'someone-else', 'household', 'Hidden', '{}'),
+				('near', 'sibling', $2, $3, 'household', 'Near', '{}'),
+				('far', 'outside', 'other-project', $3, 'household', 'Far', '{}')`,
+			[APP, PROJECT, WORKER],
+		);
+		await pool.query("ANALYZE cases");
+		const half = Math.floor(links / 2);
+		for (const { shape, fan, extensions } of [
+			{ shape: "wide", fan: links, extensions: links },
+			{ shape: "deep-extensions", fan: 0, extensions: links },
+			{ shape: "deep-children", fan: 0, extensions: 0 },
+			{ shape: "mixed", fan: half, extensions: half },
+		]) {
+			// A fresh heap and indexes for each shape in this test's database.
+			// The first fan links share a host, the rest form a chain whose
+			// last member is the worker's only case in the tenant.
+			await pool.query("TRUNCATE case_indices");
+			const inserted = await pool.query(
+				`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
+				SELECT 'link-' || (n + 1), 'link-' || CASE WHEN n <= $2 THEN 1 ELSE n END,
+					'household', 'parent', CASE WHEN n <= $3 THEN 'extension' ELSE 'child' END, 1
+				FROM generate_series(1, $1::integer) AS n
+				UNION ALL VALUES
+					('hidden', 'link-1', 'household', 'parent', 'child', 1),
+					('near', 'link-1', 'household', 'host', 'extension', 1),
+					('far', 'link-1', 'household', 'host', 'extension', 1),
+					('near', 'hidden', 'household', 'parent', 'child', 1),
+					('far', 'hidden', 'household', 'parent', 'child', 1)`,
+				[links, fan, extensions],
+			);
+			expect(inserted.rowCount).toBe(edges);
+			await pool.query("ANALYZE case_indices");
+			statements.length = 0;
+			const restored = await store.readDeviceCaseDatabase({
+				appId: APP,
+				restoreScope: { ownerIds: [WORKER] },
+			});
+			const ids = restored.rows.map((row) => row.case_id).sort();
+			expect(ids, shape).toEqual(expected);
+			expect(restored.indices, shape).toHaveLength(links);
+			const reads = statements.filter((query) => query.sql.includes('"live"'));
+			expect(reads, shape).toHaveLength(1);
+			const result = await bufferedPlan(reads[0]);
+			const diagnostics = [
+				`Restore with ${edges} links (${shape}), ${restored.rows.length} cases in ${result.time} ms`,
+				restoreScans(result.plan, result.description),
+				result.description,
+			].join("\n");
+			// A scan once or twice on a wide restore is fine. Repeating that
+			// scan for every round of the 2,000-edge extension chain read
+			// 3,992,000 rows on each of its three edge scans alone.
+			expect(result.read, diagnostics).toBeLessThan(100 * edges);
+			expect(result.jit, diagnostics).toBe(false);
+		}
+	});
+}
