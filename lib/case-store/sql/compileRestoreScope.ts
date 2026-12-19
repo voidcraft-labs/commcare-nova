@@ -133,19 +133,20 @@ export interface RestoreScopeQuery {
 }
 
 /**
- * The edges of each case of a walk's frontier (`k.id`), by the case's own id
- * (`from`, the edge's `case_id`) or by the id the edges point to (`to`, its
- * `ancestor_id`), as the next item of a `FROM` list that already holds
- * `unnest(<frontier>) AS k(id)`.
+ * The edges of the cases in one round, by the case's own id (`from`, the
+ * edge's `case_id`) or by the id the edges point to (`to`, its `ancestor_id`).
  *
- * Over the plain tables it is a join on an equality an index leads with, so
- * Postgres reads the frontier's edges by key, or, where it estimates the
- * frontier reaches most of the table, scans the table once for the whole
- * frontier. Over the submitted-device overlay (`postgres/deviceCaseRead.ts`)
- * `case_indices` is a view, a union of the table and the device's own rows,
- * and a key pushed into it reaches the table's index but scans the whole
- * patch, so each id reads its rows through `DeviceCaseKeys`: the table's rows
- * by index and the device's by a key of the patch.
+ * Postgres estimates ten keys for unnest(round.frontier). That makes a
+ * scan of a small edge table look cheaper than ten probes, even for a
+ * chain that needs just one probe every round. State the upper bound on
+ * each key's position explicitly. It keeps every key (ordinality starts
+ * at one) and Postgres estimates three keys for the bounded scan. The
+ * join still lets it read all the edges once for a round where one host
+ * holds every extension. A forced lookup per key there would scan the
+ * whole table for each member.
+ *
+ * The submitted-device overlay already has a keyed read in both sources,
+ * the table's index and the patch's JSON. Keep it for every round size.
  */
 function frontierEdges(
 	keys: DeviceCaseKeys | undefined,
@@ -153,12 +154,17 @@ function frontierEdges(
 	direction: "from" | "to",
 ): RawBuilder<unknown> {
 	const id = sql.ref<string>("k.id");
-	if (keys === undefined)
-		return sql`JOIN case_indices AS ${sql.id(alias)} ON ${sql.ref(
+	if (keys === undefined) {
+		const key = sql.ref(
 			`${alias}.${direction === "from" ? "case_id" : "ancestor_id"}`,
-		)} = ${id}`;
+		);
+		return sql`FROM unnest(round.frontier) WITH ORDINALITY AS k(id, position)
+			JOIN case_indices AS ${sql.id(alias)} ON ${key} = ${id}
+				AND k.position <= cardinality(round.frontier)`;
+	}
 	const keyed = direction === "from" ? keys.edgesFrom(id) : keys.edgesTo(id);
-	return sql`CROSS JOIN LATERAL ${keyed} AS ${sql.id(alias)}`;
+	return sql`FROM unnest(round.frontier) AS k(id)
+		CROSS JOIN LATERAL ${keyed} AS ${sql.id(alias)}`;
 }
 
 /**
@@ -334,7 +340,6 @@ function buildLiveCaseScope(
 				${previousRound("avail_walk", sql`walk.open`)}
 				CROSS JOIN LATERAL (
 					SELECT DISTINCT ci.ancestor_id
-					FROM unnest(round.frontier) AS k(id)
 					${frontierEdges(keys, "ci", "from")}
 					WHERE ci.depth = 1 AND ci.relationship = 'extension'
 				) AS edge
@@ -397,12 +402,10 @@ function buildLiveCaseScope(
 					SELECT step.next_id, bool_or(step.upward) AS upward
 					FROM (
 						SELECT up.ancestor_id AS next_id, true AS upward
-						FROM unnest(round.frontier) AS k(id)
 						${frontierEdges(keys, "up", "from")}
 						WHERE up.depth = 1
 						UNION ALL
 						SELECT down.case_id AS next_id, false AS upward
-						FROM unnest(round.frontier) AS k(id)
 						${frontierEdges(keys, "down", "to")}
 						WHERE down.depth = 1 AND down.relationship = 'extension'
 					) AS step

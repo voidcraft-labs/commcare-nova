@@ -121,11 +121,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   runs `e2e/tests/app/preview-android-device-lookup.spec.ts` on an API 35
   emulator. The same journey still needs a physical device to verify launch,
   cancellation, retry, a match beyond page one and signed Preview.
-- **The restore closure on a small link table.** On an edge table of a few
-  thousand rows Postgres may still scan the table once per round of the walk,
-  because it estimates that cheaper (`lib/case-store/sql/compileRestoreScope.ts`;
-  the measurements are in `lib/case-store/CLAUDE.md`, "The restore closure
-  walks round by round").
 
 ## Rules the Step 7 plans follow
 
