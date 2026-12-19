@@ -130,7 +130,8 @@ function geometry(
 	fields: ReturnType<typeof workerMapFields>,
 	platform: "android" | "web-apps",
 ) {
-	return caseMapRows(platform, fields, [clinic], "casedb")[0].geometry;
+	return caseMapRows(platform, fields, [clinic], { reading: "casedb" })[0]
+		.geometry;
 }
 
 describe("case maps in the worker app", () => {

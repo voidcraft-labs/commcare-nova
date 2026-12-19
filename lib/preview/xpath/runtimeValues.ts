@@ -51,7 +51,12 @@ export interface XPathInstance {
  */
 export type XPathPathValidity =
 	| true
-	| { readonly missedIn: string | null; readonly missingSessionDatum?: true };
+	| {
+			readonly missedIn: string | null;
+			readonly missingSessionDatum?: true;
+			/** The full instance reference. Only consuming the nodeset can fail. */
+			readonly reference?: string;
+	  };
 
 /**
  * Ordered JavaRosa-shaped nodeset. `validPath` distinguishes a real empty
@@ -145,9 +150,28 @@ export function isXPathSequence(value: unknown): value is XPathSequence {
 	return value instanceof XPathSequence;
 }
 
+/** AsyncEntity can display the text of a Core XPathException. Keep it off
+ * the error itself: that text can contain case data, and other callers
+ * (including the worker) still need Preview's ordinary error and message. */
+const coreMessages = new WeakMap<Error, string>();
+
+export function coreXPathException(error: Error, message: string): Error {
+	coreMessages.set(error, message);
+	return error;
+}
+
+export function coreXPathMessage(error: unknown): string | undefined {
+	return error instanceof Error ? coreMessages.get(error) : undefined;
+}
+
 /** User data outside the domain of an XPath function, as distinct from
  * malformed syntax, fixture acquisition or evaluator failures. */
-export class XPathFunctionArgumentError extends Error {}
+export class XPathFunctionArgumentError extends Error {
+	constructor(message: string, coreMessage?: string) {
+		super(message);
+		if (coreMessage !== undefined) coreMessages.set(this, coreMessage);
+	}
+}
 export class XPathFunctionRangeError extends RangeError {}
 
 export function isXPathFunctionInputError(error: unknown) {
@@ -167,13 +191,32 @@ export class XPathFixtureIndexTypeError extends Error {
 	}
 }
 
+function cardinalityMessage(paths: readonly string[]): string {
+	return `XPath nodeset has more than one node [${paths.join(";")}]; cannot convert multiple nodes to a raw value. Refine path expression to match only one node.`;
+}
+
+/** TreeReference.toString gives every expanded element a one-based index
+ * except the first document element. Attributes have no index. */
+function expandedReference(node: XPathNode): string {
+	const steps: string[] = [];
+	let current: XPathNode | undefined = node;
+	while (current?.name) {
+		const parent: XPathNode | undefined = current.parent();
+		if (current.kind === "attribute") steps.push(`@${current.name}`);
+		else if (!parent?.name && current.multiplicity === 0)
+			steps.push(current.name);
+		else steps.push(`${current.name}[${current.multiplicity + 1}]`);
+		current = parent;
+	}
+	const prefix = node.instanceId === null ? "" : `instance(${node.instanceId})`;
+	return `${prefix}/${steps.reverse().join("/")}`;
+}
+
 /** The one scalar failure a custom validation message may replace with its
  * normal invalid-answer wording. Other evaluation failures stay observable. */
 export class XPathNodesetCardinalityError extends Error {
 	constructor(paths: readonly string[]) {
-		super(
-			`XPath nodeset has more than one node [${paths.join(";")}]; cannot convert multiple nodes to a raw value. Refine path expression to match only one node.`,
-		);
+		super(cardinalityMessage(paths));
 		this.name = "XPathNodesetCardinalityError";
 	}
 }
@@ -192,11 +235,19 @@ export class XPathInvalidPathError extends Error {
 		missedIn: string | null,
 		missingInstance = false,
 		readonly missingSessionDatum?: true,
+		missingReference?: string,
 	) {
 		super("XPath references a path that does not exist in the instance.");
 		this.name = "XPathInvalidPathError";
 		this.missedIn = missedIn;
 		this.missingInstance = missingInstance;
+		if (missingReference)
+			coreMessages.set(
+				this,
+				missingInstance
+					? `Instance referenced by ${missingReference} has not been loaded`
+					: `Logic references ${missingReference} which is not a valid question or value.`,
+			);
 	}
 }
 
@@ -215,17 +266,46 @@ export function invalidPathError(nodeset: XPathNodeSet): XPathInvalidPathError {
 		miss?.missedIn ?? null,
 		false,
 		miss?.missingSessionDatum,
+		miss?.reference,
 	);
 }
 
 /** Mirrors XPathNodeset.unpack(): empty → blank, singleton → value, many → error. */
 export function unpackXPathRuntimeValue(value: XPathRuntimeValue): XPathValue {
+	return unpackForConversion(value);
+}
+
+const nullConversion = {
+	string: "attempt to cast null value to string",
+	number: "converting 'null' to numeric",
+	boolean: "converting to boolean",
+	date: "converting unexpected type null to date",
+};
+const sequenceConversion = {
+	string: "converting object of type class [Ljava.lang.Object; to string",
+	// Object.toString appends an identity hash that only the JVM knows.
+	number: "converting '[Ljava.lang.Object;' to numeric",
+	boolean: "converting to boolean",
+	date: "converting unexpected type [Ljava.lang.Object; to date",
+};
+
+/** FunctionUtils.unpack passes Object[] and Java null through. Which
+ * conversion consumes one determines the exception Core raises. */
+export function unpackForConversion(
+	value: XPathRuntimeValue,
+	target?: keyof typeof nullConversion,
+): XPathValue {
 	if (isXPathSequence(value)) {
 		throw new XPathFunctionArgumentError(
 			"XPath sequence cannot be converted to a scalar value.",
+			target === undefined ? undefined : sequenceConversion[target],
 		);
 	}
-	if (isXPathCoreNull(value)) throw new CoreUnroundableDateError(value.what);
+	if (isXPathCoreNull(value)) {
+		const error = new CoreUnroundableDateError(value.what);
+		if (target === undefined) throw error;
+		throw coreXPathException(error, nullConversion[target]);
+	}
 	if (!isXPathNodeSet(value)) return value;
 	if (!value.validPath) throw invalidPathError(value);
 	if (value.nodes.length === 0) {
@@ -233,8 +313,9 @@ export function unpackXPathRuntimeValue(value: XPathRuntimeValue): XPathValue {
 		return "";
 	}
 	if (value.nodes.length > 1) {
-		throw new XPathNodesetCardinalityError(
-			value.nodes.map((node) => node.path),
+		throw coreXPathException(
+			new XPathNodesetCardinalityError(value.nodes.map((node) => node.path)),
+			cardinalityMessage(value.nodes.map(expandedReference)),
 		);
 	}
 	return value.nodes[0]?.value() ?? "";

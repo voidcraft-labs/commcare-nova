@@ -6,7 +6,13 @@ import {
 	type CaseType,
 	type Column,
 	casePropertyIn,
+	type Uuid,
 } from "@/lib/domain";
+import { documentAnswerBy } from "@/lib/domain/answers";
+import {
+	type CaseListShortField,
+	caseColumnRestingKey,
+} from "@/lib/domain/caseListOrder";
 import {
 	type CasePropertyDataType,
 	effectiveDataType,
@@ -17,6 +23,114 @@ import {
 	type CheckPath,
 	type ExpressionContext,
 } from "@/lib/domain/expression";
+import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { settledEditOf } from "@/lib/domain/settled";
+import {
+	caseListOrderOptions,
+	moduleCaseListOrderPlan,
+} from "../../../suite/case-list/orderPlanOptions";
+
+/** A positional sort belongs to the authoring column, but runs on the
+ * first short field with the same printed text. Resolve the order once
+ * per menu for the editor, its own gate and all borrowers of the tile. */
+const publishedNamedTile = documentAnswerBy(
+	"Fields used by a published named Results tile",
+	(owner: Uuid) => owner,
+	(doc, owner) => {
+		const menu = menuWithInheritedCaseSettings(doc, owner);
+		const slots = menu?.caseListConfig?.tile?.namedSlots;
+		if (!menu || !slots) return;
+		const kept = new Set(Object.values(slots));
+		const plan = moduleCaseListOrderPlan(menu, doc, true);
+		for (const field of plan.fields) if (field.key) kept.add(field.column.uuid);
+		return { kept, fields: plan.fields };
+	},
+	{ heldWhileDeriving: true },
+);
+
+export function publishedNamedTileFields(
+	doc: BlueprintDoc,
+	owner: Uuid,
+): ReadonlySet<Uuid> | undefined {
+	return publishedNamedTile(doc, owner)?.kept;
+}
+
+/** An expression edit leaves field positions and rule owners in place,
+ * but may split or join equal printed fields. Index the published plan
+ * once. Each answer the picker considers only prints the changed field. */
+export const namedTileAnswerEdit = documentAnswerBy(
+	"Search answers reached after editing a named tile field",
+	(owner: Uuid) => owner,
+	(doc, owner) => {
+		const menu = menuWithInheritedCaseSettings(doc, owner);
+		const slots = menu?.caseListConfig?.tile?.namedSlots;
+		const layout = publishedNamedTile(doc, owner);
+		if (!menu || !slots || !layout) return;
+		const placed = new Set(Object.values(slots));
+		const positions = new Map<Uuid, number>();
+		const first = new Map<string, CaseListShortField>();
+		const sorted = new Set<string>();
+		let implicit: Uuid | undefined;
+		for (const field of layout.fields) {
+			positions.set(field.column.uuid, field.position);
+			if (!first.has(field.joinText)) first.set(field.joinText, field);
+			if (field.rule) {
+				sorted.add(field.joinText);
+				if (field.rule.implicit && field.rule.element.kind === "positional")
+					implicit = layout.fields[field.rule.element.position].column.uuid;
+			}
+		}
+		const { expressionText } = caseListOrderOptions(menu, doc, true);
+		return (
+			column: Extract<Column, { kind: "calculated" }>,
+			issue: string,
+			unavailable: (field: Column) => string | undefined,
+		): string | undefined => {
+			const position = positions.get(column.uuid);
+			if (position === undefined) return;
+			const field = layout.fields[position];
+			const display = field.column;
+			if (
+				placed.has(column.uuid) ||
+				caseColumnRestingKey(column, field.hidden, () => undefined, true)
+					.restingKey
+			)
+				return issue;
+			// Restoring a retained display replaces its format, including
+			// any intrinsic key (for example, Date). Ask the full planner
+			// for that swap. Formula choices within the display only need
+			// the indexed join below.
+			if (display.kind !== "calculated" || !!display.texts !== !!column.texts) {
+				const changed = settledEditOf(doc, (draft) => {
+					const config = draft.modules[owner].caseListConfig;
+					if (!config) return;
+					const index = config.columns.findIndex(
+						(old) => old.uuid === column.uuid,
+					);
+					if (index >= 0) config.columns[index] = structuredClone(column);
+				});
+				const next = publishedNamedTile(changed, owner);
+				if (!next) return;
+				for (const { column: candidate } of next.fields) {
+					if (!next.kept.has(candidate.uuid)) continue;
+					if (candidate.uuid === column.uuid) return issue;
+					if (layout.kept.has(candidate.uuid)) continue;
+					const problem = unavailable(candidate);
+					if (problem) return problem;
+				}
+				return;
+			}
+			const text = expressionText(column);
+			if (!column.sort && implicit !== column.uuid && !sorted.has(text)) return;
+			const landing = first.get(text);
+			if (!landing || landing.position >= position) return issue;
+			// A sort moved onto an earlier matching answer also makes
+			// that answer run without its query.
+			return unavailable(landing.column);
+		};
+	},
+	{ heldWhileDeriving: true },
+);
 
 /**
  * Per-doc validation context. Carries the augmented case-type list —

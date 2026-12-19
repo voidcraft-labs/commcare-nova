@@ -7,11 +7,13 @@ import {
 import { parser } from "@/lib/commcare/xpath/parser";
 import { compareEqual, toBoolean, toNumber, xpathToString } from "./coerce";
 import {
+	compileXPathTranslation,
 	expandPreviewDate,
 	invokeFormTextFunction,
 	invokeFunction,
 } from "./functions";
 import { blankXPathElement } from "./initializationContext";
+import { expandJoinOperands } from "./nodeSetJavaRosaFunctions";
 import {
 	applyXPathBinaryOperation,
 	isOrderedComparison,
@@ -20,8 +22,10 @@ import {
 	prepareXPathLeftOperand,
 } from "./operatorSemantics";
 import {
+	coreXPathMessage,
 	isXPathCoreNull,
 	isXPathNodeSet,
+	isXPathSequence,
 	unpackXPathRuntimeValue,
 	XPathFixtureIndexTypeError,
 	XPathFunctionArgumentError,
@@ -34,7 +38,13 @@ import {
 	type XPathRuntimeValue,
 } from "./runtimeValues";
 import { selectCondArgument } from "./scalarJavaRosaFunctions";
-import { dayNumberEpochOf, type EvalContext, type XPathValue } from "./types";
+import {
+	dayNumberEpochOf,
+	type EvalContext,
+	type XPathResultCache,
+	type XPathResultSlot,
+	type XPathValue,
+} from "./types";
 
 /** Core's XPathPositionFunc refuses a reference with no relevant nodes. */
 export class XPathEmptyPositionError extends XPathFunctionArgumentError {
@@ -121,6 +131,107 @@ export function evaluateRuntime(
 	return evalNode(parseAdmittedXPath(trimmed).topNode, trimmed, context);
 }
 
+/** A Results field can contain a long, invariant piece of text between
+ * row-specific values. Keep references at the actual argument boundaries
+ * until the store sorts the field. Text assembly, literal translation and
+ * a selected branch consume pieces. Comparisons, predicates and other function
+ * arguments still receive the complete native XPath values. */
+export type XPathTextPart = string | { readonly shared: string };
+type TextOperand = XPathRuntimeValue | XPathTextPart[];
+type TextArgument = XPathArgument | XPathTextPart[];
+
+export function evaluateResultTextParts(
+	expr: string,
+	context: EvalContext,
+): XPathTextPart[] {
+	const source = expr.trim();
+	if (!source) return [""];
+	const [root] = directExpressionChildren(parseAdmittedXPath(source).topNode);
+	if (!root) return [""];
+	const value = evalTextArgument(root, source, context);
+	return textParts(readTextArgument(value, source, context));
+}
+
+// Keep a cached singleton as a nodeset until the receiving operation
+// consumes it. Reading a path, counting it, or skipping a fallback must
+// never force the value. At a scalar boundary the same long text can then
+// be referenced across rows, including inside a row-dependent concat.
+const resultSingletons = new WeakMap<
+	XPathNodeSet,
+	{ scalar?: XPathValue | XPathTextPart[] }
+>();
+
+function textScalar(nodes: XPathNodeSet): XPathValue | XPathTextPart[] {
+	const saved = resultSingletons.get(nodes);
+	if (!saved) return unpackXPathRuntimeValue(nodes);
+	if (saved.scalar !== undefined) return saved.scalar;
+	const value = unpackXPathRuntimeValue(nodes);
+	// coalesce still distinguishes a numeric NaN from the text "NaN".
+	saved.scalar = typeof value === "string" ? [{ shared: value }] : value;
+	return saved.scalar;
+}
+
+function textParts(value: TextOperand): XPathTextPart[] {
+	const scalar = isXPathNodeSet(value) ? textScalar(value) : value;
+	return Array.isArray(scalar) ? scalar : [xpathToString(scalar)];
+}
+
+// Keep literal maps and their translated rosters only as long as this
+// column's bound response. Row text always passes through the map afresh.
+const resultTranslations = new WeakMap<
+	XPathResultCache,
+	Map<string, (part: XPathTextPart) => XPathTextPart>
+>();
+
+function resultTranslation(
+	calls: XPathResultCache,
+	source: string,
+	from: SyntaxNode,
+	to: SyntaxNode,
+) {
+	let maps = resultTranslations.get(calls);
+	if (!maps) {
+		maps = new Map();
+		resultTranslations.set(calls, maps);
+	}
+	const key = source.slice(from.from, to.to);
+	const cached = maps.get(key);
+	if (cached) return cached;
+	const translate = compileXPathTranslation(
+		stringLiteral(from, source),
+		stringLiteral(to, source),
+	);
+	const shared = new Map<string, XPathTextPart>();
+	const apply = (part: XPathTextPart): XPathTextPart => {
+		if (typeof part === "string") return translate(part);
+		const saved = shared.get(part.shared);
+		if (saved) return saved;
+		const result = { shared: translate(part.shared) };
+		shared.set(part.shared, result);
+		return result;
+	};
+	maps.set(key, apply);
+	return apply;
+}
+
+function evalTextArgument(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+): TextArgument {
+	return node.type === T.Invoke
+		? evalInvoke(node, source, ctx, "text")
+		: evaluateArgument(node, source, ctx);
+}
+
+function readTextArgument(
+	value: TextArgument,
+	source: string,
+	ctx: EvalContext,
+): TextOperand {
+	return Array.isArray(value) ? value : readArgument(value, source, ctx);
+}
+
 /** Entries the parse cache holds per JavaScript realm (the main thread and
  * each XPath worker keep their own). */
 export const XPATH_PARSE_CACHE_ENTRIES = 2048;
@@ -163,12 +274,72 @@ export function parseAdmittedXPath(source: string): Tree {
 	return tree;
 }
 
+function stringLiteral(node: SyntaxNode, source: string): string {
+	return source.slice(node.from + 1, node.to - 1);
+}
+
+// A shared if, cond or final coalesce argument can return a path. Cache
+// the choice separately from its expansion. Even a cached expansion
+// failure is visible only to a consumer that actually needs the nodes.
+// Slots span fields, so a chosen node keeps the source its offsets index.
+const resultReferences = new WeakMap<
+	XPathResultSlot,
+	{ path: SyntaxNode; source: string }
+>();
+
+function readSharedResult(
+	slot: XPathResultSlot,
+	read: () => XPathRuntimeValue,
+): XPathRuntimeValue;
+function readSharedResult(
+	slot: XPathResultSlot,
+	read: () => XPathArgument,
+): XPathArgument;
+function readSharedResult(
+	slot: XPathResultSlot,
+	read: () => XPathArgument,
+): XPathArgument {
+	if (slot.failure) throw slot.failure;
+	if (slot.value !== undefined) return slot.value;
+	try {
+		const value = read();
+		if (
+			isXPathNodeSet(value) &&
+			value.validPath &&
+			value.size === 1 &&
+			!resultSingletons.has(value)
+		)
+			resultSingletons.set(value, {});
+		if (!(value instanceof DeferredCasePath)) slot.value = value;
+		return value;
+	} catch (error) {
+		// Optimized lists continue after a failed cell. Each field still
+		// supplies its own template when it presents that failure.
+		if (error instanceof Error && coreXPathMessage(error) !== undefined)
+			slot.failure = error;
+		throw error;
+	}
+}
+
 /** Recursively evaluate a Lezer CST node. */
 function evalNode(
 	node: SyntaxNode,
 	source: string,
 	ctx: EvalContext,
+	cacheable = true,
 ): XPathRuntimeValue {
+	// A bare path can select the first case in a response without an
+	// enclosing call. Keep its native nodeset for the receiving operation.
+	if (
+		cacheable &&
+		ctx.result?.cache &&
+		ctx.originalContextNode === undefined &&
+		(T.Children.has(node.type) || node.type === T.Filtered)
+	) {
+		const slot = ctx.result.cache.get(source.slice(node.from, node.to));
+		if (slot)
+			return readSharedResult(slot, () => evalNode(node, source, ctx, false));
+	}
 	const type = node.type;
 
 	// ── XPath root — evaluate its single child expression ──
@@ -190,11 +361,7 @@ function evalNode(
 	if (type === T.NumberLiteral) {
 		return parseFloat(source.slice(node.from, node.to));
 	}
-	if (type === T.StringLiteral) {
-		const raw = source.slice(node.from, node.to);
-		// Strip surrounding quotes (single or double)
-		return raw.slice(1, -1);
-	}
+	if (type === T.StringLiteral) return stringLiteral(node, source);
 
 	// ── Hashtag references ──
 	// Every surface prints its text from the stored tree through the Preview
@@ -231,7 +398,12 @@ function evalNode(
 	if (type === T.NameTest) {
 		const name = source.slice(node.from, node.to);
 		if (ctx.contextNode) {
-			return selectChildren(new XPathNodeSet([ctx.contextNode]), name);
+			return selectChildren(
+				new XPathNodeSet([ctx.contextNode]),
+				name,
+				false,
+				ctx.result,
+			);
 		}
 		// Try as a path relative to context
 		const path = `${ctx.contextPath}/${name}`;
@@ -250,6 +422,7 @@ function evalNode(
 				new XPathNodeSet([ctx.contextNode]),
 				node,
 				source,
+				ctx.result,
 			);
 		}
 		return "";
@@ -342,7 +515,7 @@ function evalNode(
 
 	// ── Function invocation ──
 	if (type === T.Invoke) {
-		return readArgument(evalInvoke(node, source, ctx), source, ctx);
+		return readArgument(evalInvoke(node, source, ctx, "expand"), source, ctx);
 	}
 
 	// ── Filtered (predicate) — expr[pred] ──
@@ -400,7 +573,8 @@ export function evaluateArgument(
 	source: string,
 	ctx: EvalContext,
 ): XPathArgument {
-	if (casePath(node, source, ctx)) return new DeferredCasePath(node);
+	if (casePath(node, source, ctx, "argument"))
+		return new DeferredCasePath(node);
 	return node.type === T.Invoke
 		? evalInvoke(node, source, ctx)
 		: evalNode(node, source, ctx);
@@ -416,12 +590,83 @@ function readArgument(
 		: value;
 }
 
+/** TreeReference spells an instance id without quotes. Take the entire
+ * path from this invocation, even if an early step missed its template. */
+function instanceReference(
+	node: SyntaxNode,
+	source: string,
+	id: string,
+): string {
+	let path = node;
+	while (
+		path.parent?.from === node.from &&
+		(T.Children.has(path.parent.type) || path.parent.type === T.Filtered)
+	)
+		path = path.parent;
+	return `instance(${id})${source.slice(node.to, path.to)}`;
+}
+
 /** Evaluate a function invocation node. */
 function evalInvoke(
 	node: SyntaxNode,
 	source: string,
 	ctx: EvalContext,
-): XPathArgument {
+	mode?: "expand",
+): XPathArgument;
+function evalInvoke(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+	mode: "text",
+): TextArgument;
+function evalInvoke(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+	mode?: "text" | "expand",
+): TextArgument {
+	// Nested calls can enter directly from evaluateArgument. Consult the
+	// response here, before either text assembly or ordinary argument reads.
+	const slot =
+		ctx.originalContextNode === undefined
+			? ctx.result?.cache?.get(source.slice(node.from, node.to))
+			: undefined;
+	if (!slot) return invokeBody(node, source, ctx, mode === "text");
+	let reference = resultReferences.get(slot);
+	if (!reference) {
+		const value = readSharedResult(slot, () =>
+			invokeBody(node, source, ctx, false),
+		);
+		if (!(value instanceof DeferredCasePath))
+			return mode === "text" && typeof value === "string"
+				? [{ shared: value }]
+				: value;
+		reference = { path: value.path, source };
+		resultReferences.set(slot, reference);
+	}
+	if (mode !== "expand") return new DeferredCasePath(node);
+	const { path, source: original } = reference;
+	return readSharedResult(slot, () => evalNode(path, original, ctx));
+}
+
+function invokeBody(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+	keepTextParts: false,
+): XPathArgument;
+function invokeBody(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+	keepTextParts: boolean,
+): TextArgument;
+function invokeBody(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+	keepTextParts: boolean,
+): TextArgument {
 	let fnName = "";
 	let argNodes: SyntaxNode[] = [];
 
@@ -456,8 +701,14 @@ function evalInvoke(
 			if (
 				instanceId === "search-input" ||
 				instanceId.startsWith("search-input:")
-			)
-				throw new XPathInvalidPathError(instanceId, true);
+			) {
+				throw new XPathInvalidPathError(
+					instanceId,
+					true,
+					undefined,
+					instanceReference(node, source, instanceId),
+				);
+			}
 			throw new Error(
 				`Unsupported XPath instance in Preview: instance('${instanceId}')`,
 			);
@@ -468,6 +719,7 @@ function evalInvoke(
 	// JavaRosa evaluates only the selected branch of these functions. Preserve
 	// that laziness so an unsupported call in an unreachable branch cannot make
 	// Preview reject an expression the device evaluates successfully.
+	const resultOf = keepTextParts ? evalTextArgument : evaluateArgument;
 	if (fnName === "if") {
 		const condition = argNodes[0];
 		const selected = toBoolean(
@@ -475,7 +727,7 @@ function evalInvoke(
 		)
 			? argNodes[1]
 			: argNodes[2];
-		return selected ? evaluateArgument(selected, source, ctx) : "";
+		return selected ? resultOf(selected, source, ctx) : "";
 	}
 	if (fnName === "cond") {
 		const selectedIndex = selectCondArgument(argNodes.length, (index) => {
@@ -483,18 +735,51 @@ function evalInvoke(
 			return predicate ? evalNode(predicate, source, ctx) : false;
 		});
 		const selected = argNodes[selectedIndex];
-		return selected ? evaluateArgument(selected, source, ctx) : "";
+		return selected ? resultOf(selected, source, ctx) : "";
 	}
 	if (fnName === "coalesce") {
 		// Pinned Core's coalesce() is unusual: XPathFuncExpr first evaluates every
 		// argument eagerly, then XpathCoalesceFunc evaluates candidate arms again
-		// while selecting the first nonblank scalar. Preserve both passes because
-		// failures and volatile functions make that order observable.
-		for (const arg of argNodes) evaluateArgument(arg, source, ctx);
-		for (const arg of argNodes.slice(0, -1)) {
-			const candidate = evalNode(arg, source, ctx);
+		// while selecting the first nonblank scalar. Only immutable Results
+		// arguments reuse the first pass. A path can still be deferred until
+		// selection, and an eager failure in any arm still wins.
+		const result = ctx.result;
+		const scope =
+			result && !ctx.inResultFallback
+				? { ...ctx, inResultFallback: true }
+				: ctx;
+		const eager = result
+			? argNodes.map((arg) => {
+					const { observations, caseVersion } = result;
+					const value = resultOf(arg, source, scope);
+					return observations === result.observations
+						? { value, caseVersion }
+						: undefined;
+				})
+			: undefined;
+		if (!eager) for (const arg of argNodes) evaluateArgument(arg, source, ctx);
+		const select = (i: number) => {
+			const saved = eager?.[i];
+			return saved && saved.caseVersion === result?.caseVersion
+				? saved.value
+				: resultOf(argNodes[i], source, scope);
+		};
+		for (let i = 0; i + 1 < argNodes.length; i++) {
+			const raw = readTextArgument(select(i), source, scope);
+			const candidate =
+				keepTextParts && isXPathNodeSet(raw) ? textScalar(raw) : raw;
+			if (Array.isArray(candidate)) {
+				if (
+					candidate.some(
+						(part) => (typeof part === "string" ? part : part.shared) !== "",
+					)
+				)
+					return candidate;
+				continue;
+			}
 			// `XpathCoalesceFunc.isNull` skips Java's null as it skips a blank.
 			if (isXPathCoreNull(candidate)) continue;
+			if (isXPathSequence(candidate)) return candidate;
 			const scalar = unpackXPathRuntimeValue(candidate);
 			if (
 				scalar !== "" &&
@@ -503,8 +788,59 @@ function evalInvoke(
 				return scalar;
 			}
 		}
-		const fallback = argNodes.at(-1);
-		return fallback ? evaluateArgument(fallback, source, ctx) : "";
+		return argNodes.length ? select(argNodes.length - 1) : "";
+	}
+
+	// Core maps one UTF-16 unit at a time, so a literal translation can
+	// keep boundaries even inside a surrogate pair. A computed map still
+	// needs the ordinary argument evaluation and conversion order below.
+	if (
+		keepTextParts &&
+		ctx.result?.cache &&
+		fnName === "translate" &&
+		argNodes.length === 3 &&
+		argNodes[1].type === T.StringLiteral &&
+		argNodes[2].type === T.StringLiteral
+	) {
+		const [input, from, to] = argNodes;
+		const raw = evalTextArgument(input, source, ctx);
+		const parts = textParts(readTextArgument(raw, source, ctx));
+		return parts.map(resultTranslation(ctx.result.cache, source, from, to));
+	}
+
+	// The chosen branch determines whether a single operand is a collection
+	// or a scalar. Evaluate it once, keeping a scalar's text boundaries.
+	if (
+		keepTextParts &&
+		(fnName === "concat" ||
+			fnName === "join" ||
+			(fnName === "string" && argNodes.length === 1))
+	) {
+		const raw = argNodes.map((arg) => evalTextArgument(arg, source, ctx));
+		let values: TextOperand[];
+		if (
+			raw.every((arg): arg is TextOperand => !(arg instanceof DeferredCasePath))
+		) {
+			values = raw;
+		} else {
+			const walk = expandArguments<XPathTextPart[]>(fnName, raw, textScalar);
+			let step = walk.next();
+			while (!step.done) step = walk.next(evalNode(step.value, source, ctx));
+			values = step.value;
+		}
+		if (fnName === "string") return textParts(values[0]);
+		const inputs = fnName === "join" ? values.slice(1) : values;
+		// toArgList on a valid singleton yields exactly its scalar. Keep
+		// every other nodeset and sequence on Core's collection overload.
+		const only = inputs.length === 1 ? inputs[0] : undefined;
+		const operands =
+			isXPathNodeSet(only) && resultSingletons.has(only)
+				? [textScalar(only)]
+				: expandJoinOperands(fnName, inputs);
+		const between = fnName === "join" ? textParts(values[0] ?? "") : [];
+		return operands.flatMap((value, i) =>
+			i === 0 ? textParts(value) : [...between, ...textParts(value)],
+		);
 	}
 
 	// Preview can preserve the context form of position(), but its scalar path
@@ -554,10 +890,16 @@ function evalInvoke(
 	 * multi-node argument before count() can observe it. */
 	const formTextInvocation = invokeFormTextFunction(fnName, args, ctx.formText);
 	if (formTextInvocation.kind === "handled") return formTextInvocation.value;
+	const fallback = ctx.inResultFallback && ctx.result;
 	const invocation = invokeFunction(fnName, args, {
 		locale: ctx.locale,
 		dayNumberEpoch: dayNumberEpochOf(ctx),
-		observeVolatile: ctx.observeVolatile,
+		observeVolatile: fallback
+			? (name, values, read) => {
+					fallback.observe(node.from, ctx.contextNode?.path ?? ctx.contextPath);
+					return ctx.observeVolatile?.(name, values, read) ?? read();
+				}
+			: ctx.observeVolatile,
 	});
 	if (invocation.kind === "handled") return invocation.value;
 	const generatedInvocation = ctx.invokeGeneratedFunction?.(
@@ -645,20 +987,32 @@ export function casePath(
 	node: SyntaxNode,
 	source: string,
 	context: EvalContext,
+	purpose?: "argument",
 ) {
 	if (!isPath(node) || !hasStructuralContext(context)) return false;
-	const { root } = pathRoot(node);
+	const { root, filtered } = pathRoot(node);
 	if (!root || root.firstChild?.type === T.Slash) return false;
-	if (root.type !== T.Invoke)
-		return context.contextNode?.instanceId === "casedb";
+	// XPathPathExpr.evalRaw checks the instance before returning an
+	// XPathLazyNodeset. The current Results row proves this response is
+	// loaded. Its predicates run on expansion, while a reference rooted
+	// at an unloaded Search prompt still fails during argument evaluation.
+	// CaseDB's special filter traversal stays specific to the restore.
+	const original = context.originalContextNode ?? context.contextNode;
+	const matches = (id: string | null | undefined) =>
+		id === "casedb" ||
+		(purpose === "argument" &&
+			filtered &&
+			context.result !== undefined &&
+			id === original?.instanceId &&
+			(id === "results" || id?.startsWith("results:") === true));
+	if (root.type !== T.Invoke) return matches(context.contextNode?.instanceId);
 	const fn = root.getChild(T.FunctionName.id);
 	if (!fn) return false;
 	const name = source.slice(fn.from, fn.to);
 	return name === "current"
-		? (context.originalContextNode ?? context.contextNode)?.instanceId ===
-				"casedb"
+		? matches(original?.instanceId)
 		: name === "instance" &&
-				pathInitializerStringArgument(root, source) === "casedb";
+				matches(pathInitializerStringArgument(root, source));
 }
 
 /** XPathFuncExpr evaluates argument expressions first. Nested calls like
@@ -674,23 +1028,39 @@ export function* functionArguments(
 		)
 	)
 		return raw;
-	function* read(
-		index: number,
-	): Generator<SyntaxNode, XPathRuntimeValue, XPathRuntimeValue> {
-		const arg = raw[index];
-		return arg instanceof DeferredCasePath ? yield arg.path : arg;
-	}
 	// XPathFormatDateFunc only reads the pattern for an actual date.
 	// Its calendar variant reads the optional pattern first.
 	if (name === "format-date" || name === "format-date-for-calendar") {
+		function* read(
+			index: number,
+		): Generator<SyntaxNode, XPathRuntimeValue, XPathRuntimeValue> {
+			const arg = raw[index];
+			return arg instanceof DeferredCasePath ? yield arg.path : arg;
+		}
 		const pattern = raw.length > 2 ? xpathToString(yield* read(2)) : undefined;
 		const date = expandPreviewDate(yield* read(0), name);
 		if (!date) return [""];
 		const format = yield* read(1);
 		return pattern === undefined ? [date, format] : [date, format, pattern];
 	}
-	const args: XPathRuntimeValue[] = [];
-	const nodeset = (arg: XPathArgument) =>
+	return yield* expandArguments<never>(name, raw);
+}
+
+/** Keep the same order for text assembly. A scalar held in pieces is
+ * already evaluated and never participates in a nodeset overload. */
+function* expandArguments<T extends XPathTextPart[]>(
+	name: string,
+	raw: (XPathArgument | T)[],
+	readScalar: (value: XPathNodeSet) => XPathValue | T = unpackXPathRuntimeValue,
+): Generator<SyntaxNode, (XPathRuntimeValue | T)[], XPathRuntimeValue> {
+	function* read(
+		index: number,
+	): Generator<SyntaxNode, XPathRuntimeValue | T, XPathRuntimeValue> {
+		const arg = raw[index];
+		return arg instanceof DeferredCasePath ? yield arg.path : arg;
+	}
+	const args: (XPathRuntimeValue | T)[] = [];
+	const nodeset = (arg: XPathArgument | T) =>
 		arg instanceof DeferredCasePath || isXPathNodeSet(arg);
 	// These overloads call toArgList() before converting the separator,
 	// chunk size or bounds. Preserve the nodeset for overload selection.
@@ -720,7 +1090,7 @@ export function* functionArguments(
 			name !== "index-of" &&
 			isXPathNodeSet(value) &&
 			(value.onEmptyScalar || (name !== "pow" && name !== "round"))
-				? unpackXPathRuntimeValue(value)
+				? readScalar(value)
 				: value;
 		if (i === 0 && name === "substr" && args[i] === "") return [""];
 	}
@@ -737,10 +1107,9 @@ function childStepName(step: SyntaxNode, source: string) {
 		return source.slice(step.getChild(T.NameTest.id)?.from ?? step.to, step.to);
 }
 
-/** Core fills in a wildcard from the evaluating reference while their named
- * prefixes still match. The same prefix binds named steps to a repeat row.
- * A predicate leaves its own multiplicity open, but cannot prevent a later
- * unfiltered step from taking the evaluating row's position. */
+/** Across instances TreeReference.contextualize leaves an absolute reference
+ * unchanged. Save it on the invalid nodeset for unpack() and toArgList().
+ * A count of that same path still returns zero. */
 export function applyContextualPathStep(
 	base: XPathNodeSet,
 	path: SyntaxNode,
@@ -748,8 +1117,40 @@ export function applyContextualPathStep(
 	source: string,
 	context: EvalContext,
 ): XPathNodeSet {
+	const selection = selectPathStep(base, path, step, source, context);
+	const miss = selection.validity;
+	if (
+		miss === true ||
+		miss.reference ||
+		miss.missedIn === null ||
+		miss.missedIn === context.contextNode?.instanceId
+	)
+		return selection;
+	const { root } = pathRoot(path);
+	const fn = root?.getChild(T.FunctionName.id);
+	if (!root || !fn || source.slice(fn.from, fn.to) !== "instance")
+		return selection;
+	return new XPathNodeSet(
+		selection.candidates,
+		{ ...miss, reference: instanceReference(root, source, miss.missedIn) },
+		selection.schemaNodes,
+	);
+}
+
+/** Core fills in a wildcard from the evaluating reference while their named
+ * prefixes still match. The same prefix binds named steps to a repeat row.
+ * A predicate leaves its own multiplicity open, but cannot prevent a later
+ * unfiltered step from taking the evaluating row's position. */
+function selectPathStep(
+	base: XPathNodeSet,
+	path: SyntaxNode,
+	step: SyntaxNode,
+	source: string,
+	context: EvalContext,
+): XPathNodeSet {
 	const childName = childStepName(step, source);
-	if (childName === undefined) return applyStructuralStep(base, step, source);
+	if (childName === undefined)
+		return applyStructuralStep(base, step, source, context.result);
 	const { root, filtered } = pathRoot(path);
 	const rootName = root?.getChild(T.FunctionName.id);
 	const contextualNode =
@@ -762,7 +1163,7 @@ export function applyContextualPathStep(
 		!contextualNode ||
 		contextualNode.instanceId !== parent.instanceId
 	)
-		return selectChildren(base, childName, filtered);
+		return selectChildren(base, childName, filtered, context.result);
 	const prefix = indexedPathSegments(parent.path);
 	const coordinates = indexedPathSegments(contextualNode.path);
 	const child = coordinates[prefix.length];
@@ -770,12 +1171,27 @@ export function applyContextualPathStep(
 		!child ||
 		!prefix.every((segment, index) => segment.name === coordinates[index]?.name)
 	)
-		return selectChildren(base, childName, filtered);
+		return selectChildren(base, childName, filtered, context.result);
 	const localName = child.name.startsWith("@")
 		? child.name.slice(1)
 		: child.name;
 	const selectedName = childName === "*" ? localName : childName;
-	const selected = selectChildren(base, selectedName, filtered);
+	// An unfiltered absolute Results path names the current case. Its
+	// instance root and row are already in hand. Expanding the roster
+	// (including its schema) first would scan every case for every cell.
+	// A filtered step, even [true()], must still open the whole roster.
+	if (
+		path.parent?.type !== T.Filtered &&
+		context.result &&
+		selectedName === "case" &&
+		contextualNode.name === "case" &&
+		base.candidates.length === 1 &&
+		parent.path === "/results" &&
+		contextualNode.parent()?.path === parent.path &&
+		contextualNode.parent()?.parent() === parent.parent()
+	)
+		return new XPathNodeSet([contextualNode], base.validity);
+	const selected = selectChildren(base, selectedName, filtered, context.result);
 	return path.parent?.type === T.Filtered || selectedName !== child.name
 		? selected
 		: selectMultiplicity(selected, child.multiplicity ?? 0);
@@ -801,9 +1217,15 @@ export function applyStructuralStep(
 	base: XPathNodeSet,
 	step: SyntaxNode,
 	source: string,
+	result?: EvalContext["result"],
 ): XPathNodeSet {
 	if (step.type === T.NameTest) {
-		return selectChildren(base, source.slice(step.from, step.to));
+		return selectChildren(
+			base,
+			source.slice(step.from, step.to),
+			false,
+			result,
+		);
 	}
 	if (step.type === T.SelfStep) return base;
 	if (step.type === T.ParentStep) {
@@ -823,7 +1245,7 @@ export function applyStructuralStep(
 		const name = nameNode ? source.slice(nameNode.from, nameNode.to) : "*";
 		switch (axis) {
 			case "child":
-				return selectChildren(base, name);
+				return selectChildren(base, name, false, result);
 			case "attribute":
 				return selectAttributes(base, name);
 			case "self":
@@ -902,11 +1324,17 @@ function caseRoot(parent: XPathNode): XPathNode | undefined {
 	return database?.name === "casedb" ? database.parent() : undefined;
 }
 
-export function cacheBlank(root: XPathNode, row: number, name: string) {
+export function cacheBlank(
+	root: XPathNode,
+	row: number,
+	name: string,
+	result?: EvalContext["result"],
+) {
 	const rows = casePropertyBlanks(root);
 	const blanks = rows.get(row) ?? new Set<string>();
 	if (blanks.has(name)) return;
 	blanks.add(name);
+	if (result) result.caseVersion++;
 	rows.set(row, blanks);
 	observedBlanks.get(root)?.push([row, name]);
 }
@@ -915,6 +1343,7 @@ function selectChildren(
 	base: XPathNodeSet,
 	name: string,
 	filtered = false,
+	result?: EvalContext["result"],
 ): XPathNodeSet {
 	// Core materializes a case's children together. Checking the schema or a
 	// case's id through an indexed predicate does not read the opening date.
@@ -956,7 +1385,7 @@ function selectChildren(
 		const root = caseRoot(parent);
 		if (root)
 			selection.onEmptyScalar = () =>
-				cacheBlank(root, parent.multiplicity, name);
+				cacheBlank(root, parent.multiplicity, name, result);
 	}
 	return selection;
 }
@@ -1107,9 +1536,14 @@ export function planFixtureComparison(
 	}
 	if (!base.candidates[0]?.plainFixtureElement) return;
 	const name = left?.type === T.AttrSpecified && left.getChild(T.NameTest.id);
+	const resultAttribute =
+		right.type === T.AttrSpecified &&
+		base.candidates[0].name === "case" &&
+		base.candidates[0].parent()?.name === "results";
 	if (
 		!name ||
-		(right.type !== T.StringLiteral &&
+		(!resultAttribute &&
+			right.type !== T.StringLiteral &&
 			right.type !== T.NameTest &&
 			!T.Children.has(right.type))
 	)

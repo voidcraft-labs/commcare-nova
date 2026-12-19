@@ -34,6 +34,7 @@ import { heldXmlParse } from "../../xmlParse";
 import type { ClaimSite } from "../accounting";
 import { applicationReading, readApplicationLocation } from "../appShell";
 import { numericSortColumns } from "../caseList/details";
+import { readImplicitRule } from "../caseList/order";
 import type { DraftForm, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
 import type { ExpressionReadEnv, GeneratedValue } from "../expressions";
@@ -41,6 +42,10 @@ import { externalKey } from "../identity";
 import { isJsonObject, objectMembers, pointerToken } from "../jsonCursor";
 import type { DefaultEvent, ReadMode } from "../pendingExpressions";
 import { placeKey, whereText } from "../place";
+import {
+	type ReadProjectionInputs,
+	readProjectionInputs,
+} from "../projectionInputs";
 import { dateRangeGuesses } from "../search/dateRangeGuesses";
 import type { ReadGeneratedNode } from "../types";
 import type { XmlCursor } from "../xmlCursor";
@@ -1290,6 +1295,7 @@ function sourceNames(
  * the forms whose entry facts differ.
  */
 export function expressionEnvOf(ctx: ReadContext): ExpressionReadEnv {
+	let projection: ReadProjectionInputs | undefined;
 	const sourceNames = new Map<Uuid, ReadSourceNames>();
 	const itextUnits = new Map<Uuid, ReadonlyMap<string, ItextUnit>>();
 	const instanceSources = new Map<Uuid, ReadonlyMap<string, string>>();
@@ -1335,6 +1341,11 @@ export function expressionEnvOf(ctx: ReadContext): ExpressionReadEnv {
 		entryFactsRefused: new Set(ctx.facts.entryFactsRefused),
 		dateRangeGuesses: dateRangeGuesses(ctx),
 		numericSortColumns: numericSortColumns(ctx),
+		implicitAnswer(doc, uuid) {
+			projection ??= readProjectionInputs(ctx);
+			const rule = readImplicitRule(ctx, doc, uuid, projection);
+			return rule?.exactResult ? rule.column : undefined;
+		},
 		formPlaces,
 		computedDatums,
 		severalCaseSubcaseDatums: severalCaseSubcases,

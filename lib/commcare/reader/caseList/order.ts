@@ -6,7 +6,7 @@
  * column back on the list, hidden. The rules are accepted when the plan of
  * the read columns writes the stored elements (`caseList/index.ts`).
  */
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, Column, Uuid } from "@/lib/domain";
 import {
 	type CaseListSortKey,
 	caseListOrderPlan,
@@ -36,11 +36,17 @@ import {
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { LookupWireNaming } from "../../lookup/naming";
 import {
+	caseTextKeyVariants,
+	caseTextWireKey,
+} from "../../suite/case-list/calculationText";
+import {
 	caseListOrderOptions,
+	hqExpressionField,
 	isDatePropertySort,
 	moduleCaseListOrderPlan,
 } from "../../suite/case-list/orderPlanOptions";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
+import { type FormSyntax, visitSyntax } from "../../xpath/formSyntax";
 import { withCandidate } from "../candidate";
 import {
 	type Claim,
@@ -58,6 +64,8 @@ import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
 import type { ReadProjectionInputs } from "../projectionInputs";
 import { recordSyntaxKey, sameXPathText } from "../syntaxCompare";
+import { sharedFormSyntax } from "../syntaxRead";
+import { bindCalculationText } from "./calculationText";
 import { joinedColumnTexts } from "./columnJoin";
 import {
 	appCodes,
@@ -76,6 +84,7 @@ import {
 } from "./columns";
 import {
 	type CaseListReading,
+	caseListReadings,
 	displayNames,
 	type JoinedColumn,
 	type JoinedDetails,
@@ -226,6 +235,9 @@ export interface SortReading {
 	/** Each kept element's index in the stored list, in the order HQ keeps them. */
 	readonly kept: readonly number[];
 	readonly namedTileOccurrences?: readonly number[];
+	/** Joined columns whose physical short fields carry sorts on a named
+	 * tile. The column the author selected may be a later occurrence. */
+	readonly namedTileSorts?: ReadonlySet<number>;
 	readonly sources: readonly JsonCursor[];
 	readonly calculations: readonly CalculatedSort[];
 	/** Each kept element's stored `type` where it is `int` or `double`, by element index, on a
@@ -248,6 +260,75 @@ export interface SortReading {
 function joinText(column: JsonCursor | undefined): string | undefined {
 	const field = column?.peek("field");
 	return typeof field === "string" ? field : undefined;
+}
+
+/**
+ * HQ runs an explicit sort calculation directly. A sort through the
+ * column first binds its value to $calculated_property. Core turns a
+ * whitespace-only variable into the empty string, changing blank order.
+ * For a choice of values, check every possible output, never the test.
+ */
+function preservesSelectedSortText(text: string): boolean {
+	const parsed = sharedFormSyntax(text);
+	if (!parsed.ok || !parsed.node) return false;
+	let choice = false;
+	let visited = 0;
+	visitSyntax(parsed.node, (node) => {
+		visited++;
+		if (
+			node.kind === "call" &&
+			(node.name === "if" || node.name === "cond" || node.name === "coalesce")
+		)
+			choice = true;
+	});
+	chargeWork("visit", visited);
+	if (!choice) return true;
+	const pending: FormSyntax[] = [parsed.node];
+	while (pending.length) {
+		const node = pending.pop();
+		if (!node) break;
+		chargeWork("visit", 1);
+		if (node.kind === "group") {
+			pending.push(node.value);
+			continue;
+		}
+		if (node.kind === "call") {
+			if (node.name === "if" || node.name === "cond") {
+				node.args.forEach((arg, index) => {
+					if (index % 2 === 1 || index === node.args.length - 1)
+						pending.push(arg);
+				});
+				continue;
+			}
+			if (
+				node.name === "coalesce" ||
+				node.name === "concat" ||
+				node.name === "string"
+			) {
+				for (const arg of node.args) pending.push(arg);
+				continue;
+			}
+			if (
+				["true", "false", "not", "count", "number", "string-length"].includes(
+					node.name,
+				)
+			)
+				continue;
+		}
+		if (node.kind === "string") {
+			if (node.value) {
+				let i = 0;
+				while (node.value.charCodeAt(i) <= 32) i++;
+				if (i === node.value.length) return false;
+			}
+		} else if (
+			node.kind !== "number" &&
+			node.kind !== "negative" &&
+			node.kind !== "binary"
+		)
+			return false;
+	}
+	return true;
 }
 
 /**
@@ -364,6 +445,21 @@ export function readSortElements(
 	const dates = new Set<number>();
 	const calculations: CalculatedSort[] = [];
 	const codes = appCodes(ctx);
+	const namedTileSorts =
+		template === "icon_text_grid" ? new Set<number>() : undefined;
+	if (namedTileSorts) {
+		for (const [index, column] of joined.columns.entries()) {
+			if (column.short === undefined) continue;
+			const format = shortColumns[column.short]?.peek("format");
+			// HQ's default is column zero. A format can also supply its
+			// own sort node independently of the authored rules.
+			if (
+				(!elements.length && column.short === 0) ||
+				(typeof format === "string" && OWN_SORT_FORMATS.has(format))
+			)
+				namedTileSorts.add(index);
+		}
+	}
 	if (elements.length === 0) {
 		short.derived("sort_elements", O.none);
 		const first = joined.columns.find((column) => column.short === 0);
@@ -390,6 +486,7 @@ export function readSortElements(
 				textual,
 				dates,
 				numericColumns,
+				namedTileSorts,
 				defaulted: true,
 			};
 		}
@@ -402,10 +499,24 @@ export function readSortElements(
 			textual,
 			dates,
 			numericColumns,
+			namedTileSorts,
 			defaulted: false,
 		};
 	}
 	const cursors = short.list("sort_elements", "SortElement", O.elements);
+	// HQ resolves a positional element to the named field's exact stored
+	// text, then pops it at the first field with that text. Keep that
+	// lookup separate from the rule's author for every sort in this list.
+	const byPosition = new Map<number, number>();
+	const firstByField = new Map<string, number>();
+	for (const index of joined.listOrder) {
+		const position = joined.columns[index]?.short;
+		if (position === undefined) continue;
+		byPosition.set(position, index);
+		const field = joinText(shortColumns[position]);
+		if (field !== undefined && !firstByField.has(field))
+			firstByField.set(field, index);
+	}
 	// HQ has separate last-value maps for named fields and calculation text.
 	// Malformed empty rows have no join key and receive their own finding.
 	const joinKey = (cursor: JsonCursor) => {
@@ -592,21 +703,10 @@ export function readSortElements(
 				stored?.peek("useXpathExpression") === true
 					? joinText(stored)
 					: undefined;
-			const own =
-				expression === undefined
-					? -1
-					: joined.columns.findIndex((column) => column.short === named);
+			const own = byPosition.get(named);
 			const landing =
-				expression === undefined
-					? undefined
-					: joined.listOrder.find((index) => {
-							const column = joined.columns[index];
-							return (
-								column?.short !== undefined &&
-								joinText(shortColumns[column.short]) === expression
-							);
-						});
-			if (own === -1 || landing === undefined) {
+				expression === undefined ? undefined : firstByField.get(expression);
+			if (own === undefined || landing === undefined) {
 				cursor.refuse("field", O.fieldCalculatedMissing);
 				ok = false;
 			} else {
@@ -614,6 +714,7 @@ export function readSortElements(
 					template === "icon_text_grid" || sameOrderKey(own, landing, joined)
 						? own
 						: landing;
+				namedTileSorts?.add(landing);
 				landingFormat = storedFormat(landing);
 				// A rule on a `translatable-enum` column (Nova's label projection of a select
 				// property, or its interval) sorts by the label the column shows, as Nova's own
@@ -637,13 +738,7 @@ export function readSortElements(
 			);
 			ok = false;
 		} else {
-			const shortIndex = joined.listOrder.find((index) => {
-				const column = joined.columns[index];
-				return (
-					column?.short !== undefined &&
-					joinText(shortColumns[column.short]) === text
-				);
-			});
+			const shortIndex = firstByField.get(text);
 			// A rule on a shown link over any property but `case_id` is an element over that
 			// property (`caseListOrder.ts`, rule 4, exception i): HQ's build appends the field it
 			// sorts by, and the link keeps the rule.
@@ -670,7 +765,10 @@ export function readSortElements(
 				);
 			if (shortIndex !== undefined || linked !== undefined) {
 				target = shortIndex ?? linked;
-				if (shortIndex !== undefined) landingFormat = storedFormat(shortIndex);
+				if (shortIndex !== undefined) {
+					namedTileSorts?.add(shortIndex);
+					landingFormat = storedFormat(shortIndex);
+				}
 				cursor.take(
 					"field",
 					shortIndex !== undefined &&
@@ -1025,8 +1123,17 @@ export function readSortElements(
 		} else cursor.drop("display", O.displayJoined);
 
 		if (authoredCalculation) {
-			const own = column?.proposal.expression?.text;
-			if (own !== undefined && sameXPathText(own, calculation)) {
+			// The ordinary source beside a Search calculation is only
+			// its saved alternative. It cannot stand for the whole sort.
+			const own =
+				column?.proposal.resultFormula === undefined
+					? column?.proposal.expression?.text
+					: undefined;
+			if (
+				own !== undefined &&
+				sameXPathText(own, calculation) &&
+				preservesSelectedSortText(own)
+			) {
 				cursor.derived("sort_calculation", O.calculationEqual);
 				sameState(
 					ctx,
@@ -1042,7 +1149,10 @@ export function readSortElements(
 				cursor.derived("sort_calculation", O.calculationBesideOwnSort);
 			} else {
 				cursor.refuse("sort_calculation", O.calculationOther);
-				ok = false;
+				// The refusal stops the read, but an override on a known
+				// column leaves the join intact. Settle both screens so the
+				// column and every other Search field get their own claims.
+				if (column === undefined) ok = false;
 			}
 		}
 	});
@@ -1084,6 +1194,7 @@ export function readSortElements(
 		ok,
 		kept,
 		...(namedTileOccurrences && { namedTileOccurrences }),
+		namedTileSorts,
 		sources: cursors,
 		calculations: calculations.sort(
 			(a, b) =>
@@ -1397,6 +1508,83 @@ export function dateSortDeclarations(
 	return out;
 }
 
+/** Use the same implicit rule while judging the formula and settling its
+ * column. A saved position identifies the first field with its text in HQ,
+ * even when a later column authored that order. */
+export function readImplicitRule(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	inputs: ReadProjectionInputs,
+) {
+	const reading = caseListReadings(ctx).get(moduleUuid);
+	if (!reading || reading.sort.defaulted || reading.sort.kept.length !== 1)
+		return;
+	const element = reading.sort.sources[reading.sort.kept[0]];
+	const type = element?.peek("type");
+	if (
+		type === "int" ||
+		type === "double" ||
+		type === "date" ||
+		type === "distance"
+	)
+		return;
+	return implicitRuleColumn(doc, moduleUuid, inputs.assets !== undefined, {
+		lookupNaming: inputs.lookupNaming,
+		savedAnswerMatches(column, field) {
+			const joined = reading.joined.columns[reading.uuids.indexOf(column.uuid)];
+			const sources = joined?.resultSources;
+			if (
+				!sources ||
+				sources.ordinary !== undefined ||
+				column.kind !== "calculated" ||
+				!column.searchResultCalculation?.searchOnly
+			)
+				return false;
+			const key = element?.peek("field");
+			const match = typeof key === "string" && CALCULATED_FIELD.exec(key);
+			if (!match) return false;
+			const stored = objectMembers(reading.short.peek("columns"));
+			const text = stored?.[Number(match[1])]?.field;
+			if (
+				typeof text !== "string" ||
+				stored?.findIndex((item) => item.field === text) !== joined.short
+			)
+				return false;
+			// The registrations bind HQ's translated variables to piece
+			// identities. Use the same identities for the generated keys.
+			let printed = field;
+			if (column.texts?.length) {
+				const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
+				if (!mod) return false;
+				const wire = hqExpressionField(
+					column,
+					mod,
+					doc,
+					"results",
+					inputs.lookupNaming,
+				);
+				const variants = caseTextKeyVariants(wire, column.texts);
+				const keys = column.texts.map(({ uuid }) =>
+					caseTextWireKey(uuid, variants.get(uuid)),
+				);
+				printed = bindCalculationText(field, keys, column.texts);
+			}
+			const matches = (index: number) => {
+				const { text, alsoText } = ctx.pending.list()[index];
+				return (
+					sameXPathText(text, printed) &&
+					(alsoText === undefined || sameXPathText(alsoText, printed))
+				);
+			};
+			return (
+				matches(sources.result) &&
+				(sources.detail === undefined || matches(sources.detail))
+			);
+		},
+	});
+}
+
 /**
  * The column whose rule is the one a list with no rule takes, where `mod`'s list holds one rule
  * and it is that one: an unsorted list whose first field is hidden from Results orders by its
@@ -1411,7 +1599,17 @@ export function implicitRuleColumn(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	mediaOn: boolean,
-): { readonly column: Uuid; readonly dated: boolean } | undefined {
+	reading?: {
+		readonly lookupNaming?: LookupWireNaming;
+		readonly savedAnswerMatches: (column: Column, field: string) => boolean;
+	},
+):
+	| {
+			readonly column: Uuid;
+			readonly dated: boolean;
+			readonly exactResult?: true;
+	  }
+	| undefined {
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	const config = doc.modules[moduleUuid]?.caseListConfig;
 	if (mod === undefined || config === undefined) return undefined;
@@ -1434,33 +1632,45 @@ export function implicitRuleColumn(
 			return caseListOrderPlan(
 				list,
 				properties,
-				caseListOrderOptions(mod, doc, mediaOn),
+				caseListOrderOptions(mod, doc, mediaOn, reading?.lookupNaming),
 			);
 		} catch (error) {
 			rethrowWorkStop(error);
 			return undefined;
 		}
 	};
-	const authored = planOf(config);
-	const unsorted = planOf({
-		...config,
-		columns: config.columns.map((column) => {
-			if (column.uuid !== only.uuid) return column;
-			const { sort: _sort, ...rest } = column;
-			return rest as typeof column;
-		}),
-	});
-	const ruled = authored?.fields.find((field) => field.rule !== undefined);
+	// Compare the actual fields each choice will print. An inline answer
+	// can move between ordinary and Results-only when its sort goes away.
+	const withColumn = (value: typeof only) =>
+		planOf({
+			...config,
+			columns: config.columns.map((column) =>
+				column.uuid === only.uuid ? value : column,
+			),
+		});
+	const sortedAnswer = canonicalSearchAnswerColumn(mod, only);
+	const { sort: _sort, ...rest } = only;
+	const unsorted = withColumn(canonicalSearchAnswerColumn(mod, rest) ?? rest);
 	const implicit = unsorted?.fields.find(
 		(field) => field.rule?.implicit === true && field.rule.written,
 	);
+	if (implicit?.column.uuid !== only.uuid) return;
+	// The ordinary slot may acquire a guard that makes it collide with
+	// an earlier column. That is irrelevant if Results already reproduces
+	// both the saved field and the actual landing of its sort.
+	if (
+		sortedAnswer &&
+		reading?.savedAnswerMatches(implicit.column, implicit.joinText)
+	)
+		return { column: only.uuid, dated: false, exactResult: true };
+	const authored = sortedAnswer ? withColumn(sortedAnswer) : planOf(config);
+	const ruled = authored?.fields.find((field) => field.rule !== undefined);
 	if (
 		authored === undefined ||
-		unsorted === undefined ||
 		authored.carriers.length > 0 ||
 		ruled?.column.uuid !== only.uuid ||
 		ruled.comparator !== "text" ||
-		implicit?.column.uuid !== only.uuid
+		ruled.joinText !== implicit.joinText
 	)
 		return undefined;
 	const dated = isDatePropertySort(ruled.key, mod, effectiveCaseTypes(doc));

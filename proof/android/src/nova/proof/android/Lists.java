@@ -20,14 +20,17 @@ import org.commcare.CommCareApplication;
 import org.commcare.activities.EntityDetailActivity;
 import org.commcare.activities.EntitySelectActivity;
 import org.commcare.adapters.EntityListAdapter;
+import org.commcare.cases.entity.Entity;
 import org.commcare.dalvik.R;
 import org.commcare.preferences.MainConfigurablePreferences;
 import org.commcare.suite.model.Callout;
 import org.commcare.suite.model.Detail;
 import org.commcare.suite.model.EntityDatum;
 import org.commcare.util.DatumUtil;
+import org.commcare.util.EntitySortUtil;
 import org.commcare.views.dialogs.DialogChoiceItem;
 import org.commcare.views.dialogs.PaneledChoiceDialog;
+import org.javarosa.core.model.instance.TreeReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.robolectric.Shadows;
@@ -40,6 +43,7 @@ import org.robolectric.shadows.ShadowToast;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -73,6 +77,8 @@ final class Lists {
     static JSONArray searches;
     /** Record the rows before each Sort by choice on the very list whose adapter handles the tap. */
     static boolean captureSortRows;
+    /** Only for a command whose first list's filter would crash its background thread. */
+    static JSONArray synchronousFilterTerms;
     /** Controlled companion returns to read on the first case lookup list in this request. */
     static JSONArray lookupReturns;
     /** Controlled replies once at each named physical case selector in one walk. */
@@ -153,9 +159,7 @@ final class Lists {
             for (int i = 0; i < adapter.getCurrentCount(); i++) {
                 String value;
                 try {
-                    value = Cases.unnamed(DatumUtil.getReturnValueFromSelection(adapter.getItem(i),
-                            (EntityDatum)datum,
-                            CommCareApplication.instance().getCurrentSessionWrapper().getEvaluationContext()));
+                    value = selectionValue(adapter.getItem(i), (EntityDatum)datum);
                 } catch (RuntimeException raised) {
                     value = "raised " + raised.getClass().getName();
                 }
@@ -184,8 +188,15 @@ final class Lists {
         // and opens its case.
         if (!brief && !passing && probed.add(step.opt("session") + "@" + org.javarosa.core.services.locale.Localization
                 .getCurrentLocale())) {
-            list.put("sorted", sorted(started));
-            list.put("searches", searched(started, words));
+            if (synchronousFilterTerms == null) {
+                list.put("sorted", sorted(started));
+                list.put("searches", searched(started, words));
+            } else {
+                // Both the Sort menu and a typed search start EntityFiltererBase's thread.
+                JSONArray terms = synchronousFilterTerms;
+                synchronousFilterTerms = null;
+                list.put("synchronousFilters", synchronousFilters(adapter, (EntityDatum)datum, terms));
+            }
         }
 
         // The list's own actions (a search behind the list), each as its menu item names it.
@@ -576,6 +587,46 @@ final class Lists {
             sorted.put(order);
         }
         return sorted;
+    }
+
+    private static String selectionValue(TreeReference row, EntityDatum datum) {
+        return Cases.unnamed(DatumUtil.getReturnValueFromSelection(row, datum,
+                CommCareApplication.instance().getCurrentSessionWrapper().getEvaluationContext()));
+    }
+
+    /**
+     * EntityStringFilterer.buildMatchList calls Core's filter on these same entities. A throw on its
+     * background thread would escape the walk and fail the JVM after teardown. Call Core on this thread
+     * and identify matches by the same selection value as the opening order, whatever the first cell shows.
+     */
+    @SuppressWarnings("unchecked")
+    private static JSONObject synchronousFilters(EntityListAdapter adapter, EntityDatum datum,
+            JSONArray terms) throws Exception {
+        List<Entity<TreeReference>> full = (List<Entity<TreeReference>>)Screens.field(adapter, "full");
+        JSONObject results = new JSONObject();
+        for (boolean fuzzy : new boolean[]{false, true}) {
+            JSONObject readings = new JSONObject();
+            results.put(fuzzy ? "fuzzyOn" : "fuzzyOff", readings);
+            for (int i = 0; i < terms.length(); i++) {
+                String term = terms.getString(i);
+                List<Entity<TreeReference>> matches = new ArrayList<>();
+                try {
+                    EntitySortUtil.sortEntities(full, new String[]{term}, Locale.getDefault(), fuzzy,
+                            new ArrayList<>(), matches, full::get);
+                } catch (NullPointerException raised) {
+                    StackTraceElement source = raised.getStackTrace()[0];
+                    readings.put(term, new JSONObject().put("raised", raised.getClass().getName())
+                            .put("at", source.getClassName() + "." + source.getMethodName()));
+                    continue;
+                }
+                JSONArray selections = new JSONArray();
+                for (Entity<TreeReference> match : matches) {
+                    selections.put(Screens.orNull(selectionValue(match.getElement(), datum)));
+                }
+                readings.put(term, selections);
+            }
+        }
+        return results;
     }
 
     private static JSONObject searched(Intent started, Set<String> words) throws Exception {

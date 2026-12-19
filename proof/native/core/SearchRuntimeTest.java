@@ -21,6 +21,11 @@ import org.commcare.session.SessionInstanceBuilder;
 import org.commcare.session.CommCareSession;
 import org.commcare.session.RemoteQuerySessionManager;
 import org.commcare.util.CommCarePlatform;
+import org.commcare.cases.entity.Entity;
+import org.commcare.cases.entity.EntitySorter;
+import org.commcare.cases.entity.NodeEntityFactory;
+import org.commcare.cases.instance.CaseDataInstance;
+import org.commcare.cases.instance.CaseInstanceTreeElement;
 import org.commcare.cases.model.Case;
 import org.commcare.test.utilities.TestInstanceInitializer;
 import org.commcare.util.mocks.MockDataUtils;
@@ -35,7 +40,9 @@ import org.javarosa.core.model.instance.utils.InstanceUtils;
 import org.javarosa.core.services.locale.Localizer;
 import org.javarosa.core.services.locale.LocalizerManager;
 import org.javarosa.core.services.locale.TableLocaleSource;
+import org.javarosa.model.xform.XPathReference;
 import org.javarosa.test_utils.ExprEvalUtils;
+import org.javarosa.xpath.XPathMissingInstanceException;
 import org.javarosa.xform.util.XFormUtils;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -219,6 +226,148 @@ public class SearchRuntimeTest {
             finishNamedQuery(next, child, "West", "another-member");
             next.setEntityDatum(next.getNeededDatum(), "another-member");
             assertChildFormAnswer(hq, nextInitializer, "South/West");
+        }
+    }
+
+    @Test public void anUnusedResultPathWaitsToReadItsPredicateButNotItsOwnInstance() throws Exception {
+        Entry entry = suite("inline", true).getEntry("m0-f0");
+        EvaluationContext context = new RuntimeData(Collections.emptySet(), Collections.emptyList()).context(entry);
+        String answer = "instance('search-input:results:inline')/input/field[@name='village']";
+        String rows = "instance('results:inline')/results/case";
+        String first = rows + "[" + answer + "='Ada'][1]/@case_id";
+        assertEquals("Ready", ExprEvalUtils.xpathEval(context, "coalesce('Ready', " + first + ")"));
+        for (String value : Arrays.asList("count(" + first + ")", "string(" + first + ")", answer)) {
+            assertThrows(value, XPathMissingInstanceException.class, () ->
+                ExprEvalUtils.xpathEval(context, "coalesce('Ready', " + value + ")"));
+        }
+        assertThrows(XPathMissingInstanceException.class, () ->
+            ExprEvalUtils.xpathEval(context, "coalesce('', " + first + ")"));
+    }
+
+    @Test public void aSavedInlineAnswerStaysDormantWithoutItsQuery() throws Exception {
+        String inputs = "instance('search-input:results:inline')/input/field";
+        String saved = "if(count(" + inputs + ") > 0, " + inputs + "[@name='village'], '')";
+        String field = "if(count(current()/../../results) > 0, case_name, " + saved + ")";
+        for (boolean local : new boolean[]{true, false}) {
+            String storage = local ? "casedb" : "results:inline";
+            String path = local ? "instance('casedb')/casedb/case" : "instance('results:inline')/results/case";
+            MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+            Case record = new Case("Ada", "patient");
+            record.setCaseId("patient-1");
+            sandbox.getCaseStorage().write(record);
+            CaseInstanceTreeElement root = new CaseInstanceTreeElement(new InstanceBase(storage), sandbox.getCaseStorage());
+            Hashtable<String, DataInstance> instances = new Hashtable<>();
+            instances.put(storage, new CaseDataInstance(new ExternalDataInstance(
+                    local ? "jr://instance/casedb" : "jr://instance/remote/" + storage, storage, root, null)));
+            EvaluationContext context = new EvaluationContext(null, instances);
+            List<TreeReference> rows = context.expandReference(XPathReference.getPathExpr(path).getReference());
+            assertEquals(1, rows.size());
+            EvaluationContext row = new EvaluationContext(context, rows.get(0));
+            assertThrows(XPathMissingInstanceException.class, () -> ExprEvalUtils.xpathEval(row, saved));
+            assertEquals("Ada", ExprEvalUtils.xpathEval(row, field));
+        }
+    }
+
+    @Test public void aRawSortCanDifferFromBothTheCalculatedFieldAndItsSavedAlternative() throws Exception {
+        Entry entry = suite("inline", true).getEntry("m0-f0");
+        EvaluationContext context = new RuntimeData(Collections.emptySet(), Collections.emptyList()).context(entry);
+        EntityDatum selected = (EntityDatum)entry.getSessionDataReqs().lastElement();
+        List<TreeReference> rows = context.expandReference(selected.getNodeset());
+
+        // HQ's FormattedDetailColumn.sort_node emits a nonempty override directly.
+        // Only the variable binding turns the first result's single space into a blank.
+        String saved = "@case_type";
+        String field = "if(count(current()/../../results) > 0, if(@case_id = 'patient-1', ' ', 2), " + saved + ")";
+        String raw = "<xpath function=\"" + field + "\"/>";
+        String bound = "<xpath function=\"$calculated_property\"><variable name=\"calculated_property\">"
+                + raw + "</variable></xpath>";
+        assertResultSort(context, rows, bound, raw, " ", "2", -1);
+        assertResultSort(context, rows, bound, bound, "", "2", 1);
+        assertResultSort(context, rows, bound, "<xpath function=\"" + saved + "\"/>", "patient", "patient", 0);
+    }
+
+    private static void assertResultSort(EvaluationContext context, List<TreeReference> rows, String template,
+            String sort, String firstKey, String secondKey, int comparison) throws Exception {
+        String xml = "<suite version=\"1\"><detail id=\"rows\"><title><text/></title><field>"
+                + "<header><text/></header><template><text>" + template + "</text></template>"
+                + "<sort type=\"string\" order=\"1\" direction=\"ascending\" blanks=\"last\"><text>"
+                + sort + "</text></sort></field></detail></suite>";
+        Detail detail = new ReadOnlyParser(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)))
+                .parse().getDetail("rows");
+        NodeEntityFactory factory = new NodeEntityFactory(detail, context);
+        Entity<TreeReference> first = factory.getEntity(rows.get(0));
+        Entity<TreeReference> second = factory.getEntity(rows.get(1));
+        assertEquals(sort, firstKey, first.getSortField(0));
+        assertEquals(sort, secondKey, second.getSortField(0));
+        EntitySorter sorter = new EntitySorter(detail.getFields(), false, new int[]{0}, args -> fail());
+        assertEquals(sort, comparison, Integer.signum(sorter.compare(first, second)));
+    }
+
+    @Test public void leadingResultAttributesCompareWithTheDisplayedCase() throws Exception {
+        Entry entry = suite("inline", true).getEntry("m0-f0");
+        EvaluationContext context = new RuntimeData(Collections.emptySet(), Collections.emptyList()).context(entry);
+        EntityDatum selected = (EntityDatum)entry.getSessionDataReqs().lastElement();
+        TreeReference first = context.expandReference(selected.getNodeset()).get(0);
+        EvaluationContext row = new EvaluationContext(context, first);
+        String rows = "instance('results:inline')/results/case";
+        assertEquals("patient-1", ExprEvalUtils.xpathEval(row, "string(@case_id)"));
+        // TreeUtilities tries a leading attribute predicate in a batch.
+        // With a computed right side or a preceding ordinary filter,
+        // both operands belong to each candidate.
+        assertEquals(5.0, ExprEvalUtils.xpathEval(row, "count(" + rows + "[@case_id != @case_id])"));
+        assertEquals(0.0, ExprEvalUtils.xpathEval(row, "count(" + rows + "[@case_id != string(@case_id)])"));
+        assertEquals(0.0, ExprEvalUtils.xpathEval(row, "count(" + rows + "[not(commcare_is_related_case=true())][@case_id != @case_id])"));
+    }
+
+    @Test public void indexedResultsCompareExactIdsAgainstTheDisplayedCase() throws Exception {
+        Entry entry = suite("inline", true).getEntry("m0-f0");
+        EntityDatum selected = (EntityDatum)entry.getSessionDataReqs().lastElement();
+        String instance = "results:inline";
+        String rows = "instance('results:inline')/results/case";
+        String different = "count(" + rows + "[@case_id != @case_id])";
+        TreeElement xml = node("results", null);
+        MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
+        for (String id : new String[]{"01", "1"}) {
+            TreeElement patient = new TreeElement("case", xml.getNumChildren());
+            patient.setAttribute(null, "case_id", id);
+            patient.setAttribute(null, "case_type", "patient");
+            patient.setAttribute(null, "status", "open");
+            xml.addChild(patient);
+            Case record = new Case(id, "patient");
+            record.setCaseId(id);
+            sandbox.getCaseStorage().write(record);
+        }
+        // Formplayer's CaseSearchHelper.getExternalRoot can supply either root.
+        CaseInstanceTreeElement indexed = new CaseInstanceTreeElement(new InstanceBase(instance), sandbox.getCaseStorage());
+        for (AbstractTreeElement<?> root : new AbstractTreeElement<?>[]{xml, indexed}) {
+            Hashtable<String, DataInstance> instances = new Hashtable<>();
+            instances.put(instance, new CaseDataInstance(new ExternalDataInstance(
+                    "jr://instance/remote/" + instance, instance, root, null)));
+            EvaluationContext context = new EvaluationContext(null, instances);
+            List<TreeReference> displayed = context.expandReference(selected.getNodeset());
+            assertEquals(2, displayed.size());
+            for (TreeReference ref : displayed) {
+                EvaluationContext row = new EvaluationContext(context, ref);
+                // XML attributes compare as numbers. The index looks up exact strings.
+                assertEquals(root == indexed ? 1.0 : 2.0, ExprEvalUtils.xpathEval(row, "count(" + rows + "[@case_id = '1'])"));
+                assertEquals(root == indexed ? 1.0 : 0.0, ExprEvalUtils.xpathEval(row, different));
+                assertEquals(root == indexed ? 2.0 : "alone", ExprEvalUtils.xpathEval(row, "if(" + different + " = 0, 'alone', 2)"));
+                assertEquals(root == indexed ? 1.0 : 0.0, ExprEvalUtils.xpathEval(row, "count(" + rows + "[@case_id != string(@case_id)])"));
+                // The indexed root gathers every leading key before looking
+                // up the first. XML never runs an ordinary bracket on no hits.
+                String miss = "count(" + rows + "[@case_id='missing']";
+                String invalid = "substr(@case_id, 0, -99)";
+                String lookup = miss + "[@owner_id=" + invalid + "])";
+                if (root == indexed) {
+                    assertThrows(StringIndexOutOfBoundsException.class, () -> ExprEvalUtils.xpathEval(row, lookup));
+                    assertThrows(StringIndexOutOfBoundsException.class, () ->
+                            ExprEvalUtils.xpathEval(row, "count(" + rows + "[@owner_id=" + invalid + "][false()])"));
+                } else {
+                    assertEquals(0.0, ExprEvalUtils.xpathEval(row, lookup));
+                }
+                assertEquals(0.0, ExprEvalUtils.xpathEval(row, miss + "[case_name=" + invalid + "])"));
+                assertEquals(0.0, ExprEvalUtils.xpathEval(row, "count(" + rows + "[not(commcare_is_related_case=true())][@case_id != @case_id])"));
+            }
         }
     }
 

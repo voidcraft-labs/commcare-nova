@@ -1185,6 +1185,9 @@ export function searchResultsXPathInstance(
 			return {
 				name: "case",
 				childTemplates: ["*"],
+				// An unindexed Search supplies a plain TreeElement. Core
+				// batches its leading attribute tests in the outer context.
+				...(!indexed && { plainFixtureElement: true as const }),
 				attributes: {
 					case_id: row.case_id,
 					case_type: row.case_type,

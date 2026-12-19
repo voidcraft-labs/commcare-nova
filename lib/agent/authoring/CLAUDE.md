@@ -115,6 +115,14 @@ text annotation. A single-choice answer keeps its own question reference.
 Server Search still needs a property on the left, including
 for `search-selected-all`.
 Explicit numeric types and literal punctuation survive printing and editing.
+For a calculated case column, `authoringValueScope` identifies the ordinary
+and Search result formulas. Each can return a comparison, including through
+the result branches of `if`, `switch` or `coalesce`. The parser and printer
+follow these branches and the values printed by `concat` and `string` at
+any depth within the displayed result. In those positions
+`true()` and `false()` remain literal values. The printer spells constant
+conditions `all()` and `any()` so a read sent back as an edit preserves both
+trees. Guards, other operands and separate sort formulas keep their own grammar.
 
 Form logic uses `parseFormExpression` through the actual `ExpressionSlotRef`.
 The slot supplies its evaluation node, expected type and available values.

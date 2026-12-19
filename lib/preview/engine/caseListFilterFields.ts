@@ -82,9 +82,11 @@ interface FieldText {
 export type DeferredSortFailure = "negative-sort-wait" | "list-replay-limit";
 
 /** A field with no key has no fuzzy text. A deferred calculation stops
- * the filter only if a term reaches this field. */
+ * the filter only if a term reaches this field. A failed Android sort
+ * still supplies its diagnostic for a direct match, but no fuzzy pieces. */
 export type CaseListFilterField =
 	| FieldText
+	| { readonly failedSort: string }
 	| { readonly refusal: DeferredSortFailure };
 
 /** A failed worker wait and Nova's own limit have different explanations.
@@ -99,9 +101,11 @@ export function deferredSortFailures(row: CaseRowWithCalculated) {
 	return failures;
 }
 
-interface AsyncFilter {
+export interface CaseListLoading {
 	readonly cacheEnabled: boolean;
 	readonly cached: ReadonlySet<Uuid>;
+	/** Only fields whose own lazy_loading flag survived the layout. */
+	readonly deferred: ReadonlySet<string>;
 }
 
 /** The short detail promotes each shown column's load behavior. A named tile
@@ -112,12 +116,12 @@ export function caseListFilterLoading(
 	plan: CaseListOrderPlan | undefined,
 	config: Pick<CaseListConfig, "optimizations">,
 	sortTextWhen: PreviewPlatformRules["listFilter"]["sortTextWhen"],
-): AsyncFilter | undefined {
+): CaseListLoading | undefined {
 	if (!config.optimizations || !plan) return undefined;
-	let deferred = false;
+	let lazyLoading = false;
 	let cacheEnabled = false;
-	let optimizedField = false;
 	const cached = new Set<Uuid>();
+	const deferred = new Set<string>();
 	// A link and its separate sort carrier can share an ID. Keep every
 	// physical rank, including the unranked field, for each ID.
 	const ranks = new Map<string, Set<number | undefined>>();
@@ -132,16 +136,18 @@ export function caseListFilterLoading(
 		if (hidden) continue;
 		const behavior = columnLoadBehavior(config, column);
 		if (!behavior) continue;
-		if (behavior !== "cache") deferred = true;
+		if (behavior !== "cache") lazyLoading = true;
 		if (behavior !== "defer") cacheEnabled = true;
 		if (plan.workerSortFields && !ranks.get(column.uuid)?.has(rule?.order))
 			continue;
-		optimizedField = true;
+		if (behavior !== "cache") deferred.add(column.uuid);
 		if (behavior !== "defer") cached.add(column.uuid);
 	}
-	if (sortTextWhen === "deferred" ? !deferred : !optimizedField)
+	if (
+		sortTextWhen === "deferred" ? !lazyLoading : !cached.size && !deferred.size
+	)
 		return undefined;
-	return { cacheEnabled, cached };
+	return { cacheEnabled, cached, deferred };
 }
 
 /**
@@ -263,7 +269,7 @@ export function columnDeviceText(
 				linkColumnInList: "raw-text",
 			}).text;
 		case "image-map": {
-			const position = mappingPositionText(column, row, context.reading);
+			const position = mappingPositionText(column, row, context);
 			if (position === "") return "";
 			const entry = column.mapping[Number(position)];
 			if (entry === undefined) return "";
@@ -340,7 +346,8 @@ export function caseListFilterFields(
 	context: FilterContext,
 	plan: CaseListOrderPlan | undefined,
 	imageReference: ImageReference,
-	loading?: AsyncFilter,
+	loading?: CaseListLoading,
+	failedSortStopsFuzzyMatch = false,
 ): CaseListFilterField[] {
 	const shownText = (column: Column) =>
 		columnDeviceText(column, row, context, imageReference);
@@ -354,6 +361,10 @@ export function caseListFilterFields(
 	const byColumn = slots && new Map<Uuid, FieldText>();
 	const byOrder = slots && new Map<number, FieldText>();
 	const failures = loading && deferredSortFailures(row);
+	const failedSorts =
+		loading && failedSortStopsFuzzyMatch && row.androidSearchCellErrors?.length
+			? new Set(row.androidSearchCellErrors)
+			: undefined;
 	function matchField(
 		sortColumn: Uuid,
 		text: string,
@@ -362,6 +373,9 @@ export function caseListFilterFields(
 	): CaseListFilterField {
 		if (!loading) return { text, sortText };
 		if (sortText !== null) {
+			// Only a sort expression can throw in AsyncEntity.evaluateSortData.
+			// A failed template alone never leaves missing sort pieces.
+			if (failedSorts?.has(sortColumn)) return { failedSort: sortText };
 			const refusal = failures?.get(sortColumn);
 			return refusal ? { refusal } : { text: sortText, sortText };
 		}
@@ -396,7 +410,7 @@ export function caseListFilterFields(
 				? ""
 				: !field.hidden || column.kind === "calculated"
 					? shownText(column)
-					: columnRawText(column, row, context.reading);
+					: columnRawText(column, row, context);
 		add(
 			column.uuid,
 			text,
@@ -460,7 +474,7 @@ function keyRawText(
 			showOwner: key.showOwner,
 		},
 		row,
-		context.reading,
+		context,
 	);
 }
 
@@ -479,7 +493,7 @@ function carrierRawText(
 			showOwner: carrier.showOwner,
 		},
 		row,
-		context.reading,
+		context,
 	);
 }
 
@@ -527,7 +541,7 @@ function sortKeyText(
 				: "";
 		case "mapping-position":
 			return column.kind === "id-mapping" || column.kind === "image-map"
-				? mappingPositionText(column, row, context.reading)
+				? mappingPositionText(column, row, context)
 				: "";
 	}
 }
@@ -550,7 +564,7 @@ export function caseListOrderTermsForChoice(
 	plan: CaseListOrderPlan | undefined,
 	context: FilterContext,
 	choice: CaseListSortChoice = LIST_ORDER,
-	loading?: AsyncFilter,
+	loading?: CaseListLoading,
 ): (row: CaseRowWithCalculated) => readonly OrderTerm[] {
 	if (plan === undefined) return () => [];
 	const picks = caseListPickedOrders(plan, choice.picks);

@@ -98,7 +98,14 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 	const matches = rows.flatMap((row) => {
 		const verdict = rowFilterScore(
 			terms,
-			caseListFilterFields(row, context, plan, options.imageReference, loading),
+			caseListFilterFields(
+				row,
+				context,
+				plan,
+				options.imageReference,
+				loading,
+				listFilter.failedSortStopsFuzzyMatch,
+			),
 			options.fuzzy,
 		);
 		return verdict.matches ? [{ row, score: verdict.score }] : [];

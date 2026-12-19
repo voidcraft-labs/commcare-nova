@@ -20,16 +20,13 @@ import type {
 	BlueprintDoc,
 	CaseListConfig,
 	CaseProperty,
-	Column,
 	Uuid,
 } from "@/lib/domain";
 import { caseImageView } from "@/lib/domain/caseImageFiles";
-import { slotContext } from "@/lib/domain/expression/context";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
 import {
-	type CalculatedTemporalType,
 	type ColumnDisplayContext,
-	resolveCalculatedTemporalType,
+	calculatedColumnTypes,
 } from "@/lib/preview/columnDisplay";
 import { workerCaseImageFile } from "@/lib/preview/engine/caseImageFile";
 import {
@@ -37,7 +34,10 @@ import {
 	projectLocalizedCaseProperties,
 	relatedColumnProperties,
 } from "@/lib/preview/localizedCaseProperties";
-import { previewPlatformRules } from "@/lib/preview/platform";
+import {
+	previewPlatformRules,
+	previewSearchResultStorage,
+} from "@/lib/preview/platform";
 import {
 	usePreviewPlatform,
 	usePreviewPlatformRules,
@@ -57,6 +57,10 @@ export function useColumnDisplayContext(
 		readonly doc: BlueprintDoc;
 		readonly moduleUuid: Uuid;
 		readonly searchOutput?: boolean;
+		readonly completedSearch?: boolean;
+		/** A selected result can outlive its page. Conversely, a direct
+		 * record address has no selection even on a Results page. */
+		readonly selectedSearch?: boolean;
 		/** Which rows the surface shows: the device's cases or HQ's
 		 *  results rows. The read decides it, never the module. */
 		readonly reading: CaseQueryReading["columns"];
@@ -64,17 +68,20 @@ export function useColumnDisplayContext(
 ): ColumnDisplayContext & {
 	readonly detailWording: Pick<
 		ColumnDisplayContext,
+		| "calculatedTemporalTypes"
+		| "reading"
 		| "columnProperties"
 		| "imageDescription"
 		| "imageFile"
 		| "caseImagePresentation"
 	>;
 } {
+	const rules = usePreviewPlatformRules();
 	const {
 		labelMarkdown: markdownRendering,
 		caseLocationDetail,
 		readsCaseImageDescriptions,
-	} = usePreviewPlatformRules();
+	} = rules;
 	const effectiveCaseTypes = useEffectiveCaseTypes();
 	const effectiveCaseType = effectiveCaseTypes.find(
 		(candidate) => candidate.name === currentCaseType,
@@ -153,46 +160,54 @@ export function useColumnDisplayContext(
 	const today = useLocalCalendarDay();
 	const projectProse = useProseProjection();
 	const lookupTypes = useExpressionLookupTypes();
-	const { doc, moduleUuid, reading: columnsReading } = owner;
-	const calculatedTemporalTypes = useMemo(() => {
-		const types = new Map<Column["uuid"], CalculatedTemporalType>();
-		if (config === undefined) return types;
-		for (const column of config.columns) {
-			if (column.kind !== "calculated") continue;
-			const context = slotContext(
+	const {
+		doc,
+		moduleUuid,
+		reading: columnsReading,
+		completedSearch = false,
+		selectedSearch = completedSearch,
+	} = owner;
+	const searchResultStorage = previewSearchResultStorage(
+		rules,
+		doc.appSettings,
+	);
+	const types = useMemo(
+		() =>
+			calculatedColumnTypes({
 				doc,
-				{
-					entity: "module",
-					uuid: moduleUuid,
-					slot: "case_list_column_expression",
-					member: { columnUuid: column.uuid },
-				},
+				moduleUuid,
+				columns: config?.columns ?? [],
 				lookupTypes,
-			);
-			if (context === undefined)
-				throw new Error("The calculated column has no owning expression slot.");
-			const temporalType = resolveCalculatedTemporalType(
-				column,
-				context,
-				columnsReading,
-			);
-			if (temporalType !== undefined) types.set(column.uuid, temporalType);
-		}
-		return types;
-	}, [config, doc, moduleUuid, lookupTypes, columnsReading]);
+				reading: columnsReading,
+				searchResultStorage,
+				completedSearch,
+				selectedSearch,
+			}),
+		[
+			config,
+			doc,
+			moduleUuid,
+			lookupTypes,
+			columnsReading,
+			searchResultStorage,
+			completedSearch,
+			selectedSearch,
+		],
+	);
 	return useMemo(
 		() => ({
 			...rowWording,
-			detailWording,
+			detailWording: { ...detailWording, ...types.detail },
 			language,
 			markdownRendering,
 			caseLocationDetail,
 			readsCaseImageDescriptions,
-			calculatedTemporalTypes,
+			calculatedTemporalTypes: types.list,
 			caseProperties,
 			relatedProperties,
 			today,
 			reading: columnsReading,
+			searchResultStorage,
 			projectProse,
 		}),
 		[
@@ -202,11 +217,12 @@ export function useColumnDisplayContext(
 			markdownRendering,
 			caseLocationDetail,
 			readsCaseImageDescriptions,
-			calculatedTemporalTypes,
+			types,
 			caseProperties,
 			relatedProperties,
 			today,
 			columnsReading,
+			searchResultStorage,
 			projectProse,
 		],
 	);

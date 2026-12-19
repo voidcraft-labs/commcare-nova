@@ -44,6 +44,7 @@ import {
 } from "@/components/shadcn/dropdown-menu";
 import { Input } from "@/components/shadcn/input";
 import { SimpleTooltip } from "@/components/shadcn/tooltip";
+import { calculatedDistanceOffered } from "@/lib/doc/hooks/predicateVerdicts";
 import {
 	useCaseListOrderChoiceRefusal,
 	useCaseListOrderControls,
@@ -70,6 +71,7 @@ import {
 	columnPropertyCaseType,
 	columnSort,
 	orderedColumns,
+	shortColumnDisplay,
 	sortBlanks,
 	type UserProperty,
 } from "@/lib/domain";
@@ -760,6 +762,9 @@ export function CaseOrderingComposer({
 												<CaseOrderingRuleRow
 													column={column}
 													caseType={sourceType(column)}
+													needsRawField={
+														shortColumnDisplay(config, column) === "hidden"
+													}
 													expressionContext={columnExpressionContext(column)}
 													connector={index === 0 ? "First" : "Then"}
 													canEdit={canEdit}
@@ -972,6 +977,7 @@ function PreviewDoesNotPauseNote() {
 function CaseOrderingRuleRow({
 	column,
 	caseType,
+	needsRawField,
 	expressionContext,
 	connector,
 	canEdit,
@@ -989,6 +995,7 @@ function CaseOrderingRuleRow({
 }: {
 	readonly column: Column;
 	readonly caseType: CaseType | undefined;
+	readonly needsRawField: boolean;
 	readonly expressionContext: ExpressionContext | undefined;
 	readonly connector: "First" | "Then";
 	readonly canEdit: boolean;
@@ -1021,9 +1028,12 @@ function CaseOrderingRuleRow({
 	const choices: readonly SortComparison[] =
 		defaultComparison === undefined ? ["distance"] : comparisonOptions;
 	const distanceAvailable =
+		canEdit &&
 		!independent &&
 		(column.sort?.comparator === "distance" ||
-			columnDataType(column, caseType, expressionContext) === "geopoint");
+			(column.kind === "calculated"
+				? calculatedDistanceOffered(column, expressionContext, needsRawField)
+				: columnDataType(column, caseType, expressionContext) === "geopoint"));
 	const alternatives = choices.filter(
 		(choice) =>
 			choice !== defaultComparison &&

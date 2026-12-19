@@ -27,6 +27,8 @@
 // Client-safe: the browser, the App Test runtime and the authoring evaluator
 // all import it.
 
+import type { AppSettings } from "@/lib/domain/blueprint";
+import type { SearchResultStorage } from "@/lib/domain/expression/temporalType";
 import { CASE_SEARCH_BUTTON_LABEL } from "@/lib/domain/modules";
 import {
 	inPlatform,
@@ -186,8 +188,9 @@ export interface PreviewPlatformRules {
 	/** Where a Search result calculation runs. Web Apps reads it with the
 	 *  case list, beside the answers the worker submitted. Android evaluates
 	 *  each calculated column over the records the search returned, kept as
-	 *  the response's XML instance (`RemoteQuerySessionManager`), so a branch
-	 *  that reaches for a submitted answer stops the screen. */
+	 *  the response's XML instance (`RemoteQuerySessionManager`). A branch
+	 *  reaching an unavailable answer stops eager loading. An optimized
+	 *  Android list reports the error in the affected field instead. */
 	readonly searchResultCalculations: "case-read" | "returned-records";
 	/** A list's actions, Register among them, on the results of a search.
 	 *  Android hides them from the options menu and the list on a remote
@@ -591,6 +594,10 @@ export interface PreviewPlatformRules {
 	 * it for a deferred detail (EntityScreenHelper.initEntities), Android
 	 * for a deferred or cached detail with an optimized field
 	 * (EntityLoaderHelper, Detail.shouldOptimize).
+	 * Android's optimized `AsyncEntity.evaluateSortData` can leave a sort
+	 * error without word pieces. `EntitySortUtil.sortEntities` stops if a
+	 * fuzzy comparison reaches those pieces. Formplayer's ordinary
+	 * `Entity.getSortFieldPieces` always returns an array.
 	 */
 	readonly listFilter: {
 		readonly sortTextWhen: "deferred" | "optimized-field";
@@ -600,6 +607,7 @@ export interface PreviewPlatformRules {
 		readonly terms: "single-spaces" | "whitespace-runs";
 		readonly fuzzyOrder: "closest-among-ties" | "closest-first";
 		readonly emptyText: "skipped" | "runs-once-edited";
+		readonly failedSortStopsFuzzyMatch: boolean;
 	};
 	/**
 	 * Whether a required question carries the asterisk. Web Apps marks every one
@@ -861,6 +869,7 @@ export const PREVIEW_PLATFORM_RULES = {
 			terms: "single-spaces",
 			fuzzyOrder: "closest-among-ties",
 			emptyText: "skipped",
+			failedSortStopsFuzzyMatch: false,
 		}),
 		requiredMark: "always",
 		sortMenu: Object.freeze({
@@ -1002,6 +1011,7 @@ export const PREVIEW_PLATFORM_RULES = {
 			terms: "whitespace-runs",
 			fuzzyOrder: "closest-first",
 			emptyText: "runs-once-edited",
+			failedSortStopsFuzzyMatch: true,
 		}),
 		requiredMark: "by-setting",
 		sortMenu: Object.freeze({
@@ -1025,6 +1035,18 @@ export const PREVIEW_PLATFORM_RULES = {
 /** The rules of one platform. */
 export function previewPlatformRules(platform: Platform): PreviewPlatformRules {
 	return PREVIEW_PLATFORM_RULES[platform];
+}
+
+/** Formplayer's CaseSearchHelper uses case storage only when the response
+ * has a case template and the project enables indexing. The query and every
+ * display of its rows must agree on what the worker received. */
+export function previewSearchResultStorage(
+	rules: Pick<PreviewPlatformRules, "indexesCaseSearch">,
+	settings: Pick<AppSettings, "searchResultMode">,
+): SearchResultStorage {
+	return rules.indexesCaseSearch && settings.searchResultMode === undefined
+		? "indexed"
+		: "xml";
 }
 
 /** The search screen's heading and description. Web Apps shows the

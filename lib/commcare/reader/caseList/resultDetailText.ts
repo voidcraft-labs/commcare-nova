@@ -164,6 +164,7 @@ export function readSearchResultFormula(
 	options: {
 		readonly roster: string;
 		readonly inputInstance: string;
+		readonly inlineAnswers?: boolean;
 		readonly searchOnly: boolean;
 		/** Keep an unguarded value only where it reads the answers and never the
 		 *  results themselves: one an ordinary calculation could hold too. This is
@@ -188,7 +189,16 @@ export function readSearchResultFormula(
 	const branches = splitRosterFormula(parsed.node, options.roster);
 	if (branches !== undefined) {
 		const { result, local } = branches;
-		if (readsSearch(local)) return;
+		// An inline menu's ordinary calculation can retain one of its
+		// answers when the author adds a Results formula. Bind that
+		// alternative in its own slot. A separate Search provides no
+		// ordinary answers and the Results roster belongs to neither
+		// menu's ordinary slot.
+		if (
+			reads(local, results) ||
+			(!options.inlineAnswers && reads(local, options.inputInstance))
+		)
+			return;
 		return {
 			result: source.slice(result.from, result.to),
 			local: source.slice(local.from, local.to),

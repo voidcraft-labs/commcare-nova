@@ -19,14 +19,21 @@ import {
 } from "@/lib/domain";
 import {
 	checkExpression,
+	coalesce,
+	concat,
 	count,
 	eq,
 	gt,
 	ifExpr,
 	inferRecordQuery,
 	literal,
+	matchAll,
+	matchNone,
+	prop,
 	recordQueryContext,
 	slotContext,
+	switchCase,
+	switchExpr,
 	term,
 	termSchema,
 } from "@/lib/domain/expression";
@@ -56,7 +63,7 @@ import {
 	evaluatePreviewSearchExpression,
 	evaluatePreviewSearchPredicate,
 } from "@/lib/preview/engine/searchExpressionEvaluation";
-import { AuthoringScope } from "../bindings";
+import { AuthoringScope, authoringValueScope } from "../bindings";
 import { AuthoringInputError } from "../errors";
 import {
 	parseAuthoringExpression,
@@ -64,6 +71,7 @@ import {
 } from "../expressionSyntax";
 import { type QueryPrintContext, queryPrinter } from "../printQueryExpression";
 import {
+	parseQueryCaseNodeTest,
 	parseQueryPredicate,
 	parseQueryValue,
 	type QueryBindings,
@@ -369,6 +377,79 @@ it("runs authored Search calculations and conditions through the production Prev
 			),
 		).toBe(label);
 	}
+});
+
+it("reads Boolean column results without turning literal values into conditions", () => {
+	const source =
+		"coalesce(switch(#case/age, '2', true(), any()), #case/age = '3', '03')";
+	const column = {
+		kind: "calculated",
+		searchResultCalculation: { expression: source },
+	};
+	const options = { doc: previewDoc, currentCaseType: "Client" };
+	const display = authoringValueScope(options, column, [
+		"searchResultCalculation",
+		"expression",
+	]);
+	const tree = parseQueryValue(source, display);
+	const clientAge = term(prop("Client", "age"));
+	expect(tree).toEqual(
+		coalesce(
+			switchExpr(
+				clientAge,
+				[switchCase(literal("2"), term(literal(true)))],
+				matchNone(),
+			),
+			eq(clientAge, literal("3")),
+			term(literal("03")),
+		),
+	);
+	expect(parseQueryValue(queryPrinter(display).value(tree), display)).toEqual(
+		tree,
+	);
+	const joined = `concat(string(${source}), ' items')`;
+	const text = parseQueryValue(joined, display);
+	expect(text).toEqual(
+		concat(
+			{ kind: "call", fn: "string", args: [tree] },
+			term(literal(" items")),
+		),
+	);
+	expect(parseQueryValue(queryPrinter(display).value(text), display)).toEqual(
+		text,
+	);
+	const order = authoringValueScope(options, { expression: source }, [
+		"expression",
+	]);
+	for (const formula of [
+		source,
+		`string(${source})`,
+		`concat(${source}, ' items')`,
+	])
+		expect(() => parseQueryValue(formula, order), formula).toThrow(
+			AuthoringInputError,
+		);
+	for (const formula of [
+		`if(${joined} = '3 items', 'few', 'many')`,
+		`switch(${joined}, '3 items', 'few', 'many')`,
+		`string-length(${joined})`,
+		`normalize-space(${source})`,
+		`numeric(${source})`,
+	])
+		expect(() => parseQueryValue(formula, display), formula).toThrow(
+			AuthoringInputError,
+		);
+});
+
+it("keeps the node test reading of string and the value reading of concat in a record filter", () => {
+	expect(parseQueryCaseNodeTest("string(true())", scope)).toEqual({
+		kind: "call",
+		fn: "string",
+		args: [matchAll()],
+	});
+	expect(parseQueryCaseNodeTest("concat(true(), 'x')", scope)).toEqual(
+		concat(term(literal(true)), term(literal("x"))),
+	);
 });
 
 it("preserves authored values when a read result is submitted back as an edit", () => {

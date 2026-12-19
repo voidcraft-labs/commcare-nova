@@ -60,10 +60,12 @@ import {
 
 export { formLogicFinding } from "@/lib/commcare/validator/formLogicFindings";
 export { lookupTypeIndex } from "@/lib/commcare/validator/lookupTypeContext";
+export { editorSearchPlacements } from "@/lib/commcare/validator/rules/case-list/caseFormContext";
 export { searchFilterKeepsTarget } from "@/lib/commcare/validator/rules/case-list/nativeSearchFilters";
 
 import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
+import { distanceColumnResult } from "@/lib/commcare/validator/rules/case-list/sortPropertyOwnership";
 import { implicitSharedLookupChange } from "@/lib/commcare/validator/rules/caseOperations";
 import {
 	caseListOrderChoiceFinding,
@@ -126,15 +128,33 @@ import {
 	type BlueprintDoc,
 	blueprintDocSchema,
 	type Column,
+	distanceComparisonAdmits,
 	MODULE_REFERENCE_SLOTS,
+	translatedDistanceProperty,
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
 import { documentAnswerBy } from "@/lib/domain/answers";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
-import { checkExpression } from "@/lib/domain/expression/typeChecker";
+import {
+	ALL_RESOLVED_TYPES,
+	checkExpression,
+	type NodeType,
+	scalarDataType,
+} from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
-import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
+import {
+	type Platform,
+	type PlatformFeatureId,
+	platformPickerLine,
+	unavailablePlatform,
+} from "@/lib/domain/platforms";
+import {
+	type SearchResultPlacement,
+	searchResultCalculationCanRun,
+	searchResultCalculationNeedsWebApps,
+	searchResultNeedsWebApps,
+} from "@/lib/domain/searchResultDetail";
 
 /** Where a refused edit names a platform the app runs on: the checker's
  * `CheckError.platform`, which a picker turns into its picker line. */
@@ -186,10 +206,184 @@ function caseSearchDateAddIssue(
 	return issue;
 }
 
+export type CandidateEditVerdict = (
+	candidate: Expression,
+	context: ExpressionContext,
+	type: NodeType | undefined,
+) => PredicateEditVerdict;
+
+const distanceColumnReason =
+	"This list orders cases by distance. You can return a location, coordinates or a blank.";
+
+/** A shown translation supplies its labels as the order key. Only a
+ * direct property can supply the original location alongside those labels.
+ * A hidden field, including a Search Only tile cell, has no display
+ * format, so it still orders by the formula. */
+export function translatedDistanceBlocked(
+	column: Column,
+	needsRawField = false,
+): boolean {
+	return (
+		!needsRawField &&
+		column.kind === "calculated" &&
+		column.texts !== undefined &&
+		column.sort?.comparator === "distance" &&
+		column.visibleInList !== false &&
+		translatedDistanceProperty(column) === undefined
+	);
+}
+
+const distanceColumnConstraint = {
+	accepts: new Set(ALL_RESOLVED_TYPES.filter(distanceComparisonAdmits)),
+	reason: distanceColumnReason,
+};
+
+/** A distance rule consumes the result before the column displays it as
+ * text. Narrow the pickers' seeds and let the order rule check the actual
+ * outputs, without rebuilding the list's order plan. */
+function distanceColumnOptions(column: Column, needsRawField: boolean) {
+	const candidateEditVerdict: CandidateEditVerdict = (
+		candidate,
+		context,
+		type,
+	) => {
+		if (
+			column.kind === "calculated" &&
+			column.texts !== undefined &&
+			translatedDistanceBlocked(
+				{ ...column, expression: candidate },
+				needsRawField,
+			)
+		)
+			return {
+				ok: false,
+				reason:
+					"This column shows translated text and orders cases by distance. You can use a location property directly or change the sort order.",
+			};
+		return distanceComparisonAdmits(scalarDataType(type?.data)) &&
+			distanceColumnResult(candidate, context).failure === undefined
+			? { ok: true }
+			: { ok: false, reason: distanceColumnReason };
+	};
+	return { constraint: distanceColumnConstraint, candidateEditVerdict };
+}
+
+export interface ColumnSearchPlacement extends SearchResultPlacement {
+	readonly activeInlineSearch: boolean;
+	readonly opensWithoutInlineSearch: boolean;
+	readonly columnPlacementIssue?: (
+		column: Extract<Column, { kind: "calculated" }>,
+	) => string | undefined;
+	readonly resultTextAvailable?: (
+		column: Extract<Column, { kind: "calculated" }>,
+	) => boolean;
+}
+
+/** An individual branch may read an answer. Judge the complete Results
+ * calculation after the edit, including changes to the test that picks it. */
+export function columnExpressionOptions(
+	column: Column,
+	placement?: ColumnSearchPlacement,
+	needsRawField = false,
+): Partial<ReturnType<typeof distanceColumnOptions>> {
+	const distance =
+		column.sort?.comparator === "distance"
+			? distanceColumnOptions(column, needsRawField)
+			: undefined;
+	if (
+		column.kind !== "calculated" ||
+		(!column.searchResultCalculation &&
+			!placement?.activeInlineSearch &&
+			!placement?.columnPlacementIssue &&
+			!placement?.opensWithoutInlineSearch)
+	)
+		return distance ?? {};
+	return {
+		...distance,
+		candidateEditVerdict: (candidate, context, type) => {
+			if (distance) {
+				const verdict = distance.candidateEditVerdict(candidate, context, type);
+				if (!verdict.ok) return verdict;
+			}
+			// A separate Results formula leaves the saved alternative dormant.
+			if (
+				column.searchResultCalculation &&
+				!(
+					context.slot.slot === "case_list_column_expression" &&
+					context.slot.member.branch === "search-result"
+				)
+			)
+				return { ok: true };
+			const result = column.searchResultCalculation && {
+				...column.searchResultCalculation,
+				expression: candidate,
+			};
+			const issue = placement?.columnPlacementIssue?.(
+				result
+					? { ...column, searchResultCalculation: result }
+					: { ...column, expression: candidate },
+			);
+			if (issue) return { ok: false, reason: issue };
+			if (
+				result &&
+				placement &&
+				!searchResultCalculationCanRun(placement, {
+					...column,
+					searchResultCalculation: result,
+				})
+			)
+				return {
+					ok: false,
+					reason:
+						"This calculation needs Search to open first. You can use a property of the selected case instead.",
+				};
+			if (!result && !placement?.activeInlineSearch) return { ok: true };
+			const feature = "search-result-detail-text";
+			const platform = unavailablePlatform(feature, context.platforms);
+			if (platform === undefined) return { ok: true };
+			const needsWebApps =
+				result && placement
+					? searchResultCalculationNeedsWebApps(placement, result)
+					: searchResultNeedsWebApps(candidate);
+			if (!needsWebApps) return { ok: true };
+			const refusal = { feature, platform } as const;
+			return {
+				ok: false,
+				reason: platformPickerLine(refusal),
+				platform: refusal,
+			};
+		},
+	};
+}
+
+/** Offer a new distance comparison only for a location. A mixed column
+ * prints as text, so ask the same rule which values it can actually return.
+ * A shown translated formula would compare its labels instead. */
+export function calculatedDistanceOffered(
+	column: Extract<Column, { kind: "calculated" }>,
+	context: ExpressionContext | undefined,
+	needsRawField = false,
+): boolean {
+	if (context === undefined) return false;
+	if (
+		translatedDistanceBlocked(
+			{
+				...column,
+				sort: { direction: "asc", priority: 0, comparator: "distance" },
+			},
+			needsRawField,
+		)
+	)
+		return false;
+	const result = distanceColumnResult(column.expression, context);
+	return result.hasLocation && result.failure === undefined;
+}
+
 /** One actual-slot verdict for every expression editor. */
 export function expressionEditVerdict(
 	candidate: Expression,
 	context: ExpressionContext,
+	candidateEditVerdict?: CandidateEditVerdict,
 ): PredicateEditVerdict {
 	const checked = checkExpression(candidate, context);
 	if (checked.errors.length > 0) {
@@ -236,9 +430,11 @@ export function expressionEditVerdict(
 		: remote
 			? caseSearchDateAddIssue(candidate, context)
 			: undefined;
-	return dateIssue === undefined
-		? { ok: true }
-		: { ok: false, reason: dateAddEditIssueReason(dateIssue) };
+	if (dateIssue !== undefined)
+		return { ok: false, reason: dateAddEditIssueReason(dateIssue) };
+	return (
+		candidateEditVerdict?.(candidate, context, checked.type) ?? { ok: true }
+	);
 }
 
 /**

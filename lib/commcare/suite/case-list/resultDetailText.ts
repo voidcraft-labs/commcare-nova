@@ -1,9 +1,7 @@
 import type { Module } from "@/lib/domain";
 import type { Expression } from "@/lib/domain/expression";
-import {
-	moduleFormsReadSearch,
-	searchInputRequestKey,
-} from "@/lib/domain/modules";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import { searchRequestKeys } from "@/lib/domain/searchResultDetail";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { RewriteControl } from "../../emissionRewrites";
 import type { ModuleExpressionContexts } from "../../expressionContext";
@@ -32,10 +30,11 @@ export interface ResultDetailPromptWire {
 	readonly explicitString?: true;
 }
 
-/** Both native detail projections share one column. The outer branch never
- * touches the Search instance for a case belonging to the ordinary roster.
- * The inner guard counts this exact prompt, even when a different prompt in
- * the same instance was answered. */
+/** Both native detail projections share one column. Preserve the saved
+ * outer choice. Core counts the root at this depth even for local cases,
+ * so only the route can guarantee that the Search instance is available.
+ * The inner guard counts this exact prompt, even when a different prompt
+ * in the same instance was answered. */
 export type ResultDetailTextWire =
 	| ResultDetailPromptWire
 	| { readonly text: string; readonly localText: string };
@@ -61,18 +60,6 @@ export function resultDetailTextWire(input: ResultDetailTextWire) {
 /** The parent roster of a case row in the standard short or long detail. */
 export function resultRosterNode(name: string) {
 	return w.current([w.parent(), w.parent(), w.step(name)]);
-}
-
-/** The saved answer name may differ from the Builder’s question name. */
-export function resultCalculationInputNames(
-	menu: Module,
-): ReadonlyMap<Uuid, string> {
-	return new Map(
-		(menu.caseListConfig?.searchInputs ?? []).map((input) => [
-			input.uuid,
-			searchInputRequestKey(input),
-		]),
-	);
 }
 
 function calculationSearchShape(menu: Module) {
@@ -115,7 +102,10 @@ export function resultCalculationExpressionWire(
 						searchResultInstance: searchStorageInstance(
 							calculationSearchShape(options.menu),
 						),
-						searchInputNames: resultCalculationInputNames(options.menu),
+						// The request key can differ from the ordinary prompt name.
+						searchInputNames: searchRequestKeys(
+							options.menu.caseListConfig?.searchInputs ?? [],
+						),
 						searchInputInstanceId: searchInputInstanceId(
 							calculationSearchShape(options.menu),
 						),

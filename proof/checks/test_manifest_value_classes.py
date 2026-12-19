@@ -11615,7 +11615,8 @@ def test_standalone_result_detail_positive_classifier(manifest, prompt, guarded,
 @pytest.mark.parametrize(("route", "second", "guarded", "expected"), [
     ("results", "district", False, True),
     ("details", "district", True, True),
-    ("details", "district", False, False),
+    ("details", "district", False, True),
+    ("browse-item", "district", False, False),
     ("results", "not_offered", False, False),
     ("details", "not_offered", True, False),
     ("default_search", "district", False, True),
@@ -11637,12 +11638,473 @@ def test_compound_search_calculation_requires_the_route_and_all_answer_nodes(
     detail["columns"][0]["field"] = expression
     if route == "default_search":
         module["search_config"]["default_search"] = True
+    elif route == "browse-item":
+        module["case_list"] = {"doc_type": "CaseList", "show": True}
     elif route == "inline":
         module["search_config"]["inline_search"] = True
     elif route == "android":
         body["cloudcare_enabled"] = False
     field, = _app_uses(body, manifest, "schema:DetailColumn.field")
     assert classes.search_result_calculation(field, manifest) is expected
+
+
+def test_standalone_returned_case_calculation():
+    """A label on the ordinary list and a label using returned cases have different field claims."""
+    from proof.checks import parity
+
+    ordinary = "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression"
+    refused = "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression"
+    search = parity.SEARCH_RESULT_CALCULATION
+    base = _standalone_result_detail_app("village")
+    pair = base["modules"][0]["case_details"]
+    pair["long"]["columns"][0]["field"] = "case_name"
+    pair["short"] = deepcopy(pair["long"])
+    short = "/modules/0/case_details/short/columns/0/field"
+    long = "/modules/0/case_details/long/columns/0/field"
+
+    def decisions(label, result):
+        source = deepcopy(base)
+        pair = source["modules"][0]["case_details"]
+        pair["short"]["columns"][0]["field"] = label
+        pair["long"]["columns"][0]["field"] = (
+            f"if(count(current()/../../results) > 0, {result}, concat('Local: ', ./case_name))"
+        )
+        entries = (ordinary, refused, search)
+        return sorted(
+            (one.use.where, entry.id, one.standing)
+            for one in parity.added_uses(base, source, entries=entries)
+            for entry in one.entries if entry.id in entries
+        )
+
+    choice = "if(count(instance('results')/results/case[@case_id != @case_id]) = 1, 'one other', 0)"
+    label = "concat('Status: ', string(if(case_name = 'Ada', outcome_note, 7)))"
+    expected = [(long, search, manifest_usage.HELD), (short, ordinary, manifest_usage.HELD)]
+    assert decisions(label, f"concat('Found: ', {choice})") == expected
+    assert decisions("concat('V', string(if(case_name = 'Bea', '02', 2)))", f"string({choice})") == expected
+    inferred = "concat('Total: ', if(case_name = 'Ada', previous_count, 7) + 1)"
+    assert decisions(inferred, f"string({choice})") == [(long, search, manifest_usage.HELD)]
+    operand = "if(case_name = 'Ada', 2, 'pending')"
+    for formula in ("concat('Total: ', {} + 1)", "if(string({}) = '2', 'yes', 'no')"):
+        assert decisions(formula.format(operand), formula.format(choice)) == [
+            (short, refused, manifest_usage.HELD_NEW),
+        ]
+
+
+def test_returned_case_calculation_requires_available_results(manifest):
+    app = _standalone_result_detail_app("village")
+    menu = app["modules"][0]
+    column = menu["case_details"]["long"]["columns"][0]
+    rows = "instance('results')/results/case"
+
+    def decision(result, *, local="case_name", guarded=True):
+        column["field"] = f"if(count(current()/../../results) > 0, {result}, {local})" if guarded else result
+        field, = _app_uses(app, manifest, "schema:DetailColumn.field")
+        return classes.search_result_calculation(field, manifest), classes.case_row_alternatives(field)
+
+    for expression in (
+        f"count({rows})", f"count({rows}[@case_id != @case_id])",
+        f"count({rows}[2147483647])", f"{rows}[@case_id = 'known-id']/case_name",
+        f"{rows}[@case_id = current()/@case_id]/case_name", f"{rows}[1]/case_name",
+        f"{rows}[@status = 'open'][2]/case_name", f"join(' / ', {rows}[true()]/case_name)",
+    ):
+        assert decision(expression) == (True, None), expression
+        assert decision(expression, guarded=False) == (True, None), expression
+    count = f"count({rows})"
+    for invalid in (
+        count.replace("'results'", "'results:inline'"), count.replace("/results/", "/other/"),
+        f"count({rows}[missing()])", f"count({rows}/case_name[1])", f"count({rows}[@bad = 'x'])",
+        f"count({rows}[@status = 'invalid'])", f"count({rows}[1][@status = 'open'])",
+        f"count({rows}[0])", f"count({rows}[2147483648])", f"count({rows}[1.5])",
+        f"count(string({rows}/case_name))", f"sum({rows})", f"join(' / ', {rows})",
+        f"{rows}[true()]/case_name", f"concat('Cases: ', {rows})",
+        f"if({count} > 1, {count}, instance('unknown')/value)",
+    ):
+        assert decision(invalid) == (False, None), invalid
+    assert decision("case_name", local=count) == (False, None)
+    menu["search_config"]["search_button_display_condition"] = "1 = 0"
+    assert decision(count) == (False, "calculated-outside-value-expression")
+    assert decision(f"if(false(), {count}, case_name)") == (True, None)
+    menu["search_config"]["inline_search"] = True
+    assert decision(count) == (False, None)
+    menu["search_config"] = {"doc_type": "CaseSearch", "auto_launch": True}
+    assert decision(count) == (False, None)
+
+
+def test_returned_case_property_requires_one_available_declaration(manifest):
+    from proof.checks import parity
+
+    app = _standalone_result_detail_app("village")
+    column = app["modules"][0]["case_details"]["long"]["columns"][0]
+    rows = "instance('results')/results/case"
+
+    def held(expression, catalog):
+        column["field"] = expression
+        uses = parity.source_uses(app, manifest, case_types=catalog)
+        field, = [use for use in uses.uses if use.key == "schema:DetailColumn.field"]
+        return classes.search_result_calculation(field, manifest)
+
+    assert held(f"{rows}[1]/case_name", None)
+    for excluded in ("location_id", "closed_on"):
+        assert not held(f"{rows}[1]/{excluded}", {"patient": {excluded: "text"}})
+    for expression in (
+        f"{rows}[1]/village", f"count({rows}/village)", f"sum({rows}/village)",
+        f"min({rows}[true()]/village)", f"max({rows}[true()]/village)", f"join(' / ', {rows}/village)",
+    ):
+        for formula in (expression, f"if(count(current()/../../results) > 0, {expression}, case_name)"):
+            assert held(formula, {"patient": {"village": "text"}}), formula
+            assert not held(formula, None), formula
+            assert not held(formula, {"patient": {"unrelated": "text"}}), formula
+            assert not held(formula, {"patient": {"village": "text"}, "visit": {"village": "text"}}), formula
+
+
+def test_returned_case_property_keeps_its_type_in_an_operand(manifest):
+    from proof.checks import parity
+
+    app = _standalone_result_detail_app("village")
+    pair = app["modules"][0]["case_details"]
+    pair["short"] = pair.pop("long")
+
+    def decisions(name, declared, fallback, use, *, reverse=False):
+        returned = f"instance('results')/results/case[1]/{name}"
+        columns = []
+        for prop in (name, returned):
+            left, right = (fallback, prop) if reverse else (prop, fallback)
+            expression = use.format(f"if(case_name = 'Ada', {left}, {right})")
+            columns.append(_column(expression, useXpathExpression=True))
+        pair["short"]["columns"] = columns
+        properties = {name: declared, "quantity": "int", "code": "single_select"}
+        uses = parity.source_uses(app, manifest, case_types={"patient": properties})
+        ordinary, result = [one for one in uses.uses if one.key == "schema:DetailColumn.field"]
+        return classes.case_row_alternatives(ordinary), classes.search_result_calculation(result, manifest)
+
+    refused = ("calculated-outside-value-expression", False)
+    displayed = ("calculated-lifting-into-value-expression", True)
+    for conversion, pending in (("string({})", "pending"), ("concat('Status: ', {})", "Status: pending")):
+        guard = f"if({conversion} = '{pending}', 'yes', 'no')"
+        for declared in ("int", "decimal"):
+            assert decisions("total", declared, "'pending'", guard) == refused
+            assert decisions("total", declared, "'pending'", conversion) == displayed
+            assert decisions("total", declared, "2", guard) == (None, True)
+            assert decisions("total", declared, "./quantity", guard) == (None, True)
+        for declared in ("text", "single_select", "multi_select"):
+            assert decisions("tags", declared, "'pending'", guard) == (None, True)
+            assert decisions("tags", declared, "2", guard) == refused
+        assert decisions("tags", "multi_select", "code", guard) == refused
+
+    guard = "if(string({}) = 'pending', 'yes', 'no')"
+    for reverse in (False, True):
+        assert decisions("total", "int", "''", guard, reverse=reverse) == (None, True)
+        assert decisions("total", "int", "''", "{} + 1", reverse=reverse) == (None, True)
+        assert decisions("total", "int", "' '", guard, reverse=reverse) == refused
+        for name, declared, literal in (
+            ("seen", "date", "'2024-02-29'"),
+            ("seen", "datetime", "'2024-02-29T09:30:00.123Z'"),
+            ("visit_time", "time", "'10:30'"),
+        ):
+            for formula in (guard, "string({})", "{}"):
+                assert decisions(name, declared, literal, formula, reverse=reverse) == (None, True)
+            assert decisions(name, declared, "'pending'", guard, reverse=reverse) == refused
+    for clock in ("'9:15'", "'09:15:00'", "'9:15:00.1234'"):
+        assert decisions("visit_time", "time", clock, guard) == (None, True)
+    for label in ("'10:3'", "'10:30Z'", "string('10:30')"):
+        assert decisions("visit_time", "time", label, guard) == refused
+        assert decisions("visit_time", "time", label, "string({})") == displayed
+    assert decisions("visit_time", "time", "'10:30'", "{} = '09:00'") == (None, True)
+    assert decisions("visit_time", "time", "'10:30'", "{} < '09:00'") == (None, False)
+    assert decisions("visit_time", "time", "'10:30'", "'pending' = {}") == (None, False)
+    assert decisions("visit_time", "time", "'10:30'", "{} = ''") == (None, False)
+    assert decisions("visit_time", "time", "'10:30'", "'' != {}") == (None, False)
+    for condition in ("if({}, 'yes', 'no')", "not({})", "{} and true()", "false() or {}"):
+        assert decisions("visit_time", "time", "'10:30'", condition) == (None, False)
+        assert decisions("visit_time", "time", "'10:30'", condition.replace("{}", "({} = '09:00')")) == (None, True)
+    assert decisions("seen", "datetime", "'2024-02-29T09:30:00.1234Z'", guard) == (None, False)
+    assert decisions("seen", "date", "'2024-02-29T09:30:00Z'", guard) == refused
+    nested = "if(case_name = 'Ben', '2024-02-29', '2025-01-02')"
+    assert decisions("seen", "date", nested, guard) == (None, False)
+    nested = "if(case_name = 'Ben', '09:00', '10:00')"
+    assert decisions("visit_time", "time", nested, guard) == (None, False)
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+def test_returned_case_calculation_layout(manifest, guarded):
+    app = _standalone_result_detail_app("village")
+    pair = app["modules"][0]["case_details"]
+    count = "count(instance('results')/results/case)"
+    formula = f"if(count(current()/../../results) > 0, {count}, case_name)" if guarded else count
+    field = _column(formula, useXpathExpression=True)
+    pair["long"]["columns"] = [field, deepcopy(field)]
+    pair["short"] = {"doc_type": "Detail", "columns": [deepcopy(field)]}
+
+    def held():
+        return {use.where for use in _app_uses(app, manifest, "schema:DetailColumn.field")
+                if classes.search_result_calculation(use, manifest)}
+
+    short = "/modules/0/case_details/short/columns/0/field"
+    first, second = (f"/modules/0/case_details/long/columns/{i}/field" for i in range(2))
+    assert held() == {short, first, second}
+    pair["long"]["tabs"] = [
+        {"doc_type": "DetailTab", "starting_index": 0},
+        {"doc_type": "DetailTab", "starting_index": 1, "has_nodeset": True, "nodeset_case_type": "visit"},
+    ]
+    assert held() == {short, first}
+    pair["short"]["case_tile_template"] = "icon_text_grid"
+    assert held() == {first}
+    pair["long"].pop("tabs")
+    pair["long"]["case_tile_template"] = "custom"
+    assert held() == set()
+    assert all(classes.case_row_alternatives(use) is None
+               for use in _app_uses(app, manifest, "schema:DetailColumn.field"))
+
+
+@pytest.mark.parametrize("source", ["instance('results')/results/case",
+                                    "instance('search-input:results')/input/field[@name = 'village']"])
+def test_sorting_a_standalone_search_calculation(manifest, source):
+    app = _standalone_result_detail_app("village")
+    pair = app["modules"][0]["case_details"]
+    count = _column(f"count({source})", useXpathExpression=True, header={"en": "Count"})
+    pair["short"] = {"doc_type": "Detail", "columns": [_column("name"), count]}
+    pair["long"]["columns"] = [_column("name"), deepcopy(count)]
+    long = pair["long"]["columns"][1]
+
+    def placements():
+        return {use.where.split("/")[-4]: (classes.search_result_calculation(use, manifest),
+                                           classes.case_row_alternatives(use))
+                for use in _app_uses(app, manifest, "schema:DetailColumn.field") if use.where.endswith("/1/field")}
+
+    held = (True, None)
+    refused = (False, "calculated-outside-value-expression")
+    assert placements() == {"short": held, "long": held}
+    pair["short"]["sort_elements"] = [
+        {"doc_type": "SortElement", "field": "_cc_calculated_1", "type": "plain", "direction": "descending"},
+    ]
+    assert placements() == {"short": refused, "long": refused}
+    long["field"] = f"count( {source} )"
+    assert placements() == {"short": refused, "long": refused}
+    long["field"] = f"if(count(current()/../../results) > 0, count({source}), case_name)"
+    assert placements() == {"short": refused, "long": held}
+    long.update(field=count["field"], header={"en": "Another count"})
+    assert placements() == {"short": refused, "long": held}
+
+
+@pytest.mark.parametrize("kind", ["short", "long"])
+def test_search_calculation_checks_the_operands_of_arithmetic(manifest, kind):
+    body = _standalone_result_detail_app("village")
+    pair = body["modules"][0]["case_details"]
+    detail = pair.pop("long")
+    pair[kind] = detail
+    answer = "instance('search-input:results')/input/field[@name = 'village']"
+    for function, numeric in (("string", False), ("count", True)):
+        choice = f"if(case_name = 'Ada', {function}({answer}), 2)"
+        for formula, held in ((choice, True), (f"{choice} + 1", numeric), (f"1 - {choice}", numeric)):
+            detail["columns"][0]["field"] = formula
+            field, = _app_uses(body, manifest, "schema:DetailColumn.field")
+            assert classes.search_result_calculation(field, manifest) is held, formula
+
+
+def test_hidden_search_action_decides_the_live_field_and_preserves_the_dead_answer():
+    from proof.checks import parity
+
+    held = parity.SEARCH_RESULT_CALCULATION
+    unavailable = "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression"
+    field = "/modules/0/case_details/short/columns/0/field"
+    answer = "instance('search-input:results')/input/field[@name = 'village']"
+    base = _standalone_result_detail_app("village")
+    pair = base["modules"][0]["case_details"]
+    pair["short"] = pair.pop("long")
+    pair["short"]["columns"][0]["field"] = "case_name"
+
+    def decisions(button, expression):
+        source = deepcopy(base)
+        module = source["modules"][0]
+        module["search_config"]["search_button_display_condition"] = button
+        module["case_details"]["short"]["columns"][0]["field"] = (
+            f"if(count(current()/../../results) > 0, {expression}, case_name)"
+        )
+        return [
+            (one.use.where, entry.id, one.standing)
+            for one in parity.added_uses(base, source, entries=(held, unavailable))
+            for entry in one.entries if entry.id in (held, unavailable)
+        ]
+
+    mixed = f"if(case_name = 'Ada', string({answer}), 2)"
+    assert decisions("1 = 1", mixed) == [(field, held, manifest_usage.HELD)]
+    assert decisions("1 = 0", mixed) == [(field, unavailable, manifest_usage.HELD_NEW)]
+    for test in ("abs(2) = 2", "starts-with('Ada', 'Ad')", "contains('Ada', 'd')", "ends-with('Ada', 'a')",
+                 "contains(case_name, '')", "ends-with(case_name, '')", "contains(case_name, case_name)",
+                 "starts-with(case_name, concat('', ''))", "case_name = case_name", "@case_id = @case_id"):
+        assert decisions("1 = 0", f"if({test}, string({answer}), 2)") == [(field, unavailable, manifest_usage.HELD_NEW)]
+        assert decisions("1 = 0", f"if({test}, 2, string({answer}))") == [(field, held, manifest_usage.HELD)]
+    for test in ("1 = 0", "2 = 0", "not(1 = 1)"):
+        assert decisions("1 = 0", f"if({test}, string({answer}), case_name)") == [(field, held, manifest_usage.HELD)]
+    assert decisions("1 = 0", f"if(2 + 1 = 0, string({answer}), case_name)") == []
+    assert decisions("1 = 0", f"if(optional = optional, string({answer}), 2)") == []
+    assert decisions("1 = 0", "case_name") == [(field, held, manifest_usage.HELD)]
+    # A dead arm is still parsed and bound. Its unknown prompt proves neither supported content nor placement.
+    assert decisions("1 = 0", f"if(false(), string({answer.replace('village', 'unknown')}), 2)") == []
+
+
+@pytest.mark.parametrize(("above", "prompt"), [(False, "village"), (True, "village"), (True, "missing")])
+def test_hidden_search_refuses_prompt_text_but_keeps_fixed_detail_text(manifest, above, prompt):
+    app = _standalone_result_detail_app(prompt)
+    menu = app["modules"][0]
+    if above:
+        menu["put_in_root"] = True
+    else:
+        menu["search_config"]["search_button_display_condition"] = "1 = 0"
+    pair = menu["case_details"]
+    pair["short"] = deepcopy(pair["long"])
+    answer = "instance('search-input:results')/input/field[@name = 'village']"
+    pair["short"]["columns"][0]["field"] = f"string({answer})" if above else answer
+    fields = _app_uses(app, manifest, "schema:DetailColumn.field")
+    assert len(fields) == 2
+    for field in fields:
+        assert not classes.standalone_result_list_text(field, manifest)
+        assert not classes.standalone_result_detail_text(field, manifest)
+        assert not classes.standalone_result_detail_without_prompt(field, manifest)
+        assert not classes.search_result_calculation(field, manifest)
+        assert classes.case_row_alternatives(field) == "calculated-outside-value-expression"
+    menu["search_config"]["auto_launch"] = False
+    for field in _app_uses(app, manifest, "schema:DetailColumn.field"):
+        assert classes.case_row_alternatives(field) is None
+    menu["search_config"]["auto_launch"] = True
+    del pair["short"]
+    pair["long"]["columns"][0]["field"] = "if(count(current()/../../results) > 0, 'Found', 'Local')"
+    field, = _app_uses(app, manifest, "schema:DetailColumn.field")
+    assert classes.standalone_result_detail_fixed_text(field, manifest)
+    assert classes.case_row_alternatives(field) is None
+
+
+@pytest.mark.parametrize(("layout", "inline", "available"), [
+    ("own", False, False), ("own", True, True),
+    ("borrowed", False, False), ("borrowed", True, False),
+    ("fallback", False, False), ("fallback", True, True),
+    ("collapsed", False, True),
+])
+def test_expanded_details_require_the_owners_query(manifest, layout, inline, available):
+    app = _standalone_result_detail_app("village")
+    menu = app["modules"][0]
+    menu["search_config"]["inline_search"] = inline
+    if layout == "borrowed" and inline:
+        menu["case_list"] = {"doc_type": "CaseList", "show": True}
+    pair = menu["case_details"]
+    pair["short"] = {
+        "doc_type": "Detail", "case_tile_template": "custom", "columns": [_column("case_name")],
+        "persist_tile_on_forms": True, "pull_down_tile": layout in {"own", "fallback"},
+    }
+    if layout in {"borrowed", "fallback"}:
+        other = deepcopy(menu)
+        other["unique_id"] = "another"
+        other["case_details"]["long"]["columns"] = []
+        app["modules"].append(other)
+        chooser, source = (other, menu) if layout == "borrowed" else (menu, other)
+        chooser["case_details"]["short"].update(
+            persistent_case_tile_from_module=source["unique_id"], pull_down_tile=True,
+        )
+
+    def detail_field():
+        return next(use for use in _app_uses(app, manifest, "schema:DetailColumn.field") if "/long/" in use.where)
+
+    column = pair["long"]["columns"][0]
+    refusal = None if available else "calculated-outside-value-expression"
+    if not inline:
+        for name, predicate in [("village", classes.standalone_result_detail_text),
+                                ("missing", classes.standalone_result_detail_without_prompt)]:
+            column["field"] = column["field"].replace("village", name)
+            field = detail_field()
+            assert predicate(field, manifest) is available
+            assert classes.case_row_alternatives(field) == refusal
+        column["field"] = "if(count(current()/../../results) > 0, 'Found', 'Local')"
+        assert classes.standalone_result_detail_fixed_text(detail_field(), manifest)
+
+    suffix = ":inline" if inline else ""
+    answer = f"string(instance('search-input:results{suffix}')/input/field[@name = 'village'])"
+    column["field"] = answer
+    field = detail_field()
+    assert classes.search_result_calculation(field, manifest) is available
+    assert classes.case_row_alternatives(field) == refusal
+    column["field"] = f"if(count(current()/../../results) > 0, if(false(), {answer}, case_name), 'Local')"
+    assert classes.search_result_calculation(detail_field(), manifest)
+    if inline:
+        column["field"] = f"if(false(), {answer}, case_name)"
+        assert classes.search_result_calculation(detail_field(), manifest)
+        rows = "instance('search-input:results:inline')/input/field"
+        saved = f"if(count({rows}) > 0, {rows}[@name = 'village'], '')"
+        column["field"] = f"if(count(current()/../../results) > 0, case_name, {saved})"
+        assert classes.search_result_calculation(detail_field(), manifest)
+        assert classes.case_row_alternatives(detail_field()) is None
+        column["field"] = column["field"].replace("'village'", "'missing'")
+        assert not classes.search_result_calculation(detail_field(), manifest)
+
+
+@pytest.mark.parametrize("borrowed", [False, True])
+def test_named_tile_search_answer_only_runs_in_a_slot_or_sort(manifest, borrowed):
+    menu = _search_module(auto_launch=True, inline_search=True, properties=[_prompt("village")])
+    menu["unique_id"] = "directory"
+    path = "instance('search-input:results:inline')/input/field"
+    answer = _column(f"if(count({path}) > 0, {path}[@name = 'village'], '')", useXpathExpression=True)
+    slots = [_column(slot, case_tile_field=slot) for slot in sorted(classes.NAMED_TILE_FIELDS)]
+    short = {"doc_type": "Detail", "columns": [answer, *slots], "case_tile_template": "icon_text_grid"}
+    menu["case_details"] = {"doc_type": "DetailPair", "short": short}
+
+    def decision(index=0):
+        if borrowed:
+            chooser = _module(case_details={
+                "doc_type": "DetailPair",
+                "short": {"doc_type": "Detail", "persistent_case_tile_from_module": "directory"},
+            })
+            app = _app([menu, chooser])
+        else:
+            app = _advanced_app([_load("chosen", details_module="directory")], modules_before=(menu,))
+        app["cloudcare_enabled"] = True
+        field = next(use for use in _app_uses(app, manifest, "schema:DetailColumn.field")
+                     if use.where.endswith(f"/columns/{index}/field"))
+        return classes.case_row_alternatives(field), classes.search_result_calculation(field, manifest)
+
+    refusal = ("calculated-outside-value-expression", False)
+    held = (None, True)
+    assert decision() == refusal
+    short["sort_elements"] = [{"doc_type": "SortElement", "field": slots[0]["field"]}]
+    assert decision() == held
+    short["sort_elements"][0]["field"] = "_cc_calculated_0"
+    assert decision() == refusal
+    short["columns"].insert(1, {**answer, "header": {"en": "Village again"}})
+    short["sort_elements"][0]["field"] = "_cc_calculated_1"
+    assert decision() == refusal
+    assert decision(1) == held
+    short["columns"].pop(1)
+    short["sort_elements"][0]["field"] = slots[0]["field"]
+    answer["case_tile_field"] = slots[1].pop("case_tile_field")
+    assert decision() == refusal
+
+
+def test_advanced_manual_choice_uses_the_list_and_only_the_confirmation_it_opens(manifest):
+    menu = _search_module(
+        auto_launch=True, inline_search=True, properties=[_prompt("village")],
+        search_button_display_condition="1 = 0",
+    )
+    menu["unique_id"] = "directory"
+    answer = "instance('search-input:results:inline')/input/field[@name = 'village']"
+    formula = f"if(case_name = 'Ada', string({answer}), 2)"
+    menu["case_details"] = {
+        "doc_type": "DetailPair",
+        **{kind: {"doc_type": "Detail", "columns": [_column(formula, useXpathExpression=True)]}
+           for kind in ("short", "long")},
+    }
+
+    def recognized(loads, opens=()):
+        app = _advanced_app(loads, opens, modules_before=(menu,))
+        app["cloudcare_enabled"] = True
+        fields = _app_uses(app, manifest, "schema:DetailColumn.field")
+        assert len(fields) == 2
+        return {field.where.split("/")[-4] for field in fields if classes.search_result_calculation(field, manifest)}
+
+    # An inline query runs independently of the Search action's visibility.
+    assert recognized([_load("other")]) == {"short", "long"}
+    chosen = _load("chosen", details_module="directory")
+    assert recognized([chosen]) == set()
+    narrowed = [chosen, _load("next", case_index=_index("chosen"))]
+    assert recognized(narrowed) == {"long"}
+    assert recognized(narrowed, [_open("child", case_indices=[_index("chosen")])]) == set()
 
 
 @pytest.mark.parametrize(("result", "expected"), [
@@ -11704,13 +12166,134 @@ def test_standalone_search_answer_guard_requires_the_submitted_branch_and_the_na
         assert held(value) == [False, False], value
 
 
+@pytest.mark.parametrize("copy", [
+    "exact", "same syntax", "self", "guard", "different header", "different literal",
+    "nonzero", "zero", "negated", "repeated calculation", "if to cond", "cond to if", "same cond",
+    "cond with self", "cond spacing",
+])
+def test_sorting_an_inline_search_calculation_cannot_discard_its_saved_alternative(manifest, copy):
+    rows = "instance('search-input:results:inline')/input/field"
+    answer = f"if(count({rows}) > 0, {rows}[@name = 'village'], '')"
+    saved = f"if(count(current()/../../results) > 0, case_name, {answer})"
+    if copy == "guard":
+        saved = f"if(count(current()/../../results) > 0, concat(case_name, {answer}), 'local')"
+    elif copy == "repeated calculation":
+        saved = f"if(count(current()/../../results) > 0, concat(case_name, {answer}), case_name)"
+    elif copy in ("if to cond", "cond to if", "same cond", "cond with self", "cond spacing"):
+        choose = "if" if copy == "if to cond" else "cond"
+        saved = saved.replace(", case_name,", f", {choose}(case_name = 'Ada', 'A', 'B'),")
+    app = _standalone_result_detail_app("village")
+    menu = app["modules"][0]
+    menu["search_config"]["inline_search"] = True
+    columns = [_column("case_name"), _column(answer, useXpathExpression=True),
+               _column(saved, useXpathExpression=True)]
+    pair = menu["case_details"]
+    pair["short"] = {"doc_type": "Detail", "columns": columns}
+    pair["long"]["columns"] = deepcopy(columns)
+    other = pair["long"]["columns"][2]
+    if copy == "same syntax":
+        other["field"] = saved.replace(", case_name", ",  case_name")
+        other["header"]["fr"] = ""
+    elif copy == "self":
+        other["field"] = saved.replace(", case_name", ", ./case_name")
+    elif copy == "guard":
+        other["field"] = saved.replace(answer, f"{rows}[@name = 'village']")
+    elif copy == "different header":
+        other["header"]["en"] = "Another column"
+    elif copy == "different literal":
+        other["field"] = saved.replace(", case_name,", ", 'case_name',")
+    elif copy == "nonzero":
+        columns[2]["field"] = saved.replace(" > 0", " != 0", 1)
+    elif copy == "zero":
+        columns[2]["field"] = f"if(count(current()/../../results) = 0, {answer}, case_name)"
+    elif copy == "negated":
+        columns[2]["field"] = f"if(not(1 <= count(current()/../../results)), {answer}, case_name)"
+    elif copy == "if to cond":
+        other["field"] = saved.replace(", if(case_name", ", cond(case_name")
+    elif copy == "cond to if":
+        other["field"] = saved.replace(", cond(case_name", ", if(case_name")
+    elif copy == "cond with self":
+        other["field"] = saved.replace("cond(case_name", "cond(./case_name")
+    elif copy == "cond spacing":
+        other["field"] = saved.replace("cond(", "cond( ")
+    for index in (None, 1, 2):
+        pair["short"]["sort_elements"] = [] if index is None else [
+            {"doc_type": "SortElement", "field": f"_cc_calculated_{index}",
+             "type": "plain", "direction": "descending"}]
+        if index == 2 and copy == "repeated calculation":
+            pair["short"]["sort_elements"][0]["sort_calculation"] = "case_name"
+        uses = _app_uses(app, manifest, "schema:DetailColumn.field")
+        decisions = {use.where: (classes.search_result_calculation(use, manifest),
+                                classes.case_row_alternatives(use))
+                     for use in uses if use.where.endswith(("/1/field", "/2/field"))}
+        assert len(decisions) == 4
+        for path, decision in decisions.items():
+            sorted_here = "/short/" in path or copy not in (
+                "different header", "different literal", "if to cond", "cond with self", "cond spacing")
+            assert decision == ((False, "calculated-outside-value-expression")
+                                if index == 2 and path.endswith("/2/field") and sorted_here else (True, None)), path
+
+
+@pytest.mark.parametrize(("field", "override", "refused"), [
+    ("if(case_name = 'Ada', ' ', 2)", None, True),
+    ("concat(if(case_name = 'Ada', ' ', '2'), '')", None, True),
+    ("concat(if(case_name = 'Ada', 'A', '2'), '')", None, False),
+    ("if(case_name = 'Ada', '2', 2)", None, False),
+    ("if(count(current()/../../results) > 0, case_name, {answer})", "{answer}", True),
+    ("if(count(current()/../../results) > 0, case_name, {answer})", "case_name", True),
+    ("if(count(current()/../../results) > 0, case_name, {answer})", None, True),
+    ("{answer}", None, True),
+])
+def test_a_search_sort_override_must_preserve_the_actual_key(manifest, field, override, refused):
+    rows = "instance('search-input:results:inline')/input/field"
+    answer = f"if(count({rows}) > 0, {rows}[@name = 'village'], '')"
+    app = _standalone_result_detail_app("village")
+    menu = app["modules"][0]
+    menu["search_config"]["inline_search"] = True
+    menu["case_details"]["short"] = {
+        "doc_type": "Detail", "columns": [_column("case_name", "invisible"),
+                                         _column(field.format(answer=answer), useXpathExpression=True)],
+        "sort_elements": [{"doc_type": "SortElement", "field": "_cc_calculated_1",
+                           "sort_calculation": (override or field).format(answer=answer),
+                           "type": "plain", "direction": "ascending", "blanks": "first"}],
+    }
+    use, = _app_uses(app, manifest, "schema:SortElement.sort_calculation")
+    assert classes.beside_a_field_on_another_format(use, manifest) is refused
+
+
+@pytest.mark.parametrize(("rule", "held"), [
+    ({"type": "plain", "blanks": "first"}, True),
+    ({"type": "plain"}, True),
+    ({"type": "string", "blanks": ""}, True),
+    ({"type": "plain", "direction": "descending", "blanks": "first"}, False),
+    ({"type": "plain", "blanks": "last"}, False),
+    ({"type": "int", "blanks": "first"}, False),
+])
+def test_sorting_an_inline_search_calculation_after_a_hidden_field(manifest, rule, held):
+    rows = "instance('search-input:results:inline')/input/field"
+    answer = f"if(count({rows}) > 0, {rows}[@name = 'village'], '')"
+    saved = _column(f"if(count(current()/../../results) > 0, case_name, {answer})", useXpathExpression=True)
+    app = _standalone_result_detail_app("village")
+    menu = app["modules"][0]
+    menu["search_config"]["inline_search"] = True
+    pair = menu["case_details"]
+    pair["short"] = {"doc_type": "Detail", "columns": [_column("case_name", "invisible"), saved],
+                     "sort_elements": [{"doc_type": "SortElement", "field": "_cc_calculated_1",
+                                        "direction": "ascending", **rule}]}
+    pair["long"]["columns"] = [_column("case_name"), deepcopy(saved)]
+    uses = _app_uses(app, manifest, "schema:DetailColumn.field")
+    assert [classes.search_result_calculation(use, manifest)
+            for use in uses if use.where.endswith("/1/field")] == [held, held]
+
+
 def test_inline_search_calculations_require_their_own_query_and_each_answer_path(manifest):
     rows = "instance('search-input:results:visits')/input/field"
     home = f"{rows}[@name = 'home']"
     area = f"{rows}[@name = 'area']"
     guard = f"if(count({rows}) > 0, {home}, '')"
     shown = f"concat({area}, ' ', {guard})"
-    presence = f"if(count({home}), 'present', 'missing')"
+    presence = f"if(if(count({home}), false(), true()), 'missing', 'present')"
+    counted = f"if(count({home}) > 0, 'present', 'missing')"
     module = _search_module(
         inline_search=True, auto_launch=True, default_search=True, instance_name="visits",
         properties=[_prompt("home", appearance="address", exclude=True), _prompt("area", hidden=True, exclude=True)],
@@ -11726,9 +12309,12 @@ def test_inline_search_calculations_require_their_own_query_and_each_answer_path
         assert len(fields) == 2
         return [classes.search_result_calculation(field, manifest) for field in fields]
 
-    for expression in (home, shown, presence, f"string({guard})", f"string(count({home}))"):
+    for expression in (home, shown, presence, counted, f"string({guard})", f"string(count({home}))"):
         assert held(expression) == [True, True], expression
     for expression in (
+        f"if(count({home}), 'present', 'missing')",
+        f"not(count({home}))",
+        presence.replace("'home'", "'other'"),
         shown.replace("results:visits", "results:inline"),
         shown.replace("results:visits", "results"),
         shown.replace("'area'", "'other'"),

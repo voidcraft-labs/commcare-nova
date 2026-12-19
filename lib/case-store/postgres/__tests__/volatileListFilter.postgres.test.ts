@@ -701,6 +701,45 @@ describe("a case list that calls sleep()", () => {
 		}
 	});
 
+	it("returns the distance key from the same printed choice that orders the worker's list", async () => {
+		const store = await emptyStore();
+		for (const name of ["Far", "Here"]) {
+			await store.insert({
+				appId: APP,
+				row: { case_type: HOUSEHOLD.name, case_name: name, properties: {} },
+			});
+		}
+		const missing = arith("div", number(0), number(0));
+		const coordinates = concat(coalesce(missing, term(literal("2"))), {
+			kind: "call",
+			fn: "substr",
+			args: [term(literal("3 5")), number(0), number(3)],
+		});
+		const expression = ifExpr(
+			eq(prop(HOUSEHOLD.name, "case_name"), literal("Here")),
+			coordinates,
+			term(literal("24 5")),
+		);
+		const page = await store.query({
+			...base,
+			bindings: { viewerLocation: "23 5" },
+			sort: [
+				{
+					kind: "distance",
+					valueId: "metres",
+					expression,
+					comparator: "integer",
+					direction: "asc",
+					blanks: "last",
+				},
+			],
+		});
+		expect(page.map((row) => [row.case_name, row.calculated.metres])).toEqual([
+			["Here", "0"],
+			["Far", "111195"],
+		]);
+	});
+
 	it("chooses a quoted fallback for numeric NaN but keeps the word NaN", async () => {
 		const store = await emptyStore();
 		await store.insert({

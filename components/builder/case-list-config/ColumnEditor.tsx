@@ -40,6 +40,7 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/shadcn/dropdown-menu";
 import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
+import { useColumnSearchPlacement } from "@/lib/doc/hooks/useEntity";
 import { useExpressionSlotContextBuilder } from "@/lib/doc/hooks/useExpressionSlotContext";
 import {
 	EXPRESSION_PLATFORM_FEATURES,
@@ -167,6 +168,8 @@ export function ColumnEditor({
 	const projectProse = useProseProjection();
 	const platforms = useDeclaredPlatforms();
 	const buildContext = useExpressionSlotContextBuilder();
+	// Retained displays inherit this column's visibility, tile and sort.
+	const searchPlacement = useColumnSearchPlacement(moduleUuid, value);
 	const noteFeatures = useOwnerPlatformFeatures(
 		moduleUuid === undefined
 			? undefined
@@ -174,7 +177,7 @@ export function ColumnEditor({
 		COLUMN_NOTE_FEATURES,
 	);
 	const expressionContextForColumn = useCallback(
-		(column: Column) =>
+		(column: Column, branch?: "search-result") =>
 			moduleUuid === undefined
 				? undefined
 				: buildContext(
@@ -182,7 +185,7 @@ export function ColumnEditor({
 							entity: "module",
 							uuid: moduleUuid,
 							slot: "case_list_column_expression",
-							member: { columnUuid: column.uuid },
+							member: { columnUuid: column.uuid, ...(branch && { branch }) },
 						},
 						{ entity: "column", value: column },
 					),
@@ -196,6 +199,7 @@ export function ColumnEditor({
 		() => ({
 			moduleUuid,
 			expressionContextForColumn,
+			searchPlacement,
 			caseTypes: sourceCaseTypes,
 			currentCaseType,
 			otherRows,
@@ -211,6 +215,7 @@ export function ColumnEditor({
 		[
 			moduleUuid,
 			expressionContextForColumn,
+			searchPlacement,
 			sourceCaseTypes,
 			currentCaseType,
 			otherRows,

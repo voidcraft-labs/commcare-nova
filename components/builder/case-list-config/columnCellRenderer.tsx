@@ -135,7 +135,7 @@ export function renderColumnCell(
 		// which is the label. An empty property renders an empty cell rather
 		// than a link to nowhere, matching what the emitted `if(… = '', '', …)`
 		// guard does on the device.
-		const address = columnRawText(column, row, context.reading).trim();
+		const address = columnRawText(column, row, context).trim();
 		return isOpenableAddress(address) ? (
 			<a
 				href={address}
@@ -161,7 +161,7 @@ export function renderColumnCell(
 		!context.linkColumnInList &&
 		!context.tileText
 	) {
-		const address = columnRawText(column, row, context.reading);
+		const address = columnRawText(column, row, context);
 		let target = `geo:0,0?q=${encodeURIComponent(address)}`;
 		try {
 			const point = parsePoint(address);

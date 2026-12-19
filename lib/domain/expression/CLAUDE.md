@@ -105,6 +105,11 @@ stored access; `FormStructure.expressionAt` supplies the same read to a prepared
 form without manufacturing a partial document. `slotContext` retains the actual
 slot while lexical row and form-node context can change.
 
+Case list slots resolve column, mapping row, order and prompt positions
+against the collection that owns each identity. Search Results slots
+share the submitted prompt declarations, including their request keys.
+Ordinary expressions keep the menu's own Search field names.
+
 `printFormExpression` is a pure projection with occurrence spans and explicit
 unresolved identities. `formStructure` and `formNodeGraph` supply domain topology.
 CommCare names and wire function spelling are provided at the `lib/commcare`
@@ -442,6 +447,44 @@ a case. A property filter there can select by position, but cannot use
 `.` for the filtered value or `..` for its owning case. Search validations
 can use either step. An undeclared property read through that parent must
 have a name the app's worker platforms can parse.
+
+A calculated case column gives its template a scalar to print.
+`wholeExpressionPosition` marks its result `column-output`. The values
+of `if`, `switch` and `coalesce` inherit it, as do the printed parts of
+`concat` and the argument of `string`. Each text conversion produces ordinary
+text and keeps Core's rules for how many nodes it can read. A reading of
+HQ's `cond` in a column uses the corresponding conditional tree.
+When these results disagree on type, `branchResult` reports a text column
+with `mixedColumnOutput` and leaves each arm intact. The same expression in
+a device list filter keeps the chosen scalar's native class for the test.
+Guards, arithmetic, comparison operands, independent order calculations
+and typed case writes keep their own rules. A null arm stays neutral.
+`resultPathIndex` follows only the paths to returned values so that the
+checker distinguishes assignments from their operands. The reader uses
+`columnOutputPathIndex` to follow printed arguments too, keeping a
+displayed choice from typing one property by another.
+`outputSlotConstraint` gives the editor the same boundary for narrowing
+choices by their siblings.
+
+For a distance column, `visitColumnOutputs` visits reachable alternatives
+once. Each result can report a possible blank to the enclosing fallback.
+That keeps later values in scope precisely where an earlier value may be
+blank, without walking the nested branches again. The validator and the
+editor use the same check for a location and compatible alternatives.
+When a distance calculation prints choices through `concat` or `string`,
+check the assembled coordinates. One printed number can supply a component
+of a pair. Trailing spaces supply none. A printed Boolean always fails.
+`coordinatePrefix` groups partial numbers by which continuations they accept.
+Keep this check bounded even when a formula chooses every digit separately.
+Parts that read the same stable condition on a case see the same answer.
+A fresh draw can change on each read. An impossible prefix stays invalid
+even when the remaining text comes from a case. Leave uncertain combinations
+of case values to runtime. A blank can advance a fallback, including a
+numeric NaN before conversion to text.
+Use `fixedColumnValue` for constant choices, conversions and arithmetic
+in these checks and in the Search answer check. Work out a switch’s
+subject once. A worker’s day-number epoch, case data and submitted answers
+remain unknown until the calculation runs.
 
 Both rule sets refuse a structural many: a read of a repeat's answer from outside
 that repeat, across a step no filter narrows, or a `selected-cases` read, in a

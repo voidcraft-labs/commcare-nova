@@ -1,10 +1,6 @@
 import { type AliasableExpression, type RawBuilder, sql } from "kysely";
+import { COORDINATE_NUMBER } from "@/lib/domain/expression/coordinateText";
 import { JAVA_TRIMMED_CHARACTERS } from "./coreSortNumber";
-
-// GeoPointData.cast parses each component with Double.parseDouble. PostgreSQL
-// accepts the decimal and hexadecimal significands, but also accepts words
-// Java rejects and rejects the type suffixes Java accepts.
-const JAVA_FINITE = String.raw`^[+-]?(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX](?:[0-9A-Fa-f]+(?:\.[0-9A-Fa-f]*)?|\.[0-9A-Fa-f]+)[pP][+-]?[0-9]+)[fFdD]?$`;
 
 // Keep these failures independent of the case contents. Including any part
 // of the value in a failing cast would send it back in PostgreSQL's error
@@ -65,7 +61,7 @@ function corePoint(
 			when spelling in ('NaN', '+NaN', '-NaN') then 'NaN'::float8
 			when spelling in ('Infinity', '+Infinity') then 'Infinity'::float8
 			when spelling = '-Infinity' then '-Infinity'::float8
-			when spelling !~ ${JAVA_FINITE} then (${marker}::text || left(spelling, 0))::float8
+			when spelling !~ ${COORDINATE_NUMBER} then (${marker}::text || left(spelling, 0))::float8
 			when pg_input_is_valid(number, 'double precision') then number::float8
 			else ${rangeValue}
 		end

@@ -71,7 +71,7 @@ describe("Search result formula scope", () => {
 			).toBeUndefined();
 		},
 	);
-	it("keeps different case-only values for Search and ordinary openings", () => {
+	it("keeps both saved alternatives even when they only read the case", () => {
 		const result = "concat('Found: ', ./case_name)";
 		const local = "concat('Local: ', ./case_name)";
 		expect(
@@ -80,6 +80,18 @@ describe("Search result formula scope", () => {
 		expect(
 			readSearchResultFormula(result, { ...options, searchOnly: true }),
 		).toBeUndefined();
+	});
+	it("allows only the inline owner's prompt in a saved alternative", () => {
+		const inputInstance = "search-input:results:directory";
+		const saved = `instance('${inputInstance}')/input/field[@name = 'district']`;
+		const split = (value: string) =>
+			readSearchResultFormula(`if(${roster}, case_name, ${value})`, {
+				...options,
+				inputInstance,
+				inlineAnswers: true,
+			});
+		expect(split(saved)).toEqual({ result: "case_name", local: saved });
+		expect(split("instance('results:directory')/results/case")).toBeUndefined();
 	});
 	it("does not read an unguarded or misplaced answer on a local route", () => {
 		expect(readSearchResultFormula(result, options)).toBeUndefined();

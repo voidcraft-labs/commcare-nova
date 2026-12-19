@@ -13,8 +13,8 @@
 //   - Each `case.when` literal must be comparable with `on`'s
 //     resolved type. Errors land at `[..., "switch", "cases", i,
 //     "when"]`.
-//   - All `case.then` values + the `fallback` must agree on type
-//     (per `accumulateBranchType`). Per-branch errors land at the
+//   - A column can display different scalar results. In typed positions
+//     every result must agree in type. Per-branch errors land at the
 //     respective `[..., "switch", "cases", i, "then"]` and
 //     `[..., "switch", "fallback"]`.
 //
@@ -55,6 +55,7 @@ import {
 	staticSelectSubject,
 } from "../../choiceValueModel";
 import {
+	type ExpressionChangeAdmission,
 	useEditorErrorsAt,
 	usePredicateEditContext,
 	useResolvedType,
@@ -71,6 +72,8 @@ import { InlineError } from "../../primitives/CardShell";
 import { ChoiceValuePicker } from "../../primitives/ChoiceValuePicker";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
 import { LiteralValueInput } from "../../primitives/LiteralValueInput";
+import type { StableListOperation } from "../../stableListIdentity";
+import { useExpressionEdit } from "../../useExpressionEdit";
 import {
 	ReorderableRow,
 	type ReorderKeyboardKey,
@@ -111,6 +114,7 @@ function whenLiteralAccepted(
 interface SwitchCardProps {
 	readonly value: ExpressionOfKind<"switch">;
 	readonly onChange: (next: Expression) => void;
+	readonly admitReplacement?: (next: Expression) => ExpressionChangeAdmission;
 	readonly path: EditorPath;
 	/** The switch's own result constraint propagates to every `then`
 	 *  branch and the `fallback`: the result is whichever branch
@@ -155,6 +159,7 @@ export function SwitchCard(props: SwitchCardProps) {
 function EditableSwitchCard({
 	value,
 	onChange,
+	admitReplacement,
 	path,
 	constraint = ANY_CONSTRAINT,
 }: Omit<SwitchCardProps, "value"> & { readonly value: LiteralSwitch }) {
@@ -168,6 +173,10 @@ function EditableSwitchCard({
 	const ctx = usePredicateEditContext();
 	const [moveAnnouncement, setMoveAnnouncement] = useState("");
 	const rowIdentity = useStableListIdentity(value.cases);
+	const edit = useExpressionEdit(
+		value,
+		admitReplacement ?? ((next) => ctx.admitExpressionChange?.(path, next)),
+	);
 
 	// Each `case.when` literal must be comparable with `on`'s resolved
 	// type: the when input is typed against this accept-set, and a
@@ -179,24 +188,37 @@ function EditableSwitchCard({
 	const choiceSubject = staticSelectSubject(value.on, ctx.expressionContext);
 	const whenAccepts = useMemo(() => compatibleTypesFor(onType), [onType]);
 	const branchTypes = useMemo(
-		() => value.cases.map((item) => resolveExpressionType(item.then, ctx)),
-		[value.cases, ctx],
+		() =>
+			constraint.columnOutput
+				? []
+				: value.cases.map((item) => resolveExpressionType(item.then, ctx)),
+		[constraint.columnOutput, value.cases, ctx],
 	);
-	const fallbackType = useMemo(
-		() => resolveExpressionType(value.fallback, ctx),
-		[value.fallback, ctx],
+	const fallbackType = useResolvedType(
+		constraint.columnOutput ? undefined : value.fallback,
 	);
 	const fallbackConstraint = branchConstraint(constraint, ...branchTypes);
 
 	const apply = (
 		cases: readonly LiteralSwitchCase[],
-	): ExpressionOfKind<"switch"> => {
+		operation: StableListOperation,
+		on = value.on,
+	) => {
 		const [first, ...rest] = cases;
-		// Same call-site cast pattern as ConcatCard / CoalesceCard:
-		// `switchExpr` requires at least one case at the type layer;
-		// the runtime contract guarantees `cases.length >= 1` (no
-		// path mutates the array to empty).
-		return switchExpr(value.on, [first, ...rest], value.fallback);
+		const next = switchExpr(on, [first, ...rest], value.fallback);
+		// A result edited inside nested switches already reaches the root
+		// verdict. Check actions owned here before staging the rows.
+		const changesMatch =
+			operation.kind !== "replace" ||
+			on !== value.on ||
+			cases.some((item, index) => item.when !== value.cases[index].when);
+		if (changesMatch && !edit.allows(next)) {
+			setMoveAnnouncement("");
+			return false;
+		}
+		rowIdentity.stage(cases, operation);
+		onChange(next);
+		return true;
 	};
 
 	const setOn = (next: Expression) => {
@@ -218,9 +240,7 @@ function EditableSwitchCard({
 						item.then,
 					);
 		});
-		const [first, ...rest] = reseeded;
-		rowIdentity.stage(reseeded, { kind: "replace" });
-		onChange(switchExpr(next, [first, ...rest], value.fallback));
+		apply(reseeded, { kind: "replace" }, next);
 	};
 
 	const setFallback = (next: Expression) => {
@@ -231,21 +251,19 @@ function EditableSwitchCard({
 		const updated = value.cases.map((item, itemIndex) =>
 			itemIndex === index ? next : item,
 		);
-		rowIdentity.stage(updated, { kind: "replace" });
-		onChange(apply(updated));
+		apply(updated, { kind: "replace" });
 	};
 
 	const removeCase = (index: number) => {
 		// Schema requires non-empty; refuse the last case's removal.
 		if (value.cases.length === 1) return;
 		const filtered = value.cases.filter((_, i) => i !== index);
-		rowIdentity.stage(filtered, {
+		apply(filtered, {
 			kind: "splice",
 			index,
 			deleteCount: 1,
 			insertCount: 0,
 		});
-		onChange(apply(filtered));
 	};
 
 	const appendCase = () => {
@@ -266,13 +284,12 @@ function EditableSwitchCard({
 				? term(literal(null))
 				: reseedValueForConstraint(term(literal("")), resultConstraint.accepts);
 		const next = [...value.cases, literalSwitchCase(whenSeed, thenSeed)];
-		rowIdentity.stage(next, {
+		apply(next, {
 			kind: "splice",
 			index: value.cases.length,
 			deleteCount: 0,
 			insertCount: 1,
 		});
-		onChange(apply(next));
 	};
 
 	const moveCase = (index: number, key: ReorderKeyboardKey) => {
@@ -284,12 +301,12 @@ function EditableSwitchCard({
 			);
 			return;
 		}
-		rowIdentity.stage(result.items, {
+		const moved = apply(result.items, {
 			kind: "move",
 			fromIndex: result.move.fromIndex,
 			toIndex: result.move.toIndex,
 		});
-		onChange(apply(result.items));
+		if (!moved) return;
 		setMoveAnnouncement(
 			`Choice ${index + 1} moved ${towardStart ? "earlier" : "later"}`,
 		);
@@ -301,12 +318,11 @@ function EditableSwitchCard({
 		items: value.cases,
 		itemKeys: rowIdentity.keys,
 		onReorder: (next, move) => {
-			rowIdentity.stage(next, {
+			apply(next, {
 				kind: "move",
 				fromIndex: move.fromIndex,
 				toIndex: move.toIndex,
 			});
-			onChange(apply(next));
 		},
 	});
 
@@ -392,6 +408,7 @@ function EditableSwitchCard({
 						)}
 					</ReorderableRow>
 				))}
+				<InlineError errors={edit.errors} />
 				<Button
 					type="button"
 					variant="ghost"

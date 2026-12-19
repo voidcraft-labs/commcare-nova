@@ -17,8 +17,8 @@
  *   - `v` is the property's stored text, trimmed, read as text whatever its
  *     declared type, so a malformed stored value never fails the query. A
  *     standard property is the text its reading holds
- *     (`compileReadingText`): under `results`, `last_modified` is HQ's
- *     `json_format_datetime` text, as the column shows it.
+ *     (`compileReadingText`). XML Results show `last_modified` as HQ's
+ *     `json_format_datetime` text, indexed Results as the date.
  *   - `d` is its calendar day as Core's `date()` gives it
  *     (`compileCoreDateDay`): Core reads the authored day and keeps it, and
  *     only an authored offset's clock moves into the viewer's zone.

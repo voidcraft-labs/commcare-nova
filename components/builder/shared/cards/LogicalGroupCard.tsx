@@ -33,7 +33,6 @@ import tablerGripVertical from "@iconify-icons/tabler/grip-vertical";
 import tablerPlus from "@iconify-icons/tabler/plus";
 import {
 	type ReactNode,
-	useCallback,
 	useEffect,
 	useId,
 	useMemo,
@@ -81,6 +80,9 @@ import {
 } from "../editorSchemas";
 import { logicalClauses } from "../logicalGroupModel";
 import { appendKindIndex, appendKindSlot, type EditorPath } from "../path";
+import { InlineError } from "../primitives/CardShell";
+import type { StableListOperation } from "../stableListIdentity";
+import { useExpressionEdit } from "../useExpressionEdit";
 import { useStableListIdentity } from "../useStableListIdentity";
 import { ChildPredicateEditor } from "./ChildPredicateEditor";
 
@@ -190,11 +192,6 @@ interface AndOrBodyProps {
 
 function AndOrBody({ value, onChange, path }: AndOrBodyProps) {
 	const ctx = usePredicateEditContext();
-	// Memoize the editor-context view so the addClause callback's
-	// dependency array stays stable across renders. The values
-	// driving it (`caseTypes` / `currentCaseType` / `knownInputs`)
-	// already come from the editor's React context, which itself
-	// memoizes the value object via `useMemo` in the provider.
 	const editCtx = useMemo<PredicateEditContext>(
 		() => ({
 			...predicateEditContextFrom(ctx),
@@ -210,6 +207,16 @@ function AndOrBody({ value, onChange, path }: AndOrBodyProps) {
 	);
 	const containerKey = useId();
 	const rowIdentity = useStableListIdentity(value.clauses);
+	const edit = useExpressionEdit(value, (next) =>
+		ctx.admitExpressionChange?.(path, next),
+	);
+	const apply = (clauses: Expression[], operation: StableListOperation) => {
+		const next = logicalClauses(value.kind, clauses);
+		// Removing or reordering a guard can force the next clause to run.
+		if (operation.kind !== "replace" && !edit.allows(next)) return;
+		rowIdentity.stage(clauses, operation);
+		onChange(next);
+	};
 
 	// Track per-clause drag state so the editor can render an
 	// insertion indicator. Pragmatic DnD's `monitorForElements` is
@@ -219,7 +226,7 @@ function AndOrBody({ value, onChange, path }: AndOrBodyProps) {
 		itemKey: string;
 	} | null>(null);
 
-	// Stash the latest `value.clauses` / `value.kind` / `onChange` in
+	// Stash the latest clauses, row keys and edit handler in
 	// refs so the monitor effect doesn't reinstall on every parent
 	// render that produces a new clauses array. The monitor's
 	// callbacks read the current ref values at drag-event time. Same
@@ -230,14 +237,10 @@ function AndOrBody({ value, onChange, path }: AndOrBodyProps) {
 	// identifies a new monitor scope.
 	const clausesRef = useRef(value.clauses);
 	const rowKeysRef = useRef(rowIdentity.keys);
-	const stageIdentityRef = useRef(rowIdentity.stage);
-	const kindRef = useRef(value.kind);
-	const onChangeRef = useRef(onChange);
+	const applyRef = useRef(apply);
 	clausesRef.current = value.clauses;
 	rowKeysRef.current = rowIdentity.keys;
-	stageIdentityRef.current = rowIdentity.stage;
-	kindRef.current = value.kind;
-	onChangeRef.current = onChange;
+	applyRef.current = apply;
 
 	useEffect(() => {
 		const cleanup = monitorForElements({
@@ -271,12 +274,11 @@ function AndOrBody({ value, onChange, path }: AndOrBodyProps) {
 				const reordered = [...clausesRef.current];
 				const [moved] = reordered.splice(fromIndex, 1);
 				reordered.splice(toIndex, 0, moved);
-				stageIdentityRef.current(reordered, {
+				applyRef.current(reordered, {
 					kind: "move",
 					fromIndex,
 					toIndex,
 				});
-				onChangeRef.current(logicalClauses(kindRef.current, reordered));
 			},
 			onDrag: ({ source, location }) => {
 				const sourceData = readClauseDragData(source.data);
@@ -312,45 +314,32 @@ function AndOrBody({ value, onChange, path }: AndOrBodyProps) {
 		return () => cleanup();
 	}, [containerKey]);
 
-	const removeClause = useCallback(
-		(index: number) => {
-			const filtered = value.clauses.filter((_, i) => i !== index);
-			rowIdentity.stage(filtered, {
-				kind: "splice",
-				index,
-				deleteCount: 1,
-				insertCount: 0,
-			});
-			onChange(logicalClauses(value.kind, filtered));
-		},
-		[onChange, rowIdentity, value.clauses, value.kind],
-	);
+	const removeClause = (index: number) => {
+		const filtered = value.clauses.filter((_, i) => i !== index);
+		apply(filtered, {
+			kind: "splice",
+			index,
+			deleteCount: 1,
+			insertCount: 0,
+		});
+	};
 
-	const updateClause = useCallback(
-		(index: number, next: Expression) => {
-			const updated = value.clauses.map((clause, clauseIndex) =>
-				clauseIndex === index ? next : clause,
-			);
-			rowIdentity.stage(updated, { kind: "replace" });
-			onChange(logicalClauses(value.kind, updated));
-		},
-		[onChange, rowIdentity, value.clauses, value.kind],
-	);
+	const updateClause = (index: number, next: Expression) => {
+		const updated = value.clauses.map((clause, clauseIndex) =>
+			clauseIndex === index ? next : clause,
+		);
+		apply(updated, { kind: "replace" });
+	};
 
-	const addClause = useCallback(
-		(schema: PredicateCardSchema<PredicateCardKind>) => {
-			const next = schema.defaultValue(editCtx);
-			const clauses = [...value.clauses, next];
-			rowIdentity.stage(clauses, {
-				kind: "splice",
-				index: value.clauses.length,
-				deleteCount: 0,
-				insertCount: 1,
-			});
-			onChange(logicalClauses(value.kind, clauses));
-		},
-		[editCtx, onChange, rowIdentity, value.clauses, value.kind],
-	);
+	const addClause = (schema: PredicateCardSchema<PredicateCardKind>) => {
+		const clauses = [...value.clauses, schema.defaultValue(editCtx)];
+		apply(clauses, {
+			kind: "splice",
+			index: value.clauses.length,
+			deleteCount: 0,
+			insertCount: 1,
+		});
+	};
 
 	return (
 		<div className="space-y-2">
@@ -370,6 +359,7 @@ function AndOrBody({ value, onChange, path }: AndOrBodyProps) {
 					/>
 				))}
 			</div>
+			<InlineError errors={edit.errors} />
 			<AddClauseMenu onAdd={addClause} />
 		</div>
 	);

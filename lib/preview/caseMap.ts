@@ -7,7 +7,7 @@ import type {
 } from "@/lib/domain";
 import { caseMapColumnSources } from "@/lib/domain/caseMap";
 import { namedTileHeading } from "./caseTileRendering";
-import { type ColumnDisplayContext, columnRawText } from "./columnDisplay";
+import { type ColumnReading, columnRawText } from "./columnDisplay";
 import type { CaseRowWithCalculated } from "./engine/caseDataBindingTypes";
 import { previewPlatformRules } from "./platform";
 import { parsePoint, parsePointList, parsePolygon } from "./xpath/javaRosaGeo";
@@ -92,7 +92,7 @@ export function caseMapRows(
 	platform: Platform,
 	fields: ReturnType<typeof workerMapFields>,
 	rows: readonly CaseRowWithCalculated[],
-	reading: ColumnDisplayContext["reading"],
+	context: ColumnReading,
 ) {
 	return rows.map((row) => ({
 		row,
@@ -100,7 +100,7 @@ export function caseMapRows(
 			const column = fields.columns.get(id);
 			return column &&
 				(column.kind === "map-location" || column.kind === "map-layer")
-				? columnRawText(column, row, reading)
+				? columnRawText(column, row, context)
 				: "";
 		}),
 	}));

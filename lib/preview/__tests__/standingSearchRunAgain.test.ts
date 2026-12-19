@@ -30,6 +30,7 @@ import {
 import { eq, prop, sessionUser } from "@/lib/domain/expression";
 import { count, input, term } from "@/lib/domain/expression/builders";
 import {
+	actionSearch,
 	beginSearch,
 	noMatchesActionAvailable,
 	searchRanAgain,
@@ -47,7 +48,10 @@ import {
 import type { PreviewSearchSessionValues } from "../engine/identity";
 import { searchDeviceValuesSource } from "../engine/searchCsqlRuntime";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
-import { pinnedTileSearchReading } from "../pinnedCaseTile";
+import {
+	chooseSearchResultDetail,
+	pinnedTileSearchReading,
+} from "../pinnedCaseTile";
 import { previewPlatformRules } from "../platform";
 import {
 	previewSearchRoute,
@@ -95,6 +99,44 @@ function asCompleted(state: PreviewSearchState | undefined): Completed {
 }
 
 describe("a Search keeps the document its response ran on", () => {
+	it("pins the page the worker chose without replacing the form's Search response", () => {
+		const menu = before.modules[HOST_MODULE];
+		const first: Completed = {
+			...empty,
+			matchCount: 51,
+			resultDetailReceipt: "first-page",
+		};
+		const choice = chooseSearchResultDetail(first, "second-page");
+		if (!choice) throw new Error("Expected a signed selection.");
+		expect(choice.search).toEqual({
+			...first,
+			resultDetailReceipt: "second-page",
+		});
+		expect(choice.opening).toEqual({
+			receipt: "second-page",
+			submission: first.submission,
+		});
+		expect(pinnedTileSearchReading(menu, choice.search)?.detailOpening).toEqual(
+			choice.opening,
+		);
+		// Sorting back to the first page offers a new set of rows.
+		const sorted = chooseSearchResultDetail(choice.search, "sorted-page");
+		expect(
+			pinnedTileSearchReading(menu, sorted?.search)?.detailOpening,
+		).toEqual({ receipt: "sorted-page", submission: first.submission });
+		expect(chooseSearchResultDetail(first, undefined)).toBeUndefined();
+	});
+
+	it("opens standalone Search Details without changing the action or pinning its page", () => {
+		const action = actionSearch({ patient_name: "Maya" }, "standalone");
+		const choice = chooseSearchResultDetail(action, "page");
+		expect(choice?.opening).toEqual({
+			receipt: "page",
+			submission: "standalone",
+		});
+		expect(choice?.search).toBe(action);
+	});
+
 	it("settles with the document the list's response was kept for", () => {
 		const running = beginSearch(undefined, { patient_name: "Maya" }, "maya");
 		expect(

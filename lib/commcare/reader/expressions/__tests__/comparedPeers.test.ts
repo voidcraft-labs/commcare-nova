@@ -96,7 +96,39 @@ it.each([
 	{
 		filter: "code = 1 and code = backup",
 		column: "if(alternate = 'waiting', backup, alternate)",
+		types: { code: "int", backup: "int", alternate: "text" },
+	},
+	{
+		// Displaying the selected value as text does not link the two
+		// properties. The filter still gives code and backup their type.
+		filter: "code = 1 and code = backup",
+		column:
+			"if(alternate = 'waiting', concat(coalesce(backup, alternate), 'x'), 'other')",
+		types: { code: "int", backup: "int", alternate: "text" },
+	},
+	{
+		filter: "code = 1 and code = backup",
+		column:
+			"if(alternate = 'waiting', concat('Value: ', string(coalesce(backup, alternate))), 'other')",
+		types: { code: "int", backup: "int", alternate: "text" },
+	},
+	{
+		// The same selection in a guard still needs compatible operands.
+		filter: "code = 1 and code = backup",
+		column:
+			"if(alternate = 'waiting' and concat(coalesce(backup, alternate), 'x') = 'x', 'yes', 'other')",
 		types: { code: "text", backup: "text", alternate: "text" },
+	},
+	{
+		filter: "code > 0 and backup = '00'",
+		column: "if(code > 2, coalesce(code, backup), backup)",
+		types: { code: "int", backup: "text" },
+	},
+	{
+		filter: "code > 0 and backup = '00'",
+		column:
+			"if(code > 2, cond(band = 1, code, band = 2, backup, 'other'), backup)",
+		types: { code: "int", backup: "text", band: "int" },
 	},
 	{
 		filter: "code = 1 and code = backup",

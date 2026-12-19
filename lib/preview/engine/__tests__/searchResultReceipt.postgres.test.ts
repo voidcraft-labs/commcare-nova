@@ -14,6 +14,11 @@ import { buildCaseTypeMap, withProjectContext } from "@/lib/case-store";
 import { appTestNamespace } from "@/lib/case-store/appTestNamespace";
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import {
+	claimAndroidPreviewCallout,
+	completeAndroidPreviewCallout,
+	createAndroidPreviewCallout,
+} from "@/lib/db/androidPreviewCallouts";
 import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -31,6 +36,7 @@ import {
 import {
 	concat,
 	count,
+	type Expression,
 	eq,
 	gt,
 	ifExpr,
@@ -67,6 +73,11 @@ import { resolvePreviewSearchFacts } from "../../searchSettings";
 import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import { XPathRuntime } from "../../xpath/workerClient";
 import {
+	ANDROID_COMPANION_VERSION,
+	androidCompanionListFrame,
+	androidCompanionListFrameTexts,
+} from "../androidCompanionProtocol";
+import {
 	claimSearchedCasesAction,
 	keepStandingSearchAction,
 	loadCaseDataAction,
@@ -81,6 +92,7 @@ import {
 	blueprintRevisionDigest,
 	caseRowDisplayValue,
 } from "../caseDataBindingClient";
+import type { SearchResultDetailOpening } from "../caseDataBindingTypes";
 import { EngineController } from "../engineController";
 import { appReadsPlaces } from "../expressionCaseReads";
 import { readFormOpeningAction } from "../formOpeningAction";
@@ -1150,9 +1162,8 @@ async function checkKeptSearchResponse(
 			"not-on-this-page",
 		),
 	).toBeUndefined();
-	// A frame kept with its calculations inline, the shape before each case
-	// had its own part, is no evidence for these Details: the worker runs
-	// Search again.
+	// Old frames with inline calculations or without the language of their
+	// linked response require the worker to run Search again.
 	const keptFrame = (
 		await sql<{
 			audience_sha256: string;
@@ -1165,27 +1176,35 @@ async function checkKeptSearchResponse(
 		)
 	).rows[0];
 	if (!keptFrame) throw new Error("The kept Details frame should be stored.");
-	const inlineFrame = gzipSync(
-		JSON.stringify({
-			visibleCaseIds: [last.caseId],
-			answers: frame.answers,
-			calculations: [last],
-		}),
-	);
-	const inlineDigest = createHash("sha256").update(inlineFrame).digest("hex");
-	await sql`INSERT INTO form_opening_data
+	for (const previous of [
+		{ calculations: [last] },
+		{
+			resultInstanceReceipt: results.resultReceipt,
+			resultDocument: await blueprintRevisionDigest(doc),
+		},
+	]) {
+		const oldFrame = gzipSync(
+			JSON.stringify({
+				visibleCaseIds: [last.caseId],
+				answers: frame.answers,
+				...previous,
+			}),
+		);
+		const oldDigest = createHash("sha256").update(oldFrame).digest("hex");
+		await sql`INSERT INTO form_opening_data
 		(audience_sha256, content_sha256, app_id, project_id, session_id, data, expires_at)
-		VALUES (${keptFrame.audience_sha256}, ${inlineDigest}, ${keptFrame.app_id},
-			${keptFrame.project_id}, ${keptFrame.session_id}, ${inlineFrame},
+		VALUES (${keptFrame.audience_sha256}, ${oldDigest}, ${keptFrame.app_id},
+			${keptFrame.project_id}, ${keptFrame.session_id}, ${oldFrame},
 			now() + interval '1 hour')`.execute(h.db());
-	expect(
-		await readKeptSearchResultDetailFrame(
-			resultScope,
-			context,
-			inlineDigest,
-			last.caseId,
-		),
-	).toBeUndefined();
+		expect(
+			await readKeptSearchResultDetailFrame(
+				resultScope,
+				context,
+				oldDigest,
+				last.caseId,
+			),
+		).toBeUndefined();
+	}
 
 	frame.answers[0].answer = "later draft";
 	frame.visibleCaseIds.push("filtered-by-device");
@@ -1690,8 +1709,192 @@ it("claims a sealed Search selection of more than a thousand records atomically"
 	);
 });
 
+it.each([
+	["web-apps", "standalone"],
+	["android", "standalone"],
+	["web-apps", "inline"],
+	["android", "inline"],
+] as const)(
+	"orders local cases and opens Details using Core's roster test on %s (%s)",
+	async (platform, route) => {
+		const inline = route === "inline";
+		const rank = testUuid("case-root-rank");
+		const detail = testUuid("case-root-detail");
+		const row = testUuid("case-root-label");
+		const name = prop("patient", "case_name");
+		const zoe = eq(name, literal("Zoe"));
+		const priority = ifExpr(zoe, term(literal("A")), term(literal("Z")));
+		const size = count({ kind: "cases", source: "search-results", where: [] });
+		const prompt = testUuid("name");
+		// Both case ID and the saved alternative order Ben first. The
+		// displayed calculation puts Zoe first on the ordinary list too.
+		const base = buildDoc({
+			appId: APP,
+			appSettings: NEW_APP_SETTINGS,
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseSearchConfig: inline
+						? { formsReadSearch: true }
+						: { searchButtonDisplayCondition: matchNone() },
+					caseListConfig: {
+						columns: [
+							// Sorting an inline formula over answers puts it in the
+							// ordinary slot. Neither SQL sort nor display needs an answer.
+							inline
+								? calculatedColumn(
+										rank,
+										"Priority",
+										ifExpr(
+											eq(literal(1), literal(1)),
+											priority,
+											term(searchInput(prompt)),
+										),
+										{ sort: { direction: "asc", priority: 0 } },
+									)
+								: {
+										...calculatedColumn(rank, "Priority", term(name)),
+										searchResultCalculation: { expression: priority },
+									},
+							{
+								...calculatedColumn(
+									row,
+									"Person",
+									term(literal(inline ? "" : "Unused")),
+								),
+								searchResultCalculation: {
+									...(inline && { searchOnly: true as const }),
+									// Core never opens this instance. Even compiling the missing
+									// roster into the local SQL read would stop both rows.
+									expression: inline
+										? ifExpr(eq(literal(1), literal(1)), term(name), size)
+										: ifExpr(eq(literal(1), literal(0)), size, term(name)),
+								},
+							},
+							{
+								...calculatedColumn(detail, "Visit", term(literal("Unused")), {
+									notOnList: true,
+									visibleInList: false,
+								}),
+								searchResultCalculation: {
+									// Ben's Details would fail. His list row must still open.
+									expression: ifExpr(
+										zoe,
+										concat(term(literal("Visit ")), term(name)),
+										{
+											kind: "call",
+											fn: "count-selected",
+											args: [term(literal(5))],
+										},
+									),
+								},
+							},
+						],
+						listColumnOrder: [rank, row, detail],
+						detailColumnOrder: [rank, row, detail],
+						searchInputs: [
+							simpleSearchInputDef(prompt, "name", "Name", "text", "case_name"),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+			],
+		});
+		// An Advanced form chooses a restored case without running the
+		// Search that supplies this same list on a Basic entry.
+		const doc = inline
+			? editDoc(base, (draft) => {
+					draft.modules[draft.moduleOrder[0]].heldKind = "advanced";
+				})
+			: base;
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		const [moduleUuid] = verdict.nextDoc.moduleOrder;
+		await h.seedProjectMember(ACTOR, PROJECT, "owner");
+		await h.seedAppWithBlueprint(verdict.nextDoc, {
+			id: APP,
+			owner: ACTOR,
+			projectId: PROJECT,
+		});
+		const saved = await setPreviewSearchSettings(
+			{ appId: APP, projectId: PROJECT },
+			ACTOR,
+			LOCAL,
+			"0",
+			{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+		);
+		if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+		const scope = { appId: APP, projectId: PROJECT, actorUserId: ACTOR };
+		let current = await startAppTest(scope, {
+			requestId: "roster-start",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Check local priorities before running Search",
+				platform,
+				searchTarget: LOCAL,
+				scenario: {
+					records: [
+						{ id: "ben", caseType: "patient", name: "Ben" },
+						{ id: "zoe", caseType: "patient", name: "Zoe" },
+					],
+				},
+			},
+		});
+		const step = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				expectedStep: current.step,
+				requestId: `roster-step-${current.step}`,
+				action,
+			});
+			return current.observation;
+		};
+		try {
+			if (platform === "android") await step({ kind: "continue" });
+			const list = await step({ kind: "menu", moduleUuid });
+			expect(list).toMatchObject({
+				screen: "browse",
+				results: {
+					rows: [
+						{ case_id: "zoe", calculated: { [rank]: "A", [row]: "Zoe" } },
+						{ case_id: "ben", calculated: { [rank]: "Z", [row]: "Ben" } },
+					],
+				},
+			});
+			expect(list).not.toHaveProperty([
+				"results",
+				"rows",
+				"0",
+				"calculated",
+				detail,
+			]);
+			expect(await step({ kind: "select", caseIds: ["zoe"] })).toMatchObject({
+				screen: "details",
+				record: {
+					calculated: { [rank]: "A", [row]: "Zoe", [detail]: "Visit Zoe" },
+				},
+			});
+		} finally {
+			await step({ kind: "finish" });
+		}
+	},
+	15_000,
+);
+
 const detailVariants = [
 	"submitted answer",
+	"a count of returned records in an app on both platforms",
+	"a Results-only count on Android",
+	"Android Search bindings",
+	"a paged Android companion lookup",
 	"a calculation using two submitted fields with a value",
 	"a calculation using two submitted fields with an explicit blank",
 	"submitted hidden Text value",
@@ -1705,13 +1908,64 @@ const detailVariants = [
 	"a Results-only checkbox answer",
 ] as const;
 it.each(detailVariants)(
-	"restores standalone Details with %s",
+	"restores Search Details with %s",
 	{ timeout: 15_000 },
-	testStandaloneDetails,
+	testSearchDetails,
 );
 
-async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
+const rosterSort = testUuid("companion-roster-order");
+const rosterDisplay = testUuid("companion-roster-display");
+
+function companionRosterColumns() {
+	const name = prop("patient", "case_name");
+	const names: Expression = {
+		kind: "call",
+		fn: "join",
+		args: [
+			term(literal(" | ")),
+			{
+				kind: "project",
+				of: { kind: "cases", source: "search-results", where: [] },
+				value: name,
+			},
+		],
+	};
+	// The first visible field supplies the list order. Put Person 4 first
+	// in the unfiltered list, independently of the companion's ranking.
+	return [
+		{
+			...calculatedColumn(rosterSort, "Priority", term(literal("Local"))),
+			searchResultCalculation: {
+				expression: concat(
+					ifExpr(
+						eq(name, literal("Person 4")),
+						term(literal("First ")),
+						term(literal("Other ")),
+					),
+					term(name),
+					term(literal(" / ")),
+					names,
+				),
+			},
+		},
+		{
+			...calculatedColumn(rosterDisplay, "Roster", term(literal("Local list"))),
+			searchResultCalculation: {
+				expression: concat(names, term(literal(" / ")), term(name)),
+			},
+		},
+	];
+}
+
+async function testSearchDetails(branch: (typeof detailVariants)[number]) {
 	const fixed = branch === "fixed text";
+	const androidList = branch === "a Results-only count on Android";
+	const androidBindings = branch === "Android Search bindings";
+	const companion = branch === "a paged Android companion lookup";
+	const returned =
+		androidList ||
+		companion ||
+		branch === "a count of returned records in an app on both platforms";
 	const compound = branch.startsWith(
 		"a calculation using two submitted fields",
 	);
@@ -1814,7 +2068,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const columnUuid = testUuid("standalone-detail-column");
 	const districtUuid = testUuid("standalone-detail-district");
 	const district = term(searchInput(districtUuid));
-	const resultCalculation = concat(
+	const submittedCalculation = concat(
 		term(prop("patient", "case_name")),
 		term(literal(" / ")),
 		{ kind: "call", fn: "string", args: [term(searchInput(inputUuid))] },
@@ -1825,29 +2079,46 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 			term(literal("any district")),
 		),
 	);
-	const shown = (isAnswered: boolean) =>
-		compound
-			? isAnswered
-				? explicitBlank
-					? "Asha / Asha / "
-					: "Asha / Asha / north"
-				: "Asha /  / any district"
-			: fixed || !isAnswered
-				? "entered=[]"
-				: `entered=[${submitted}]`;
+	// Search returns two matches but only offers one on this page. This
+	// calculation reads neither the submitted name nor the local row.
+	const calculation = androidBindings
+		? ifExpr(
+				eq(prop("patient", "case_name"), literal("Asha")),
+				concat({ kind: "here" }, term(literal("|")), {
+					kind: "detail-language",
+				}),
+				count({ kind: "cases", source: "search-results", where: [] }),
+			)
+		: returned
+			? concat(
+					count({ kind: "cases", source: "search-results", where: [] }),
+					term(literal(" matches")),
+				)
+			: compound
+				? submittedCalculation
+				: undefined;
+	const shown = (isAnswered: boolean) => {
+		if (androidBindings) return "|en";
+		if (returned) return "2 matches";
+		if (compound) {
+			if (!isAnswered) return "Asha /  / any district";
+			return explicitBlank ? "Asha / Asha / " : "Asha / Asha / north";
+		}
+		return fixed || !isAnswered ? "entered=[]" : `entered=[${submitted}]`;
+	};
 	const column = {
 		...calculatedColumn(
 			columnUuid,
-			"Entered name",
-			term(literal(onList ? "" : "local row")),
+			returned ? "Matches" : "Entered name",
+			term(literal(onList && !androidList ? "" : "local row")),
 			onList
 				? { visibleInDetail: false }
-				: compound
+				: calculation
 					? {}
 					: { notOnList: true, visibleInList: false },
 		),
-		...(compound
-			? { searchResultCalculation: { expression: resultCalculation } }
+		...(calculation
+			? { searchResultCalculation: { expression: calculation } }
 			: {
 					searchResultDetail: fixed
 						? { text: "entered=[]" }
@@ -1857,8 +2128,16 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 				}),
 	};
 	const ordinaryList = caseListConfig([{ field: "case_name", header: "Name" }]);
+	const rosterColumns = companion ? companionRosterColumns() : [];
+	const rosterOrder = rosterColumns.map(({ uuid }) => uuid);
 	const fixture = buildDoc({
 		appId,
+		appSettings:
+			androidBindings || companion
+				? { ...NEW_APP_SETTINGS, runsOnlyOn: "android" }
+				: returned
+					? NEW_APP_SETTINGS
+					: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
 		caseTypes: [
 			{
 				name: "patient",
@@ -1874,11 +2153,31 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 				name: "Patients",
 				caseType: "patient",
 				...(onList ? {} : { caseListMenuItem: {} }),
-				caseSearchConfig: {},
+				// Android needs the response before it opens the list.
+				caseSearchConfig:
+					returned || androidBindings ? { formsReadSearch: true } : {},
 				caseListConfig: {
-					columns: [...ordinaryList.columns, column],
-					listColumnOrder: [...ordinaryList.listColumnOrder, columnUuid],
-					detailColumnOrder: [columnUuid, ...ordinaryList.detailColumnOrder],
+					columns: [...rosterColumns, ...ordinaryList.columns, column],
+					listColumnOrder: [
+						...rosterOrder,
+						...ordinaryList.listColumnOrder,
+						columnUuid,
+					],
+					detailColumnOrder: [
+						columnUuid,
+						...ordinaryList.detailColumnOrder,
+						...rosterOrder,
+					],
+					...(companion && {
+						deviceLookup: {
+							action: "org.example.MATCH",
+							label: "Match",
+							resultHeading: "Match",
+							resultProperty: "case_name",
+							extras: [{ name: "purpose", value: "Visit" }],
+							responses: ["match"],
+						},
+					}),
 					searchInputs: [
 						prompt,
 						...(compound
@@ -1906,7 +2205,6 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		],
 	});
 	const doc = editDoc(fixture, (draft) => {
-		draft.appSettings.runsOnlyOn = "web-apps" as const;
 		draft.localization = {
 			sourceLanguage: "eng" as const,
 			defaultLanguage: "eng" as const,
@@ -1957,7 +2255,9 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const moduleUuid = doc.moduleOrder[0];
 	const config = doc.modules[moduleUuid].caseListConfig;
 	const device = {
-		...webAppsDevice(),
+		...(androidList || androidBindings || companion
+			? androidDevice()
+			: webAppsDevice()),
 		searchConfiguration: { target: LOCAL, revision },
 	};
 	const request = {
@@ -1970,27 +2270,53 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		search: true,
 		page: { offset: 0, limit: 1 },
 	};
+	const countReceipts = async () =>
+		(
+			await sql<{
+				count: number;
+			}>`SELECT COUNT(*)::int AS count FROM form_opening_data
+			WHERE session_id = ${sessionId}`.execute(h.db())
+		).rows[0].count;
 	if (onList) {
+		const before = await countReceipts();
 		for (const [inputValues, expected] of [
-			[answers, submitted],
-			[{}, ""],
+			[answers, androidList ? "2 matches" : submitted],
+			[{}, androidList ? "2 matches" : ""],
 		] as const) {
-			expect(
-				await loadCasesAction({
-					...request,
-					searchSubmission: crypto.randomUUID(),
-					inputValues,
-				}),
-			).toMatchObject({
+			const result = await loadCasesAction({
+				...request,
+				...(!androidList && { searchSubmission: crypto.randomUUID() }),
+				inputValues,
+			});
+			expect(result).toMatchObject({
 				kind: "rows",
 				searchMatchCount: 2,
 				rows: [{ calculated: { [columnUuid]: expected } }],
 			});
+			expect(result).not.toHaveProperty("resultReceipt");
+			expect(result).not.toHaveProperty("resultDetailReceipt");
 		}
+		if (androidList) {
+			const keyed = await loadCasesAction({ ...request, caseIds: ["one"] });
+			expect(keyed).toMatchObject({
+				kind: "rows",
+				rows: [{ case_id: "one", calculated: { [columnUuid]: "local row" } }],
+			});
+		}
+		expect(await countReceipts()).toBe(before);
 		return;
 	}
 
-	const run = async (inputValues: Record<string, string>) => {
+	const fix = {
+		latitude: 40,
+		longitude: -74,
+		altitude: 12.349,
+		accuracy: 7.999,
+	};
+	const run = async (
+		inputValues: Record<string, string>,
+		viewerLocation?: typeof fix,
+	) => {
 		const submission = crypto.randomUUID();
 		const previewRun = crypto.randomUUID();
 		const runScope = { previewRun };
@@ -1999,24 +2325,40 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 			...runScope,
 			searchSubmission: submission,
 			inputValues,
+			viewerLocation,
 		});
 		expect(results).toMatchObject({ kind: "rows", searchMatchCount: 2 });
-		if (results.kind !== "rows" || !results.resultReceipt || !results.rows[0])
+		if (
+			results.kind !== "rows" ||
+			!results.resultDetailReceipt ||
+			!results.rows[0]
+		)
 			throw new Error("The Results page did not offer a signed case.");
 		expect(results.rows[0].calculated[columnUuid]).toBe(
-			compound ? shown(Object.keys(inputValues).length > 0) : "local row",
+			viewerLocation
+				? "40.0 -74.0 12.34 7.99|en"
+				: calculation
+					? shown(Object.keys(inputValues).length > 0)
+					: "local row",
 		);
 		return {
 			chosen: results.rows[0].case_id,
-			opening: { ...runScope, submission, receipt: results.resultReceipt },
+			resultReceipt: results.resultReceipt,
+			opening: {
+				...runScope,
+				submission,
+				receipt: results.resultDetailReceipt,
+			},
 		};
 	};
-	const answered = await run(answers);
-	const unanswered = await run({});
 	const reopen = (
 		caseId: string,
-		opening?: typeof answered.opening,
-		options: { includeHeld?: boolean; wireLanguage?: string } = {},
+		opening?: SearchResultDetailOpening,
+		options: {
+			includeHeld?: boolean;
+			wireLanguage?: string;
+			viewerLocation?: typeof fix;
+		} = {},
 	) =>
 		loadCaseDataAction(
 			appId,
@@ -2033,13 +2375,176 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 			request.blueprint,
 			moduleUuid,
 			false,
-			null,
+			options.viewerLocation ?? null,
 			{ ...device, appLanguage: options.wireLanguage ?? device.appLanguage },
 			{ [inputName]: date ? "2024-11-03" : "edited draft" },
-			undefined,
+			options.wireLanguage === "es" ? "spa" : "eng",
 			undefined,
 			opening,
 		);
+	if (companion) {
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic companion page");
+		await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
+			SELECT ${appId}, ${PROJECT}, 'person-' || n, 'patient', 'Person ' || n, 'open', ${actor}, '{}'::jsonb
+			FROM generate_series(3,60) AS n`.execute(h.db());
+		const lookup = config?.deviceLookup;
+		if (!lookup) throw new Error("The Search has no companion lookup.");
+		const previewRun = testUuid("android-companion-page");
+		const command = { kind: "search", module: moduleUuid } as const;
+		const frame = await androidCompanionListFrame(
+			...androidCompanionListFrameTexts(
+				moduleUuid,
+				undefined,
+				undefined,
+				lookup,
+				command,
+			),
+		);
+		const reply = async (keys: string[]) => {
+			const callout = await createAndroidPreviewCallout(
+				{
+					appId,
+					projectId: PROJECT,
+					actorId: actor,
+					sessionId,
+					previewRun,
+					frame,
+				},
+				{
+					kind: "case-list",
+					protocol: ANDROID_COMPANION_VERSION,
+					action: lookup.action,
+					extras: [["purpose", "Visit"]],
+					responseKeys: lookup.responses,
+				},
+				moduleUuid,
+			);
+			const claim = await claimAndroidPreviewCallout(callout.claim);
+			if (!claim) throw new Error("The companion could not claim the lookup.");
+			expect(
+				await completeAndroidPreviewCallout(claim.reply, {
+					kind: "case-list",
+					matches: keys.map((key, rank) => ({
+						key,
+						strength: rank === 0 ? "strong" : rank === 1 ? "medium" : "weak",
+					})),
+				}),
+			).toBe(true);
+			return callout.id;
+		};
+		const submission = crypto.randomUUID();
+		const search = {
+			...request,
+			previewRun,
+			searchSubmission: submission,
+			inputValues: {},
+		};
+		// The inline Search still supplies a form. An empty companion
+		// page cannot authorize Details for any of the returned cases.
+		const before = await countReceipts();
+		const empty = await loadCasesAction({
+			...search,
+			androidLookupCommand: command,
+			androidLookupReceipt: await reply(["Absent"]),
+			androidLookupDisplay: "matches",
+		});
+		expect(empty).toMatchObject({ kind: "empty" });
+		expect(empty).toHaveProperty("resultReceipt", expect.any(String));
+		expect(empty).not.toHaveProperty("resultDetailReceipt");
+		expect(await countReceipts()).toBe(before + 1);
+
+		// The companion orders three matches. Only the second is on the page.
+		const ranked = {
+			...search,
+			androidLookupCommand: command,
+			androidLookupReceipt: await reply(["Person 60", "Person 4", "Person 30"]),
+		};
+		const page = await loadCasesAction({
+			...ranked,
+			androidLookupDisplay: "matches",
+			page: { offset: 1, limit: 1 },
+		});
+		if (
+			page.kind !== "rows" ||
+			!page.resultDetailReceipt ||
+			!page.resultReceipt
+		)
+			throw new Error(JSON.stringify(page));
+		// The form has an independent read of the original Search order.
+		// Include both copies of Asha and every name outside the three matches.
+		const kept = await loadSearchResultsSnapshotAction({
+			...search,
+			resultReceipt: page.resultReceipt,
+		});
+		if (kept.kind !== "data") throw new Error(JSON.stringify(kept));
+		const names = kept.snapshot.rows.map((row) => row.case_name);
+		expect([...names].sort()).toEqual(
+			[
+				"Asha",
+				"Asha",
+				...Array.from({ length: 58 }, (_, i) => `Person ${i + 3}`),
+			].sort(),
+		);
+		const roster = names.join(" | ");
+		expect(roster.length).toBeGreaterThan(128);
+		const cells = {
+			[columnUuid]: "60 matches",
+			[rosterSort]: `First Person 4 / ${roster}`,
+			[rosterDisplay]: `${roster} / Person 4`,
+		};
+		const visible = {
+			case_id: "person-4",
+			calculated: { ...cells, "android-callout-strength": "medium" },
+		};
+		expect(page).toMatchObject({
+			totalCount: 3,
+			pageOffset: 1,
+			searchMatchCount: 60,
+			rows: [visible],
+		});
+		expect(
+			await loadCasesAction({ ...ranked, androidLookupDisplay: "all" }),
+		).toMatchObject({ kind: "rows", totalCount: 60, rows: [visible] });
+		const opening = {
+			previewRun,
+			submission,
+			receipt: page.resultDetailReceipt,
+		};
+		const context = await resolveAuthorizedPreviewContext({
+			appId,
+			required: "view",
+			loadBlueprint: true,
+			device,
+		});
+		if (context.kind !== "ready") throw new Error("Missing companion session.");
+		const details = await readKeptSearchResultDetailFrame(
+			{ appId, moduleUuid, caseType: "patient", previewRun, submission },
+			context,
+			opening.receipt,
+			"person-4",
+		);
+		expect(details?.visibleCaseIds).toEqual(["person-4"]);
+		expect(details?.resultInstanceReceipt).toBe(page.resultReceipt);
+		// Details must still read the original roster after a case changes
+		// outside both this page and the companion's matches.
+		await store.update({
+			appId,
+			caseId: "person-3",
+			patch: { case_name: "Renamed after Search" },
+		});
+		expect(await reopen("person-4", opening)).toMatchObject({
+			kind: "row",
+			row: { case_id: "person-4", calculated: cells },
+		});
+		for (const id of ["person-60", "person-30", "person-3"]) {
+			expect(await reopen(id, opening)).toMatchObject({ kind: "error" });
+		}
+		return;
+	}
+	const answered = await run(answers, androidBindings ? fix : undefined);
+	const unanswered = await run({});
 	expect(await reopen(answered.chosen, answered.opening)).toMatchObject({
 		kind: "row",
 		row: {
@@ -2049,16 +2554,47 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		},
 	});
 
-	expect(
-		await reopen(answered.chosen, answered.opening, { wireLanguage: "es" }),
-	).toMatchObject({
+	if (androidBindings) {
+		// Search keeps the row it offered even if that case changes later.
+		await store.update({
+			appId,
+			caseId: answered.chosen,
+			patch: { case_name: "Changed after Search" },
+		});
+	}
+	const translated = await reopen(answered.chosen, answered.opening, {
+		wireLanguage: "es",
+		...(androidBindings && { viewerLocation: { ...fix, latitude: 41 } }),
+	});
+	if (translated.kind !== "row") throw new Error(JSON.stringify(translated));
+	expect(translated).toMatchObject({
 		kind: "row",
 		row: {
+			case_name: "Asha",
 			calculated: {
-				[columnUuid]: shown(true),
+				[columnUuid]: androidBindings
+					? "41.0 -74.0 12.34 7.99|es"
+					: shown(true),
 			},
 		},
 	});
+	if (androidBindings) {
+		// Only Details can reopen this response after a language change.
+		const form = {
+			...request,
+			searchSubmission: answered.opening.submission,
+			resultReceipt: answered.resultReceipt,
+		};
+		expect(await loadSearchResultsSnapshotAction(form)).toMatchObject({
+			kind: "data",
+		});
+		expect(
+			await loadSearchResultsSnapshotAction({
+				...form,
+				device: { ...device, appLanguage: "es" },
+			}),
+		).toMatchObject({ kind: "invalid-search" });
+	}
 	expect(await reopen(unanswered.chosen, unanswered.opening)).toMatchObject({
 		kind: "row",
 		row: { calculated: { [columnUuid]: shown(false) } },
@@ -2071,7 +2607,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	).toMatchObject({ kind: "error" });
 	expect(await reopen(answered.chosen)).toMatchObject({
 		kind: "row",
-		row: { calculated: { [columnUuid]: "local row" } },
+		row: { calculated: { [columnUuid]: fixed ? "entered=[]" : "local row" } },
 	});
 	expect(
 		await reopen(answered.chosen === "one" ? "two" : "one", answered.opening),
@@ -2086,13 +2622,6 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	).toMatchObject({
 		kind: "error",
 	});
-	const countReceipts = async () =>
-		(
-			await sql<{
-				count: number;
-			}>`SELECT COUNT(*)::int AS count FROM form_opening_data
-			WHERE session_id = ${sessionId}`.execute(h.db())
-		).rows[0].count;
 	const beforeEmpty = await countReceipts();
 	expect(
 		await loadCasesAction({
@@ -2115,8 +2644,15 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 			: { [inputName]: date ? "2024-11-03" : "Nobody on this page" },
 	});
 	expect(empty).toMatchObject({ kind: "empty" });
-	expect(empty).not.toHaveProperty("resultReceipt");
-	expect(await countReceipts()).toBe(beforeEmpty);
+	expect(empty).not.toHaveProperty("resultDetailReceipt");
+	if (returned || androidBindings) {
+		// Only the inline form can reopen this empty response.
+		expect(empty).toHaveProperty("resultReceipt", expect.any(String));
+		expect(await countReceipts()).toBe(beforeEmpty + 1);
+	} else {
+		expect(empty).not.toHaveProperty("resultReceipt");
+		expect(await countReceipts()).toBe(beforeEmpty);
+	}
 
 	await sql`INSERT INTO parked_case_values
 		(app_id, case_id, case_type, property, original_value, reason)
@@ -2125,10 +2661,27 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	);
 	expect(
 		await reopen(answered.chosen, undefined, { includeHeld: true }),
-	).toMatchObject({ kind: "row" });
+	).toMatchObject({
+		kind: "row",
+		row: { case_name: androidBindings ? "Changed after Search" : "Asha" },
+	});
 	expect(
 		await reopen(answered.chosen, answered.opening, { includeHeld: true }),
 	).toEqual({ kind: "missing" });
+	if (androidBindings) {
+		// Expiring only the English response invalidates the Spanish Details.
+		await sql`UPDATE form_opening_data SET expires_at = now() - interval '1 second'
+			WHERE session_id = ${sessionId} AND content_sha256 = ${answered.resultReceipt}`.execute(
+			h.db(),
+		);
+		expect(
+			await reopen(answered.chosen, answered.opening, { wireLanguage: "es" }),
+		).toEqual({
+			kind: "error",
+			message:
+				"This Search result is no longer available. You can run Search again.",
+		});
+	}
 }
 
 it.each([

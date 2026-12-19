@@ -15,6 +15,7 @@ import {
 	isReadableCasePropertyName,
 	isWorkerCasePropertyName,
 } from "@/lib/domain/casePropertyName";
+import { caseListMemberOf } from "@/lib/domain/expression/context";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
 	formFieldPath,
@@ -2146,8 +2147,9 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		held: (doc, ref) => {
 			if (ref.entity !== "module" || ref.slot !== "case_list_mapping_condition")
 				return undefined;
-			const column = doc.modules[ref.uuid]?.caseListConfig?.columns.find(
-				(c) => c.uuid === ref.member.columnUuid,
+			const column = caseListMemberOf(
+				doc.modules[ref.uuid]?.caseListConfig?.columns,
+				ref.member.columnUuid,
 			);
 			return column?.kind === "image-map"
 				? C["mapping-image-condition"].entry
@@ -2247,8 +2249,9 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 	search_input_default: {
 		held(doc, ref, bound) {
 			if (ref.entity === "module" && ref.slot === "search_input_default") {
-				const input = doc.modules[ref.uuid]?.caseListConfig?.searchInputs.find(
-					(candidate) => candidate.uuid === ref.member.searchInputUuid,
+				const input = caseListMemberOf(
+					doc.modules[ref.uuid]?.caseListConfig?.searchInputs,
+					ref.member.searchInputUuid,
 				);
 				if (input?.kind !== "hidden" && input?.type === "date-range")
 					return C["default-value-on-a-date-range-input"].entry;

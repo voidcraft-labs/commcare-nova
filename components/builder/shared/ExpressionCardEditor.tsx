@@ -43,15 +43,13 @@
 import { useCallback, useMemo } from "react";
 import { useBuilderLookupCatalog } from "@/components/builder/lookup/catalogContext";
 import { useValidityPropagator } from "@/components/builder/shared/useInnerValidityShadow";
-import {
-	expressionEditVerdict,
-	type PredicateEditVerdict,
-} from "@/lib/doc/hooks/predicateVerdicts";
+import type { CandidateEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
 import type { CaseType, UserProperty } from "@/lib/domain";
 import {
 	ANY_CONSTRAINT,
 	type Expression,
 	type ExpressionContext,
+	outputSlotConstraint,
 	type SlotConstraint,
 } from "@/lib/domain/expression";
 import { buildValidityIndex, PredicateEditProvider } from "./editorContext";
@@ -60,9 +58,14 @@ import { expressionEditorErrors } from "./expressionEditorValidity";
 import type { EditorFormFieldDecl } from "./formFieldPresentation";
 import type { EditorLookupTableDecl } from "./lookupTablePresentation";
 import { ROOT_PATH } from "./path";
+import { InlineError } from "./primitives/CardShell";
 import { ExpressionPicker } from "./primitives/ExpressionPicker";
-import { replaceExpressionNodeAtPath } from "./ruleNavigation";
 import type { EditorSearchInputDecl } from "./searchInputPresentation";
+import { useExpressionEdit } from "./useExpressionEdit";
+import {
+	workbenchExpressionAdmission,
+	workbenchRuleAdmission,
+} from "./workbenchAdmission";
 
 interface ExpressionCardEditorProps {
 	readonly expressionContext: ExpressionContext;
@@ -104,10 +107,7 @@ interface ExpressionCardEditorProps {
 	 */
 	readonly constraint?: SlotConstraint;
 	/** Optional whole-candidate admission owned by the mounting surface. */
-	readonly candidateEditVerdict?: (
-		candidate: Expression,
-		context: ExpressionContext,
-	) => PredicateEditVerdict;
+	readonly candidateEditVerdict?: CandidateEditVerdict;
 	/**
 	 * Surfaces the boolean validity verdict to the parent on every
 	 * onChange. The editor authors valid by construction: no sequence
@@ -152,33 +152,35 @@ export function ExpressionCardEditor({
 	// backstop: the kind menu + value sources only offer admissible
 	// values, but a checker-invalid in-memory draft still surfaces it.
 	const errors = useMemo(
-		() => expressionEditorErrors(value, expressionContext, constraint),
-		[value, expressionContext, constraint],
+		() =>
+			expressionEditorErrors(
+				value,
+				expressionContext,
+				constraint,
+				candidateEditVerdict,
+			),
+		[value, expressionContext, constraint, candidateEditVerdict],
 	);
 
 	const validityIndex = useMemo(() => buildValidityIndex(errors), [errors]);
 	const admitRuntimeExpression = useCallback(
-		(path: readonly (string | number)[], next: Expression) => {
-			const candidate = replaceExpressionNodeAtPath(value, path, {
-				family: "expression",
-				value: next,
-			});
-			const verdict = expressionEditVerdict(candidate, expressionContext);
-			const surfaceVerdict = verdict.ok
-				? candidateEditVerdict?.(candidate, expressionContext)
-				: undefined;
-			const finalVerdict = verdict.ok ? surfaceVerdict : verdict;
-			return finalVerdict === undefined || finalVerdict.ok
-				? ({ admitted: true } as const)
-				: ({
-						admitted: false,
-						reason: finalVerdict.reason,
-						...(finalVerdict.platform !== undefined && {
-							platform: finalVerdict.platform,
-						}),
-					} as const);
-		},
+		(path: readonly (string | number)[], next: Expression) =>
+			workbenchExpressionAdmission(
+				value,
+				path,
+				next,
+				expressionContext,
+				candidateEditVerdict,
+			),
 		[value, expressionContext, candidateEditVerdict],
+	);
+	// Some cards emit a complete edit directly, without a picker offer.
+	// Keep the mounting surface's verdict on that path as well.
+	const edit = useExpressionEdit(
+		value,
+		(next) =>
+			candidateEditVerdict &&
+			workbenchRuleAdmission(next, expressionContext, candidateEditVerdict),
 	);
 
 	// Standardized parent-validity propagation: fires on mount + on
@@ -204,10 +206,17 @@ export function ExpressionCardEditor({
 		>
 			<ExpressionPicker
 				value={value}
-				onChange={onChange}
+				onChange={
+					candidateEditVerdict
+						? (next) => {
+								if (edit.allows(next)) onChange(next);
+							}
+						: onChange
+				}
 				path={ROOT_PATH}
-				constraint={constraint}
+				constraint={outputSlotConstraint(expressionContext, constraint)}
 			/>
+			{candidateEditVerdict && <InlineError errors={edit.errors} />}
 		</PredicateEditProvider>
 	);
 }

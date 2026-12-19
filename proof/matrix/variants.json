@@ -7689,6 +7689,104 @@
 		]
 	},
 	{
+		"id": "hq-case-lists/calculated-column-mixed-arithmetic",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		"standing": "not-yet",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "if(case_name = 'Ada', 2, 'pending') + 1",
+				"header": {
+					"en": "Code"
+				},
+				"format": "plain",
+				"useXpathExpression": true
+			}
+		}
+	},
+	{
+		"id": "hq-case-lists/calculated-column-mixed-display",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "if(case_name = 'Bea', '02', 2)",
+				"header": {
+					"en": "Code"
+				},
+				"format": "plain",
+				"useXpathExpression": true
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/5/expression/then/term/value",
+				"value": "02"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/5/expression/else/term/value",
+				"value": 2
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/filter-selects-by-number-or-text",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "if(case_name = 'Bea', '02', 2)"
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/filter/then/term/value",
+				"value": "02"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/filter/else/term/value",
+				"value": 2
+			}
+		]
+	},
+	{
 		"id": "hq-case-lists/calculated-column-counts-each-case-s-saved-values",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
@@ -55118,6 +55216,101 @@
 				],
 				"pointer": "/caseListConfig/columns/2/expression/term/value",
 				"value": "Unsearched case"
+			}
+		]
+	},
+	{
+		"id": "hq-search/standalone-search-result-calculation-mixed-values",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/standalone-search-result-calculation",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"change": {
+			"op": "named",
+			"name": "search_result_with_mixed_values"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/expression/term/property",
+				"value": "case_name"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/searchResultCalculation/expression/else/term/value",
+				"value": 2
+			}
+		]
+	},
+	{
+		"id": "hq-search/standalone-search-result-calculation-hidden-action",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		"standing": "not-yet",
+		"place": { "kind": "case-list", "menu": 0, "name": "Clients" },
+		"change": { "op": "named", "name": "search_result_with_hidden_action" }
+	},
+	{
+		"id": "hq-search/standalone-search-result-calculation-unreachable-answer",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/standalone-search-result-calculation",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"change": {
+			"op": "named",
+			"name": "search_result_with_unreachable_answer"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/searchResultCalculation/expression/cond/right/term/value",
+				"value": 0
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/searchResultCalculation/expression/else/term/property",
+				"value": "case_name"
+			}
+		]
+	},
+	{
+		"id": "hq-search/standalone-search-result-calculation-no-local-value",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/standalone-search-result-calculation",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"change": { "op": "named", "name": "search_result_without_local_value" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/searchResultCalculation/searchOnly",
+				"value": true
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/2/searchResultCalculation/searchOnly",
+				"value": true
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/searchResultCalculation/expression/else/term/value",
+				"value": 2
+			}
+		]
+	},
+	{
+		"id": "hq-search/standalone-search-result-calculation-fixed-guard",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/standalone-search-result-calculation",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"change": { "op": "named", "name": "search_result_with_fixed_guard" },
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/searchResultCalculation/expression/cond/left/term/value",
+				"value": 1
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/1/searchResultCalculation/expression/else/term/value",
+				"value": 2
 			}
 		]
 	},

@@ -13,6 +13,12 @@
 import { useContext } from "react";
 import { BlueprintAuthoringLanguageContext } from "@/lib/doc/authoringLanguageContext";
 import {
+	type ColumnSearchPlacement,
+	editorSearchPlacements,
+} from "@/lib/doc/commitVerdicts";
+import {
+	type BlueprintDoc,
+	type Column,
 	type Field,
 	type Form,
 	type Module,
@@ -23,10 +29,42 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
-import { useBlueprintDocEq } from "./useBlueprintDoc";
+import { activeInlineSearch } from "@/lib/domain/platformUses";
+import { searchResultPlacement } from "@/lib/domain/searchResultDetail";
+import { useBlueprintDocEq, useBlueprintDocShallow } from "./useBlueprintDoc";
+
+export type { ColumnSearchPlacement };
 
 function sameEntity<T>(left: T | undefined, right: T | undefined): boolean {
 	return left === right || JSON.stringify(left) === JSON.stringify(right);
+}
+
+/** A Basic form can use this menu's Search while an Advanced choice
+ * reaches the same column from restored cases. Check the display menu
+ * even when it lists another menu's forms. */
+export function columnSearchPlacement(
+	doc: BlueprintDoc,
+	uuid: Uuid | undefined,
+	column: Column,
+): ColumnSearchPlacement {
+	const menu =
+		uuid === undefined ? undefined : menuWithInheritedCaseSettings(doc, uuid);
+	return {
+		...searchResultPlacement(menu, column),
+		activeInlineSearch: !!menu && activeInlineSearch(doc, menu.uuid),
+		...(menu
+			? editorSearchPlacements(doc, menu, column)
+			: { opensWithoutInlineSearch: false }),
+	};
+}
+
+export function useColumnSearchPlacement(
+	uuid: Uuid | undefined,
+	column: Column,
+) {
+	return useBlueprintDocShallow((doc) =>
+		columnSearchPlacement(doc, uuid, column),
+	);
 }
 
 export function useModule(uuid: Uuid | undefined): Module | undefined {

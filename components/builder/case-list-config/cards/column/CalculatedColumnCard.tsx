@@ -36,28 +36,79 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { deepEqual } from "@/lib/doc/deepEqual";
-import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
+import {
+	columnExpressionOptions,
+	expressionEditVerdict,
+	translatedDistanceBlocked,
+} from "@/lib/doc/hooks/predicateVerdicts";
 import { useModule } from "@/lib/doc/hooks/useEntity";
 import type { Column } from "@/lib/domain";
 import {
 	type Expression,
 	literal,
+	prop,
 	term,
 	walkExpressionNodes,
 } from "@/lib/domain/expression";
+import { readsRestoredCaseCount } from "@/lib/domain/expression/ruleSets";
 import {
-	resolveSearchResultDetailText,
+	canonicalSearchAnswerColumn,
 	searchResultCalculationCanRun,
 } from "@/lib/domain/searchResultDetail";
 import { asUuid } from "@/lib/domain/uuid";
 import type { ColumnEditContext } from "../../columnEditorSchemas";
-import { deriveSearchInputDecl } from "../../searchInputResolution";
+import {
+	deriveSearchInputDecl,
+	searchInputDecls,
+} from "../../searchInputResolution";
 
 interface CalculatedColumnCardProps {
 	readonly value: Extract<Column, { kind: "calculated" }>;
 	readonly onChange: (next: Column) => void;
 	readonly ctx: ColumnEditContext;
 	readonly errors?: readonly string[];
+}
+
+/** The same formula can be valid on the worker's case and unavailable on
+ * a Search result. Check the expression in the slot that would run it. */
+function calculationIssue(
+	column: CalculatedColumnCardProps["value"],
+	ctx: ColumnEditContext,
+) {
+	const result = column.searchResultCalculation;
+	const context = ctx.expressionContextForColumn?.(
+		column,
+		result && "search-result",
+	);
+	if (!context || !ctx.searchPlacement)
+		return "This field is no longer available.";
+	const { candidateEditVerdict } = columnExpressionOptions(
+		column,
+		ctx.searchPlacement,
+		ctx.needsRawField,
+	);
+	const verdict = expressionEditVerdict(
+		result?.expression ?? column.expression,
+		context,
+		candidateEditVerdict,
+	);
+	return verdict.ok ? undefined : verdict.reason;
+}
+
+function savedAlternativeIssue(
+	column: CalculatedColumnCardProps["value"],
+	ctx: ColumnEditContext,
+) {
+	// A Search menu cannot activate a restored count. An inline prompt
+	// alone would put a Search-only calculation straight back on the column.
+	if (readsRestoredCaseCount(column.expression))
+		return "This alternative counts cases on the device. You can use a property of the selected case before removing the Search calculation.";
+	if (
+		ctx.searchPlacement &&
+		canonicalSearchAnswerColumn(ctx.searchPlacement, column)
+	)
+		return "This alternative uses a Search answer. You can use a case property instead before removing the Search calculation.";
+	return calculationIssue(column, ctx);
 }
 
 /**
@@ -74,29 +125,48 @@ export function CalculatedColumnCard({
 	onChange,
 	ctx,
 }: CalculatedColumnCardProps) {
-	const appSettings = useAppSettings();
 	const module = useModule(ctx.moduleUuid);
+	const expressionOptions = columnExpressionOptions(
+		value,
+		ctx.searchPlacement,
+		ctx.needsRawField,
+	);
 	const searchResult = value.searchResultDetail;
 	const resultCalculation = value.searchResultCalculation;
-	const proposedResult = {
-		...value,
-		searchResultCalculation: { expression: value.expression },
+	// A sort or tile can put the inline Search formula in the ordinary
+	// column. Only the separate Results slot reads submitted request keys,
+	// including answers used solely to match a related record.
+	const prompts = (module?.caseListConfig?.searchInputs ?? []).filter(
+		(input) => input.kind !== "address",
+	);
+	const { searchResultCalculation: _savedResult, ...withoutResult } = value;
+	const restoreIssue = resultCalculation
+		? savedAlternativeIssue(withoutResult, ctx)
+		: ctx.searchPlacement?.columnPlacementIssue?.(withoutResult);
+	// The imported property spelling would override a new Results formula.
+	const { inlineResultProperty: _inlineResultProperty, ...ordinary } = value;
+	const offer = (calculation: NonNullable<typeof resultCalculation>) => {
+		const candidate = { ...ordinary, searchResultCalculation: calculation };
+		if (
+			!ctx.searchPlacement ||
+			!searchResultCalculationCanRun(ctx.searchPlacement, candidate) ||
+			calculationIssue(candidate, ctx)
+		)
+			return;
+		return candidate;
 	};
-	const canAddResultCalculation =
-		module &&
-		appSettings.runsOnlyOn === "web-apps" &&
-		searchResultCalculationCanRun(module, proposedResult);
-	const searchOnlyCalculation =
-		resultCalculation === undefined
-			? undefined
-			: { ...resultCalculation, searchOnly: true as const };
-	const canLimitToSearch =
-		module &&
-		searchOnlyCalculation &&
-		searchResultCalculationCanRun(module, {
-			...value,
-			searchResultCalculation: searchOnlyCalculation,
-		});
+	const proposed =
+		!resultCalculation && !restoreIssue
+			? (offer({ expression: value.expression }) ??
+				offer({ expression: term(prop(ctx.currentCaseType, "case_name")) }))
+			: undefined;
+	const toggled =
+		resultCalculation &&
+		offer(
+			resultCalculation.searchOnly
+				? { expression: resultCalculation.expression }
+				: { ...resultCalculation, searchOnly: true },
+		);
 	const searchPrompt =
 		searchResult && "prefix" in searchResult ? searchResult : undefined;
 	const boundPromptUuid =
@@ -115,21 +185,21 @@ export function CalculatedColumnCard({
 		value.visibleInList === false
 			? { ...value, notOnList: true as const }
 			: value;
+	const canShow = (branch: NonNullable<typeof searchResult>) =>
+		ctx.searchPlacement?.resultTextAvailable?.({
+			...detailColumn,
+			searchResultDetail: branch,
+		});
 	const offered = (module?.caseListConfig?.searchInputs ?? []).filter(
 		(prompt) =>
-			module &&
-			resolveSearchResultDetailText({ appSettings }, module, detailColumn, {
+			canShow({
 				inputUuid: prompt.uuid,
 				prefix: searchPrompt?.prefix ?? "",
 				suffix: searchPrompt?.suffix ?? "",
 				...(onList && { onList: true }),
 			}),
 	);
-	const canSetResultText =
-		module &&
-		resolveSearchResultDetailText({ appSettings }, module, detailColumn, {
-			text: resultText ?? "",
-		}) !== undefined;
+	const canSetResultText = canShow({ text: resultText ?? "" });
 	const selectedPrompt = offered.find(
 		(prompt) => prompt.uuid === boundPromptUuid,
 	);
@@ -141,13 +211,13 @@ export function CalculatedColumnCard({
 			: undefined;
 	const usesDefaultHeader = value.header.trim() === "";
 	const setHeader = (header: string) => onChange({ ...value, header });
-	const { inlineResultProperty: _inlineResultProperty, ...ordinary } = value;
 	const setExpression = (expression: Expression) =>
 		onChange({
 			...(deepEqual(expression, value.expression) ? value : ordinary),
 			expression,
 		});
 	const { showAs, texts, ...plain } = ordinary;
+	const translated = { ...plain, texts: [] };
 	const used = new Set<string>();
 	for (const calculation of [value.expression, resultCalculation?.expression]) {
 		if (!calculation) continue;
@@ -165,11 +235,14 @@ export function CalculatedColumnCard({
 					options={[
 						{ value: "plain", label: "Plain text" },
 						{ value: "formatted-text", label: "Formatted text" },
-						{ value: "translated", label: "Translated text" },
+						...(translatedDistanceBlocked(translated, ctx.needsRawField) ||
+						ctx.searchPlacement?.columnPlacementIssue?.(translated)
+							? []
+							: [{ value: "translated" as const, label: "Translated text" }]),
 					]}
 					value={texts !== undefined ? "translated" : (showAs ?? "plain")}
 					onChange={(mode) => {
-						if (mode === "translated") onChange({ ...plain, texts: [] });
+						if (mode === "translated") onChange(translated);
 						else if (mode === "formatted-text")
 							onChange({ ...plain, showAs: mode });
 						else onChange(value.inlineResultProperty ? value : plain);
@@ -349,11 +422,19 @@ export function CalculatedColumnCard({
 									</>
 								)}
 								{!onList && (
-									<BlurCommitTextInput
-										ariaLabel="Text outside Search results"
-										value={localText ?? ""}
-										onCommit={(text) => setExpression(term(literal(text)))}
-									/>
+									<>
+										<div className={INSPECTOR_LABEL_CLS}>Saved alternative</div>
+										<BlurCommitTextInput
+											ariaLabel="Saved alternative"
+											value={localText ?? ""}
+											onCommit={(text) => setExpression(term(literal(text)))}
+										/>
+										<p className="text-xs text-nova-text-muted">
+											Choosing None restores this text.
+											{searchPrompt &&
+												" If the worker skips the prompt, only the text around the answer appears."}
+										</p>
+									</>
 								)}
 							</div>
 						)}
@@ -362,12 +443,19 @@ export function CalculatedColumnCard({
 			{searchResult === undefined && !resultCalculation?.searchOnly && (
 				<div className="space-y-3 rounded-lg border border-white/[0.04] bg-nova-deep/30 p-3.5">
 					<div className={INSPECTOR_LABEL_CLS}>
-						{resultCalculation ? "Calculation outside Search" : "Calculation"}
+						{resultCalculation ? "Saved alternative" : "Calculation"}
 					</div>
+					{resultCalculation && (
+						<p className="text-xs text-nova-text-muted">
+							CommCare uses the Search calculation even for local cases.
+							Removing the Search calculation restores this value.
+						</p>
+					)}
 					{ctx.moduleUuid === undefined ? (
 						<p role="status">This field is no longer available.</p>
 					) : (
 						<ExpressionSlotEditor
+							{...expressionOptions}
 							slot={{
 								entity: "module",
 								uuid: ctx.moduleUuid,
@@ -375,6 +463,11 @@ export function CalculatedColumnCard({
 								member: { columnUuid: value.uuid },
 							}}
 							candidate={{ entity: "column", value }}
+							knownInputs={
+								ctx.searchPlacement?.inlineSearch
+									? searchInputDecls(prompts)
+									: undefined
+							}
 							value={value.expression}
 							onChange={setExpression}
 							caseTypes={ctx.caseTypes}
@@ -384,14 +477,23 @@ export function CalculatedColumnCard({
 					)}
 				</div>
 			)}
-			{!resultCalculation && canAddResultCalculation && (
-				<Button
-					type="button"
-					variant="outline"
-					onClick={() => onChange(proposedResult)}
-				>
-					Add calculation for Search results
-				</Button>
+			{proposed && (
+				<>
+					{proposed.searchResultCalculation.expression !== value.expression && (
+						<p className="text-xs text-nova-text-muted">
+							Search can’t use the current calculation. The new calculation
+							starts with the case name, even for local cases. Your current
+							calculation stays in Saved alternative.
+						</p>
+					)}
+					<Button
+						type="button"
+						variant="outline"
+						onClick={() => onChange(proposed)}
+					>
+						Add calculation for Search results
+					</Button>
+				</>
 			)}
 			{resultCalculation && ctx.moduleUuid !== undefined && (
 				<div className="space-y-3 rounded-lg border border-white/[0.04] bg-nova-deep/30 p-3.5">
@@ -399,6 +501,7 @@ export function CalculatedColumnCard({
 						Calculation on Search results
 					</div>
 					<ExpressionSlotEditor
+						{...expressionOptions}
 						slot={{
 							entity: "module",
 							uuid: ctx.moduleUuid,
@@ -406,9 +509,7 @@ export function CalculatedColumnCard({
 							member: { columnUuid: value.uuid, branch: "search-result" },
 						}}
 						candidate={{ entity: "column", value }}
-						knownInputs={(module?.caseListConfig?.searchInputs ?? [])
-							.filter((input) => input.kind !== "address")
-							.map(deriveSearchInputDecl)}
+						knownInputs={prompts.map(deriveSearchInputDecl)}
 						value={resultCalculation.expression}
 						onChange={(expression) =>
 							onChange({
@@ -420,44 +521,28 @@ export function CalculatedColumnCard({
 						currentCaseType={ctx.currentCaseType}
 						userProperties={ctx.userProperties}
 					/>
-					{resultCalculation.searchOnly ? (
+					{toggled && (
 						<Button
 							type="button"
 							variant="outline"
-							onClick={() => {
-								const { searchOnly: _searchOnly, ...withFallback } =
-									resultCalculation;
-								onChange({ ...value, searchResultCalculation: withFallback });
-							}}
+							onClick={() => onChange(toggled)}
 						>
-							Add calculation outside Search
+							{resultCalculation.searchOnly
+								? "Include a saved alternative"
+								: "Publish only the Search calculation"}
 						</Button>
-					) : (
-						canLimitToSearch && (
-							<Button
-								type="button"
-								variant="outline"
-								onClick={() =>
-									onChange({
-										...value,
-										searchResultCalculation: searchOnlyCalculation,
-									})
-								}
-							>
-								Use only after Search
-							</Button>
-						)
 					)}
 					<Button
 						type="button"
 						variant="ghost"
-						onClick={() => {
-							const { searchResultCalculation: _removed, ...next } = value;
-							onChange(next);
-						}}
+						disabled={!!restoreIssue}
+						onClick={() => onChange(withoutResult)}
 					>
 						Remove Search calculation
 					</Button>
+					{restoreIssue && (
+						<p className="text-xs text-nova-text-muted">{restoreIssue}</p>
+					)}
 				</div>
 			)}
 		</div>

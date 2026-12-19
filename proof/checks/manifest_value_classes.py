@@ -59,7 +59,7 @@ from proof.checks.case_property_grammar import worker_name_ranges as _worker_nam
 from proof.checks.compare.app_strings import is_locale_file_key
 from proof.checks.compare.names import nova_name
 from proof.checks.xpath_tree import tree as core_xpath_tree
-from proof.observe.manifest import CSQL_HOLES, expression_tree, form_language_profiles, hashtag_tree
+from proof.observe.manifest import CSQL_HOLES, call_argument_spelling, expression_tree, form_language_profiles, hashtag_tree
 from proof.rules._xpath import spans as xpath_spans
 from proof.rules._xpath import tokens as xpath_tokens
 
@@ -1101,6 +1101,72 @@ class App:
         self.address_options = {}  # query.js option dictionaries observed for individual Search prompt paths
         self.lookup_fields = ()  # each verified project space's table tags and field names
         self.case_types = None  # the document's declared types, or the optional metadata a control retained
+
+    @cached_property
+    def advanced_restored_details(self):
+        """Details HQ attaches to Advanced selections over casedb, even for a list that normally runs a query."""
+        return _advanced_restored_details(self)
+
+    @cached_property
+    def sorted_calculations(self):
+        """Both occurrences of a Search column with its own positional sort."""
+        return {field for menu in self.modules if menu.get("search_config")
+                for field in _sorted_search_calculations(menu, self.records_tab_columns)}
+
+    @cached_property
+    def records_tab_columns(self):
+        """A Details tab with its own rows changes the context of just its span (Detail.get_tab_spans)."""
+        fields = set()
+        for menu in self.modules:
+            detail = (menu.get("case_details") or {}).get("long")
+            tabs = _tabs(detail)
+            if not any(tab.get("has_nodeset") for tab in tabs):
+                continue
+            columns = _columns(detail)
+            starts = {tab["starting_index"]: tab.get("has_nodeset") for tab in tabs
+                      if type(tab.get("starting_index")) is int and 0 <= tab["starting_index"] < len(columns)}
+            if len(starts) != len(tabs) or 0 not in starts:
+                # No reliable partition. Leave the detail undecided.
+                fields.update(map(id, columns))
+                continue
+            records = False
+            for index, column in enumerate(columns):
+                records = starts.get(index, records)
+                if records:
+                    fields.add(id(column))
+        return fields
+
+    @cached_property
+    def named_tile_fields(self):
+        """The fields a named Results tile displays or orders by, indexed once per physical detail."""
+        details = {}
+        for menu in self.modules:
+            detail = (menu.get("case_details") or {}).get("short") or {}
+            if detail.get("case_tile_template") == "icon_text_grid":
+                details[id(detail)] = _named_tile_fields(detail)
+        return details
+
+    @cached_property
+    def borrowed_tiles(self):
+        """A different selecting menu can have a query with the same wire name and unrelated answers."""
+        borrowed = set()
+        for menu in self.modules:
+            source, _ = _tile_sources(self, menu)
+            if source and source is not menu and source.get("case_type") == menu.get("case_type"):
+                borrowed.add(id(source))
+        return borrowed
+
+    @cached_property
+    def expanded_without_search(self):
+        """Only the selecting Basic menu's own inline query is available above its forms."""
+        owners = set()
+        for menu in self.modules:
+            _, expanded = _tile_sources(self, menu)
+            if expanded and (
+                menu is not expanded or menu.get("doc_type") == "AdvancedModule" or not _inline_search(menu)
+            ):
+                owners.add(id(expanded))
+        return owners
 
     @cached_property
     def detail_sources(self):
@@ -8830,6 +8896,312 @@ def inline_search_result_own_text_property(use, manifest):
     return canonical is not None and _shape(tree) == _shape(canonical)
 
 
+def _search_column_arms(tree):
+    """Return the Results and ordinary values, in that order, when the
+    decision separates zero rows from every positive integer row count.
+    A test of a particular nonzero count is a different calculation.
+    """
+    arms = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
+    if not arms:
+        return None
+    test, yes, no = arms
+    while negation := _call_of(test, "not", 1):
+        test, yes, no = negation[0], no, yes
+    if test[0] != "binary":
+        return None
+    _, op, left, right = test
+    count = expression_tree("count(current()/../../results)")
+    if right == count:
+        left, right = right, left
+        op = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}.get(op, op)
+    if left != count or right[0] != "number":
+        return None
+    threshold = right[1]
+    if op in ("=", "!=") and threshold == 0:
+        return (yes, no) if op == "!=" else (no, yes)
+    if op in (">", "<=") and 0 <= threshold < 1:
+        return (yes, no) if op == ">" else (no, yes)
+    if op in (">=", "<") and 0 < threshold <= 1:
+        return (yes, no) if op == ">=" else (no, yes)
+    return None
+
+
+def _search_column_syntax(node, *, source, answer_guard=None):
+    """Compare the parsed branches of a saved Search calculation. Keep the
+    path's root, steps and predicates, excluding its serialized spelling.
+    Core starts a relative read on the displayed case, so an initial
+    self step without a predicate names that same record.
+    """
+    def key(child):
+        return _search_column_syntax(child, source=source, answer_guard=answer_guard)
+
+    kind = node[0]
+    if kind == "path":
+        _, root, _, predicates, steps = node
+        start = 0
+        if root == "relative":
+            while start + 1 < len(steps) and steps[start] == ["self", "node()", 0]:
+                start += 1
+        return (kind, root, tuple(tuple(step) for step in steps[start:]),
+                tuple(key(predicate) for predicate in predicates))
+    if kind == "call":
+        name, args = node[1:]
+        # Only the Results branch equates the bare answer and the
+        # presence check Nova emits around that exact named answer.
+        if (answer_guard and name == "if" and len(args) == 3
+                and args[0] == answer_guard[0] and args[2] == ["text", ""]):
+            answer = args[1]
+            if (answer[:2] == ["path", answer_guard[1]]
+                    and answer[4] == [["child", "input", 0], ["child", "field", 1]]
+                    and len(answer[3]) == 2 and answer[3][1][:3] == ["binary", "=", answer_guard[2]]
+                    and answer[3][1][3][0] == "text"):
+                return key(answer)
+        if source and name == "cond" and len(args) == 3:
+            name = "if"
+        return kind, name, tuple(key(arg) for arg in args)
+    if kind == "negative":
+        return kind, key(node[1])
+    if kind == "binary":
+        return kind, node[1], key(node[2]), key(node[3])
+    return tuple(node)
+
+
+def _sorted_search_calculations(menu, records_tab_columns):
+    """A sort on the first visible field compensates for a hidden leading field.
+    An unsorted list writes that single ascending text rule with blanks first.
+    Pair the remaining positional rules with the same calculation in Details.
+    """
+    pair = menu.get("case_details") or {}
+    short = pair.get("short") or {}
+    search = menu["search_config"]
+    if short.get("case_tile_template") and not search.get("inline_search"):
+        return
+    columns = _columns(short)
+    # HQ keeps the final rule for each field. A separate calculated
+    # rule also prevents the list from using the default ordering.
+    sorts = {s.get("field"): s for s in _sorts(short) if isinstance(s.get("field"), str)}
+    fields = {c["field"] for c in columns if isinstance(c.get("field"), str)}
+    first = next((i for i, c in enumerate(columns) if _format(c) != "invisible"), 0)
+    positions = set()
+    for field, sort in sorts.items():
+        position = CALCULATED_SORT_FIELD.fullmatch(field)
+        # A literal field with this name wins over the positional spelling.
+        # A field can carry a second spelling of its own calculation.
+        # Only the independent rule has no field to join.
+        if not position or field in fields:
+            continue
+        index = position.group(1).lstrip("0") or "0"
+        if (len(sorts) == 1 and index == str(first) and first > 0
+                and sort.get("direction") != "descending" and sort.get("blanks") != "last"
+                and sort.get("type") not in ("int", "double", "date", "distance", "index")):
+            continue
+        positions.add(index)
+    if not positions:
+        return
+
+    def keys(column, *, source):
+        field = column.get("field")
+        if id(column) in records_tab_columns or not column.get("useXpathExpression") or not isinstance(field, str):
+            return
+        tree = expression_tree(field)
+        arms = _search_column_arms(tree)
+        # A standalone Search-only expression has no saved alternative.
+        # It can pair only with another Search-only expression. The inline
+        # answer-only form can instead remain an ordinary sorted column.
+        if not arms and (not tree or search.get("inline_search") or not any(
+                path[1] in {"instance:results", "instance:search-input:results"} for path in _paths(tree))):
+            return
+        labels = column.get("header") or {}
+        if not isinstance(labels, dict):
+            return
+        header = {language: text for language, text in labels.items() if text != ""}
+        behavior = column.get("optimization") if menu.get("show_case_list_optimization_options") else None
+        display = json.dumps([header, column.get("format", "plain"), behavior or None], sort_keys=True)
+        result, ordinary = arms or (tree, None)
+        saved = _search_column_syntax(ordinary, source=source) if ordinary is not None else None
+        # A short formula can print cond as if in Details. The reverse
+        # is not a printing rule. Results can also retain their spelling.
+        if next(_calls(result, "cond"), None) is not None:
+            spelling = call_argument_spelling(field, 1 if result is tree[2][1] else 2) if arms else field
+            if spelling is not None:
+                yield display, saved, spelling
+            if not source:
+                return
+        yield display, saved, _search_column_syntax(result, source=source, answer_guard=answer_guard)
+
+    # Match syntax, preserving text literals. Pair repeated fields in order
+    # so a sort on one copy leaves the next copy alone.
+    instance = "search-input:results"
+    if search.get("inline_search"):
+        instance += f":{search.get('instance_name') or 'inline'}"
+    answer_guard = (expression_tree(f"count(instance('{instance}')/input/field) > 0"),
+                    f"instance:{instance}", expression_tree("@name"))
+    copies = {}
+    details = _columns(pair.get("long"))
+    for i in reversed(range(len(details))):
+        for match in keys(details[i], source=False):
+            copies.setdefault(match, []).append(i)
+    for i, column in enumerate(columns):
+        matches = [copies[k] for k in keys(column, source=True) if copies.get(k)]
+        partner = min(matches, key=lambda group: group[-1]).pop() if matches else None
+        if str(i) in positions:
+            yield id(column)
+            if partner is not None:
+                yield id(details[partner])
+
+
+def _named_tile_fields(detail):
+    """CaseTileHelper._populate_sort_elements_in_detail attaches ordering to the displayed slots,
+    then appends undisplayed sort fields. With no sort elements, get_default_sort_elements orders
+    by column zero. A positional sort selects a field spelling, then lands on its first occurrence."""
+    columns = _columns(detail)
+    slots, first = {}, {}
+    for column in columns:
+        slot = column.get("case_tile_field")
+        if isinstance(slot, str) and slot in NAMED_TILE_FIELDS:
+            slots[slot] = id(column)
+        field = column.get("field")
+        if isinstance(field, str):
+            first.setdefault(field, id(column))
+    if slots.keys() != NAMED_TILE_FIELDS:
+        return None
+    kept = set(slots.values())
+    sorts = _sorts(detail)
+    if not sorts:
+        kept.add(id(columns[0]))
+    for sort in sorts:
+        field = sort.get("field")
+        if not isinstance(field, str) or not field:
+            continue
+        position = CALCULATED_SORT_FIELD.match(field)
+        if field not in first and position:
+            index = int(position.group(1))
+            if index >= len(columns):
+                return None
+            field = columns[index].get("field")
+        if isinstance(field, str) and field in first:
+            kept.add(first[field])
+    return kept
+
+
+def _tile_sources(app, menu):
+    """EntriesHelper.get_detail_persistent_attr and get_detail_inline_attr. A borrowed tile can
+    expand the selecting menu's own Details if its source has no long screen."""
+    short = (menu.get("case_details") or {}).get("short") or {}
+    source = short.get("persistent_case_tile_from_module")
+    other = app.modules_by_id.get(source) if isinstance(source, str) else None
+    pair = (other or {}).get("case_details") or {}
+    external = other if (pair.get("short") or {}).get("case_tile_template") else None
+    if short.get("pull_down_tile"):
+        if external and (pair.get("long") or {}).get("columns"):
+            return external, external
+        # The Case List editor keeps persistence on beside an external pull-down.
+        if short.get("case_tile_template") and (short.get("persist_tile_on_forms") or external):
+            return external, menu
+    return external, None
+
+
+def _advanced_restored_details(app):
+    """EntriesHelper.get_datum_meta_assertions_advanced selects the named list, otherwise the form's menu
+    for its own type or the first matching menu. Another load under this choice suppresses confirmation,
+    unless an open refers to it last (AdvancedFormActions._action_meta). An expansion replaces confirmation.
+    Read the actual choices once, not the instance declarations added by the XPath of a column itself.
+    """
+    by_type = {}
+    for menu in app.modules:
+        by_type.setdefault(menu.get("case_type"), menu)
+    opened = set()
+
+    def choice(menu, confirms):
+        if not menu:
+            return
+        opened.add((id(menu), "short"))
+        external, expanded = _tile_sources(app, menu)
+        if external:
+            opened.add((id(external), "short"))
+        if expanded:
+            opened.add((id(expanded), "long"))
+        elif confirms:
+            opened.add((id(menu), "long"))
+
+    for menu in app.modules:
+        if menu.get("doc_type") != "AdvancedModule":
+            continue
+        if (menu.get("case_list") or {}).get("show"):
+            choice(menu, True)
+        for form in _forms(menu):
+            loads, opens = _advanced_lists(form)
+            parents = {(load.get("case_index") or {}).get("tag") for load in loads}
+            parents.difference_update(index.get("tag") for action in opens for index in _indices(action, ()))
+            for load in loads:
+                if (load.get("auto_select") or {}).get("mode") or _from_fixture(load):
+                    continue
+                named, case = load.get("details_module"), load.get("case_type")
+                target = app.modules_by_id.get(named) if named else (
+                    menu if case == menu.get("case_type") else by_type.get(case)
+                )
+                choice(target, not load.get("case_tag") or load["case_tag"] not in parents)
+    return opened
+
+
+def _exact_search_integer(node):
+    """Only use numbers for which Core's double and this integer agree exactly."""
+    if node[0] == "number" and abs(node[1]) < 2**53 and float(node[1]).is_integer():
+        return int(node[1])
+    if node[0] == "negative":
+        value = _exact_search_integer(node[1])
+        return None if value is None else -value
+    if args := _call_of(node, "abs", 1):
+        value = _exact_search_integer(args[0])
+        return None if value is None else abs(value)
+    return None
+
+
+def _fixed_search_test(tree, *, on_case=False):
+    """Decide witnessed tests. A menu action has no current result row."""
+    def required_text(node):
+        return on_case and (_bare_read(node, "child") == "case_name"
+                            or _bare_read(node, "attribute") in {"case_id", "owner_id", "status", "case_type"})
+
+    if _call_of(tree, "true", 0) is not None:
+        return True
+    if _call_of(tree, "false", 0) is not None:
+        return False
+    if negated := _call_of(tree, "not", 1):
+        value = _fixed_search_test(negated[0], on_case=on_case)
+        return None if value is None else not value
+    for name, check in (("starts-with", str.startswith), ("ends-with", str.endswith), ("contains", str.__contains__)):
+        args = _call_of(tree, name, 2)
+        if args and all(arg[0] == "text" for arg in args):
+            return check(args[0][1], args[1][1])
+        if args and required_text(args[0]):
+            if args[0] == args[1] or (name != "starts-with" and args[1] == ["text", ""]):
+                return True
+            parts = args[1]
+            if (parts[:2] == ["call", "concat"] and len(parts[2]) >= 2
+                    and all(part == ["text", ""] for part in parts[2])):
+                return True
+    if tree and tree[0] == "binary" and tree[1] in ("=", "!="):
+        if required_text(tree[2]) and tree[2] == tree[3]:
+            return tree[1] == "="
+        left, right = map(_exact_search_integer, tree[2:])
+        if left is not None and right is not None:
+            return (left == right) == (tree[1] == "=")
+    return None
+
+
+def _search_action_visible(module):
+    """Core filters irrelevant actions before checking auto_launch. An inline query needs no action."""
+    if _inline_search(module):
+        return True
+    if module.get("put_in_root"):
+        return False
+    condition = (module.get("search_config") or {}).get("search_button_display_condition")
+    if condition is None or (isinstance(condition, str) and not condition.strip()):
+        return True
+    return _fixed_search_test(expression_tree(condition)) if isinstance(condition, str) else None
+
+
 def _standalone_result_detail_branch(use):
     """One long-only, plain column with the exact standalone Results guard."""
     at, detail, kind, module = _detail_of(use)
@@ -8842,7 +9214,6 @@ def _standalone_result_detail_branch(use):
         (at.nearest("Application") or {}).get("cloudcare_enabled") is not True
         or not isinstance(search, dict)
         or search.get("auto_launch") is not True
-        or search.get("default_search") is True
         or search.get("inline_search") is True
         or search.get("case_search_endpoint_id")
     ):
@@ -8889,17 +9260,25 @@ def _standalone_result_detail_prompt(use):
     return prompt_name, search
 
 
-def standalone_result_detail_text(use, manifest):
+def _standalone_prompt_class(use):
     source = _standalone_result_detail_prompt(use)
     if source is None:
-        return False
+        return None
     name, search = source
     prompts = [prompt for prompt in search.get("properties", ())
                if isinstance(prompt, dict) and prompt.get("name") == name]
-    if len(prompts) != 1:
-        return False
-    prompt = prompts[0]
-    return _result_prompt_exports_answer(prompt)
+    if not prompts:
+        return "unbound"
+    return "offered" if len(prompts) == 1 and _result_prompt_exports_answer(prompts[0]) else None
+
+
+def _standalone_prompt_available(use):
+    at, _, _, menu = _detail_of(use)
+    return _search_action_visible(menu) is True and id(menu) not in at.app.expanded_without_search
+
+
+def standalone_result_detail_text(use, manifest):
+    return _standalone_prompt_class(use) == "offered" and _standalone_prompt_available(use)
 
 
 def _result_prompt_exports_answer(prompt):
@@ -8951,7 +9330,7 @@ def _standalone_result_list_text(use, *, web_apps):
         (at.nearest("Application") or {}).get("cloudcare_enabled") is not web_apps
         or not isinstance(search, dict)
         or search.get("auto_launch") is not True
-        or search.get("default_search") is True
+        or (not web_apps and search.get("default_search") is True)
         or search.get("inline_search") is True
         or search.get("case_search_endpoint_id")
         or at.owner.get("format", "plain") != "plain"
@@ -8991,7 +9370,7 @@ def _standalone_result_list_text(use, *, web_apps):
 
 
 def standalone_result_list_text(use, manifest):
-    return _standalone_result_list_text(use, web_apps=True)
+    return _standalone_result_list_text(use, web_apps=True) and _search_action_visible(_detail_of(use)[3]) is True
 
 
 def standalone_result_list_without_web_apps(use, manifest):
@@ -9007,40 +9386,284 @@ def standalone_result_detail_fixed_text(use, manifest):
 
 
 def standalone_result_detail_without_prompt(use, manifest):
-    source = _standalone_result_detail_prompt(use)
-    if source is None:
-        return False
-    name, search = source
-    return not any(isinstance(prompt, dict) and prompt.get("name") == name for prompt in search.get("properties", ()))
+    return _standalone_prompt_class(use) == "unbound" and _standalone_prompt_available(use)
+
+
+def _column_property_type(declared):
+    """Integer and decimal branches share one numeric interpretation."""
+    return "number" if declared in ("int", "decimal") else declared or "text"
+
+
+def _column_property_name(node):
+    """A child of the displayed case, with or without a leading self step."""
+    if node[:2] != ["path", "relative"] or node[3] or not node[4]:
+        return None
+    *prefix, leaf = node[4]
+    if prefix in ([], [["self", "node()", 0]]) and _case_text_property_result_step(leaf):
+        return leaf[1]
+    return None
+
+
+def _clock_literal(node):
+    """A literal's spelling as a time of day (ruleSets.ts::literalShape)."""
+    return node[0] == "text" and re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?", node[1], re.ASCII) is not None
+
+
+def _column_choice_types(arms, yes, no):
+    """Only classify disagreement after accounting for literal branches.
+
+    A blank can stand for a missing value of the other arm's type.
+    A date, time or timestamp literal takes that type only beside a matching
+    typed value. The same spelling by itself is still a text label.
+    """
+    types = yes | no
+    if None in types:
+        return {None}
+    # Both kinds of choice agree with text, but not with one another.
+    if len(types) == 1 or types in ({"text", "single_select"}, {"text", "multi_select"}):
+        return yes
+    for branch, sibling in ((arms[1], no), (arms[2], yes)):
+        if branch == ["text", ""]:
+            return sibling
+        if sibling not in ({"date"}, {"datetime"}, {"time"}):
+            continue
+        if branch[:2] in (["call", "if"], ["call", "cond"]):
+            # A sibling can also supply a type to nested literals.
+            # Leave that structure undecided rather than infer a mismatch.
+            return {None}
+        if branch[0] != "text":
+            continue
+        value = branch[1]
+        if sibling == {"time"} and _clock_literal(branch):
+            return sibling
+        if sibling == {"date"} and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value, re.ASCII):
+            return sibling
+        if sibling == {"datetime"} and ISO_DATETIME_LITERAL.fullmatch(value):
+            # Extra precision has its own device refusal.
+            return {None} if re.search(r"\.\d{4}", value) else sibling
+    return types
+
+
+def case_row_alternatives(use):
+    """Classify a conditional over the row's name from its HQ expression.
+
+    In a detail template Core prints the selected object. In a nodeset
+    predicate Core tests that object directly. An arithmetic operand needs a
+    number on *both* paths. Leave unrecognized operands undecided.
+    """
+    at, detail, kind, module = _detail_of(use)
+    # Only a fully recognized column on a route that lacks its query is a
+    # placement refusal. An unknown formula is not evidence of that stop.
+    if (kind and at.key == "field" and module.get("search_config") and isinstance(at.value, str)
+            and "instance" in at.value):
+        placement = _search_calculation_placement(use)
+        if placement is False:
+            return "calculated-outside-value-expression"
+        if placement is True and detail.get("case_tile_template") == "custom":
+            return "calculated-lifting-into-value-expression"
+    if kind != "short" or not module.get("case_type") or not isinstance(at.value, str):
+        return None
+    is_filter = at.key == "filter" and at.owner is detail
+    if not is_filter and not (
+        at.key == "field" and at.owner.get("doc_type") == "DetailColumn"
+        and at.owner.get("useXpathExpression") is True and at.owner.get("format") == "plain"
+    ):
+        return None
+    tree = expression_tree(at.value)
+    if not tree:
+        return None
+
+    # Text.ensureCacheIsParsed, XPathConcatFunc and XPathStringFunc print
+    # the selected object. A guard or an arithmetic operand interrupts
+    # that chain even when a text conversion sits inside the operand.
+    mixed_positions = set()
+    properties = _case_properties(use)
+
+    def alternatives(node, displayed):
+        if node[0] in ("number", "text"):
+            return {node[0]}
+        if name := _column_property_name(node):
+            # A displayed alternative does not infer its neighbour's type.
+            # In an operand the other branch can supply a missing type, so
+            # the absence of a catalog entry cannot establish a mismatch.
+            if not displayed and name != "case_name" and not properties.get(name):
+                return {None}
+            return {_column_property_type(properties.get(name))}
+        if (node[:2] in (["binary", "="], ["binary", "!="]) and node[3][0] == "text"
+                and alternatives(node[2], False) in ({"text"}, {"single_select"})):
+            return {"boolean"}
+        if not is_filter and node[:2] == ["binary", "+"] and node[3][0] == "number":
+            values = alternatives(node[2], False)
+            if None not in values and "number" in values:
+                return {"number"}
+        if not is_filter and (_call_of(node, "string", 1)
+                              or (node[:2] == ["call", "concat"] and len(node[2]) >= 2)):
+            if all(None not in alternatives(arg, displayed) for arg in node[2]):
+                return {"text"}
+        arms = _call_of(node, "if", 3) or _call_of(node, "cond", 3)
+        if arms and alternatives(arms[0], False) == {"boolean"}:
+            values = _column_choice_types(arms, alternatives(arms[1], displayed), alternatives(arms[2], displayed))
+            if len(values) > 1:
+                mixed_positions.add("display" if displayed else "operand")
+            return values
+        return {None}
+
+    if None in alternatives(tree, True) or not mixed_positions:
+        return None
+    if "operand" in mixed_positions:
+        return None if is_filter else "calculated-outside-value-expression"
+    return "lifts-into-predicate" if is_filter else "calculated-lifting-into-value-expression"
 
 
 def search_result_calculation(use, manifest):
-    """Check the worker scope and the actual answer paths of a result calculation."""
+    """A custom tile uses an ordinary expression. A named tile's saved Search formula has its
+    own field claim even when editing will keep its answer in the ordinary calculation."""
+    return (_search_calculation_placement(use) is True
+            and _detail_of(use)[1].get("case_tile_template") != "custom")
+
+
+def _reads_search_response(node, instances):
+    """Reachable read of returned cases or submitted answers, or None for an undecided guard."""
+    def any_read(children):
+        found = False
+        for child in children:
+            value = _reads_search_response(child, instances)
+            if value is True:
+                return True
+            if value is None:
+                found = None
+        return found
+
+    def varies_by_case(test):
+        return (test[:2] in (["binary", "="], ["binary", "!="])
+                and _bare_read(test[2], "child") == "case_name" and test[3][0] == "text")
+
+    if node[0] == "path":
+        if node[1] in instances:
+            return True
+        return False if any_read(node[3]) is False else None
+    if node[0] == "negative":
+        return _reads_search_response(node[1], instances)
+    if node[0] == "binary":
+        _, op, left, right = node
+        if op not in ("and", "or"):
+            return any_read((left, right))
+        first = _reads_search_response(left, instances)
+        if first is not False:
+            return first
+        test = _fixed_search_test(left, on_case=True)
+        if test == (op == "or"):
+            return False
+        second = _reads_search_response(right, instances)
+        return second if test is not None or varies_by_case(left) or second is False else None
+    if node[0] == "call":
+        args = node[2]
+        if node[1] in ("if", "cond") and len(args) == 3:
+            first = _reads_search_response(args[0], instances)
+            if first is not False:
+                return first
+            test = _fixed_search_test(args[0], on_case=True)
+            if test is not None:
+                return _reads_search_response(args[1] if test else args[2], instances)
+            choices = any_read(args[1:])
+            return choices if varies_by_case(args[0]) or choices is False else None
+        return any_read(args)
+    return False
+
+
+@dataclass(frozen=True)
+class _ReturnedCasePath:
+    single: bool
+    property_type: str | None = None  # None for case nodes themselves.
+
+
+def _returned_case_path(node, case_types):
+    """Classify paths through the standalone query's case fixture.
+
+    Core contextualizes an unfiltered case step to the displayed row.
+    A predicate opens the collection, even true(). Only an ID match or
+    a final ordinal narrows it back to at most one property value.
+    """
+    if node[:2] != ["path", "instance:results"]:
+        return None
+    predicates, steps = node[3:]
+    if (len(steps) not in (2, 3) or steps[0] != ["child", "results", 0]
+            or steps[1] != ["child", "case", len(predicates) - 1] or predicates[:1] != [["text", "results"]]):
+        return None
+    single = len(predicates) == 1
+    for index, predicate in enumerate(predicates[1:], 1):
+        if predicate[0] == "number":
+            position = _exact_search_integer(predicate)
+            if index != len(predicates) - 1 or position is None or not 1 <= position <= 2_147_483_647:
+                return None
+            single = True
+            continue
+        if _call_of(predicate, "true", 0) is not None:
+            continue
+        if predicate[:2] not in (["binary", "="], ["binary", "!="]):
+            return None
+        _, op, left, right = predicate
+        attribute = _bare_read(left, "attribute")
+        if attribute == "status" and right in (["text", "open"], ["text", "closed"]):
+            continue
+        if attribute != "case_id":
+            return None
+        if right[0] == "text" or right == expression_tree("current()/@case_id"):
+            single = single or op == "="
+        elif _bare_read(right, "attribute") != "case_id":
+            return None
+    if len(steps) == 2:
+        return _ReturnedCasePath(single)
+    if not _case_text_property_result_step(steps[2]):
+        return None
+    # This untyped fixture can include supporting cases. Only case_name
+    # here is common to every row. Other children need one catalog owner
+    # and a value that reaches both the index and the returned fixture.
+    name = steps[2][1]
+    if name == "case_name":
+        return _ReturnedCasePath(single, "text")
+    if name in SERVER_SEARCH_DEVICE_ONLY_KEYS or name in RESERVED_CASE_PROPERTIES:
+        return None
+    declarations = [fields[name] for fields in (case_types or {}).values() if name in fields]
+    if len(declarations) != 1:
+        return None
+    return _ReturnedCasePath(single, _column_property_type(declarations[0]))
+
+
+def _search_calculation_placement(use):
+    """True for a supported calculation, False for a proven placement refusal, None otherwise.
+    The separate text templates have their own positive rows and share only the placement refusal.
+    """
     at, detail, kind, module = _detail_of(use)
     if kind is None or at.key != "field" or not isinstance(at.value, str):
-        return False
-    if (standalone_result_detail_text(use, manifest) or standalone_result_list_text(use, manifest)
-            or standalone_result_detail_fixed_text(use, manifest)
-            or standalone_result_detail_without_prompt(use, manifest)):
-        return False
+        return None
     search = module.get("search_config")
     # HQ validates the entire case detail before any roster branch can run (validate_detail_columns).
     if (not isinstance(search, dict) or search.get("auto_launch") is not True or search.get("case_search_endpoint_id")
             or (at.nearest("Application") or {}).get("cloudcare_enabled") is not True
             or at.owner.get("format", "plain") not in {"plain", "markdown"} or not at.owner.get("useXpathExpression")):
-        return False
+        return None
+    visible = _search_action_visible(module)
+    expanded_without_search = kind == "long" and id(module) in at.app.expanded_without_search
+    if _standalone_prompt_class(use) or _standalone_result_list_text(use, web_apps=True):
+        # Missing actions and expansions without the original query both leave the field without its answer.
+        return False if visible is False or expanded_without_search else None
+    if standalone_result_detail_fixed_text(use, None):
+        return None
     tree = expression_tree(at.value)
     if tree is None:
-        return False
+        return None
     instance = "search-input:results"
     inline = search.get("inline_search") is True
+    tile = inline and kind == "short" and detail.get("case_tile_template") in ("icon_text_grid", "custom")
+    if ((detail.get("case_tile_template") and not tile) or id(at.owner) in at.app.records_tab_columns
+            or ((inline or kind == "short") and any(tab.get("has_nodeset") for tab in _tabs(detail)))):
+        return None
     if inline:
         # CaseSearch.get_instance_name supplies the query datum for both physical details.
         name = search.get("instance_name") or "inline"
-        if (not _inline_search(module) or detail.get("case_tile_template")
-                or any(tab.get("has_nodeset") for tab in detail.get("tabs", ()))
-                or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z]\w*", name)):
-            return False
+        if not _inline_search(module) or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z]\w*", name):
+            return None
         instance += f":{name}"
     rows = f"instance('{instance}')/input/field"
     rows_present = expression_tree(f"count({rows}) > 0")
@@ -9056,54 +9679,152 @@ def search_result_calculation(use, manifest):
                  (prompts[0].get("hidden") and not prompts[0].get("appearance")
                   and prompts[0].get("input_") in (None, "")))]
 
-    def admissible(node, *, submitted=False):
-        if not isinstance(node, list) or not node:
-            return False
+    instances = {f"instance:{instance}"}
+    if not inline and _offers_search(module):
+        instances.add("instance:results")
+
+    properties = _case_properties(use)
+
+    def value_type(node, *, submitted, displayed=True, on_case=True):
+        def operand(child, *, printed=False):
+            return value_type(child, submitted=submitted, displayed=printed, on_case=on_case)
+
+        def returned(path):
+            if submitted and "instance:results" in instances:
+                return _returned_case_path(path, at.app.case_types)
+            return None
+
         kind, *parts = node
         if kind in ("text", "number"):
-            return True
+            return kind
         if kind == "negative":
-            return admissible(parts[0], submitted=submitted)
+            return "number" if operand(parts[0]) == "number" else None
         if kind == "binary":
             op, left, right = parts
-            return (op in {"=", "!=", "<", ">", "<=", ">=", "and", "or", "+", "-", "*", "div", "mod"}
-                    and admissible(left, submitted=submitted) and admissible(right, submitted=submitted))
+            if op in {"+", "-", "*", "div", "mod"}:
+                return "number" if operand(left) == operand(right) == "number" else None
+            # A value with a known type need not be a condition. In
+            # particular, selecting a time does not test that time.
+            if op in {"and", "or"}:
+                return "boolean" if operand(left) == operand(right) == "boolean" else None
+            if op in {"=", "!=", "<", ">", "<=", ">="}:
+                first, second = operand(left), operand(right)
+                if not first or not second:
+                    return None
+                if "time" in (first, second):
+                    # A time can be checked for equality, never ordered.
+                    if op not in {"=", "!="}:
+                        return None
+                    if first != second:
+                        clock, other = (left, right) if first == "time" else (right, left)
+                        # A direct path can type a blank at binding. A
+                        # choice can acquire its time type later, after
+                        # the reader has left a compared blank as text.
+                        if not _clock_literal(other) and not (clock[0] == "path" and other == ["text", ""]):
+                            return None
+                return "boolean"
+            return None
         if kind == "call":
             name, args = parts
+            if name == "abs":
+                return "number" if _exact_search_integer(node) is not None else None
+            if name in ("starts-with", "ends-with", "contains"):
+                return "boolean" if _fixed_search_test(node, on_case=True) is not None else None
             # A guard still reads the submitted query. It cannot supply an answer on the ordinary case route.
             if name == "if" and len(args) == 3 and args[0] == rows_present:
-                return submitted and args[1] in paths and args[2] == ["text", ""]
+                return "text" if submitted and args[1] in paths and args[2] == ["text", ""] else None
+            # The saved "when input present" condition has a specific
+            # fallback. An ordinary count remains numeric in a column.
+            if name == "if" and len(args) == 3 and args[2] == ["call", "true", []]:
+                counted = _call_of(args[0], "count", 1)
+                if counted and counted[0] in paths:
+                    return "boolean" if submitted and operand(args[1]) == "boolean" else None
             # Core's XPathCountFunc requires a nodeset. Only a path supplies one here, and
             # the inline presence check counts the named answer itself.
-            if name == "count":
-                return (len(args) == 1 and args[0][0] == "path" and (not inline or args[0] in paths)
-                        and admissible(args[0], submitted=submitted))
-            accepted = {
-                "concat": len(args) >= 2, "if": len(args) == 3, "cond": len(args) == 3,
-                "string": len(args) == 1, "not": len(args) == 1,
-                "true": not args, "false": not args,
-            }
-            return accepted.get(name, False) and all(admissible(arg, submitted=submitted) for arg in args)
+            if name == "count" and len(args) == 1 and args[0][0] == "path":
+                if returned(args[0]) or ((not inline or args[0] in paths) and operand(args[0])):
+                    return "number"
+            if ((name in ("sum", "min", "max") and len(args) == 1)
+                    or (name == "join" and len(args) == 2 and args[0][0] == "text")):
+                projection = returned(args[-1])
+                if projection and projection.property_type is not None:
+                    return "text" if name == "join" else "number"
+            if (name in ("true", "false") and not args) or (
+                name == "not" and len(args) == 1 and operand(args[0]) == "boolean"
+            ):
+                return "boolean"
+            # Only display values and their explicit text conversions can
+            # print mixed choices. A conversion in a guard is still typed.
+            if name in ("if", "cond") and len(args) == 3 and operand(args[0]) == "boolean":
+                yes, no = (operand(arg, printed=displayed) for arg in args[1:])
+                values = _column_choice_types(args, {yes}, {no})
+                if len(values) == 1:
+                    return next(iter(values))
+                return "mixed" if displayed else None
+            if (name == "concat" and len(args) >= 2) or (name == "string" and len(args) == 1):
+                if all(operand(arg, printed=displayed) for arg in args):
+                    return "text"
+            return None
         if kind != "path":
-            return False
+            return None
         root, _, predicates, steps = parts
         if root == f"instance:{instance}":
-            return submitted and node in paths
+            return "text" if submitted and node in paths else None
+        if root == "instance:results":
+            projection = returned(node)
+            return projection.property_type if projection and projection.single else None
+        if on_case and (name := _column_property_name(node)):
+            return _column_property_type(properties.get(name))
         if root not in {"relative", "instance:casedb"}:
-            return False
+            return None
         if root == "instance:casedb" and [step[:2] for step in steps[:2]] != [["child", "casedb"], ["child", "case"]]:
-            return False
-        return all(step[0] in {"self", "child", "attribute"} for step in steps) and all(
-            admissible(predicate, submitted=submitted) for predicate in predicates
-        )
+            return None
+        # A nested query's candidate does not inherit the displayed case's catalog.
+        if all(step[0] in {"self", "child", "attribute"} for step in steps) and all(
+            value_type(predicate, submitted=submitted, displayed=False, on_case=False) for predicate in predicates
+        ):
+            return "text"
+        return None
 
-    if not inline:
-        outer = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
-        if outer and outer[0] == expression_tree("count(current()/../../results) > 0"):
-            return admissible(outer[1], submitted=True) and admissible(outer[2])
-        if kind != "short" or (module.get("case_list") or {}).get("show") or detail.get("case_tile_template"):
-            return False
-    return any(path in paths for path in _paths(tree)) and admissible(tree, submitted=True)
+    guarded = _search_column_arms(tree)
+    if guarded:
+        if tile:
+            return None
+        # EvaluationContext.expandReference starts at the current root and matches
+        # its depth, including for a local case. The first arm runs on both lists.
+        # The saved ordinary calculation may retain the inline owner's
+        # prompt. Only the first arm is evaluated on the displayed row.
+        result, ordinary = guarded
+        if not value_type(result, submitted=True) or not value_type(ordinary, submitted=inline):
+            return None
+        tree = result
+    elif not any(path[1] in instances for path in _paths(tree)) or not value_type(tree, submitted=True):
+        return None
+    elif not inline and (module.get("case_list") or {}).get("show"):
+        return None
+    # Only an inline answer without a saved alternative can move to
+    # the ordinary slot when its shared column carries an explicit sort.
+    if (guarded or not inline) and id(at.owner) in at.app.sorted_calculations:
+        return False
+    available = (id(module), kind) not in at.app.advanced_restored_details if inline else visible
+    if tile and detail.get("case_tile_template") == "icon_text_grid":
+        kept = at.app.named_tile_fields.get(id(detail))
+        if kept is None:
+            return None
+        if id(at.owner) not in kept:
+            return True
+    if tile and id(module) in at.app.borrowed_tiles:
+        available = False
+    if not (inline or guarded) and available is not True:
+        return available
+    if expanded_without_search:
+        available = False
+    if available is True:
+        return available
+    reads = _reads_search_response(tree, instances)
+    if reads is False:
+        return True
+    return available if reads is True else None
 
 
 def _short_lookup(use):
@@ -9470,7 +10191,11 @@ def _case_text_property_result_path(parsed):
         parsed = concat[0]
     if not parsed or parsed[:2] != ["path", "relative"] or parsed[3] != [] or len(parsed[4]) != 1:
         return False
-    axis, name, predicates = parsed[4][0]
+    return _case_text_property_result_step(parsed[4][0])
+
+
+def _case_text_property_result_step(step):
+    axis, name, predicates = step
     return (
         axis == "child" and not predicates and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name) is not None
         and name not in {
@@ -9978,6 +10703,39 @@ def distance_on_translated_calculation(use, manifest):
     return bool(landing.get("useXpathExpression")) and _format(landing) == "translatable-enum"
 
 
+def _same_projected_sort(module, expression):
+    """HQ evaluates an override without the column's intermediate Text
+    variable. Core's variable binding folds whitespace-only values to blank.
+    Never substitute an ordinary branch for an entire Search expression.
+    """
+    tree = expression_tree(expression)
+    if not tree:
+        return False
+    if module and module.get("search_config") and (
+            _search_column_arms(tree) or any(
+                path[1].startswith(("instance:search-input:results", "instance:results"))
+                for path in _paths(tree))):
+        return False
+
+    if not any(next(_calls(tree, name), None) is not None for name in ("if", "cond", "coalesce")):
+        return True
+
+    def unchanged(value):
+        if value[0] == "call":
+            _, name, args = value
+            if name in ("if", "cond") and args:
+                return all(unchanged(choice) for choice in [*args[1::2], args[-1]])
+            if name in ("coalesce", "concat", "string"):
+                return all(unchanged(choice) for choice in args)
+            if name in ("true", "false", "not", "count", "number", "string-length"):
+                return True
+        if value[0] == "text":
+            return not value[1] or any(ord(c) > 32 for c in value[1])
+        return value[0] in ("number", "negative", "binary")
+
+    return unchanged(tree)
+
+
 def beside_a_field_on_another_format(use, manifest):
     """``menus-and-case-lists/field-and-a-differing-sort-calculation-on-any-other-column``: a sort element
     with a field and a ``sort_calculation`` that differs from what its column (``_sorted_column``) shows, on a
@@ -9994,11 +10752,12 @@ def beside_a_field_on_another_format(use, manifest):
     columns = _columns(detail)
     for each in [sort] if sort is not None else _sorts(detail):
         field, calculation = each.get("field"), each.get("sort_calculation")
-        if not field or not calculation or calculation == field:
+        if not field or not calculation:
             continue
         column = _sorted_column(columns, field)
-        if column is not None and column.get("field") != field and calculation == column.get("field"):
-            continue
+        if column is not None and calculation == column.get("field"):
+            if not column.get("useXpathExpression") or _same_projected_sort(at.nearest(*MODULES), calculation):
+                continue
         if column is None or _format(column) not in OWN_SORT_FORMATS:
             return True
     return False

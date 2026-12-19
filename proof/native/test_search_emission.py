@@ -14,6 +14,8 @@ a query, prompt, claim or stack frame HQ builds differently, and a scenario
 missing from a corpus.
 """
 
+import json
+
 import pytest
 from lxml import etree
 
@@ -121,6 +123,65 @@ def test_hq_entries_and_remote_requests_equal_novas(native, family):
             "flag off.",
         },
     )
+
+
+def test_formplayer_compares_the_modified_time_its_search_instance_holds(native, core_runner, formplayer_runner):
+    """The released Results column compares with 06:59 UTC on September 30.
+
+    Even October 1 fails that instant comparison when the index has lost
+    the clock. Treating its day as midnight would take the other branch.
+    """
+    from proof.formplayer import apps
+    from proof.formplayer.hq import serve
+    from proof.formplayer.walk import screen_kind
+    from proof.hq import operations
+    from proof.hq.check import hq_check
+    from proof.hq.configuration import Configuration
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.observe.casedata import CaseDatabase, CaseRecord, USER_ID, USERNAME
+
+    stamps = {
+        "early": "2026-09-30T06:57:00.000000Z",
+        "late": "2026-09-30T07:57:00.000000Z",
+        "tomorrow": "2026-10-01T07:57:00.000000Z",
+    }
+    database = CaseDatabase(USER_ID, USERNAME, (), tuple(
+        CaseRecord(key, "patient", key, USER_ID, stamp, stamp, None, (("first_name", "Ada"),))
+        for key, stamp in stamps.items()
+    ))
+    configuration = Configuration(
+        flags={"CUSTOM_PROPERTIES", "CASE_SEARCH_ADVANCED", "SYNC_SEARCH_CASE_CLAIM"},
+        privileges={"CLOUDCARE"}, case_search_enabled=True,
+    )
+    exports = native.family("search")
+    observed = {}
+    with hq_check(configuration) as (unit, _):
+        for mode in ("unindexed", "indexed"):
+            body = json.loads((exports / "result-clocks" / f"{mode}.json").read_bytes())
+            app_id, _ = operations.publish(unit, [nova_shaped_upload(body, mode)])
+            with (
+                serve(unit, None, app_id, runner=formplayer_runner, label=mode, database=database) as served,
+                served.run(mode),
+            ):
+                web = apps.web(formplayer_runner, served)
+                opening = web.navigate(["0"])
+                assert screen_kind(opening) == "query", opening
+                query = {opening["queryKey"]: {"inputs": {"first_name": "Ada"}, "execute": True}}
+                results = web.navigate(["0"], query_data=query)
+                write_evidence(exports, f"result-clocks-{mode}", results)
+                assert screen_kind(results) == "entities", results
+                assert results["headers"] == ["Name", "Ordinary", "Modified", "Window", "Search equality"], results
+                assert len(results["entities"]) == len(stamps), results
+                observed[mode] = {row["id"]: row["data"][1:] for row in results["entities"]}
+                assert not served.hq.failures(), served.hq.failures()
+    assert observed["unindexed"] == {
+        "early": ["same", stamps["early"], "9", "same"],
+        "late": ["same", stamps["late"], "after", "same"],
+        "tomorrow": ["same", stamps["tomorrow"], "after", "same"],
+    }
+    assert observed["indexed"] == {
+        key: ["same", stamp[:10], "9", "different"] for key, stamp in stamps.items()
+    }
 
 
 def test_hq_build_requires_every_search_field_to_belong_to_a_heading(hq):

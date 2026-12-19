@@ -1,5 +1,10 @@
 import { v4 as uuidv4 } from "uuid";
 import { JAVAROSA_PATH_INITIALIZERS } from "@/lib/commcare/xpath/functionCapabilities";
+import {
+	compileXPathTranslation,
+	deviceSubstring,
+	javaIntValue,
+} from "@/lib/domain/expression/deviceText";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import {
 	expandDateSafe,
@@ -28,7 +33,10 @@ import {
 	XPathFunctionRangeError,
 	type XPathRuntimeValue,
 } from "./runtimeValues";
-import { scalarJavaRosaFunctions } from "./scalarJavaRosaFunctions";
+import {
+	scalarJavaRosaFunctions,
+	selectionText,
+} from "./scalarJavaRosaFunctions";
 import type { XPathFormText, XPathFunctionInvocation } from "./types";
 import { isXPathDate, XPathDate } from "./types";
 import type { ObserveVolatile } from "./volatileValues";
@@ -221,44 +229,25 @@ register("translate", (args) => {
 	const str = xpathToString(args[0] ?? "");
 	const from = xpathToString(args[1] ?? "");
 	const to = xpathToString(args[2] ?? "");
-	const replacementLimit = Math.min(from.length, to.length);
-	const replacements = new Map<string, string>();
-	for (let index = 0; index < replacementLimit; index += 1) {
-		const fromUnit = from[index] ?? "";
-		if (!replacements.has(fromUnit)) {
-			replacements.set(fromUnit, to[index] ?? "");
-		}
-	}
-	const toDelete = from.slice(replacementLimit);
-	let result = "";
-	// Java iterates UTF-16 `char` units, not Unicode code points. Indexed JS
-	// strings expose the same units, including the two halves of an astral char.
-	for (let index = 0; index < str.length; index += 1) {
-		const ch = str[index] ?? "";
-		if (toDelete.includes(ch)) continue;
-		result += replacements.get(ch) ?? ch;
-	}
-	return result;
+	return compileXPathTranslation(from, to)(str);
 });
+
+export { compileXPathTranslation };
+
 register("substr", (args, { dayNumberEpoch }) => {
 	const str = xpathToString(args[0] ?? "");
-	// JavaRosa uses zero-based UTF-16 offsets, with negative offsets from
-	// the end. An end after the string returns blank. An end still negative
-	// after adjustment throws when Java calls String.substring.
 	if (str.length === 0) return "";
-	let start = javaIntValue(toNumber(args[1] ?? 0, dayNumberEpoch));
-	let end =
+	const start = javaIntValue(toNumber(args[1] ?? 0, dayNumberEpoch));
+	const end =
 		args.length > 2
 			? javaIntValue(toNumber(args[2] ?? 0, dayNumberEpoch))
 			: str.length;
-	if (start < 0) start = str.length + start;
-	if (end < 0) end = str.length + end;
-	start = Math.min(Math.max(0, start), end);
-	if (end < 0)
+	const result = deviceSubstring(str, start, end);
+	if (result === undefined)
 		throw new XPathFunctionRangeError(
 			"The substring end is before the start of the text.",
 		);
-	return start <= end && end <= str.length ? str.slice(start, end) : "";
+	return result;
 });
 register("join", (args) => {
 	const separator = xpathToString(args[0] ?? "");
@@ -270,45 +259,29 @@ register("join", (args) => {
 // ── CommCare selected() — multi-select check ────────────────────────
 
 register("selected", (args) => {
-	const value = requireJavaString(args[0] ?? "", "selected", 1);
-	const option = javaTrim(requireJavaString(args[1] ?? "", "selected", 2));
+	const value = selectionText(args[0] ?? "", "selected", 1);
+	const option = javaTrim(selectionText(args[1] ?? "", "selected", 2));
 	return ` ${value} `.includes(` ${option} `);
 });
 register("count-selected", (args) => {
-	const value = requireJavaString(args[0] ?? "", "count-selected", 1);
+	const value = selectionText(args[0] ?? "", "count-selected", 1);
 	return javaRosaSplitOnSpaces(value).length;
 });
 register("selected-at", (args, { dayNumberEpoch }) => {
-	// Mirrors commcare-core `XPathSelectedAtFunc.selectedAt`: the selection
-	// splits per `DataUtil.splitOnSpaces` ("" → zero entries; runs of spaces
-	// collapse; Java's split drops trailing empty tokens), and an
-	// out-of-range index THROWS — the device errors the evaluating screen
-	// rather than rendering an empty string, and Preview must fail the same
-	// way instead of green-lighting an expression that crashes the real app.
-	const selection = requireJavaString(args[0] ?? "", "selected-at", 1);
+	// XPathSelectedAtFunc checks only the upper bound. A negative index
+	// reaches Java's array access and escapes AsyncEntity's XPath catch.
+	const selection = selectionText(args[0] ?? "", "selected-at", 1);
 	const index = javaIntValue(toNumber(args[1] ?? 0, dayNumberEpoch));
 	const entries = javaRosaSplitOnSpaces(selection);
 	if (index < 0 || entries.length <= index) {
+		const message = `Attempting to select element ${index} of a list with only ${entries.length} elements.`;
 		throw new XPathFunctionArgumentError(
-			`Attempting to select element ${index} of a list with only ${entries.length} elements.`,
+			message,
+			index < 0 ? undefined : message,
 		);
 	}
 	return entries[index];
 });
-
-function requireJavaString(
-	value: XPathRuntimeValue,
-	name: string,
-	position: number,
-): string {
-	const unpacked = unpackXPathRuntimeValue(value);
-	if (typeof unpacked !== "string") {
-		throw new XPathFunctionArgumentError(
-			`${name}() argument #${position} must be a string.`,
-		);
-	}
-	return unpacked;
-}
 
 // ── Coalesce ────────────────────────────────────────────────────────
 
@@ -395,9 +368,8 @@ register("date", (args, { dayNumberEpoch }) => {
 				: `day number ${xpathToString(Math.trunc(toNumber(value, dayNumberEpoch)))}`,
 		);
 	} catch (error) {
-		if (error instanceof XPathDateConversionError) {
-			throw new Error("The XPath date() value is invalid in Preview.");
-		}
+		if (error instanceof XPathDateConversionError)
+			throw error.inFunction("date");
 		throw error;
 	}
 });
@@ -427,9 +399,7 @@ export function expandPreviewDate(
 	try {
 		return expandDateSafe(value);
 	} catch (error) {
-		if (error instanceof XPathDateConversionError) {
-			throw new Error(`The XPath ${name}() value is invalid in Preview.`);
-		}
+		if (error instanceof XPathDateConversionError) throw error.inFunction(name);
 		throw error;
 	}
 }
@@ -518,11 +488,3 @@ for (const name of ["regex", "replace"] as const) {
 export const PREVIEW_EXECUTABLE_FUNCTIONS: ReadonlySet<string> = new Set(
 	registry.keys(),
 );
-
-/** Java's final `Double.intValue()` narrowing after FunctionUtils.toInt(). */
-function javaIntValue(value: number): number {
-	if (Number.isNaN(value)) return 0;
-	if (value >= 2_147_483_647) return 2_147_483_647;
-	if (value <= -2_147_483_648) return -2_147_483_648;
-	return Math.trunc(value);
-}

@@ -30,7 +30,7 @@ import {
 	previewCaseSelectionPath,
 } from "../caseSelectionNavigation";
 import { previewMenuCaseContext, previewMenuSourceOf } from "../menuProjection";
-import { previewPlatformRules } from "../platform";
+import { previewPlatformRules, previewSearchResultStorage } from "../platform";
 import {
 	menuWithWorkerSelection,
 	projectWorkerModule,
@@ -57,6 +57,7 @@ import {
 import type { SearchEvaluationInput } from "./searchEvaluation";
 import { readSearchResultsSnapshot } from "./searchResultsSnapshot";
 import { SurfacedDataRefusal } from "./surfacedDataRefusal";
+import type { ViewerLocation } from "./viewerLocation";
 import type {
 	CaseDatabaseSnapshot,
 	SearchResultsSnapshot,
@@ -77,6 +78,7 @@ export interface ServerSearchWorld {
 	readonly lookup: FormEvaluationContext["lookup"];
 	readonly caseTypeSchemas: ReadonlyMap<string, CaseType> | undefined;
 	readonly timeZone: string;
+	readonly viewerLocation?: ViewerLocation;
 	readonly restoreScope: RestoreScope;
 	readonly earlierSearchAnswers?: FormEvaluationContext["earlierSearchAnswers"];
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
@@ -341,11 +343,10 @@ export async function serverRecordsRead(
 					caseType,
 					reading: searchedReading(searched),
 					tileGrouping: rules.tileGrouping,
-					searchResultStorage:
-						rules.indexesCaseSearch &&
-						world.doc.appSettings.searchResultMode === undefined
-							? "indexed"
-							: "xml",
+					searchResultStorage: previewSearchResultStorage(
+						rules,
+						world.doc.appSettings,
+					),
 					caseIds: registeredCaseId
 						? request.listsNoRow === true
 							? []
@@ -389,7 +390,7 @@ export async function serverRecordsRead(
 							mod.caseListConfig?.searchInputs,
 							search.expressionValues,
 							world.timeZone,
-							null,
+							world.viewerLocation,
 							world.doc,
 						),
 						chosenCaseIds: step.chosenCaseIds,

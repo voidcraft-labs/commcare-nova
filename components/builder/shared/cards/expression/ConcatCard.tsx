@@ -9,8 +9,7 @@
 // Schema invariant: `parts` is non-empty (`z.tuple([first], rest)`).
 // The card refuses to remove the last remaining row so the AST
 // never enters an unparseable state. Adding rows appends an empty
-// text-literal seed; the type checker has nothing to flag for the
-// concat operator beyond per-part resolution failures.
+// text-literal seed and checks that each part still reads one value.
 
 "use client";
 
@@ -19,18 +18,26 @@ import tablerGripVertical from "@iconify-icons/tabler/grip-vertical";
 import tablerPlus from "@iconify-icons/tabler/plus";
 import { useId, useState } from "react";
 import { Button } from "@/components/shadcn/button";
-import type { ExpressionOfKind } from "@/lib/domain/expression";
 import {
 	concat,
-	concatPartConstraint,
 	type Expression,
+	type ExpressionOfKind,
 	literal,
+	printedValueConstraint,
+	type SlotConstraint,
 	term,
 } from "@/lib/domain/expression";
+import {
+	type ExpressionChangeAdmission,
+	usePredicateEditContext,
+} from "../../editorContext";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { expressionCardSchemas } from "../../expressionEditorSchemas";
 import { appendSlotIndex, type EditorPath } from "../../path";
+import { InlineError } from "../../primitives/CardShell";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
+import type { StableListOperation } from "../../stableListIdentity";
+import { useExpressionEdit } from "../../useExpressionEdit";
 import {
 	ReorderableRow,
 	type ReorderKeyboardKey,
@@ -49,20 +56,29 @@ export function concatDefault(
 	return concat(term(literal("")), term(literal("")));
 }
 
-/** Every part casts to text at evaluation, so the part slot accepts
- *  any value type: module-const for a stable identity across renders. */
-const PART_CONSTRAINT = concatPartConstraint();
-
 interface ConcatCardProps {
 	readonly value: ExpressionOfKind<"concat">;
 	readonly onChange: (next: Expression) => void;
+	readonly admitReplacement?: (next: Expression) => ExpressionChangeAdmission;
 	readonly path: EditorPath;
+	readonly constraint?: SlotConstraint;
 }
 
-export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
+export function ConcatCard({
+	value,
+	onChange,
+	admitReplacement,
+	path,
+	constraint,
+}: ConcatCardProps) {
 	const containerKey = useId();
 	const [moveAnnouncement, setMoveAnnouncement] = useState("");
 	const rowIdentity = useStableListIdentity(value.parts);
+	const ctx = usePredicateEditContext();
+	const edit = useExpressionEdit(
+		value,
+		admitReplacement ?? ((next) => ctx.admitExpressionChange?.(path, next)),
+	);
 
 	// Build the next concat from a transformed parts array. Every
 	// code path here guarantees `parts.length >= 1` (the "Add" button
@@ -72,9 +88,20 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 	// signature ties the call together. `concat`'s declared return
 	// type is the precise `ExpressionOfKind<"concat">`
 	// arm: no narrowing cast needed.
-	const apply = (parts: readonly Expression[]): ExpressionOfKind<"concat"> => {
+	const apply = (
+		parts: readonly Expression[],
+		operation: StableListOperation,
+	) => {
 		const [first, ...rest] = parts;
-		return concat(first, ...rest);
+		const next = concat(first, ...rest);
+		// A change to the order of fixed text can select another switch case.
+		if (operation.kind !== "replace" && !edit.allows(next)) {
+			setMoveAnnouncement("");
+			return false;
+		}
+		rowIdentity.stage(parts, operation);
+		onChange(next);
+		return true;
 	};
 
 	const { pendingDrop } = useReorderableList({
@@ -83,12 +110,11 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 		items: value.parts,
 		itemKeys: rowIdentity.keys,
 		onReorder: (next, move) => {
-			rowIdentity.stage(next, {
+			apply(next, {
 				kind: "move",
 				fromIndex: move.fromIndex,
 				toIndex: move.toIndex,
 			});
-			onChange(apply(next));
 		},
 	});
 
@@ -96,32 +122,29 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 		const updated = value.parts.map((part, partIndex) =>
 			partIndex === index ? next : part,
 		);
-		rowIdentity.stage(updated, { kind: "replace" });
-		onChange(apply(updated));
+		apply(updated, { kind: "replace" });
 	};
 
 	const removePart = (index: number) => {
 		// Schema requires non-empty; refuse the last row's removal.
 		if (value.parts.length === 1) return;
 		const filtered = value.parts.filter((_, i) => i !== index);
-		rowIdentity.stage(filtered, {
+		apply(filtered, {
 			kind: "splice",
 			index,
 			deleteCount: 1,
 			insertCount: 0,
 		});
-		onChange(apply(filtered));
 	};
 
 	const append = () => {
 		const next = [...value.parts, term(literal(""))];
-		rowIdentity.stage(next, {
+		apply(next, {
 			kind: "splice",
 			index: value.parts.length,
 			deleteCount: 0,
 			insertCount: 1,
 		});
-		onChange(apply(next));
 	};
 
 	const movePart = (index: number, key: ReorderKeyboardKey) => {
@@ -133,12 +156,12 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 			);
 			return;
 		}
-		rowIdentity.stage(result.items, {
+		const moved = apply(result.items, {
 			kind: "move",
 			fromIndex: result.move.fromIndex,
 			toIndex: result.move.toIndex,
 		});
-		onChange(apply(result.items));
+		if (!moved) return;
 		setMoveAnnouncement(
 			`Value ${index + 1} moved ${towardStart ? "earlier" : "later"}`,
 		);
@@ -191,6 +214,7 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 							)}
 							<PartRow
 								part={part}
+								constraint={printedValueConstraint(constraint)}
 								partIndex={i}
 								isOnlyOne={value.parts.length === 1}
 								onUpdate={(next) => updatePart(i, next)}
@@ -205,6 +229,7 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 					)}
 				</ReorderableRow>
 			))}
+			<InlineError errors={edit.errors} />
 			<Button
 				type="button"
 				variant="ghost"
@@ -221,6 +246,7 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 
 interface PartRowProps {
 	readonly part: Expression;
+	readonly constraint: SlotConstraint;
 	readonly partIndex: number;
 	readonly isOnlyOne: boolean;
 	readonly onUpdate: (next: Expression) => void;
@@ -233,6 +259,7 @@ interface PartRowProps {
 
 function PartRow({
 	part,
+	constraint,
 	isOnlyOne,
 	onUpdate,
 	onRemove,
@@ -249,9 +276,7 @@ function PartRow({
 			value={part}
 			onChange={onUpdate}
 			path={path}
-			// Each part casts to text at evaluation, so every value type
-			// is admissible here: the constraint admits everything.
-			constraint={PART_CONSTRAINT}
+			constraint={constraint}
 			variant="nested"
 			dragHandleRef={setHandleEl}
 			onMove={onMove}

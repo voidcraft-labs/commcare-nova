@@ -1,9 +1,11 @@
 /** Shared worker-facing cell values for Preview and disposable app tests. */
 
-import type { ProseTemplate } from "@/lib/domain";
+import type { BlueprintDoc, ProseTemplate, Uuid } from "@/lib/domain";
 import { workerDistanceValueId } from "@/lib/domain";
 import type { CaseMappingRow } from "@/lib/domain/caseMappingRows";
 import type { LanguageTag } from "@/lib/domain/localization";
+import { moduleFormsReadSearch } from "@/lib/domain/modules";
+import { searchResultCaseValue } from "@/lib/domain/searchResultCaseValue";
 import { isCalendarCaseProperty } from "@/lib/domain/standardCaseProperties";
 
 type ProseProjector = (template: ProseTemplate) => string;
@@ -15,13 +17,21 @@ import {
 	DATE_COUNT_DAYS,
 	hqInstantText,
 	type PropertyColumn,
+	storageDatetimeValue,
 	TIME_SINCE_UNIT_DAYS,
 } from "@/lib/domain";
 import type { CaseImageOverride } from "@/lib/domain/caseImageFiles";
 import type { ExpressionContext } from "@/lib/domain/expression";
 import {
+	type LookupTypeIndex,
+	slotContext,
+} from "@/lib/domain/expression/context";
+import { literalInstantText } from "@/lib/domain/expression/instantOperand";
+import {
 	type CaseReading,
+	holdsCaseDates,
 	resolveCaseListTemporalType,
+	type SearchResultStorage,
 } from "@/lib/domain/expression/temporalType";
 import { isOpenableAddress } from "@/lib/links/openableAddress";
 import {
@@ -40,6 +50,13 @@ import { XPathDate } from "@/lib/preview/xpath/types";
 
 export type CalculatedTemporalType = "date" | "datetime";
 
+/** A device list reads its own cases by default. A Search can supply its
+ * rows as HQ's XML or as cases in Formplayer's indexed storage. */
+export type ColumnReading = {
+	readonly reading?: Extract<CaseReading, "casedb" | "results">;
+	readonly searchResultStorage?: SearchResultStorage;
+};
+
 /**
  * Context that changes a column's human display without changing its stored
  * value. Results rendering and the Quick Filter's reading of a field
@@ -48,7 +65,7 @@ export type CalculatedTemporalType = "date" | "datetime";
  * interval date never drift between what a worker sees and what a device's
  * search reads.
  */
-export type ColumnDisplayContext = {
+export type ColumnDisplayContext = ColumnReading & {
 	/** Worker platform labels; omitted by authoring callers. */
 	readonly language?: LanguageTag;
 	/** Per-output option text and screen-reader descriptions. */
@@ -82,9 +99,6 @@ export type ColumnDisplayContext = {
 		CalculatedTemporalType
 	>;
 	readonly today: Date;
-	/** What the rows stand for: a device's case database (the default) or the
-	 *  results instance HQ's search returns, whose system dates are HQ's text. */
-	readonly reading?: Extract<CaseReading, "casedb" | "results">;
 	/** Spells an option label's references against the owning document. Rides
 	 *  the display context rather than being read per cell, so the Results
 	 *  list and the Quick Filter that matches it can never disagree. */
@@ -111,14 +125,118 @@ export type ColumnDisplayContext = {
 	readonly linkColumnInList?: PreviewPlatformRules["linkColumnInList"];
 };
 
+/** A record read on its own keeps its case scope even when Core's roster
+ * test selects the same expression as a completed Search. */
+export function calculatedColumnContext(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	column: Extract<Column, { kind: "calculated" }>,
+	lookupTypes: LookupTypeIndex,
+	completedSearch: boolean,
+) {
+	return slotContext(
+		doc,
+		{
+			entity: "module",
+			uuid: moduleUuid,
+			slot: "case_list_column_expression",
+			member: {
+				columnUuid: column.uuid,
+				...(completedSearch &&
+					column.searchResultCalculation && {
+						branch: "search-result" as const,
+					}),
+			},
+		},
+		lookupTypes,
+	);
+}
+
 /** Resolve the authored expression type once per calculated column. */
 export function resolveCalculatedTemporalType(
 	column: Column,
 	context: ExpressionContext,
 	reading: Extract<CaseReading, "casedb" | "results">,
+	localInlineSearch = false,
+	storage?: SearchResultStorage,
 ): CalculatedTemporalType | undefined {
 	if (column.kind !== "calculated") return undefined;
-	return resolveCaseListTemporalType(column.expression, context, reading);
+	const expression =
+		context.slot.slot === "case_list_column_expression" &&
+		context.slot.member.branch === "search-result" &&
+		column.searchResultCalculation
+			? column.searchResultCalculation.expression
+			: (searchResultCaseValue(column, localInlineSearch) ?? column.expression);
+	return resolveCaseListTemporalType(expression, context, reading, storage);
+}
+
+/** A direct record can share a page with a Search, and a signed selection
+ * can reopen while the list is restoring its submission. Bind each screen
+ * to the calculation that supplied its values, once per column. */
+export function calculatedColumnTypes({
+	doc,
+	moduleUuid,
+	columns,
+	lookupTypes,
+	reading,
+	searchResultStorage,
+	completedSearch,
+	selectedSearch,
+}: {
+	doc: BlueprintDoc;
+	moduleUuid: Uuid;
+	columns: readonly Column[];
+	lookupTypes: LookupTypeIndex;
+	reading: Extract<CaseReading, "casedb" | "results">;
+	searchResultStorage?: SearchResultStorage;
+	completedSearch: boolean;
+	selectedSearch: boolean;
+}) {
+	const detailReading = selectedSearch ? "results" : reading;
+	const menu = doc.modules[moduleUuid];
+	const inlineSearch = menu && moduleFormsReadSearch(menu);
+	const list = new Map<Uuid, CalculatedTemporalType>();
+	const detail =
+		completedSearch === selectedSearch
+			? list
+			: new Map<Uuid, CalculatedTemporalType>();
+	const resolve = (
+		column: Extract<Column, { kind: "calculated" }>,
+		result: boolean,
+		source: typeof reading,
+	) => {
+		const context = calculatedColumnContext(
+			doc,
+			moduleUuid,
+			column,
+			lookupTypes,
+			result,
+		);
+		if (!context)
+			throw new Error("The calculated column has no owning expression slot.");
+		return resolveCalculatedTemporalType(
+			column,
+			context,
+			source,
+			!result && inlineSearch,
+			searchResultStorage,
+		);
+	};
+	for (const column of columns) {
+		if (column.kind !== "calculated") continue;
+		const type = resolve(column, completedSearch, reading);
+		if (type) list.set(column.uuid, type);
+		if (detail === list) continue;
+		const selected =
+			column.searchResultCalculation || detailReading !== reading
+				? resolve(column, selectedSearch, detailReading)
+				: type;
+		if (selected) detail.set(column.uuid, selected);
+	}
+	return {
+		list,
+		detail: { reading: detailReading, calculatedTemporalTypes: detail },
+	};
 }
 
 /**
@@ -136,7 +254,7 @@ export function projectColumnDisplay(
 	switch (column.kind) {
 		case "plain":
 			return projectPlainValue(
-				columnSourceValue(column, row, context.reading),
+				columnSourceValue(column, row, context),
 				column.showChoice === "saved-value"
 					? undefined
 					: columnProperty(column, context),
@@ -145,12 +263,12 @@ export function projectColumnDisplay(
 		case "phone":
 			return {
 				kind: "value",
-				text: columnDisplayText(column, row, context.reading),
+				text: columnDisplayText(column, row, context),
 			};
 		case "link": {
 			// The cell: authored wording for a web link, the visible raw
 			// fallback otherwise, and nothing for blank data.
-			const value = columnRawText(column, row, context.reading);
+			const value = columnRawText(column, row, context);
 			/* The column's display expression: blank in, blank out, else
 			 * `[text](value)` (`linkColumnDisplayXpath`). */
 			if (context.linkColumnInList === "raw-text")
@@ -174,11 +292,11 @@ export function projectColumnDisplay(
 		case "formatted-text":
 			return {
 				kind: "value",
-				text: columnDisplayText(column, row, context.reading),
+				text: columnDisplayText(column, row, context),
 			};
 		case "overdue-marker":
 		case "date-count": {
-			const raw = columnDisplayText(column, row, context.reading);
+			const raw = columnDisplayText(column, row, context);
 			if (raw === "")
 				return {
 					kind: "value",
@@ -205,25 +323,25 @@ export function projectColumnDisplay(
 		}
 		case "date":
 			return formatDateForPreview(
-				columnDisplayText(column, row, context.reading),
+				columnDisplayText(column, row, context),
 				column.pattern,
 			);
 		case "interval":
 			return formatIntervalForPreview(
-				columnDisplayText(column, row, context.reading),
+				columnDisplayText(column, row, context),
 				column,
 				context.today,
 			);
 		case "id-mapping":
 			return projectMappedValue(
-				columnSourceValue(column, row, context.reading),
+				columnSourceValue(column, row, context),
 				column.mapping,
 				row,
 				column.behavior,
 			);
 		case "image-map":
 			return projectImageMappedValue(
-				columnSourceValue(column, row, context.reading),
+				columnSourceValue(column, row, context),
 				column.mapping,
 				row,
 				columnProperty(column, context),
@@ -266,10 +384,10 @@ function columnProperty(
 function columnSourceValue(
 	column: PropertyColumn,
 	row: CaseRowWithCalculated,
-	reading?: Extract<CaseReading, "casedb" | "results">,
+	context: ColumnReading,
 ): ReturnType<typeof caseRowDisplaySourceValue> {
 	if (column.via === undefined && !column.readFrom && !column.showOwner)
-		return caseListDisplaySourceValue(row, column.field, reading);
+		return caseListDisplaySourceValue(row, column.field, context);
 	const related = row.calculated[column.uuid];
 	return related === undefined || related === null ? "" : String(related);
 }
@@ -278,11 +396,11 @@ function columnSourceValue(
 function columnDisplayText(
 	column: PropertyColumn,
 	row: CaseRowWithCalculated,
-	reading?: Extract<CaseReading, "casedb" | "results">,
+	context: ColumnReading,
 ): string {
 	if (column.via === undefined && !column.readFrom && !column.showOwner)
-		return caseListDisplayValue(row, column.field, reading);
-	return String(columnSourceValue(column, row, reading) ?? "");
+		return caseListDisplayValue(row, column.field, context);
+	return String(columnSourceValue(column, row, context) ?? "");
 }
 
 /**
@@ -297,27 +415,32 @@ export function columnRawText(
 		"uuid" | "field" | "via" | "readFrom" | "showOwner"
 	>,
 	row: CaseRowWithCalculated,
-	reading?: Extract<CaseReading, "casedb" | "results">,
+	context: ColumnReading,
 ): string {
 	if (column.via === undefined && !column.readFrom && !column.showOwner)
-		return caseListRawText(row, column.field, reading);
+		return caseListRawText(row, column.field, context);
 	const related = row.calculated[column.uuid];
 	return related === undefined || related === null ? "" : String(related);
 }
 
-/** A column reads the value the device holds for the row. In a device's case
- * database the source already holds both system calendar dates. In HQ's
- * search results `date_opened` is the UTC day and `last_modified` HQ's instant
+/** A device's case database and indexed Results already hold both system
+ * calendar dates. In the XML response `date_opened` is the UTC day and
+ * `last_modified` is HQ's instant
  * text (`casexml/apps/case/xml/generator.py::date_to_xml_string`,
  * `::datetime_to_xml_string`). */
 function caseListDisplaySourceValue(
 	row: CaseRowWithCalculated,
 	field: string,
-	reading: Extract<CaseReading, "casedb" | "results"> = "casedb",
+	{ reading = "casedb", searchResultStorage }: ColumnReading,
 ) {
-	const source = caseRowDisplaySourceValue(row, field, reading);
+	const source = caseRowDisplaySourceValue(
+		row,
+		field,
+		reading,
+		searchResultStorage,
+	);
 	if (
-		reading === "casedb" ||
+		holdsCaseDates(reading, searchResultStorage) ||
 		!isCalendarCaseProperty(field) ||
 		source === null ||
 		source === undefined
@@ -339,9 +462,9 @@ function caseListDisplaySourceValue(
 export function caseListRawText(
 	row: CaseRowWithCalculated,
 	field: string,
-	reading?: Extract<CaseReading, "casedb" | "results">,
+	context: ColumnReading = {},
 ): string {
-	const source = caseListDisplaySourceValue(row, field, reading);
+	const source = caseListDisplaySourceValue(row, field, context);
 	if (source === null || source === undefined) return "";
 	if (Array.isArray(source))
 		return source
@@ -361,11 +484,16 @@ export function caseListRawText(
 function caseListDisplayValue(
 	row: CaseRowWithCalculated,
 	field: string,
-	reading?: Extract<CaseReading, "casedb" | "results">,
+	context: ColumnReading,
 ): string {
 	if (!isCalendarCaseProperty(field))
-		return caseRowDisplayValue(row, field, reading ?? "casedb");
-	const source = caseListDisplaySourceValue(row, field, reading);
+		return caseRowDisplayValue(
+			row,
+			field,
+			context.reading ?? "casedb",
+			context.searchResultStorage,
+		);
+	const source = caseListDisplaySourceValue(row, field, context);
 	return source === null || source === undefined ? "" : String(source);
 }
 
@@ -523,11 +651,11 @@ function projectImageMappedValue(
 export function mappingPositionText(
 	column: Extract<Column, { kind: "id-mapping" | "image-map" }>,
 	row: CaseRowWithCalculated,
-	reading?: Extract<CaseReading, "casedb" | "results">,
+	context: ColumnReading,
 ): string {
 	const index = firstMatchingRuleIndex(
 		column.mapping,
-		columnSourceValue(column, row, reading),
+		columnSourceValue(column, row, context),
 		row,
 		column.kind === "id-mapping" && column.behavior === "first-match",
 	);
@@ -654,6 +782,17 @@ export function projectCalculatedValue(
 		return { kind: "value", text, dateTime: iso };
 	}
 	if (typeof value === "string") {
+		// A formula can choose HQ's XML timestamp or a literal with its
+		// own offset and precision. Normalize only the typed cell. A bare
+		// YYYY-MM-DD has no clock, even though the literal parser can add one.
+		if (temporalType === "datetime" && value.length > 10) {
+			const instant = literalInstantText(value);
+			if (instant !== undefined)
+				return projectCalculatedValue(
+					new Date(storageDatetimeValue(instant, "UTC")),
+					temporalType,
+				);
+		}
 		// `date(n)` of a number arrives as Core's text of its day, or `NaN`
 		// (`compileExpression.ts::deviceDayNumberText`); its day shows as a
 		// calculated date's does.

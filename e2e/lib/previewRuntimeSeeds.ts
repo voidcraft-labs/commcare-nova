@@ -1,6 +1,5 @@
 /**
- * Seven running-app fixtures that only a real browser over real case rows
- * can exercise, one per smoke:
+ * Running-app fixtures for browser journeys over real case rows:
  *
  * - **form-refused**: a follow-up form whose date question preloads a case
  *   property. One record holds text that no date cast accepts, the shape an
@@ -9,6 +8,13 @@
  *   so neither the list nor its sort reads the refused value.
  * - **here-column**: a case list whose calculated column is a raw `here()`,
  *   which fills from the browser's position and re-reads on Android's rule.
+ * - **mixed-column**: Android shows an appointment only on the list.
+ *   After Search the same column can return a day, text, a blank or the
+ *   result of a comparison. A separate list shows a calculated booking
+ *   label only on Details, from the list and when opening a form. A third
+ *   menu exercises the editor's distance and Search answer restrictions.
+ * - **pinned-search**: a second page of inline Search results. A form
+ *   keeps the chosen case's tile and expands its Search calculation.
  * - **search-claim**: a menu whose forms read the search and whose one
  *   matching record is owned by a persona other than the one searching, so
  *   opening its form depends on the search's claim bringing the case onto
@@ -55,18 +61,27 @@ import {
 	type BlueprintDoc,
 	calculatedColumn,
 	fuzzyMode,
+	NEW_APP_SETTINGS,
 	plainColumn,
 	simpleSearchInputDef,
+	startsWithMode,
+	tileCell,
 } from "@/lib/domain";
 import {
+	concat,
 	count,
+	dateCoerce,
 	eq,
 	gt,
+	ifExpr,
 	input,
 	literal,
 	matchAll,
+	neq,
 	prop,
 	sessionUser,
+	switchCase,
+	switchExpr,
 	term,
 	whenInput,
 	within,
@@ -197,6 +212,284 @@ export function hereColumnRoute(appId: string): string {
 	return buildUrl(`/build/${appId}`, {
 		kind: "module",
 		moduleUuid: HERE_COLUMN_SEED.moduleUuid,
+	});
+}
+
+export const MIXED_COLUMN_SEED = {
+	appName: "Smoke — Appointment list",
+	moduleUuid: testUuid("appointment-list"),
+	columnUuid: testUuid("appointment-column"),
+	reviewModule: testUuid("booking-review"),
+	reviewForm: testUuid("booking-visit"),
+	reviewColumn: testUuid("booking-label"),
+	editorModule: testUuid("booking-search"),
+	distanceColumn: testUuid("booking-distance"),
+	statusColumn: testUuid("booking-status"),
+	caseType: "patient",
+	patients: [
+		{ name: "Ada", booking: "scheduled" },
+		{ name: "Amina", booking: "requested" },
+		{ name: "Ana", booking: "cancelled" },
+		{ name: "Asha", booking: "confirmed" },
+		{ name: "Ben", booking: "scheduled", anotherWorker: true },
+	],
+} as const;
+
+export function buildMixedColumnBlueprint(appId: string): BlueprintDoc {
+	const { appName, moduleUuid, columnUuid, caseType } = MIXED_COLUMN_SEED;
+	const { reviewModule, reviewForm, reviewColumn } = MIXED_COLUMN_SEED;
+	const { editorModule, distanceColumn, statusColumn } = MIXED_COLUMN_SEED;
+	const query = simpleSearchInputDef(
+		testUuid("booking-query"),
+		"query",
+		"Patient name",
+		"text",
+		"case_name",
+	);
+	const answer = term(input(query.uuid));
+	// January 1 is the saved alternative. The roster test chooses
+	// January 2 for a scheduled appointment on either kind of list.
+	const savedDay = dateCoerce(term(literal(20_454)));
+	const scheduledDay = dateCoerce(term(literal(20_455)));
+	const booking = term(prop(caseType, "booking"));
+	const doc = buildDoc({
+		appId,
+		appName,
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+		caseTypes: [
+			{
+				name: caseType,
+				properties: [
+					{ name: "point", label: proseText("Home"), data_type: "geopoint" },
+					{ name: "booking", label: proseText("Booking"), data_type: "text" },
+				],
+			},
+		],
+		modules: [
+			{
+				uuid: moduleUuid,
+				name: "Patients",
+				caseType,
+				caseListConfig: {
+					columns: [
+						plainColumn(testUuid("patient-name"), "case_name", "Patient"),
+						{
+							...calculatedColumn(columnUuid, "Appointment", savedDay, {
+								visibleInDetail: false,
+							}),
+							searchResultCalculation: {
+								expression: switchExpr(
+									booking,
+									[
+										switchCase(literal("scheduled"), scheduledDay),
+										switchCase(literal("requested"), term(literal("pending"))),
+										switchCase(literal("cancelled"), term(literal(""))),
+									],
+									neq(booking, literal("confirmed")),
+								),
+							},
+						},
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("appointment-name"),
+							"patient_name",
+							"Patient name",
+							"text",
+							"case_name",
+							{ mode: startsWithMode() },
+						),
+					],
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ kind: "text", id: "note", label: "Note" })],
+					},
+				],
+			},
+			// Keep the first list's Search free of any Details calculation.
+			// That journey must still run without retaining a Search page.
+			{
+				uuid: reviewModule,
+				name: "Review bookings",
+				caseType,
+				caseListConfig: {
+					columns: [
+						plainColumn(testUuid("booking-name"), "case_name", "Patient"),
+						{
+							...calculatedColumn(
+								reviewColumn,
+								"Booking",
+								term(literal("Unassigned")),
+								{ notOnList: true, visibleInList: false },
+							),
+							searchResultCalculation: {
+								expression: concat(
+									term(literal("Booking for ")),
+									term(prop(caseType, "case_name")),
+								),
+							},
+						},
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("review-name"),
+							"review_name",
+							"Patient name",
+							"text",
+							"case_name",
+						),
+					],
+				},
+				forms: [
+					{
+						uuid: reviewForm,
+						name: "Record visit",
+						type: "followup",
+						fields: [
+							f({ kind: "text", id: "visit_note", label: "Visit note" }),
+						],
+					},
+					{
+						name: "General note",
+						type: "survey",
+						fields: [f({ kind: "text", id: "general_note" })],
+					},
+				],
+			},
+			{
+				uuid: editorModule,
+				name: "Find appointments",
+				caseType,
+				caseSearchConfig: { formsReadSearch: true },
+				caseListConfig: {
+					searchInputs: [query],
+					columns: [
+						calculatedColumn(
+							distanceColumn,
+							"Visit location",
+							// The label is safe only while the coordinates come from Home.
+							ifExpr(
+								eq(literal(1), literal(2)),
+								term(literal("pending")),
+								term(prop(caseType, "point")),
+							),
+							{
+								sort: { direction: "asc", priority: 0, comparator: "distance" },
+							},
+						),
+						{
+							...calculatedColumn(
+								statusColumn,
+								"Visit status",
+								term(prop(caseType, "case_name")),
+							),
+							searchResultCalculation: {
+								expression: switchExpr(
+									term(literal("Ada")),
+									[
+										switchCase(literal("Ada"), term(literal(2))),
+										switchCase(literal("Bea"), answer),
+									],
+									answer,
+								),
+							},
+						},
+					],
+				},
+				forms: [
+					{
+						name: "Check in",
+						type: "followup",
+						fields: [f({ kind: "text", id: "note", label: "Note" })],
+					},
+				],
+			},
+		],
+	});
+	return editDoc(doc, (doc) => {
+		doc.forms[reviewForm].caseSelections = [
+			{
+				uuid: testUuid("booking-patient"),
+				name: "Choose a patient",
+				tag: "patient",
+				caseType,
+				source: { kind: "choose", module: reviewModule },
+			},
+		];
+	});
+}
+
+export const PINNED_SEARCH_SEED = {
+	appName: "Smoke appointment details",
+	caseType: "patient",
+	name: testUuid("pinned-search-name"),
+	appointment: testUuid("pinned-search-appointment"),
+} as const;
+
+export function buildPinnedSearchBlueprint(appId: string): BlueprintDoc {
+	const { appName, caseType, name, appointment } = PINNED_SEARCH_SEED;
+	return buildDoc({
+		appId,
+		appName,
+		appSettings: NEW_APP_SETTINGS,
+		caseTypes: [{ name: caseType, properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType,
+				caseSearchConfig: { formsReadSearch: true },
+				caseListConfig: {
+					tile: { persistOnForms: true },
+					contextAboveForm: { kind: "own-tile", expandDetails: true },
+					columns: [
+						plainColumn(name, "case_name", "Name", {
+							tile: tileCell(0, 0, 12, 1),
+						}),
+						{
+							...calculatedColumn(
+								appointment,
+								"Appointment",
+								dateCoerce(term(literal(0))),
+								{ notOnList: true, visibleInList: false },
+							),
+							searchResultCalculation: {
+								expression: ifExpr(
+									eq(
+										count({
+											kind: "cases",
+											source: "search-results",
+											where: [],
+										}),
+										literal(51),
+									),
+									dateCoerce(term(literal(1))),
+									term(literal("pending")),
+								),
+							},
+						},
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("pinned-search-prompt"),
+							"patient_name",
+							"Name",
+							"text",
+							"case_name",
+						),
+					],
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ kind: "text", id: "note", label: "Visit note" })],
+					},
+				],
+			},
+		],
 	});
 }
 
