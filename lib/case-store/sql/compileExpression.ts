@@ -2166,14 +2166,11 @@ function unroundableDay(day: AliasableExpression<unknown>) {
 	return sql`(right(${day}, 6) = '-02-29' and not pg_input_is_valid(${day}, 'date'))`;
 }
 
-/** A projected day can be missing when dateAdd cannot rebuild midnight.
- * Preserve the original moment and the worker's offset through selection.
- * A non-final fallback skips null. Only a selected formatter asks for a
- * date and raises the same conversion failure as the clock reader. */
-function projectedDayClock(
+/** A non-final fallback skips a day when dateAdd cannot rebuild midnight.
+ * Preserve the original moment and the worker's offset through selection. */
+function fallbackDayClock(
 	moment: AliasableExpression<unknown>,
 	ctx: ExpressionCompileContext,
-	use: "candidate" | "selected",
 ) {
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	return bindOnce("projected_clock", moment, (value) => {
@@ -2182,9 +2179,7 @@ function projectedDayClock(
 			${bindOnce(
 				"projected_label",
 				label,
-				(day) => sql`case when ${unroundableDay(day)}
-				then ${use === "candidate" ? sql`null::timestamptz` : javaWallInstant(zone, sql`public.nova_device_date_text(${day})::timestamp`)}
-				else ${value} end`,
+				(day) => sql`case when not ${unroundableDay(day)} then ${value} end`,
 			)}
 			else ${value} end`;
 	});
@@ -5199,7 +5194,7 @@ function compileCoalescePass(
 				inner.reading !== "search" &&
 				returnsCalculatedDay(v, inner) &&
 				readsCalendarDay(v, inner)
-				? projectedDayClock(value, inner, "candidate")
+				? fallbackDayClock(value, inner)
 				: value;
 		};
 		let compiled: AliasableExpression<unknown>;
@@ -5274,11 +5269,15 @@ function compileCoalescePass(
 		}
 		const alias = branchAlias(ctx, `coalesce_${index}`);
 		const projection = projectBranchValue(afterWait(ctx, compiled), alias, ctx);
-		query = query
-			? query.crossJoinLateral(projection)
-			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
+		const append = (
+			part: AliasedExpression<{ value: unknown }, string>,
+		): DynamicBranchQuery =>
+			query
+				? query.crossJoinLateral(part)
+				: (eb.selectFrom(part) as unknown as DynamicBranchQuery);
 		const value = branchValueRef(alias);
 		if (replayTail || index === values.length - 1) {
+			query = append(projection);
 			valueExprs.push(value);
 			break;
 		}
@@ -5300,13 +5299,37 @@ function compileCoalescePass(
 		} else if (replay && effects.draws !== true) {
 			// No fresh choice before this nonblank, stable argument can
 			// make the next one win. Its eager evaluation still matters.
-			const fixed = sql<SqlBool>`(not (${missing}) and not ${replay.active[index - start]})`;
-			settled = settled ? eb.or([settled, fixed]) : fixed;
+			settled = sql<SqlBool>`case when ${settled ?? eb.lit(false)} then true
+				when ${missing} then false else not ${replay.active[index - start]} end`;
 		}
 		valueContext = withNumericBranchCondition(
 			valueContext,
 			eager ? eb.or([missing, eager]) : missing,
 		);
+		// A two-value fallback has only one preceding test. For a wider
+		// one, store the running decisions alongside this argument. Both
+		// its successor and a nested replay then read one column instead
+		// of repeating every earlier blank check and selector.
+		if (values.length - start <= 2) {
+			query = append(projection);
+			continue;
+		}
+		query = append(
+			eb
+				.selectFrom(projection)
+				.select([
+					value.as("value"),
+					sql<SqlBool>`${valueContext.numericBranchCondition}`.as("reached"),
+					...(settled ? [sql<SqlBool>`${settled}`.as("settled")] : []),
+				])
+				.offset(eb.lit(0))
+				.as(alias),
+		);
+		if (settled) settled = sql.ref<SqlBool>(`${alias}.settled`);
+		valueContext = {
+			...valueContext,
+			numericBranchCondition: sql.ref<SqlBool>(`${alias}.reached`),
+		};
 	}
 	return query
 		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
@@ -6169,13 +6192,12 @@ function compileFormatDate(
 ): AliasableExpression<unknown> {
 	const moment = compileDateFormattingInstant(date, ctx);
 	return formatInstant(
-		ctx.reading !== "search" &&
-			returnsCalculatedDay(date, ctx) &&
-			readsCalendarDay(date, ctx)
-			? projectedDayClock(moment, ctx, "selected")
-			: moment,
+		moment,
 		pattern,
 		ctx,
+		ctx.reading !== "search" &&
+			returnsCalculatedDay(date, ctx) &&
+			readsCalendarDay(date, ctx),
 	);
 }
 
@@ -6183,6 +6205,7 @@ function formatInstant(
 	source: AliasableExpression<unknown>,
 	pattern: string | DomainExpression,
 	ctx: ExpressionCompileContext,
+	checkMidnight = false,
 ): AliasableExpression<unknown> {
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	const wirePattern = fixedDatePattern(pattern);
@@ -6232,9 +6255,25 @@ function formatInstant(
 						calendar,
 					),
 		);
-		return parts.length === 0
-			? sqlTextValue("")
-			: eb.fn<string>("concat", parts);
+		const rendered =
+			parts.length === 0 ? sqlTextValue("") : eb.fn<string>("concat", parts);
+		if (!checkMidnight) return rendered;
+		// Core checks the selected day even for a time-only pattern.
+		// Reuse the formatter's own calendar and zone conversion. Compute
+		// missing fields only before the Gregorian cutover.
+		const day = calendar
+			? deviceCalendarLabel(calendar)
+			: deviceDayText(wallClock ?? javaLocalTimestamp(zone, instant));
+		const canRound = bindOnce(
+			"checked_day",
+			day,
+			(label) =>
+				sql`case when ${unroundableDay(label)}
+				then public.nova_device_date_text(${label}) is not null else true end`,
+		);
+		return sql<string>`case when (case
+			when ${instant} < timestamptz '1582-10-16 00:00:00+00' then ${canRound}
+			else true end) then ${rendered} end`;
 	};
 	return bindOnce("moment", source, (instant) =>
 		eb
@@ -6274,13 +6313,12 @@ function deviceCalendarDate(wall: AliasableExpression<unknown>) {
  * database's proleptic Gregorian calendar or its session time zone. */
 function deviceDayText(day: AliasableExpression<unknown>) {
 	return bindOnce("instant_day", day, (date) =>
-		bindOnce(
-			"instant_label",
-			deviceCalendarDate(date),
-			(label) =>
-				sql`left(${label}, -4) || '-' || left(right(${label}, 4), 2) || '-' || right(${label}, 2)`,
-		),
+		bindOnce("instant_label", deviceCalendarDate(date), deviceCalendarLabel),
 	);
+}
+
+function deviceCalendarLabel(label: AliasableExpression<unknown>) {
+	return sql`left(${label}, -4) || '-' || left(right(${label}, 4), 2) || '-' || right(${label}, 2)`;
 }
 
 /**
@@ -6434,31 +6472,16 @@ function timezoneOffsetText(
 	return eb.fn<string>("concat", [head, minutesSuffix]);
 }
 
-/**
- * Month/day names are pinned to JavaRosa's English defaults with a CASE over
- * the numeric calendar field. Postgres's `Month` / `Day` tokens depend on
- * `lc_time`, so using them would reintroduce environment-dependent drift.
- */
+/** Bind the pinned JavaRosa names as one array per token. A month or
+ * weekday then takes one indexed read, independent of lc_time. Postgres
+ * arrays start at one. Only the weekday has a zero-based calendar index. */
 function compileIndexedDateName(
 	index: AliasableExpression<unknown>,
 	names: readonly string[],
-	firstIndex: number,
+	firstIndex: 0 | 1,
 ): AliasableExpression<unknown> {
-	let builder = eb.case(index as Expression<unknown>);
-	for (const [offset, name] of names.entries()) {
-		builder = builder
-			.when(eb.val(firstIndex + offset))
-			.then(sqlTextValue(name)) as unknown as typeof builder;
-	}
-	return (
-		builder as unknown as {
-			else: (value: AliasableExpression<unknown>) => {
-				end: () => AliasableExpression<unknown>;
-			};
-		}
-	)
-		.else(sqlTextValue(""))
-		.end();
+	const position = firstIndex === 0 ? sql`${index} + 1` : index;
+	return sql<string>`coalesce((${names}::text[])[${position}], '')`;
 }
 
 /** Postgres cannot infer `unknown` parameters passed to variadic `concat`. */

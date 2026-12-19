@@ -357,6 +357,8 @@ public class InstantOrderingRuntimeTest {
         Map<String, String> failures = Map.of(
             "leapRange", "converting 'null' to numeric",
             "leapFormat", "converting unexpected type null to date",
+            "leapTime", "converting unexpected type null to date",
+            "leapOffset", "converting unexpected type null to date",
             "leapText", "attempt to cast null value to string",
             "leapEquality", "attempt to cast null value to string");
         for (Map.Entry<String, String> entry : failures.entrySet()) {
@@ -400,6 +402,7 @@ public class InstantOrderingRuntimeTest {
                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
             }
             assertDraws(setup, "mixed clock", input.getString("mixed"), 23, null);
+            assertDraws(setup, "wide clock", input.getString("wideClock"), 46, null);
             // The reader parses the worker's clock, but fractional days
             // use java.util.Date's JVM zone (UTC on Formplayer).
             boolean fraction = LocalDate.of(2026, 1, 15).atTime(19, 0)
@@ -445,6 +448,9 @@ public class InstantOrderingRuntimeTest {
             XPathExpression negative = XPathParseTool.parseXPath(input.getString("negativeBeforeParse"));
             assertThrows("the wait fails before format-date", IllegalArgumentException.class,
                 () -> negative.eval(instance, context(instance, setup.clock)));
+            XPathExpression lastWait = XPathParseTool.parseXPath(input.getString("wideNegative"));
+            assertThrows("the last wait runs even when the first clock wins", IllegalArgumentException.class,
+                () -> lastWait.eval(instance, context(instance, setup.clock)));
             // Two draws each for the T, zone marker and day. The first %Z
             // must reject pending before the next draw selects sleep(-1).
             assertDraws(setup, "first offset parse", input.getString("invalidFirstOffset"), 8, "pending", true,

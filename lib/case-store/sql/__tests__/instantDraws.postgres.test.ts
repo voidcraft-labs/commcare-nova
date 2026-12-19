@@ -25,6 +25,7 @@ import {
 	savedDayFilters,
 	stableFraction,
 	typedClockFilter,
+	wideClockFilter,
 } from "@/lib/commcare/__tests__/instantDraws";
 import type { CaseType } from "@/lib/domain";
 import {
@@ -163,6 +164,39 @@ async function fixture(draws = 400) {
 	}
 	return { db, ctx, baseline, reset, check };
 }
+
+test("a wide clock fallback keeps eager waits and shares preceding decisions", async () => {
+	const { db, ctx, check } = await fixture();
+	// The first clock wins on both visits. Core reads its 23 fields twice.
+	await check("wide clock", wideClockFilter(5), 46, true, "list");
+	const failing = compileListFilter(
+		instantProofFilters.single.wideNegative,
+		ctx,
+	);
+	await expect(
+		sql`select ${failing} from (values ('a')) as c(case_id)`.execute(db),
+	).rejects.toMatchObject({
+		code: "22P02",
+		message: expect.stringContaining(SLEEP_NEGATIVE),
+	});
+	// Tripling the number of added arguments should triple the added
+	// work. Repeating the prefix for each wait grows it ninefold.
+	const sizes = [6, 18, 54].map((width) => {
+		const filter = compileListFilter(wideClockFilter(width), ctx);
+		const query =
+			sql`select ${filter} from (values ('a')) as c(case_id)`.compile(db);
+		return {
+			blanks: query.sql.match(/\bis null\b/gi)?.length ?? 0,
+			bytes: Buffer.byteLength(query.sql),
+		};
+	});
+	for (const measure of ["blanks", "bytes"] as const) {
+		const [small, medium, large] = sizes.map((size) => size[measure]);
+		expect(large - medium, JSON.stringify(sizes)).toBeLessThan(
+			3.6 * (medium - small),
+		);
+	}
+});
 
 test("a stored date range leaves the other case filter visible to the planner", async () => {
 	const { db, ctx } = await fixture();
@@ -1412,6 +1446,16 @@ test("a held clock can display a Julian leap day", async () => {
 	// formatted even when the same day entered as text fails validation.
 	const start: Expression = { kind: "now", clock: "form-start" };
 	for (const [formStartedAt, viewerTimeZone, expected] of [
+		[
+			"2023-01-01T00:00:00Z",
+			"UTC",
+			"2023 23 01 1 January Jan 01 1 Sunday Sun 0 00:00 Z",
+		],
+		[
+			"2023-12-30T23:59:00Z",
+			"UTC",
+			"2023 23 12 12 December Dec 30 30 Saturday Sat 6 23:59 Z",
+		],
 		[
 			"1500-03-10T07:00:00Z",
 			"UTC",

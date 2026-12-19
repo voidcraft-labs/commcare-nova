@@ -591,8 +591,11 @@ day. A held clock can display a Julian leap day. When counting days,
 `DateUtils.dateAdd` rounds the result through `DateFields.check` and
 returns Java null for a day such as February 29, 1500. Coalesce can
 skip that value in a filter, formatter, column or submission. A comparison
-or formatter that must consume it fails. A case update cannot save the
-invalid date. Keep direct property ranges on their indexes.
+or formatter that must consume it fails. Check the selected day on
+the formatter's own calendar fields, including for a time-only pattern.
+Only an intermediate coalesce candidate needs to check before selection.
+A case update cannot save the invalid date. Keep direct property ranges
+on their indexes.
 An absent clock supplies empty text for each field, including the sign
 of an offset whose digits may come from a separate read.
 Core treats a missing numeric field as unordered in a calendar guard.
@@ -823,6 +826,10 @@ Selected branch indices and preceding coalesce values use private one-row projec
 with `OFFSET 0` to prevent planner flattening. Guards refer to projected columns,
 so numeric fallback chains do not recursively duplicate parameters and a switch
 relation count executes once per row. Keep nested projection aliases distinct.
+A wide fallback projects whether the next argument is reached and whether
+an earlier value fixes the result for the current case. Each new argument
+adds one decision. Reprinting all prior tests at each argument makes the
+SQL and work per case grow quadratically, including on the second visit.
 Keep the final coalesce fallback inside `COALESCE`, where an unknown bound input
 inherits the preceding SQL type. Switch dispatch retains its authored comparison
 context. A numeric question with numeric matches carries an explicit numeric

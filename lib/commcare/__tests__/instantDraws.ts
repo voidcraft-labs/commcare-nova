@@ -90,6 +90,21 @@ const passThrough = (
 	args: [wait, value],
 });
 
+export function wideClockFilter(width: number, lastWait = 0) {
+	return eq(
+		coalesce(
+			mixedClock(1),
+			...Array.from({ length: width }, (_, index) =>
+				passThrough(
+					term(datetimeLiteral("2026-01-15T06:00:00Z")),
+					term(literal(index === width - 1 ? lastWait : 0)),
+				),
+			),
+		),
+		early,
+	);
+}
+
 const local = datetimeCoerce(concat(text("2026-01-15T"), text("05:00:00")));
 const crossing = datetimeCoerce(concat(text("2026-01-15T"), text("01:00:00Z")));
 const stableClock = (clock: string) =>
@@ -723,6 +738,8 @@ export const missingLeapFilters = {
 	leapEquality: eq(missingLeapDay, february),
 	leapText: eq(concat(missingLeapDay, text("")), literal("1500-02-28")),
 	leapFormat: eq(formatDate(missingLeapDay, "%Y-%m-%d"), literal("1500-02-28")),
+	leapTime: eq(formatDate(missingLeapDay, "%H:%M"), literal("00:00")),
+	leapOffset: eq(formatDate(missingLeapDay, "%Z"), literal("Z")),
 };
 const matchesDay = switchCase(newYear, text("same"));
 const missingDay = switchCase(literal(null), text("blank"));
@@ -832,6 +849,8 @@ export const instantProofFilters = {
 			datetimeLiteral("1500-12-25T00:00:00Z"),
 		),
 		mixed: eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
+		wideClock: wideClockFilter(5),
+		wideNegative: wideClockFilter(5, -1),
 	},
 };
 
