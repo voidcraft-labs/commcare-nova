@@ -43,7 +43,13 @@ as numeric operands and any calculated Hidden Value that can return a
 number or Boolean, even through a copy. It also includes a Hidden Value
 saved as an untyped answer or used to supply saved metadata, even if
 it can return only a date or text. A calculated calendar day read by
-a case change, including a condition, needs replay too.
+a case change, including a condition, needs replay when its year can
+come from the calculation. Reading only today's date or the current
+time, even through a copy, needs no extra history for the year.
+Follow a copied day through intermediate date and time bindings. The
+receiving bind decides whether the copy retains the clock, even when
+the copy inherits its source's inferred type.
+Each source is checked at most once for each of those uses.
 Only a verified DateData may submit a year outside the usual four
 digits. A Boolean and the text `0` can
 both submit `0` while only the Boolean tests false. A Hidden Value copying

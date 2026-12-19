@@ -2811,10 +2811,12 @@ it("replays no row added to a repeat the form hid at that step", async () => {
 	);
 }, 30_000);
 
-it.each(["write", "comparison"] as const)(
+it.each(["write", "comparison", "copy"] as const)(
 	"replays a calculated date with a short year for a case %s",
 	async (use) => {
 		const visited = testUuid("replay-short-year");
+		const clock = testUuid("replay-short-year-clock");
+		const day = dateCoerce(term(literal("0021-06-15")));
 		const visit = buildDoc(
 			{
 				appId: "worker-history-replay",
@@ -2836,11 +2838,23 @@ it.each(["write", "comparison"] as const)(
 								name: "Record a visit",
 								type: "survey",
 								fields: [
+									...(use === "copy"
+										? [
+												{
+													uuid: clock,
+													kind: "hidden" as const,
+													id: "clock",
+													answerType: "datetime" as const,
+													calculate: day,
+												},
+											]
+										: []),
 									{
 										uuid: visited,
 										kind: "hidden",
 										id: "visited",
-										calculate: dateCoerce(term(literal("0021-06-15"))),
+										...(use === "copy" && { answerType: "date" as const }),
+										calculate: use === "copy" ? term(formField(clock)) : day,
 									},
 								],
 							},
@@ -2858,7 +2872,7 @@ it.each(["write", "comparison"] as const)(
 						target: { kind: "new" },
 						name: term(literal("Visit")),
 						writes: [
-							use === "write"
+							use !== "comparison"
 								? { property: "visited", value: term(formField(visited)) }
 								: {
 										property: "label",
@@ -2873,11 +2887,14 @@ it.each(["write", "comparison"] as const)(
 				];
 			},
 		);
+		expect(runValidation(visit, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const device = webAppsDevice();
 		const mutation = await recordEntry(device, async () => {}, visit);
 		const answers = mutation.operationAnswers;
 		if (!answers) throw new Error("Expected the visit's submitted answers.");
-		expect(answers.root).toEqual([
+		expect(
+			answers.root.filter((answer) => answer.fieldUuid === visited),
+		).toEqual([
 			{ fieldUuid: visited, value: "21-06-15", calculatedClass: "date" },
 		]);
 		const { program } = await submitted(device, mutation, visit);
@@ -2891,10 +2908,11 @@ it.each(["write", "comparison"] as const)(
 			...mutation,
 			operationAnswers: {
 				...answers,
-				root: answers.root.map((answer) => ({
-					...answer,
-					value: "0021-06-15",
-				})),
+				root: answers.root.map((answer) =>
+					answer.fieldUuid === visited
+						? { ...answer, value: "0021-06-15" }
+						: answer,
+				),
 			},
 		};
 		await expect(submitted(device, changed, visit)).rejects.toThrow(CALCULATED);
