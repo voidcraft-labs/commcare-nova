@@ -1581,27 +1581,25 @@ function claimPropertySource(
 				column.place,
 			);
 	};
+	// HQ stores the property path as a field and selects a generator by
+	// its type. Both uses belong at the field, including a reached case.
+	column.take("field", C.field, String).value;
 	if (relation.via !== undefined) {
-		column.take(
-			"field",
+		claimField(
 			offersSearch || relation.caseType === undefined
 				? C.relationPath
 				: C.relationField,
-			String,
-		).value;
-	} else {
-		column.take("field", C.field, String).value;
-		if (relation.readFrom) {
-			const steps = field.split("/").length > 2;
-			claimField(steps ? C.userSteps : C.userProp);
-			if (steps)
-				recordTextRewrite(
-					ctx,
-					{ entry: C.userSteps.entry, path: `${column.pointer}/field` },
-					"list-settings-respelled",
-					false,
-				);
-		}
+		);
+	} else if (relation.readFrom) {
+		const steps = field.split("/").length > 2;
+		claimField(steps ? C.userSteps : C.userProp);
+		if (steps)
+			recordTextRewrite(
+				ctx,
+				{ entry: C.userSteps.entry, path: `${column.pointer}/field` },
+				"list-settings-respelled",
+				false,
+			);
 	}
 	// An owner's name read from a reached case or the worker's record is a
 	// use of both classes at the one field.
@@ -1638,9 +1636,7 @@ function readOwnTranslatableEnum(
 		field.includes("/") &&
 		relation?.kind === "property"
 	) {
-		if (isRelationPath(field))
-			column.take("field", C.relationPath, String).value;
-		else claimPropertySource(ctx, column, field, relation, true);
+		claimPropertySource(ctx, column, field, relation, true);
 		column.refuse("format", C.translatableEnumRelationOffers, { name: field });
 		return undefined;
 	}
