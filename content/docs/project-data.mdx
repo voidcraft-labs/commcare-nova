@@ -502,7 +502,12 @@ may use that same table.
 You can restore the original index settings in Project data and publish your
 other changes. If some apps need a different index, **Create a separate table**
 lets you choose which apps use a copy. You can change the index on the copy
-before publishing it. The other apps keep using the original table.
+while the other apps keep using the original table.
+
+To publish an indexed copy, its columns and values need to fit an HQ
+workbook without changing. For example, Nova stops the publish if HQ would
+trim spaces from the start or end of a value. If those spaces are optional,
+you can remove them from the copy and publish again.
 
 If a publish stopped while Nova was creating the table, Nova may still
 need to check whether HQ saved it. You can restore the index settings
