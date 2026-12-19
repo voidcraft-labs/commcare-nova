@@ -14,7 +14,7 @@ index 8e5d48df5..20ad65596 100644
  inherits the preceding SQL type. Switch dispatch retains its authored comparison
  context. A numeric question with numeric matches carries an explicit numeric
 diff --git a/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-index a4095ee9c..82179cf5d 100644
+index a4095ee9c..ebd3c4ac0 100644
 --- a/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
 +++ b/lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
 @@ -25,6 +25,7 @@ import {
@@ -25,7 +25,7 @@ index a4095ee9c..82179cf5d 100644
  } from "@/lib/commcare/__tests__/instantDraws";
  import type { CaseType } from "@/lib/domain";
  import {
-@@ -164,6 +165,28 @@ async function fixture(draws = 400) {
+@@ -164,6 +165,35 @@ async function fixture(draws = 400) {
  	return { db, ctx, baseline, reset, check };
  }
  
@@ -33,6 +33,13 @@ index a4095ee9c..82179cf5d 100644
 +	const { db, ctx, check } = await fixture();
 +	// The first clock wins on both visits. Core reads its 23 fields twice.
 +	await check("wide clock", wideClockFilter(5), 46, true, "list");
++	const failing = compileListFilter(instantProofFilters.single.wideNegative, ctx);
++	await expect(
++		sql`select ${failing} from (values ('a')) as c(case_id)`.execute(db),
++	).rejects.toMatchObject({
++		code: "22P02",
++		message: expect.stringContaining(SLEEP_NEGATIVE),
++	});
 +	// Tripling the number of added arguments should triple the added
 +	// work. Repeating the prefix for each wait grows it ninefold.
 +	const sizes = [6, 18, 54].map((width) => {
@@ -54,8 +61,25 @@ index a4095ee9c..82179cf5d 100644
  test("a stored date range leaves the other case filter visible to the planner", async () => {
  	const { db, ctx } = await fixture();
  	const active = eq(prop("visit", "raw_text"), literal("active"));
+@@ -1412,6 +1442,16 @@ test("a held clock can display a Julian leap day", async () => {
+ 	// formatted even when the same day entered as text fails validation.
+ 	const start: Expression = { kind: "now", clock: "form-start" };
+ 	for (const [formStartedAt, viewerTimeZone, expected] of [
++		[
++			"2023-01-01T00:00:00Z",
++			"UTC",
++			"2023 23 01 1 January Jan 01 1 Sunday Sun 0 00:00 Z",
++		],
++		[
++			"2023-12-30T23:59:00Z",
++			"UTC",
++			"2023 23 12 12 December Dec 30 30 Saturday Sat 6 23:59 Z",
++		],
+ 		[
+ 			"1500-03-10T07:00:00Z",
+ 			"UTC",
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index b38a6dffc..6fbf0bdcb 100644
+index b38a6dffc..4c158cae6 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -5274,11 +5274,12 @@ function compileCoalescePass(
@@ -108,20 +132,61 @@ index b38a6dffc..6fbf0bdcb 100644
  	}
  	return query
  		? query.select(eb.fn<unknown>("coalesce", valueExprs).as("value"))
+@@ -6434,31 +6453,16 @@ function timezoneOffsetText(
+ 	return eb.fn<string>("concat", [head, minutesSuffix]);
+ }
+ 
+-/**
+- * Month/day names are pinned to JavaRosa's English defaults with a CASE over
+- * the numeric calendar field. Postgres's `Month` / `Day` tokens depend on
+- * `lc_time`, so using them would reintroduce environment-dependent drift.
+- */
++/** Bind the pinned JavaRosa names as one array per token. A month or
++ * weekday then takes one indexed read, independent of lc_time. Postgres
++ * arrays start at one. Only the weekday has a zero-based calendar index. */
+ function compileIndexedDateName(
+ 	index: AliasableExpression<unknown>,
+ 	names: readonly string[],
+-	firstIndex: number,
++	firstIndex: 0 | 1,
+ ): AliasableExpression<unknown> {
+-	let builder = eb.case(index as Expression<unknown>);
+-	for (const [offset, name] of names.entries()) {
+-		builder = builder
+-			.when(eb.val(firstIndex + offset))
+-			.then(sqlTextValue(name)) as unknown as typeof builder;
+-	}
+-	return (
+-		builder as unknown as {
+-			else: (value: AliasableExpression<unknown>) => {
+-				end: () => AliasableExpression<unknown>;
+-			};
+-		}
+-	)
+-		.else(sqlTextValue(""))
+-		.end();
++	const position = firstIndex === 0 ? sql`${index} + 1` : index;
++	return sql<string>`coalesce((${names}::text[])[${position}], '')`;
+ }
+ 
+ /** Postgres cannot infer `unknown` parameters passed to variadic `concat`. */
 diff --git a/lib/commcare/__tests__/instantDraws.ts b/lib/commcare/__tests__/instantDraws.ts
-index 01cc8c2d9..3113d90b7 100644
+index 01cc8c2d9..5f8573eda 100644
 --- a/lib/commcare/__tests__/instantDraws.ts
 +++ b/lib/commcare/__tests__/instantDraws.ts
-@@ -90,6 +90,18 @@ const passThrough = (
+@@ -90,6 +90,21 @@ const passThrough = (
  	args: [wait, value],
  });
  
-+export function wideClockFilter(width: number) {
++export function wideClockFilter(width: number, lastWait = 0) {
 +	return eq(
 +		coalesce(
 +			mixedClock(1),
-+			...Array.from({ length: width }, () =>
-+				passThrough(term(datetimeLiteral("2026-01-15T06:00:00Z"))),
++			...Array.from({ length: width }, (_, index) =>
++				passThrough(
++					term(datetimeLiteral("2026-01-15T06:00:00Z")),
++					term(literal(index === width - 1 ? lastWait : 0)),
++				),
 +			),
 +		),
 +		early,
@@ -131,16 +196,17 @@ index 01cc8c2d9..3113d90b7 100644
  const local = datetimeCoerce(concat(text("2026-01-15T"), text("05:00:00")));
  const crossing = datetimeCoerce(concat(text("2026-01-15T"), text("01:00:00Z")));
  const stableClock = (clock: string) =>
-@@ -832,6 +844,7 @@ export const instantProofFilters = {
+@@ -832,6 +847,8 @@ export const instantProofFilters = {
  			datetimeLiteral("1500-12-25T00:00:00Z"),
  		),
  		mixed: eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
 +		wideClock: wideClockFilter(5),
++		wideNegative: wideClockFilter(5, -1),
  	},
  };
  
 diff --git a/proof/native/core/InstantOrderingRuntimeTest.java b/proof/native/core/InstantOrderingRuntimeTest.java
-index 24dc0a95f..a7ecdd5a0 100644
+index 24dc0a95f..5c9e0ae7c 100644
 --- a/proof/native/core/InstantOrderingRuntimeTest.java
 +++ b/proof/native/core/InstantOrderingRuntimeTest.java
 @@ -400,6 +400,7 @@ public class InstantOrderingRuntimeTest {
@@ -151,3 +217,13 @@ index 24dc0a95f..a7ecdd5a0 100644
              // The reader parses the worker's clock, but fractional days
              // use java.util.Date's JVM zone (UTC on Formplayer).
              boolean fraction = LocalDate.of(2026, 1, 15).atTime(19, 0)
+@@ -445,6 +446,9 @@ public class InstantOrderingRuntimeTest {
+             XPathExpression negative = XPathParseTool.parseXPath(input.getString("negativeBeforeParse"));
+             assertThrows("the wait fails before format-date", IllegalArgumentException.class,
+                 () -> negative.eval(instance, context(instance, setup.clock)));
++            XPathExpression lastWait = XPathParseTool.parseXPath(input.getString("wideNegative"));
++            assertThrows("the last wait runs even when the first clock wins", IllegalArgumentException.class,
++                () -> lastWait.eval(instance, context(instance, setup.clock)));
+             // Two draws each for the T, zone marker and day. The first %Z
+             // must reject pending before the next draw selects sleep(-1).
+             assertDraws(setup, "first offset parse", input.getString("invalidFirstOffset"), 8, "pending", true,

@@ -41,12 +41,12 @@ jobs:
           set -euo pipefail
           base=b7e2ae6e0b47883a980e4a7ae886dce0b6c3b979
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "d0b2c0b432cca6d2c90e12cbd09b8f0cbd39ab34"
+          test "$(git write-tree)" = "02f90ab3206373e9939794370087e3501aba9a73"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
           test -x "$(git rev-parse --git-path hooks/pre-commit)"
-          RAYON_NUM_THREADS=2 git commit -m 'Share the preceding fallback decisions with each remaining calculation' 2>&1 | tee "$RUNNER_TEMP/hook.log"
+          RAYON_NUM_THREADS=2 git commit -m 'Reuse fallback decisions and bind month and weekday names once' 2>&1 | tee "$RUNNER_TEMP/hook.log"
           grep -E 'Checked [1-9][0-9]* files?' "$RUNNER_TEMP/hook.log"
           git diff --exit-code HEAD
           git diff --check "$base"..HEAD
@@ -67,34 +67,22 @@ jobs:
         run: npm run typecheck
       - uses: ./.github/actions/pull-test-image
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
-      - name: Check device clocks with the earlier implementation
+      - name: Record growth in the synthetic examples
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: |
           set -euo pipefail
-          candidate=$(git rev-parse HEAD)
-          git switch --detach "$candidate^"
-          trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
-          git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
-          result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a wide clock fallback keeps' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
-          grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
-          test "$result" -eq 1
-          grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
-      - name: Check clock fields and nested wait limits
+          sed -i '/for (const measure of \["blanks", "bytes"\]/i\  console.log("Fallback growth", JSON.stringify(sizes));' lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
+          sed -i '/expect(query.sql.length, .*: SQL bytes/ i\ if (comparisons === 1 && query.sql.length > 14000) console.log("Date calculation", label, query.sql.length);' lib/case-store/sql/__tests__/operandBinding.test.ts
+      - name: Check operand counts, query size and clock results
         if: ${{ !cancelled() && steps.candidate.outputs.staged == 'true' }}
         run: >-
           NO_COLOR=1 npm test -- --maxWorkers=2
-          lib/commcare/__tests__/temporalPrintPaths.test.ts
+          lib/case-store/sql/__tests__/operandBinding.test.ts
+          lib/case-store/sql/__tests__/viewerTimeZone.postgres.test.ts
           lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
-          lib/case-store/__tests__/followupTouch.postgres.test.ts
-          lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts
           lib/case-store/sql/__tests__/readings.postgres.test.ts
           lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts
           lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts
-          lib/case-store/sql/__tests__/recordCoercions.postgres.test.ts
-          lib/preview/app-tests/__tests__/dataRefusal.postgres.test.ts
           lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
   native:
     runs-on: ubuntu-latest
@@ -134,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "d0b2c0b432cca6d2c90e12cbd09b8f0cbd39ab34"
+          test "$(git write-tree)" = "02f90ab3206373e9939794370087e3501aba9a73"
           node proof/run.mjs --workers 1 proof/native/test_core_runtime.py -k "InstantOrderingRuntimeTest or RestoredCaseDayRuntimeTest"
       - name: Seal the run's output
         if: ${{ !cancelled() }}
