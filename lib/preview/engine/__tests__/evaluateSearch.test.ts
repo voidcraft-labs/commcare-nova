@@ -9,6 +9,10 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store/store";
 import {
+	actionRoleIds,
+	caseListActionRolesFixture,
+} from "@/lib/commcare/__tests__/caseListActionRolesFixture";
+import {
 	addressChoiceSearch,
 	promptLookupContext,
 	promptLookupRows,
@@ -29,6 +33,7 @@ import {
 } from "@/lib/domain";
 import {
 	and,
+	coalesce,
 	count,
 	dateLiteral,
 	type Expression,
@@ -78,6 +83,42 @@ import {
 } from "../searchRunState";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+it("locates a repeated registration condition on an ordinary list without Search", async () => {
+	const moduleUuid = actionRoleIds.households;
+	const doc = editDoc(caseListActionRolesFixture(), (draft) => {
+		let date: Expression = today();
+		for (let depth = 0; depth < 7; depth++) date = coalesce(date, today());
+		draft.modules[moduleUuid].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: actionRoleIds.register,
+			showWhen: { kind: "condition", condition: eq(date, today()) },
+			afterSubmit: "case-list",
+		};
+	});
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const identity = previewAsMe({ id: "worker", name: "Ada" }, doc);
+	if (!identity) throw new Error("Missing worker.");
+	await expect(
+		evaluateSearch(
+			doc,
+			{ moduleUuid },
+			{
+				identity,
+				device: webAppsDevice(),
+				cases: { rows: [], indices: [] },
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+			},
+		),
+	).rejects.toMatchObject({
+		surface: "list",
+		refusal: { reason: { kind: "search-replay-limit" } },
+	});
+});
 
 it.each([
 	{ device: webAppsDevice(), username: "20", expected: "north" },

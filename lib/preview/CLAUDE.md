@@ -2166,7 +2166,9 @@ inside a reached fallback, separately for each occurrence and predicate
 candidate in a cell. A 65th visit stops the list even if it uses optimized
 loading. Other cells and rows start with their own allowance.
 Search screen checks report `search-replay-limit` at that same threshold
-for clock reads, random draws, encryption and waits. The calling thread
+for clock reads, random draws, encryption and waits. Button conditions
+and the owner exclusion share this evaluator. On a list, direct the
+builder to those rules, even if there is no Search screen. The calling thread
 and the XPath worker share the rule. Core evaluates every `coalesce`
 argument before selecting one
 (`XPathFuncExpr.evaluateArguments`, `XpathCoalesceFunc.evalBody`). Reuse

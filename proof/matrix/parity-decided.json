@@ -438,15 +438,18 @@
 	],
 	"hq-connect-deliver": [
 		"hq-connect-deliver/auto-gps-capture-on",
+		"hq-connect-deliver/constant-work-area-calculation",
 		"hq-connect-deliver/deliver-shared-receiver-key",
 		"hq-connect-deliver/deliver-under-capitalized-receiver-key",
 		"hq-connect-deliver/deliver-under-receiver-key",
 		"hq-connect-deliver/deliver-unit-and-task",
+		"hq-connect-deliver/deliver-work-area-expression",
 		"hq-connect-deliver/deliver-work-area-fixed-id"
 	],
 	"hq-connect-learn": [
 		"hq-connect-learn/connect-assessment-without-score",
 		"hq-connect-learn/connect-estimate-outside-receiver-range",
+		"hq-connect-learn/connect-learn-and-deliver",
 		"hq-connect-learn/connect-long-id",
 		"hq-connect-learn/connect-receiver-id-changed",
 		"hq-connect-learn/connect-repeated-module",

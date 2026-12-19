@@ -115,8 +115,8 @@ describe("a starter app's claims of its JSON", () => {
 			expect(
 				at(records, "/modules/3/case_details/long/columns/1/field"),
 			).toEqual([
-				`schema:DetailColumn.field ${M}/field-property-paths-in-column-field-paths`,
 				`detail-field-type:property ${M}/idx-prop-parent-host-any-index-names-other-than-a-first-step`,
+				`schema:DetailColumn.field ${M}/field-property-paths-in-column-field-paths`,
 			]);
 			expect(
 				at(records, "/modules/3/forms/0/actions/close_case/condition/answer"),

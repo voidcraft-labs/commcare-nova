@@ -505,8 +505,9 @@ overflow. The entry retains a scoped selected-case snapshot and leaves the
 full device restore idle. The store commits its one close receipt atomically.
 
 An expensive list calculation can reach the same `list-replay-limit` as
-Preview. A Search check that repeats a calculation too often reports
-`search-replay-limit` on the Search screen. Both limits belong to Nova.
+Preview. A Search check, list action or owner rule that repeats a calculation
+too often reports `search-replay-limit` on the screen that evaluated it.
+Both limits belong to Nova.
 A saved form stays saved when the next screen reaches a limit.
 
 Form observations return only the current page’s questions, available sections,

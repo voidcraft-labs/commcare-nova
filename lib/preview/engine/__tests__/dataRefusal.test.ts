@@ -254,6 +254,14 @@ describe("what each refusal says", () => {
 				"solo se aplica en la vista previa y las pruebas de la aplicación",
 			),
 		});
+		expect(dataRefusalCopy("eng", "list", subject)).toMatchObject({
+			title: "A calculation stopped this case list",
+			body: expect.stringContaining("button conditions"),
+		});
+		expect(dataRefusalCopy("spa", "list", subject)).toMatchObject({
+			title: "Un cálculo detuvo esta lista de casos",
+			body: expect.stringContaining("condiciones de los botones"),
+		});
 	});
 
 	it("says what a phone does and what to change, for each kind of empty data", () => {

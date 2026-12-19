@@ -87,12 +87,12 @@ describe("a property column's field type", () => {
 			),
 		).toMatchObject([
 			{
-				key: "schema:DetailColumn.field",
-				entry: `${M}/field-property-paths-in-column-field-paths`,
-			},
-			{
 				key: "detail-field-type:property",
 				entry: `${M}/idx-prop-in-a-menu-that-offers-search-or-through-an-index`,
+			},
+			{
+				key: "schema:DetailColumn.field",
+				entry: `${M}/field-property-paths-in-column-field-paths`,
 			},
 		]);
 	});

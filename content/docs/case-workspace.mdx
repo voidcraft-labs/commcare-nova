@@ -928,8 +928,10 @@ fields that have starting answers. Web Apps also checks the answers
 workers submit. Nesting several `coalesce()` calls around `random()`
 can make CommCare pick a number many times. Preview and App Tests stop
 if one calculation would repeat the same draw, wait or clock reading
-more than 64 times for one answer or case. You can still bring in,
-edit, export and publish the original formula.
+more than 64 times for one answer or case. A condition that shows a
+button on a case list can reach the same limit, even on a list without
+Search. You can still bring in, edit, export and publish the original
+formula.
 
 When a Search field is required based on a worker’s saved cases, its rule
 can count matching cases or select a property by position. To check the
