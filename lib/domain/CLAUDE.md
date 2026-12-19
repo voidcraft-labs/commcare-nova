@@ -357,8 +357,8 @@ A native property column reads through `PropertyRef.readReached`: the walk
 prints and compiles with no case-type predicate, and its value is text unless
 every known destination agrees on a type and no hop is open. A catalog or
 formula can name a restored case property a supported worker reads as a
-single path step except for the exact key `__proto__`, which React drops
-from Preview's case snapshots. The slot and platform checks apply at the
+single path step. Preview encodes the exact key `__proto__` across React
+Flight and restores it on receipt. The slot and platform checks apply at the
 read, including a direct reference in wording or a current translation.
 A name only Formplayer's JVM accepts needs Web Apps. A query across restored
 case types can also name a child directly (`restored-property`). Bring-in,
@@ -1498,6 +1498,10 @@ Android evaluation follow the same formula in either slot.
 Sorting a calculation over returned cases or one with a saved
 alternative keeps its Results slot. Both display and sort take the
 value selected on that route.
+If adding a guard would combine different sort fields, a calculated
+column can keep its separate order with `separateSortGroup`. The Case List
+editor matches fields by exact spelling. The printed grouping changes
+no calculation. The setting belongs to the imported column identity.
 
 A project-supplied search has a catalog UUID and display name in app settings.
 Each participating menu holds the UUID and ordered named values. The values

@@ -699,6 +699,19 @@ const readProjectors: {
 		const list = data.case_list_config;
 		const projectedList =
 			list && record.parse(project(caseListConfigSchema, list, options));
+		// The author chooses a column and sort. How that column keeps the
+		// rule after an HQ spelling change is not an input to the edit.
+		if (
+			list &&
+			projectedList &&
+			list.columns.some(
+				(column) => column.kind === "calculated" && column.separateSortGroup,
+			)
+		) {
+			projectedList.columns = records
+				.parse(projectedList.columns)
+				.map(({ separateSortGroup: _internal, ...column }) => column);
+		}
 		if (
 			list &&
 			projectedList &&

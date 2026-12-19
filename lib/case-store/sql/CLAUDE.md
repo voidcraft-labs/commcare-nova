@@ -43,13 +43,20 @@ A compile context's `db` is a `SubqueryDb` (`statementDb.ts`): every subquery an
 
 ## Readings
 
-`compileCaseChildCount` counts the current restore row's name, two dates,
+`caseChildCount.ts` counts the current restore row's name, two dates,
 index and attachment containers, custom keys and available system values,
 including local clears from the device overlay. A scalar read of a missing
 case property can create a blank child in Core. `priorCaseChildren` follows
-the expression's own reads before SQL splits its conditions. Counts start
-afresh for each list expression because field caches and loading order
-differ between platforms.
+the expression's own reads before SQL splits its conditions. Repeated
+counts share one row total and one sequence of blank entries. A branch
+adds its keys on entry and removes them on exit. SQL can read the offset
+for either path without repeating a test, draw or wait. Counts start afresh
+for each list expression because field caches and loading order differ
+between platforms.
+
+A Save to Case selector by ID can also test a fixed type. Carry the
+selector's own type into `compileRestoredCaseLeaf`, even if the saved
+label differs. An ID that fails the type check yields no row.
 
 Every compile site states what the rows it reads stand for, in a required
 `TermCompileContext.reading: CaseReading` (`lib/domain/expression/temporalType.ts`):

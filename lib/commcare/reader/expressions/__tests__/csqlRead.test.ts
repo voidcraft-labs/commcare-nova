@@ -410,6 +410,42 @@ describe("a search filter row's CSQL", () => {
 		});
 	});
 
+	it("preserves a short-circuited test against an unavailable inline Search", () => {
+		const stale =
+			"count(instance('search-input:results:inline')/input/field) > 0";
+		const source = `if(false() and ${stale}, "village = 'north'", "village = 'south'")`;
+		const read = readSearchFilterRow(source, condition, env);
+		if (!read.ok) throw new Error(JSON.stringify(read));
+		expect(read.predicate).toMatchObject({
+			kind: "if",
+			cond: {
+				kind: "and",
+				clauses: [
+					{ kind: "match-none" },
+					{
+						kind: "gt",
+						left: {
+							kind: "count",
+							via: {
+								kind: "term",
+								term: {
+									kind: "search-field-nodes",
+									unavailable: { inline: "inline" },
+								},
+							},
+						},
+					},
+				],
+			},
+		});
+		expect(
+			readSearchFilterRow(novaRow(read.predicate, condition), condition, env),
+		).toMatchObject({
+			ok: true,
+			predicate: read.predicate,
+		});
+	});
+
 	it("holds HQ's documented quoted answer at the guards level, in either quote mark", () => {
 		for (const text of [
 			`concat('village = "', ${ANSWER}, '"')`,
@@ -867,6 +903,44 @@ describe("a search filter row's CSQL", () => {
 				entryId:
 					"case-search/a-function-on-the-left-side-a-property-on-the-right-side",
 				detail: { reason: "csql:function-on-left" },
+			},
+		});
+	});
+
+	it.each([
+		["date(double(1))", "date(1)", "epoch-days-not-whole"],
+		[
+			"date-add('2026-12-06', 'months', 1.5)",
+			"date-add('2026-12-06', 'months', 1)",
+			"calendar-date-add-needs-whole-number",
+		],
+	])(
+		"reports the native date conversion failure in %s",
+		(invalid, valid, reason) => {
+			const read = (value: string) =>
+				readSearchFilterRow(csqlRow(`dob = ${value}`), filter, env);
+			expect(read(invalid)).toMatchObject({
+				ok: false,
+				claim: {
+					entryId:
+						"case-search/a-function-on-the-left-side-a-property-on-the-right-side",
+					key: "schema:DefaultCaseSearchProperty.defaultValue",
+					detail: { reason: `csql:${reason}` },
+				},
+			});
+			expect(read(valid)).toMatchObject({ ok: true });
+		},
+	);
+
+	it("keeps the system date's own finding when the blank comparison binds as a blank check", () => {
+		const text = csqlRow("date_opened > '2026-04-06' and closed_on = ''");
+		expect(readSearchFilterRow(text, filter, env)).toMatchObject({
+			ok: false,
+			claim: {
+				entryId:
+					"case-search/date-opened-closed-on-or-last-modified-compared-with-any",
+				key: "csql-metadata:closed_on",
+				detail: { reason: "csql:system-datetime-value" },
 			},
 		});
 	});

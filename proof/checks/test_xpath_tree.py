@@ -85,6 +85,23 @@ def test_inside_a_predicate_a_path_from_current_is_another_expression(before, af
     assert same(before, before, context=("data", "visits", "total"))
 
 
+@pytest.mark.parametrize(("leaf", "up"), [(("@case_id",), 4), (("index", "parent"), 5)])
+def test_a_case_selector_can_return_to_its_own_row_but_cannot_change_context(leaf, up):
+    from proof.checks.xpath_tree import same_case_selector
+
+    bind = ("data", "visits", "operations", "change", "case", *leaf)
+    row = "current()/" + "../" * up
+    query = "instance('casedb')/casedb/case[@case_id = {}]/@case_id"
+    shorter = query.format(row + "key")
+    longer = query.format(row + "../visits/key")
+    assert same_case_selector(longer, shorter, bind)
+    assert not same_case_selector(longer, shorter, bind, instances=(
+        {"casedb": "jr://instance/casedb"}, {"casedb": "jr://fixture/item-list:casedb"},
+    ))
+    for path in (row + "../visits[1]/key", row + "../other/key", "/data/visits/key", "../" * up + "key"):
+        assert not same_case_selector(query.format(path), shorter, bind)
+
+
 def test_an_instance_is_read_by_the_source_its_form_declares():
     src = "jr://fixture/item-list:t"
     instances = ({"item-list:t": src}, {"t": src})

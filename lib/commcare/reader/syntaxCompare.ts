@@ -24,6 +24,9 @@
  *   `selected` falling through to `is-selected` and `XPathSelectedFunc`): on
  *   either side, `is-selected` becomes `selected`, since Nova's print can
  *   write either name.
+ * - Search assertions only: the writer cuts an HTML-escaped instance hint
+ *   after every ampersand. XPathConcatFunc joins those literal arguments
+ *   without separators. HQ's instance declarations are checked separately.
  *
  * A case row's `name` step is no spelling of `case_name`: Core's `casedb`
  * holds the case's name as `case_name` and answers any other step with a
@@ -39,6 +42,7 @@
 import type { RuleSet } from "@/lib/domain/expression/profiles";
 import { recordFromEntries } from "@/lib/domain/records";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
+import { hqHtmlUnescape, instanceScanCuts } from "../hqInstanceScan";
 import { chargeWork, rethrowWorkStop } from "../workMeter";
 import {
 	type FormSyntax,
@@ -54,6 +58,8 @@ export interface CompareOptions {
 	readonly preserveCond?: true;
 	/** In Search validation the query manager establishes the answer node. */
 	readonly searchAnswerContext?: true;
+	/** QueryPrompt's required and validation tests. */
+	readonly searchAssertion?: true;
 	/** A selected row ID can start at the bind itself, or name it with current(). */
 	readonly selectedRowPaths?: {
 		readonly current: string;
@@ -201,6 +207,30 @@ function comparable(
 	const normalize = (at: FormSyntax, position: Position): FormSyntax => {
 		normalized += 1;
 		switch (at.kind) {
+			case "string": {
+				// Match only the exact protection in wire/serialize.ts::literalPieces.
+				// Never interpret the entity in the worker's text. Quotes,
+				// backslashes and interpolated tokens can need different cuts.
+				if (
+					!options.searchAssertion ||
+					!at.value.includes("&") ||
+					/['"\\]|#(?:user|session\/|case|parent|host)/u.test(at.value) ||
+					instanceScanCuts(at.value).length ||
+					!instanceScanCuts(hqHtmlUnescape(at.value)).length
+				)
+					return at;
+				const parts = at.value.split("&");
+				return {
+					kind: "call",
+					name: "concat",
+					args: parts.map((part, index) => ({
+						...at,
+						value: index + 1 === parts.length ? part : `${part}&`,
+					})),
+					from: at.from,
+					to: at.to,
+				};
+			}
 			case "group":
 				return normalize(at.value, position);
 			case "axis":
@@ -301,6 +331,20 @@ function comparable(
 							],
 						};
 				}
+				if (options.searchAssertion && at.name === "concat")
+					return {
+						...at,
+						// An encoded literal contributes its tokens directly to
+						// the enclosing concat. A nested call remains a call.
+						args: at.args.flatMap((arg) => {
+							const part = normalize(arg, position);
+							return arg.kind === "string" &&
+								part.kind === "call" &&
+								part.name === "concat"
+								? [...part.args]
+								: [part];
+						}),
+					};
 				return {
 					...at,
 					args: at.args.map((arg) => normalize(arg, position)),

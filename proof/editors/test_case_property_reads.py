@@ -46,14 +46,20 @@ VALUES = {
     ORIGINAL: "original value", OTHER: "other value", "aOprobe": "Latin O",
     "Ωprobe": "x", "_probe": "underscored", "first.name": "dotted", "first_name": "plain",
     "__proto__": "exact value", "__Proto__": "mixed value", "constructor": "own value",
+    "travel_zone": "south",
 }
 DATABASE = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
     casedata.CaseRecord(
         "excluded-member", "member", "A different member", casedata.USER_ID, STAMP, STAMP, None,
-        (("Ωprobe", "no"), ("probe", "x"), (ORIGINAL, "wrong member"), (MISSING, "wrong record")),
+        (("Ωprobe", "no"), ("probe", "x"), (ORIGINAL, "wrong member"), (MISSING, "wrong record"),
+         ("travel_zone", "north")),
     ),
     casedata.CaseRecord(
         SELECTED, "member", "Selected member", casedata.USER_ID, STAMP, STAMP, None, tuple(VALUES.items()),
+    ),
+    casedata.CaseRecord(
+        "another-record", "outreach", "Outside the menu", casedata.USER_ID, STAMP, STAMP, None,
+        (("travel_zone", "north"),),
     ),
 ))
 
@@ -71,6 +77,11 @@ def _source(title, web_only):
         form.new_question("web_loaded", "Other recorded value")
     selected = "instance('commcaresession')/session/data/case_id"
     row = f"instance('casedb')/casedb/case[@case_id = {selected}]"
+    for zone in ("north", "west"):
+        form.new_question(
+            f"count_{zone}", None, None,
+            calculate=f"count(instance('casedb')/casedb/case[travel_zone = '{zone}'])",
+        )
     for field, key in (
         ("calculated", ORIGINAL), ("unchanged", ORIGINAL), ("alternative", OTHER), ("missing", MISSING),
         ("greek", "Ωprobe"), ("underscore", "_probe"), ("dotted", "first.name"),
@@ -146,6 +157,13 @@ def _check_reads(doc, key, base):
     assert doc["appSettings"].get("runsOnlyOn") == base.declaration.runs_only_on
     [form] = doc["forms"].values()
     fields = {field["id"]: field for field in doc["fields"].values()}
+    for zone in ("north", "west"):
+        count = fields[f"count_{zone}"]["calculate"]
+        assert count["kind"] == "count" and count["via"]["source"] == "casedb"
+        [condition] = count["via"]["where"]
+        assert condition["left"]["term"] == {"kind": "restored-property", "name": "travel_zone"}
+        assert condition["right"]["term"]["value"] == zone
+    assert all(prop["name"] != "travel_zone" for owner in doc["caseTypes"] for prop in owner["properties"])
     loads = {"loaded": key, "absent": MISSING}
     if base.declaration == WEB.declaration:
         loads["web_loaded"] = GEORGIAN
@@ -199,6 +217,7 @@ def _check_platform_claims(read, key, web_only):
     loads = {key, MISSING}
     expressions = {key, ORIGINAL, OTHER, MISSING, "Ωprobe", "_probe", "first.name"}
     expressions.update(("__proto__", "__Proto__", "constructor"))
+    expressions.add("travel_zone")
     if web_only:
         loads.add(GEORGIAN)
         expressions.add(GEORGIAN)
@@ -319,6 +338,9 @@ def _journey(author, worker, observe, *, base=BASE):
             "absent": "", "missing": "", "greek": "x", "underscore": "underscored", "dotted": "dotted", "note": NOTE,
             "exact": "exact value", "mixed": "mixed value", "own_value": "own value",
             "literal_name": "", "literal_owner_id": "", "literal_status": "", "literal_userid": DATABASE.user_id,
+            # The member hidden by the filter and a case of another type
+            # both appear in the restore, but the selected case is south.
+            "count_north": "2", "count_west": "0",
         }
         if web_only:
             expected.update(web_loaded=GEORGIAN_VALUE, web_calculated=GEORGIAN_VALUE)
@@ -384,10 +406,10 @@ def test_signed_web_apps_reads_the_selected_member_after_republishing(hq, editor
 
     with hq_check(WEB.configuration) as (state, _):
         author = Authoring(state, {}, WEB.id, editor_driver, state.operation)
-        excluded, selected = DATABASE.cases
+        excluded, selected, outreach = DATABASE.cases
         values = {**VALUES, GEORGIAN: GEORGIAN_VALUE, "aaprobe": "Latin a"}
         excluded = replace(excluded, properties=(*excluded.properties, (GEORGIAN, "wrong member")))
-        database = replace(DATABASE, cases=(excluded, replace(selected, properties=tuple(values.items()))))
+        database = replace(DATABASE, cases=(excluded, replace(selected, properties=tuple(values.items())), outreach))
 
         def observe(app_id, name, loaded):
             with serve(

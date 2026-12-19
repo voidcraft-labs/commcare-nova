@@ -330,7 +330,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	 *  menu chooses on a form that chooses none, or a blank literal, or it links
 	 *  its case to itself (`index.ts::settleCaseChanges`, over the gate; and
 	 *  `readBlock`, where the source spells a blank literal id, a selector
-	 *  with no possible ID (`unusableCaseSelector`), or a link whose
+	 *  with no possible ID (`unusableCaseSelector`, `selectsFreshId`), or a link whose
 	 *  value is the block's own case id, which no gate document carries); and a
 	 *  block whose structure Core refuses whenever it is submitted
 	 *  (`deviceRefusedStructure`). */
@@ -3780,6 +3780,45 @@ function readTarget(
 	return { kind: "session", text };
 }
 
+/**
+ * The case lookup sees only the restore, even when the form has already
+ * allocated an ID for a new case. A fresh UUID, including one kept whole
+ * inside a longer string, cannot identify a restored case. An authored ID
+ * can. A direct read of the earlier ID has no lookup and still works.
+ */
+function selectsFreshId(
+	xform: ReadXForm,
+	block: ReadSaveToCaseBlock,
+	text: string,
+	fresh: ReadonlyMap<string, ReadSaveToCaseBlock>,
+): boolean {
+	const idPath = [...block.path, "case", "@case_id"];
+	const root = xform.parsed.dataRoot.name;
+	function freshValue(node: FormSyntax): boolean {
+		if (node.kind === "group") return freshValue(node.value);
+		if (node.kind === "call") {
+			if (node.name === "uuid" && !node.args.length) return true;
+			if (node.name === "concat") return node.args.some(freshValue);
+			if (node.name === "string" && node.args.length === 1)
+				return node.args.every(freshValue);
+			if (node.name === "if" && node.args.length === 3)
+				return node.args.slice(1).every(freshValue);
+			return false;
+		}
+		// Inside the predicate only current() and absolute paths refer
+		// to the form. A plain relative path starts at the restored case.
+		const path = resolveContextPath(node, idPath, root, {
+			leadingParentsOnly: true,
+		});
+		const producer = path && fresh.get(path.join("/"));
+		if (!producer) return false;
+		const row = repeatedBlockScope(xform, producer);
+		return !row || row.every((part, i) => block.path[i] === part);
+	}
+	const node = parse(text);
+	return node !== undefined && freshValue(node);
+}
+
 /** A several-case form's generated row carries the current selected case
  * in @id. A link that reads it still targets the ordinary case for this row. */
 function isSelectedCaseRowId(
@@ -5496,21 +5535,36 @@ export function readSaveToCaseBlocks(
 	// A UUID generated at form opening is readable immediately. Its case
 	// does not exist until Core processes the create in submission order.
 	// An earlier create with an authored ID could have reused that same ID.
-	const futureCreates = new Set(
-		proposed.flatMap(({ read }) =>
+	const freshCreates = new Map<string, ReadSaveToCaseBlock>();
+	for (const { read } of proposed)
+		if (
 			read.target.kind === "new" &&
 			read.target.idFrom === undefined &&
 			read.target.authoredId === undefined
-				? [[...read.block.path, "case", "@case_id"].join("/")]
-				: [],
-		),
-	);
+		)
+			freshCreates.set(
+				[...read.block.path, "case", "@case_id"].join("/"),
+				read.block,
+			);
+	const futureCreates = new Set(freshCreates.keys());
 	proposed = proposed.filter(({ read }) => {
 		const { block, target } = read;
 		if (target.kind === "new") {
 			if (target.authoredId !== undefined) futureCreates.clear();
 			else futureCreates.delete([...block.path, "case", "@case_id"].join("/"));
 			return true;
+		}
+		if (
+			target.kind === "expression" &&
+			target.caseType !== undefined &&
+			selectsFreshId(xform, block, target.text, freshCreates)
+		) {
+			reading.failed.push({
+				block,
+				place: read.place,
+				claim: SAVE_TO_CASE_CLAIMS.deviceRefuses,
+			});
+			return false;
 		}
 		if (
 			futureCreates.size === 0 ||
@@ -5534,6 +5588,13 @@ export function readSaveToCaseBlocks(
 						allowRelative: true,
 					});
 		if (path === undefined || !futureCreates.has(path.join("/"))) return true;
+		// A reference from outside the producer's repeat can name several
+		// IDs. Leave that ambiguity to expression reading, just as for an
+		// earlier create or a lookup against the restored cases.
+		const producer = freshCreates.get(path.join("/"));
+		if (producer === undefined) return true;
+		const row = repeatedBlockScope(xform, producer);
+		if (row && !row.every((step, i) => block.path[i] === step)) return true;
 		reading.failed.push({
 			block,
 			place: read.place,

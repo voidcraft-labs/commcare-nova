@@ -2972,6 +2972,7 @@ export const NON_REFERENCE_MODULE_PATHS: Readonly<
 	// placed cell only Android draws.
 	"caseListConfig.columns[].rowField": "config",
 	"caseListConfig.columns[].inlineResultProperty": "config",
+	"caseListConfig.columns[].separateSortGroup": "config",
 	"caseListConfig.columns[].tile.androidOnly": "config",
 	"caseListConfig.columns[].visibleInList": "config",
 	"caseListConfig.columns[].visibleInDetail": "config",

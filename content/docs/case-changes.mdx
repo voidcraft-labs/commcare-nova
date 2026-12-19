@@ -38,6 +38,10 @@ and the ID is always blank when the form reads it, Nova flags the
 problem before bringing the app in. A create inside a repeat can use
 the answer in its own row.
 
+An update or close that uses a new case’s ID needs to run after the form
+creates that case. Nova flags a change that reaches the new case too soon,
+even if the form already knows its ID.
+
 A form that updates several selected cases can also create a case with a
 calculated ID. If that ID belongs to a selected case, what happens to it
 follows the order of the saved case changes. The shared update still reaches
@@ -757,6 +761,10 @@ brought in from CommCare HQ and on an older form that updates several
 selected cases. The lookup checks the cases available when the form opened.
 If no case matches the ID and type, a successful submission removes that
 connection.
+
+In a repeat, a lookup can use the answer in its own row to find the case
+to update or connect. For example, each visit can use its own household ID.
+Nova keeps each row’s answers together when you bring in the form.
 
 The **Saved case type label** on a connection can be blank. It can also
 differ from the type a lookup checks. For example, a form can look up a

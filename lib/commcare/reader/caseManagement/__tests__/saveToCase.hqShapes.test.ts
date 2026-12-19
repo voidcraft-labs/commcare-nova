@@ -1353,7 +1353,7 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 	});
 
 	it.each([
-		["current()/../../../../../../r/k", "case-id-extra-climb"],
+		["current()/../../../../../../r/k", undefined],
 		["../../../../../k", "parse:row-leaves-record"],
 	])(
 		"keeps the check on the current row when another selector reads %s",
@@ -1379,7 +1379,7 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 					return serializeXml(xml);
 				},
 			});
-			// Check the assignment before expression binding refuses the edit.
+			// Match the exact route first, even where Core reads the same row.
 			const [form] = reading.forms;
 			expect(
 				form.form.caseOperations?.[0].links?.map((one) => [
@@ -1390,6 +1390,22 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 				["contact", "lookup"],
 				["alternate", undefined],
 			]);
+			if (reason === undefined) {
+				const result = reading.whole;
+				if (result?.kind !== "read")
+					throw new Error(JSON.stringify(result?.findings));
+				const doc = result.draft.doc;
+				const held = Object.values(doc.forms)[0].caseOperations?.[0].links;
+				expect(held?.[0].target).toEqual(held?.[1].target);
+				expect(held?.[0].target?.kind).toBe("expression");
+				const printed = exportedBody(doc);
+				for (const key of ["contact", "alternate"])
+					expect(valueBind(printed, `/case/index/${key}`).calculate).toContain(
+						"current()/../../../../../k",
+					);
+				expect((await readBody(doc, printed)).kind).toBe("read");
+				return;
+			}
 			expect(reading.whole).toMatchObject({
 				kind: "account",
 				defects: [],
@@ -1403,6 +1419,29 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 			});
 		},
 	);
+
+	it("recognizes a guard even if only the checked selector re-enters its row", async () => {
+		const links = namedLookups(["k", "j"], ["contact"]);
+		const doc = clinicsInARepeat(links);
+		const body = exportedBody(doc, {
+			xml: (source) => {
+				const xml = parseXml(source);
+				const first = blockBind(xml, "/case/index/contact");
+				first.calculate = first.calculate.replace(
+					"current()/../../../../../k",
+					"current()/../../../../../../r/k",
+				);
+				return serializeXml(xml);
+			},
+		});
+		expect(valueBind(body, "/case/index/contact").calculate).toContain("/r/k");
+		const result = await readBody(doc, body);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.draft.doc.forms[FORM].caseOperations?.[0].links).toEqual(
+			links,
+		);
+	});
 
 	it("reads a value read by its absolute path into the same repeat as the block's own read", async () => {
 		const doc = clinicsInARepeat();

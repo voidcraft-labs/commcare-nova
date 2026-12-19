@@ -117,7 +117,7 @@ import {
 	CALCULATED_FIELD,
 	ORDER_CLAIMS,
 	readImplicitRule,
-	refuseMovedCalculationSorts,
+	retainCalculationSorts,
 	retainSortComparisons,
 } from "./order";
 import { withReadTexts } from "./readTexts";
@@ -1090,7 +1090,6 @@ function listDifference(
 				return "schema:DetailColumn.case_tile_field";
 		}
 	}
-	refuseMovedCalculationSorts(ctx, doc, reading, shortStored, inputs);
 	const sortKey = sortDifference(
 		ctx,
 		reading,
@@ -1672,10 +1671,11 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		}
 		let difference: string | undefined;
 		try {
+			ctx.doc = retainCalculationSorts(ctx, doc, reading, inputs);
 			difference = listDifference(
 				ctx,
-				doc,
-				mod,
+				ctx.doc,
+				ctx.doc.modules[module.uuid] ?? mod,
 				inputs,
 				columns,
 				reading,

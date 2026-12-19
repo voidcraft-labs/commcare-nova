@@ -25,6 +25,7 @@ import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { expandDoc } from "@/lib/commcare/expander";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { slotContext } from "@/lib/domain/expression/context";
+import { findingLine } from "@/lib/publish/hqFindingCopy";
 import { type LaneReading, readForLane } from "@/proof/reader/laneReading";
 
 type Json = Record<string, unknown>;
@@ -66,9 +67,56 @@ it("keeps a Search result's unstable child set out of a device child count", asy
 	const reading = await readWithFilter("hq-search", 2, "count(*) > 5");
 	if (reading.kind !== "account")
 		throw new Error(`Expected findings, the reading was ${reading.kind}.`);
+	expect(findingLine(reading.findings[0]).sentence).toContain("Search result");
 	expect(reading.findings).toMatchObject([
 		{
 			code: "menus-and-case-lists/detail-filter-value-outside-predicate",
+			place: { kind: "case-list" },
+		},
+	]);
+}, 180_000);
+
+it("distinguishes the row's ordinal from a missing child's position", async () => {
+	const row = await readWithFilter("hq-case-lists", 0, "position() = 1");
+	if (row.kind !== "read") throw new Error(row.kind);
+	const menu = row.doc.modules[row.doc.moduleOrder[0]];
+	expect(menu.caseListConfig?.filter).toMatchObject({
+		kind: "eq",
+		left: { kind: "call", fn: "position", args: [] },
+	});
+	const child = await readWithFilter(
+		"hq-case-lists",
+		0,
+		"position(phone) >= 0",
+	);
+	if (child.kind !== "account") throw new Error(child.kind);
+	expect(findingLine(child.findings[0]).sentence).toContain("position()");
+	expect(child.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/detail-filter-value-outside-predicate",
+			place: { kind: "case-list" },
+		},
+	]);
+}, 180_000);
+
+it("keeps the delay of a calculated cell separate from the list's filter and order", async () => {
+	const reading = await readWithDetails("hq-case-lists", 0, ({ short }) => {
+		(short.columns as Json[]).push({
+			doc_type: "DetailColumn",
+			model: "case",
+			format: "plain",
+			field: "sleep(1, case_name)",
+			header: { en: "Delayed name" },
+			useXpathExpression: true,
+		});
+	});
+	if (reading.kind !== "account") throw new Error(reading.kind);
+	expect(findingLine(reading.findings[0]).sentence).toContain(
+		"wait on each row",
+	);
+	expect(reading.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
 			place: { kind: "case-list" },
 		},
 	]);

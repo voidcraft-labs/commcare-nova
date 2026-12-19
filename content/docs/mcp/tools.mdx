@@ -1110,8 +1110,9 @@ In a calculated case column, `concat` and `string` can display a choice
 between different types of values. For example,
 `concat('Visit ', if((#case/case_name = 'Ada'), 2, 'pending'))` shows
 the selected number or word. Keep the number unquoted to preserve its
-type. A calculation that uses the choice in arithmetic still needs
-numbers in both branches.
+type. In a calculated column, arithmetic converts the selected value
+to a number. Adding 1 to `2` gives `3`. Adding 1 to `'pending'` gives
+`NaN`. To keep the word visible, add 1 inside the numeric branch.
 
 A column's `sort` is one order rule; the rule with the lowest `priority` decides
 first, and the next breaks ties. `blanks` says where cases with no value sort,

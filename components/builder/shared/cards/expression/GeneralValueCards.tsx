@@ -20,6 +20,7 @@ import {
 	type ExpressionOfKind,
 	formField,
 	literal,
+	outputSlotConstraint,
 	type SlotConstraint,
 	term,
 	valueList,
@@ -60,12 +61,15 @@ export function NegateCard({
 	onChange,
 	path,
 }: GeneralValueCardProps<"negate">) {
+	const { expressionContext } = usePredicateEditContext();
 	return (
 		<ExpressionPicker
 			value={value.value}
 			onChange={(next) => onChange({ ...value, value: next })}
 			path={appendKindSlot(path, "negate", "value")}
-			constraint={arithOperandConstraint(constraint)}
+			constraint={arithOperandConstraint(
+				outputSlotConstraint(expressionContext, constraint),
+			)}
 			variant="nested"
 		/>
 	);

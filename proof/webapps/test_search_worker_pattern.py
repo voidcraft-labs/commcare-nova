@@ -44,7 +44,7 @@ def test_web_search_enforces_a_table_requirement_and_a_join(
 
     def worker(project, stage, database, expected):
         with serve(project.unit, None, project.app_id, runner=formplayer_runner, database=database, label=stage) as release:
-            evidence(f"{stage}-suite", built_assertions(release.archive(), expected))
+            evidence(f"{stage}-suite", built_assertions(release.archive(), expected, stage))
             for value in ("", "north", "south"):
                 first = len(release.hq.searches)
                 label = f"{stage}-{value or 'blank'}"

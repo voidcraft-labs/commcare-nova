@@ -432,6 +432,10 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-offers`,
 		"schema:DetailColumn.format",
 	),
+	translatableOwnerName: refuse(
+		`${A}translatable-text-on-owner-name`,
+		"schema:DetailColumn.format",
+	),
 	translatableEnumRelationDoes: take(
 		`${A}translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-does`,
 		"schema:DetailColumn.format",
@@ -1640,6 +1644,14 @@ function readOwnTranslatableEnum(
 		column.refuse("format", C.translatableEnumRelationOffers, { name: field });
 		return undefined;
 	}
+	// HQ can keep a legacy format but only offers Translatable Text on
+	// calculations. A plain owner name would drop the saved phrases.
+	// The ordinary property calculation would show the owner's ID.
+	if (relation?.kind === "property" && relation.showOwner === "name") {
+		claimPropertySource(ctx, column, field, relation, options.offersSearch);
+		column.refuse("format", C.translatableOwnerName, { name: base.header });
+		return undefined;
+	}
 	if (relation?.kind === "property")
 		return readRelationTranslatableEnum(
 			ctx,
@@ -1681,9 +1693,8 @@ function readOwnTranslatableEnum(
  * record (`detail_screen.py::PropertyXpathGenerator`), and the column's calculation over that
  * read is the same state (`TranslatableEnum` hands `self.xpath` to the enum either way). Nova
  * holds it as the calculation: the expression stage binds the walk as a reached read
- * (`PropertyRef.readReached`), whose print is HQ's. A read the stage holds no tree for (an
- * owner's name, HQ's `owner_name` over the groups fixture) is the stage's finding at the field
- * (`provisional.ts::applyExpressionReading`), never an empty calculation.
+ * (`PropertyRef.readReached`), whose print is HQ's. An owner's name reads the groups fixture
+ * instead and has a separate format finding before this projection.
  */
 function readRelationTranslatableEnum(
 	ctx: ReadContext,

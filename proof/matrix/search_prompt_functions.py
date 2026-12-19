@@ -17,10 +17,15 @@ from proof.observe import casedata
 from proof.observe.search_address import enable_address_search
 from proof.webapps import hq as webapps_hq
 
-REQUIRED = "count(instance('item-list:districts')/districts_list/districts) > 0"
+HINT = "instance(&apos;item-list:districts&apos;)"
+REQUIRED = ("count(instance('item-list:districts')/districts_list/districts) > 0 and "
+            f"string-length('{HINT}') = {len(HINT)}")
+PROTECTED = REQUIRED.replace(f"'{HINT}'", "concat('instance(&', 'apos;item-list:districts&', 'apos;)')")
 MISSING = "Give a village."
 WRONG = "Check the village."
 STALE = "search-input:results:inline"
+UNAVAILABLE = f"count(instance('{STALE}')/input/field) > 0"
+DISABLED_FILTER = f"""if(false() and {UNAVAILABLE}, "village = 'missing'", "village != 'missing'")"""
 
 
 def exercise_stale_answer(document, driver, slot, observe):
@@ -54,10 +59,12 @@ def joined(village):
     # The same submitted field must be visible through both of the query manager's
     # names. A missing instance or a second field would change this verdict.
     return (f"join(' ', ., 'district') = '{village} district' and "
-            "count(instance('search-input')/input/field[@name != 'district']) = 1")
+            "count(instance('search-input')/input/field[@name != 'district']) = 1 and "
+            "join('', '0', '2') + 1 = 3 and string-length('a') and "
+            f"if(false(), {UNAVAILABLE}, true())")
 
 
-def built_assertions(archive, village):
+def built_assertions(archive, village, stage):
     """Check the actual installed assertions, wording and table declaration."""
     with ZipFile(BytesIO(archive)) as files:
         suite = etree.fromstring(files.read("suite.xml"))
@@ -66,7 +73,8 @@ def built_assertions(archive, village):
     assert requests
     for request in requests:
         assert request.xpath(".//instance[@id='item-list:districts']")
-        for tag, test, message in (("required", REQUIRED, MISSING), ("validation", joined(village), WRONG)):
+        required = REQUIRED if stage == "source" else PROTECTED
+        for tag, test, message in (("required", required, MISSING), ("validation", joined(village), WRONG)):
             [check] = request.xpath(f".//query/prompt[@key='village']/{tag}")
             [key] = check.xpath("text/locale/@id")
             assert same(check.get("test"), test) and strings[key] == message
@@ -84,7 +92,7 @@ def exercise_prompt_functions(document, driver, observe):
     def configure(author, app_id):
         save_list_filter(author, app_id, 1, "")
         save_search(
-            author, app_id, 1, auto_launch=True, fields=[
+            author, app_id, 1, auto_launch=True, rows=[DISABLED_FILTER], fields=[
                 field("village", "Village", required_test=REQUIRED, required_text=MISSING,
                       validation_test=joined("north"), validation_text=WRONG),
             ],
@@ -93,18 +101,28 @@ def exercise_prompt_functions(document, driver, observe):
     def inspect(project, stage, menu, read, adopted):
         expected = "south" if stage == "edited" else "north"
         [saved] = menu.search_config.properties
-        assert same(saved.required.test, REQUIRED) and saved.required.text["en"] == MISSING
+        required = REQUIRED if stage == "source" else PROTECTED
+        assert same(saved.required.test, required) and saved.required.text["en"] == MISSING, saved.required.test
         [check] = saved.validations
         assert same(check.test, joined(expected)) and check.text["en"] == WRONG
+        [row] = [item for item in menu.search_config.default_properties if item.property == "_xpath_query"]
+        assert same(row.defaultValue, DISABLED_FILTER), row.defaultValue
         assert "search-value-guards" not in read["firstPublish"]
         for doc in (read["held"][0]["found"], adopted["doc"]):
             module = doc["moduleOrder"][1]
             [prompt] = doc["modules"][module]["caseListConfig"]["searchInputs"]
             assert prompt["name"] == prompt["property"] == "village"
-            count = prompt["required"]["when"]["left"]
+            counted, literal = prompt["required"]["when"]["clauses"]
+            count = counted["left"]
             assert count["kind"] == "count" and count["via"]["kind"] == "table-rows" and count["via"]["tableId"]
+            assert literal["left"]["args"][0]["term"] == {"kind": "literal", "value": HINT}
             assert prompt["validation"]["rule"]["kind"] == "and"
-            rule, collection = prompt["validation"]["rule"]["clauses"]
+            rule, collection, addition, length, disabled = prompt["validation"]["rule"]["clauses"]
+            assert addition["left"]["kind"] == "arith" and length["fn"] == "string-length"
+            assert disabled["cond"]["kind"] == "match-none"
+            assert disabled["then"]["left"]["via"]["term"]["unavailable"] == {"inline": "inline"}
+            condition = doc["modules"][module]["caseListConfig"]["searchCondition"]
+            assert condition["cond"]["clauses"][1]["left"]["via"]["term"]["unavailable"] == {"inline": "inline"}
             rows = collection["left"]["via"]
             assert rows["kind"] == "filtered-nodes"
             assert rows["of"]["term"] == {"kind": "search-field-nodes", "legacySearchInstance": True}

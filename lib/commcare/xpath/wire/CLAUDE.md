@@ -8,8 +8,10 @@ are current wire names, resolved from domain identity before construction.
 `serializeWire` is the only printer. There is no raw XPath arm, arbitrary call
 name, raw path fragment, union, or authored variable arm. The one grouping
 node, `w.paren`, prints its operand in parentheses in every mode and is a
-primary to its parent; generated scaffolding alone builds it, for a menu's
-conjoined condition, which HQ spells `(a) and (b)` (`XPath.paren(force=True)`).
+primary to its parent. Generated scaffolding uses it for a menu's
+conjoined condition, which HQ spells `(a) and (b)` (`XPath.paren(force=True)`),
+and for distinct calculated fields that would otherwise acquire one
+another's order rule when HQ joins them by exact field text.
 The explicit child-wildcard step serves generated parent-index selection,
 `index/*[not(@relationship = 'extension')]`; it is not a resolved field name.
 

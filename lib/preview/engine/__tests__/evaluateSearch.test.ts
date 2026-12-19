@@ -55,11 +55,13 @@ import {
 	SearchChoiceUnavailable,
 	searchClaimMemberships,
 } from "../searchClaimSelection";
+import { evaluateSearchCsqlRuntime } from "../searchCsqlRuntime";
 import {
 	evaluateSearchSnapshot,
 	type SearchEvaluationInput,
 } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
+import { searchInputConstraintErrors } from "../searchInputConstraints";
 import {
 	changeSearchRunDraft,
 	hasNonEmptyValue,
@@ -1694,10 +1696,16 @@ it("keeps an authored field separate from a range bound with the same older answ
 	expect(resumed.submitted).toEqual(observed.submitted);
 });
 
-it("evaluates a child Search choice against its completed named parent query", () => {
+it("uses the named parent Search for child choices, validation and filter decisions", async () => {
 	const parent = testUuid("parent-search-choices-parent");
 	const child = testUuid("parent-search-choices-child");
 	const answer = testUuid("parent-search-choices-answer");
+	const previous = term({
+		kind: "input",
+		searchInputUuid: answer,
+		supplier: parent,
+	});
+	const pilot = eq(previous, term(literal("Pilot")));
 	const tableId = lookupTableIdSchema.parse(
 		"0199abcd-deaf-7000-a000-000000000001",
 	);
@@ -1708,10 +1716,11 @@ it("evaluates a child Search choice against its completed named parent query", (
 		name: "parent_cohort",
 		label: "Parent cohort",
 		property: "case_name",
+		validation: { rule: pilot, message: "Choose the pilot cohort." },
 		options: {
 			kind: "query",
 			tableId,
-			rows: term({ kind: "input", searchInputUuid: answer, supplier: parent }),
+			rows: previous,
 			rowLabel: term({ kind: "choice-row-node", detail: "search-field-name" }),
 			rowValue: term({ kind: "choice-row-node" }),
 			rowSort: term({ kind: "choice-row-node" }),
@@ -1751,6 +1760,11 @@ it("evaluates a child Search choice against its completed named parent query", (
 				caseListConfig: {
 					...caseListConfig([{ field: "case_name", header: "Member" }]),
 					searchInputs: [prompt],
+					searchCondition: ifExpr(
+						pilot,
+						eq(term(prop("member", "case_name")), term(literal("North"))),
+						eq(term(prop("member", "case_name")), term(literal("South"))),
+					),
 				},
 				forms: [{ name: "Review member", type: "followup" }],
 			},
@@ -1787,6 +1801,42 @@ it("evaluates a child Search choice against its completed named parent query", (
 		{ label: "cohort", value: "" },
 	]);
 	expect(options({ other: "Answer" })).toEqual([]);
+	const config = doc.modules[child].caseListConfig;
+	if (!config) throw new Error("Missing child list");
+	const validation = slotContext(
+		doc,
+		{ ...slot, slot: "search_input_validation_rule" },
+		new Map(),
+	);
+	if (!validation) throw new Error("Missing child validation");
+	expect(checkExpression(pilot, validation).errors).toEqual([]);
+	const session = { context: {}, user: {}, userPropertySlugs: {} };
+	const answers = new Map([["parent_cohort", "Pilot"]]);
+	for (const cohort of ["Pilot", "Regular"]) {
+		const world = {
+			doc,
+			moduleUuid: child,
+			earlierSearchAnswers: new Map([[parent, { cohort }]]),
+		};
+		const errors = searchInputConstraintErrors(
+			{ searchFieldChecks: true },
+			[prompt],
+			answers,
+			session,
+			world,
+		);
+		expect(errors.get(prompt.name)).toBe(
+			cohort === "Pilot" ? undefined : "Choose the pilot cohort.",
+		);
+		const wire = await evaluateSearchCsqlRuntime({
+			...world,
+			caseListConfig: config,
+			answers,
+			session,
+			caseDatabase: null,
+		});
+		expect(wire?.choices).toEqual({ "0": cohort === "Pilot" });
+	}
 	const withoutInline: typeof doc = editDoc(doc, (draft) => {
 		draft.modules[parent] = {
 			...doc.modules[parent],

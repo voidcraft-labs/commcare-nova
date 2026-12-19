@@ -54,7 +54,7 @@ import {
 	canAddArgument,
 	canRemoveArgument,
 	changeFunction,
-	functionArguments,
+	editedCallArguments,
 	functionFitsConstraint,
 	functionIsVolatile,
 	functionMenu,
@@ -129,7 +129,7 @@ export function FunctionCallCard({
 	};
 	if (value.fn === "position")
 		return <ChoicePositionCard value={value} onChange={onChange} path={path} />;
-	const uses = functionArguments(value.fn, value.args.length, constraint);
+	const uses = editedCallArguments(value, ctx.expressionContext, constraint);
 	const textArgumentNote = functionTextArgumentNote(value.fn);
 	const argumentPath = (index: number): EditorPath => [
 		...path,

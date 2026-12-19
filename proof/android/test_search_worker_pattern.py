@@ -87,7 +87,7 @@ def test_installed_search_loads_a_required_table_and_submits_even_when_a_join_fa
     def worker(project, stage, database, expected):
         with serve(project.unit, None, project.app_id, runner=services.formplayer(), database=database, label=stage) as release:
             archive = observe.release_archive(release)
-            android_evidence(f"{stage}-suite", built_assertions(archive, expected))
+            android_evidence(f"{stage}-suite", built_assertions(archive, expected, stage))
             for value in ("north", "south"):
                 label = f"{stage}-{value}"
                 answer, requests = _installed(release, archive, label, monkeypatch, [COMMAND], {"village": value})

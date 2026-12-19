@@ -516,6 +516,33 @@ describe("case queries keyed by an opening record", () => {
 });
 
 describe("saved linked-case identity", () => {
+	it.each(reads)(
+		"keeps an unqualified $id read on the linked case after its destination becomes unique",
+		({ id, key, source }) => {
+			const read = (village: string) =>
+				count({
+					kind: "project",
+					of: cases(
+						eq({ kind: "prop", property: "case_id" }, key),
+						eq(
+							{ kind: "restored-property", name: "village" },
+							literal(village),
+						),
+					),
+					value: { kind: "restored-property", name: "village" },
+				});
+			const { doc, slot } = calculating(id, read("north"));
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const edited = parseFormExpressionForSlot(
+				doc,
+				slot,
+				villageQuery(source).replace("'north'", "'south'"),
+				new Map(),
+			);
+			expect(edited.ok && edited.expression).toEqual(read("south"));
+		},
+	);
+
 	it("keeps a repeat's ID owner when the source projected an unqualified link", () => {
 		const doc = savedApp({
 			...patientIndex,

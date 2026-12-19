@@ -7874,6 +7874,31 @@
 		}
 	},
 	{
+		"id": "hq-case-lists/calculated-column-delays-each-name",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		"standing": "never",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "sleep(1, case_name)",
+				"header": {
+					"en": "Delayed name"
+				},
+				"format": "plain",
+				"useXpathExpression": true
+			}
+		}
+	},
+	{
 		"id": "hq-case-lists/calculated-column-counts-against-computed-text",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
@@ -11586,6 +11611,39 @@
 			"op": "set-json",
 			"pointer": "/modules/2/case_details/short/filter",
 			"value": "count(*) > 5"
+		}
+	},
+	{
+		"id": "hq-case-lists/filter-reads-a-case-position",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "position() = 1"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/filter/left",
+				"value": { "kind": "call", "fn": "position", "args": [] }
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/filter-reads-an-optional-property-position",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-outside-predicate",
+		"standing": "never",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "position(phone) >= 0"
 		}
 	},
 	{
@@ -19142,6 +19200,32 @@
 		}
 	},
 	{
+		"id": "hq-case-lists/translatable-text-on-owner-name",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/translatable-text-on-owner-name",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 1, "name": "Follow-ups" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "parent/#owner_name",
+				"header": { "en": "Parent owner" },
+				"format": "translatable-enum",
+				"useXpathExpression": false,
+				"enum": [
+					{
+						"doc_type": "MappingItem",
+						"key": "north",
+						"value": { "en": "North" }
+					}
+				]
+			}
+		}
+	},
+	{
 		"id": "hq-case-lists/translatable-text-over-a-parent-property-beside-search",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-offers",
@@ -20325,6 +20409,21 @@
 				"sort_calculation": "notes",
 				"doc_type": "SortElement"
 			}
+		}
+	},
+	{
+		"id": "hq-case-lists/distance-on-a-calculation-without-coordinates",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/distance-on-a-calculation-without-coordinates",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "named",
+			"name": "distance_on_a_status_label"
 		}
 	},
 	{
@@ -28858,6 +28957,24 @@
 				}
 			}
 		]
+	},
+	{
+		"id": "hq-expressions/relationship-container-as-a-property",
+		"base": "hq-expressions",
+		"entry": "expressions-and-data/a-form-expression-outside-what-nova-types",
+		"standing": "never",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Checks",
+			"formName": "Survey",
+			"path": "language"
+		},
+		"change": {
+			"op": "named",
+			"name": "relationship_container_as_a_property"
+		}
 	},
 	{
 		"id": "hq-expressions/time-ordered-comparison",

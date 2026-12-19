@@ -1545,6 +1545,10 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
 		"schema:DetailColumn.field",
 	),
+	"distance-on-a-calculation-without-coordinates": refuse(
+		"menus-and-case-lists/distance-on-a-calculation-without-coordinates",
+		"schema:DetailColumn.field",
+	),
 	"repeat-with-jr-count-naming-an-integer-question-of-the-form-s": take(
 		"questions/repeat-with-jr-count-naming-an-integer-question-of-the-form-s",
 		"mug:Repeat",
@@ -2866,8 +2870,7 @@ export function parseIssueEntry(
 		"from" in issue ? spannedSyntax(pending, issue) : undefined;
 	if (
 		isSearchChoiceSlot(ref.slot) &&
-		(issue.code === "instance-argument" ||
-			issue.code === "case-reference" ||
+		(issue.code === "case-reference" ||
 			issue.code === "case-row-attribute" ||
 			issue.code === "relative-no-context" ||
 			issue.code === "search-answer-unloaded" ||
@@ -2875,6 +2878,10 @@ export function parseIssueEntry(
 	)
 		return answer(M2);
 	switch (issue.code) {
+		// XPathPathExpr requires exactly one string literal at the root
+		// of any instance path, independent of its owning form or menu.
+		case "instance-argument":
+			return answer(M2);
 		case "case-reference":
 			if (ref.slot === "module_display_condition")
 				return answer(
@@ -3125,7 +3132,6 @@ export function parseIssueEntry(
 		case "row-step-after-value":
 		case "row-leaves-record":
 		case "relative-no-context":
-		case "instance-argument":
 		case "unknown-search-input":
 			return answer("slot-default");
 		default: {
@@ -3383,20 +3389,17 @@ export function checkErrorEntry(
 			return answer(C["jr-choice-name-on-a-lookup-itemset-select"].entry);
 	}
 	if (error.code === "search-answer-unavailable") {
+		if (error.reason === "unavailable-search-instance") {
+			if (searchRow) return answer(M7);
+			if (
+				ref.slot === "search_input_required_when" ||
+				ref.slot === "search_input_validation_rule"
+			)
+				return answer(M6);
+		}
 		return answer(
 			C["search-input-read-in-form-expressions-reached-through-a-search"].entry,
 		);
-	}
-	if (
-		error.code === "search-answer-unavailable" &&
-		error.reason === "unavailable-search-instance"
-	) {
-		if (searchRow) return answer(M7);
-		if (
-			ref.slot === "search_input_required_when" ||
-			ref.slot === "search_input_validation_rule"
-		)
-			return answer(M6);
 	}
 	if (error.code === "search-results-not-supplied")
 		return answer(
@@ -3452,7 +3455,7 @@ export function checkErrorEntry(
 			entryId: "slot-default",
 			reason: node?.kind === "call" ? `call:${node.fn}` : error.reason,
 		};
-	if (searchRow) return answer(M3);
+	if (searchRow) return answer(formRefusalEntry(error.code));
 	return { entryId: "slot-default", reason };
 }
 

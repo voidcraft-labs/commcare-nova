@@ -94,7 +94,6 @@ import { rethrowWorkStop } from "../../workMeter";
 import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
 import { declareScannedParent, noteProperty } from "../caseManagement/catalog";
-import { sameAtGeneratedBinds } from "../caseManagement/selectorPaths";
 import { type HandOffKind, sameJson } from "../jsonCursor";
 import {
 	type PendingExpression,
@@ -742,27 +741,6 @@ function slotDefault(
 ): string {
 	const refused = slotEntries(ref.slot).refused(doc, ref);
 	return refused === "form-default" ? form() : refused;
-}
-
-/** A current() path can return to a repeated answer by a longer route.
- * A bare path in the predicate instead starts at the candidate record. */
-function sameSelectorAtBind(
-	{ ref, place }: PendingExpression,
-	source: FormSyntax,
-	print: FormSyntax,
-): boolean {
-	if (
-		place.kind !== "question" ||
-		ref.entity !== "form" ||
-		(ref.slot !== "case_operation_link_target_expression" &&
-			ref.slot !== "case_operation_target_expression")
-	)
-		return false;
-	const bind = [...place.path.split("/"), "case"];
-	if (ref.slot === "case_operation_link_target_expression")
-		bind.push("index", ref.member.identifier);
-	else bind.push("@case_id");
-	return sameAtGeneratedBinds(source, bind, print, bind, true);
 }
 
 /** What the slot's form declares beside its expressions. */
@@ -1502,13 +1480,6 @@ export function* readExpressionsSteps(
 			// its own entry, whatever else its print reaches.
 			const slotContextNow = contextOf(current, registration.ref);
 			if (
-				slotContextNow?.inRecordPredicate &&
-				sameSelectorAtBind(registration, judgment.source, judgment.print)
-			) {
-				outcomes.set(index, { kind: "held", tree: judgment.candidate });
-				continue;
-			}
-			if (
 				slotContextNow !== undefined &&
 				ordersNumberAgainstMoment(bound.candidate, slotContextNow)
 			) {
@@ -1688,7 +1659,9 @@ export function* readExpressionsSteps(
 				kind: "refused",
 				resolution: {
 					kind: "entry",
-					entryId: slotDefault(checked, ref, () => M3),
+					entryId:
+						EXPRESSION_CLAIMS["distance-on-a-calculation-without-coordinates"]
+							.entry,
 					reason: "validator:CASE_LIST_DISTANCE_NEEDS_LOCATION",
 				},
 			});

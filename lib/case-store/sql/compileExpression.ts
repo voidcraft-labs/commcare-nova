@@ -46,10 +46,6 @@ import {
 	type CommCareDateFormatToken,
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
-import {
-	type ChildReads,
-	priorCaseChildren,
-} from "@/lib/domain/expression/caseChildCount";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import {
 	type ExpressionChildRole,
@@ -161,7 +157,6 @@ import {
 } from "@/lib/domain/expressionFunctions";
 import { calendarDayText } from "@/lib/domain/temporalValues";
 import type { Uuid } from "@/lib/domain/uuid";
-import { readsSubmittedDeviceCases } from "../postgres/deviceCaseRead";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
 	bindOnce,
@@ -169,6 +164,11 @@ import {
 	sharedOperandRead,
 	sharingScope,
 } from "./bindOnce";
+import {
+	type ChildCounts,
+	compiledCaseChildCount,
+	withCaseChildren,
+} from "./caseChildCount";
 import {
 	collectionCondition,
 	compileLookupColumnTerm,
@@ -250,7 +250,7 @@ export type CompilePredicateThunk = (
  * throw.
  */
 export interface ExpressionCompileContext extends TermCompileContext {
-	readonly caseChildren?: ReadonlyMap<DomainExpression, ChildReads>;
+	readonly caseChildren?: ChildCounts;
 	compilePredicate?: CompilePredicateThunk;
 	/** Android's per-list independent sort. Each evaluation site receives
 	 * a new salt before Postgres evaluates it for the listed case. */
@@ -323,29 +323,13 @@ const ARITH_OP_TO_SQL: Readonly<Record<ArithOp, BinaryOperator>> = {
 // Public entry point
 // ---------------------------------------------------------------
 
-/** Plan once per list formula, before SQL rewrites or splits it into clauses. */
-export function withCaseChildren<C extends ExpressionCompileContext>(
-	expression: DomainExpression,
-	context: C,
-): C {
-	if (context.caseChildren || context.reading !== "casedb") return context;
-	const caseChildren = priorCaseChildren(expression);
-	if (!caseChildren)
-		throw new Error(
-			compilerBugMessage({
-				where: "withCaseChildren",
-				invariant: "a case child count depends on a skipped branch",
-			}),
-		);
-	return { ...context, caseChildren };
-}
-
 /** Compile a `DomainExpression` to a Kysely expression. */
 export function compileExpression(
 	expr: DomainExpression,
-	input: ExpressionCompileContext,
+	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const ctx = withCaseChildren(expr, input);
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(expr, ctx, (row) => compileExpression(expr, row));
 	const sharing = sharingScope(ctx.sharedOperands, expr);
 	if (sharing !== undefined)
 		return sharedOperandRead(sharing, expr, operandRow(ctx), (enclosing) =>
@@ -511,7 +495,7 @@ export function compileExpression(
 			return compileSwitch(expr.on, expr.cases, expr.fallback, ctx);
 		case "count": {
 			if (ctx.reading === "casedb" && countsRowChildren(expr))
-				return compileCaseChildCount(ctx, ctx.caseChildren?.get(expr) ?? null);
+				return compiledCaseChildCount(expr, ctx);
 			if (expr.via.kind === "table-rows")
 				return compileLookupRowCount(expr.via, ctx);
 			const caseLeaf = submissionCaseLeafOperand(expr);
@@ -2377,9 +2361,12 @@ function compileNumberDate(
 
 export function compileCaseDatumNodeTest(
 	expr: DomainExpression,
-	input: ExpressionCompileContext & { caseDatumPosition: Expression<number> },
+	ctx: ExpressionCompileContext & { caseDatumPosition: Expression<number> },
 ): RawBuilder<SqlBool> {
-	const ctx = withCaseChildren(expr, input);
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(expr, ctx, (row) =>
+			compileCaseDatumNodeTest(expr, row),
+		);
 	// Double.intValue() truncates toward zero, saturates the signed integer
 	// bounds and maps NaN to zero. A SQL cast alone rounds fractions.
 	return sql<SqlBool>`(select case jsonb_typeof(value)
@@ -3349,9 +3336,12 @@ function needsColumnCarrier(
  * supplies the column's sort key before the list is paged. */
 export function compileMixedRecordColumnValue(
 	expr: DomainExpression,
-	input: ExpressionCompileContext,
+	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> | undefined {
-	const ctx = withCaseChildren(expr, input);
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(expr, ctx, (row) =>
+			compileMixedRecordColumnValue(expr, row),
+		);
 	if (needsColumnCarrier(expr, ctx))
 		return caseScalarTextValue(
 			compileCaseNodeTestValue(expr, columnContext(ctx), "column"),
@@ -3561,7 +3551,11 @@ export function compileRecordColumnValue(
 	projection: "display" | "text" | "fixture" = "display",
 	retainClock?: () => void,
 ): AliasableExpression<unknown> {
-	const ctx = columnContext(withCaseChildren(expr, parent));
+	if (parent.reading === "casedb" && !parent.caseChildren)
+		return withCaseChildren(expr, parent, (row) =>
+			compileRecordColumnValue(expr, row, projection, retainClock),
+		);
+	const ctx = columnContext(parent);
 	const mixed = compileMixedRecordColumnValue(expr, ctx);
 	if (mixed) return mixed;
 	// XML last_modified and now() share the authored datetime type. The
@@ -3704,9 +3698,12 @@ function compileTextOperand(
  */
 export function compileDeviceTextExpression(
 	expr: DomainExpression,
-	input: ExpressionCompileContext,
+	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const ctx = withCaseChildren(expr, input);
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(expr, ctx, (row) =>
+			compileDeviceTextExpression(expr, row),
+		);
 	// A Date contributes its calendar day to a text field, including a
 	// text order. Project it before a selection promotes another day to
 	// a timestamp or a session-zone cast supplies a clock.
@@ -6561,47 +6558,6 @@ function compileSwitch(
 		.select(
 			afterWait(ctx, result).as("value"),
 		) as unknown as AliasableExpression<unknown>;
-}
-
-/** CaseChildElement builds a name, two dates and the index and attachment
- * containers even when empty. Each stored key contributes one more child,
- * including a blank or a list-valued property. The owner and optional
- * system columns follow the same restore as Preview's caseElement. Only
- * this row's keys are visited, never the case catalog or the case table. */
-function compileCaseChildCount(ctx: TermCompileContext, keys: ChildReads) {
-	const read: string[] = [];
-	for (let at = keys; at; at = at.previous) read.push(at.name);
-	const column = (name: string) => sql.ref(`${ctx.anchorAlias}.${name}`);
-	const properties = column("properties");
-	const metadata =
-		ctx.deviceCaseMetadata || readsSubmittedDeviceCases(ctx.db)
-			? column("__nova_device_case_metadata")
-			: undefined;
-	function optionalId(name: "external_id" | "location_id") {
-		if (read.includes(name)) return sql`1`;
-		const id = column(name);
-		if (!metadata) return sql`(nullif(${id}, '') is not null)::int`;
-		const empty =
-			name === "external_id"
-				? "deviceEmptyExternalId"
-				: "deviceEmptyLocationId";
-		return sql`(${id} is not null and (${id} <> '' or coalesce((${metadata} ->> ${empty})::boolean, false)))::int`;
-	}
-	const owner = read.includes("userid")
-		? sql`true`
-		: sql`coalesce(nullif(${column("owner_id")}, ''), ${column("modified_by")}) is not null`;
-	const ordinary = read.filter(
-		(key) => key !== "userid" && key !== "external_id" && key !== "location_id",
-	);
-	const blanks = ordinary.length
-		? sql`(select count(*)::int from unnest(${ordinary}::text[]) as seen(name) where not (${properties} ? seen.name))`
-		: sql`0`;
-	return sql<number>`(5 + ${blanks}
-		+ (select count(*)::int from jsonb_object_keys(${properties}) as stored(name) where stored.name <> 'last_modified')
-		+ (not (${properties} ? 'userid') and ${owner})::int
-		+ ${optionalId("external_id")}
-		+ ${optionalId("location_id")}
-		+ (${column("saved_case_properties")} ? 'status')::int)`;
 }
 
 /**

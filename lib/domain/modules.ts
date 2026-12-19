@@ -1134,6 +1134,13 @@ const linkColumnSchema = columnBase.extend({
 	loadBehavior: columnLoadBehaviorSchema.optional(),
 });
 
+/** Keep extra grouping bounded independently of the number of columns.
+ * Core's Parser.parseBalanced scans each nesting level recursively, as
+ * does the wire printer. Budget at most 128 extra characters per field.
+ * This is a limit on generated aliases for ONE normalized calculation,
+ * never on the number of rules or columns in a list. */
+export const MAX_SEPARATE_SORT_GROUP = 64;
+
 /**
  * Calculated column — author-defined `Expression` that yields
  * a derived per-row value (e.g. "days since last visit",
@@ -1179,6 +1186,15 @@ const calculatedColumnSchema = columnBase.extend({
 		.optional(),
 	/** Keep the native spelling of a property read from its own inline result. */
 	inlineResultProperty: z.literal(true).optional(),
+	/** Publishing can make distinct calculations print alike. Keep
+	 * the rule on its original field when they must sort separately.
+	 * The first field and exact copies share the unnumbered group. */
+	separateSortGroup: z
+		.number()
+		.int()
+		.positive()
+		.max(MAX_SEPARATE_SORT_GROUP)
+		.optional(),
 	loadBehavior: columnLoadBehaviorSchema.optional(),
 });
 

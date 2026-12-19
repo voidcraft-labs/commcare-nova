@@ -119,6 +119,23 @@ def test_a_failure_is_recorded_where_core_constructed_it(core_runner):
     assert len(set(sites.values())) == 5
 
 
+def test_distance_order_needs_coordinates_only_for_a_nonblank_result(core_runner):
+    """HQ's Distance.SORT_XPATH_FUNCTION with a known worker position in place of here()."""
+    def order(text):
+        return f"if('{text}' = '', 2147483647, round(distance('{text}', '1 2')))"
+
+    blank, point, label = core_runner.evaluate(
+        restoreBase64=restore64(),
+        formBase64=base64.b64encode(number_form("true()")).decode(),
+        expressions=[order(""), order("1 2"), order("pending")],
+    )["values"]
+    assert blank["value"] == "2147483647"
+    assert point["value"] == "0"
+    assert label["error"]["site"] == core_site(
+        "org/javarosa/core/model/data/GeoPointData.java", "cast", "Fewer than two coordinates provided",
+    )
+
+
 def test_calculated_text_uses_core_offsets_strings_and_sequence_order(core_runner):
     text = {
         "string-length('A😀B')": "4",

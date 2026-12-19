@@ -1380,7 +1380,7 @@ const BLANK = (value: unknown) =>
 function sameXPathValue(
 	a: unknown,
 	b: unknown,
-	searchAnswerContext?: true,
+	assertion?: "required" | "validation",
 ): boolean {
 	if (BLANK(a) || BLANK(b)) return BLANK(a) && BLANK(b);
 	return (
@@ -1388,7 +1388,8 @@ function sameXPathValue(
 		typeof b === "string" &&
 		sameXPathText(a, b, {
 			ruleSet: "record",
-			searchAnswerContext,
+			...(assertion && { searchAssertion: true }),
+			...(assertion === "validation" && { searchAnswerContext: true }),
 		})
 	);
 }
@@ -1570,7 +1571,7 @@ function promptDifference(
 			typeof reqA.test === "string"
 				? requiredCaseChildAsBlank(reqA.test)
 				: undefined;
-		if (!sameXPathValue(normalized ?? reqA.test, reqB.test))
+		if (!sameXPathValue(normalized ?? reqA.test, reqB.test, "required"))
 			return "schema:Assertion.test";
 		if (
 			!sameTexts(
@@ -1593,7 +1594,7 @@ function promptDifference(
 	}
 	for (const [index, one] of valA.entries()) {
 		const other = valB[index] as JsonObject;
-		if (!sameXPathValue(one.test, other.test, true)) {
+		if (!sameXPathValue(one.test, other.test, "validation")) {
 			markValidationDifference();
 			return "schema:Assertion.test";
 		}
@@ -1938,16 +1939,16 @@ function searchDifference(
 				(original?.whole === true && emitted?.whole === true) ||
 				(original?.rule !== undefined &&
 					emitted?.rule !== undefined &&
-					sameXPathValue(original.rule, emitted.rule, true)) ||
+					sameXPathValue(original.rule, emitted.rule, "validation")) ||
 				(emitted?.whole === true &&
 					field.validation.message === undefined &&
 					trueAheadOfGuard(before.test, after.test));
 			const addedGuard =
 				original === undefined &&
 				((emitted?.whole === true &&
-					sameXPathValue(before.test, "true()", true)) ||
+					sameXPathValue(before.test, "true()", "validation")) ||
 					(emitted?.rule !== undefined &&
-						sameXPathValue(emitted.rule, before.test, true)) ||
+						sameXPathValue(emitted.rule, before.test, "validation")) ||
 					addsOnlyMissingGuardClauses(before.test, after.test, guard.test));
 			if (alreadyGuarded || addedGuard) {
 				if (addedGuard) addedGuards?.add(prompt.pointer);

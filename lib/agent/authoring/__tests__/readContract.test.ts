@@ -610,6 +610,38 @@ async function clientColumn(expression: string, searchExpression?: string) {
 	return { h, moduleUuid, saved, column, slot, read };
 }
 
+it("keeps an imported sort on a heading edit without exposing its internal grouping", async () => {
+	const { h, moduleUuid, column } = await clientColumn("#case/case_name");
+	const source = produce(h.currentDoc(), (draft) => {
+		const saved = draft.modules[moduleUuid].caseListConfig?.columns.at(-1);
+		if (saved?.kind !== "calculated") throw new Error("Missing calculation");
+		saved.sort = { direction: "desc", priority: 0 };
+		saved.separateSortGroup = 2;
+	});
+	const editor = makeAuthoringHarness({}, source);
+	const read = await editor.call("getModule", { moduleUuid });
+	expect(JSON.stringify(read)).not.toContain("separateSortGroup");
+	expect(
+		await editor.call("updateCaseListColumn", {
+			moduleUuid,
+			columnUuid: column.uuid,
+			column: {
+				kind: "calculated",
+				header: "Changed",
+				expression: "#case/case_name",
+				sort: { direction: "desc", priority: 0 },
+			},
+		}),
+	).toMatchObject({ ok: true });
+	expect(
+		editor.currentDoc().modules[moduleUuid].caseListConfig?.columns.at(-1),
+	).toMatchObject({
+		header: "Changed",
+		separateSortGroup: 2,
+		sort: { direction: "desc", priority: 0 },
+	});
+});
+
 it("keeps ordinary and Search column results through the reader’s check, getModule and a heading edit", async () => {
 	const search =
 		"if((#case/case_name = 'Ada'), (#case/case_name = #search/query), 'All')";

@@ -1887,6 +1887,26 @@ def test_case_row_count_needs_the_direct_children_of_a_case(manifest):
         assert not classify(expr), expr
 
 
+def test_case_row_position_and_debug_delay_depend_on_the_evaluation_site(manifest):
+    def classify(predicate, field):
+        app = _app([_detail_module(
+            columns=[_column(field, useXpathExpression=True)],
+            short={"doc_type": "Detail", "filter": predicate},
+        )])
+        [test] = _app_uses(app, manifest, "schema:Detail.filter")
+        [cell] = _app_uses(app, manifest, "schema:DetailColumn.field")
+        return (classes.case_row_alternatives(test), classes.outside_row_predicate(test, manifest),
+                classes.outside_calculated_row(cell, manifest))
+
+    assert classify("position() = 1", "case_name") == ("lifts-into-predicate", False, False)
+    assert classify("position( phone ) >= 0", "sleep(1, case_name)") == ("outside-predicate", True, True)
+    assert classify("sleep(1, true())", "sleep(0, case_name)") == ("lifts-into-predicate", False, False)
+    for test in ("position(case_name) >= 0", "position(*) >= 0", "position(a/b) = 1", "position(phone, 2) = 0"):
+        assert classify(test, "'sleep(1, case_name)'") == (None, False, False)
+    for cell in ("sleep(1)", "sleep(-1, case_name)", "sleep(phone, case_name)", "sleep(1, unknown())"):
+        assert classify("true()", cell) == (None, False, False)
+
+
 def _case_count_shapes():
     def menu(search):
         prompts = [_prompt("phone")] if search else []
@@ -4377,6 +4397,14 @@ def _search_and_menus():
         placed = {"columns": columns} if where == "short" else {"long_columns": columns}
         return details(_detail_module(**placed, doc_type=doc_type, **fields))
 
+    def distance_shape(verdict, expression, *, sort_type="distance", field="_cc_calculated_0"):
+        order = {"doc_type": "SortElement", "field": field, "type": sort_type}
+        source = columns_app(
+            _column(expression, useXpathExpression=True), _column("gps"),
+            short={"doc_type": "Detail", "sort_elements": [order]},
+        )
+        return verdict("app", source, "schema:DetailColumn.field", f"{short}/columns/0/field")
+
     def order_shape(verdict, key, *columns, readings=False, case_types=None, **sort):
         wire = {"doc_type": "SortElement", "field": "", "sort_calculation": "notes", "type": "plain", **sort}
         wire = {name: value for name, value in wire.items() if value is not None}
@@ -4951,6 +4979,9 @@ def _search_and_menus():
         ),
         "case-search/required-or-validation-test-outside-what-nova-types": (
             answer_check(refused, has_answer("search-input:results:inline"), required=True),
+            answer_check(refused, f"""if(true(), {has_answer("search-input:results:inline")}, true())"""),
+            answer_check(accepted, f"""if(false(), {has_answer("search-input:results:inline")}, true())"""),
+            answer_check(accepted, f"""true() or {has_answer("search-input:results:inline")}"""),
             answer_check(refused, has_answer("search-input:results"), inline_search=True, auto_launch=True),
             answer_check(accepted, has_answer("search-input:results:inline"), inline_search=True, auto_launch=True),
             answer_check(accepted, has_answer("search-input:results:visits"),
@@ -4961,6 +4992,8 @@ def _search_and_menus():
         ),
         "case-search/xpath-query-condition-nova-s-checker-refuses": (
             answer_filter(refused, has_answer("search-input:results:inline")),
+            answer_filter(accepted, f"""false() and {has_answer("search-input:results:inline")}"""),
+            answer_filter(refused, f"""true() and {has_answer("search-input:results:inline")}"""),
             answer_filter(refused, has_answer("search-input:results"), inline_search=True, auto_launch=True),
             answer_filter(accepted, has_answer("search-input:results")),
             answer_filter(accepted, has_answer("search-input")),
@@ -5977,6 +6010,12 @@ def _search_and_menus():
                 f"{short}/columns/0/format",
             ),
         ),
+        "menus-and-case-lists/translatable-text-on-owner-name": (
+            refused("app", columns_app(_column("parent/#owner_name", "translatable-enum")),
+                    "format:translatable-enum", f"{short}/columns/0/format"),
+            accepted("app", columns_app(_column("parent/owner_id", "translatable-enum")),
+                     "format:translatable-enum", f"{short}/columns/0/format"),
+        ),
         "menus-and-case-lists/translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-offers": (
             refused(
                 "app",
@@ -6716,6 +6755,19 @@ def _search_and_menus():
             order_shape(refused, "type", type="distance"),
             order_shape(accepted, "type", field="gps", type="distance"),
             order_shape(accepted, "type", type="int"),
+        ),
+        "menus-and-case-lists/distance-on-a-calculation-without-coordinates": (
+            distance_shape(refused, "if(case_name = 'Ada', '1 2', 'pending')"),
+            distance_shape(refused, "if(case_name = 'Ada', 2, case_name = 'Bo')"),
+            distance_shape(refused, "concat('pending', ' 2')"),
+            distance_shape(accepted, "if(case_name = 'Ada', '1 2', '')"),
+            distance_shape(accepted, "'0x1p2  -9e3 0 5'"),
+            distance_shape(accepted, "if(true(), '1 2', 'pending')"),
+            distance_shape(accepted, "if(case_name = 'Ada', '1 2', if(case_name = 'Ada', 'pending', ''))"),
+            distance_shape(accepted, "'pending'", sort_type="plain"),
+            distance_shape(accepted, "'pending'", field="_cc_calculated_1"),
+            distance_shape(accepted, "gps"),
+            distance_shape(unsettled, "unrecognized(gps)"),
         ),
         "menus-and-case-lists/distance-on-a-translated-calculated-field": (
             order_shape(refused, "type", _column("gps", "translatable-enum", useXpathExpression=True),
@@ -7817,6 +7869,19 @@ def _save_to_case_effects():
             model=f'<bind nodeset="/data/op/case/index/{name}" calculate="\'household-01\'"/>',
         )
 
+    def name_from_repeat(*, count="/data/size", same_row=False):
+        op = (f'<op vellum:role="SaveToCase" vellum:case_type="patient"><case xmlns="{CASE_NS}">'
+              '<create><case_name/></create></case></op>')
+        at = "/data/rows" if same_row else "/data"
+        return _form(
+            data=(f'<size/><rows jr:template=""><name/>{op if same_row else ""}</rows>'
+                  f'{"" if same_row else op}'),
+            model=(f'<bind nodeset="{at}/op/case/create/case_name" calculate="/data/rows/name"/>'
+                   '<bind nodeset="/data/size" type="xsd:int"/><bind nodeset="/data/rows/name" type="xsd:string"/>'),
+            body=(f'<input ref="/data/size"/><group><repeat nodeset="/data/rows" jr:count="{count}">'
+                  '<input ref="/data/rows/name"/></repeat></group>'),
+        )
+
     def close_case(target, case_type):
         return _form(
             data=(f'<op vellum:role="SaveToCase" vellum:case_type="{case_type}">'
@@ -7843,6 +7908,12 @@ def _save_to_case_effects():
         "questions/savetocase-block-outside-nova-s-own-block-shape": (
             refused("form", extra, "xform:model/bind@required", "bind[1]/@required"),
             accepted("form", extra, "xform:model/bind@required", "bind[2]/@required"),
+        ),
+        "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": (
+            refused("form", name_from_repeat(), "xform:model/bind@calculate", "bind[1]/@calculate"),
+            accepted("form", name_from_repeat(count="1"), "xform:model/bind@calculate", "bind[1]/@calculate"),
+            accepted("form", name_from_repeat(same_row=True), "xform:model/bind@calculate", "bind[1]/@calculate"),
+            accepted("form", extra, "xform:model/bind@calculate", "bind[1]/@calculate"),
         ),
         "questions/savetocase-reaches-registration-case-before-managed-create": (
             refused("app", registration(registration_target), ROLE, role),
@@ -11889,7 +11960,8 @@ def test_returned_case_property_keeps_its_type_in_an_operand(manifest):
         assert decisions("total", "int", "''", guard, reverse=reverse) == (None, True)
         assert decisions("total", "int", "''", "{} + 1", reverse=reverse) == (None, True)
         assert decisions("total", "int", "' '", guard, reverse=reverse) == displayed
-        for formula in ("{} + 1", "1 - {}", "{} * 2", "{} div 2", "{} mod 2", "-({})"):
+        for formula in ("{} + 1", "1 - {}", "{} * 2", "{} div 2", "{} mod 2", "-({})",
+                        "string-length({})", "double({})", "abs({})", "pow({}, 2)", "max(2, {})"):
             assert decisions("total", "int", "'pending'", formula, reverse=reverse) == displayed
         for name, declared, literal in (
             ("seen", "date", "'2024-02-29'"),
@@ -12209,6 +12281,18 @@ def test_advanced_manual_choice_uses_the_list_and_only_the_confirmation_it_opens
     narrowed = [chosen, _load("next", case_index=_index("chosen"))]
     assert recognized(narrowed) == {"long"}
     assert recognized(narrowed, [_open("child", case_indices=[_index("chosen")])]) == set()
+
+    menu["case_details"]["short"]["columns"][0]["field"] = (
+        "instance('results:inline')/results/case[not(commcare_is_related_case = true())]"
+        "[@case_id = current()/@case_id]/village"
+    )
+    for loads, missing in (([_load("other")], False), (narrowed, True)):
+        app = _advanced_app(loads, modules_before=(menu,))
+        app["cloudcare_enabled"] = True
+        [use] = [field for field in _app_uses(app, manifest, "schema:DetailColumn.field")
+                 if "/short/" in field.where]
+        assert classes.inline_search_result_own_text_property(use, manifest) is not missing
+        assert classes.search_calculation_without_query(use, manifest) is missing
 
 
 @pytest.mark.parametrize(("result", "expected"), [

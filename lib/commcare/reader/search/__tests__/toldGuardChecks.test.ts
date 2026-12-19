@@ -745,6 +745,44 @@ it.each([
 	},
 );
 
+it("retains a disabled check on an old inline Search but stops if it becomes reachable", async () => {
+	const stale =
+		"count(instance('search-input:results:inline')/input/field) > 0";
+	const test = `if(false(), ${stale}, true())`;
+	const { doc } = await readsBack(checked(body(false), 1, test, OWN), "phone");
+	const rule = inputNamed(doc, "phone").validation?.rule;
+	if (rule?.kind !== "if")
+		throw new Error("Missing condition on the phone check");
+	expect(rule.then).toMatchObject({
+		kind: "gt",
+		left: {
+			kind: "count",
+			via: {
+				kind: "term",
+				term: {
+					kind: "search-field-nodes",
+					unavailable: { inline: "inline" },
+				},
+			},
+		},
+	});
+	const source = published(doc);
+	expect(promptsOf(source)[1].validations).toEqual([{ test, text: OWN }]);
+	for (const guard of ["true()", `count(${field("phone")}) > 0`]) {
+		expect(
+			await findingsOf(
+				checked(body(false), 1, test.replace("false()", guard), OWN),
+			),
+		).toEqual([
+			[
+				"case-search/required-or-validation-test-outside-what-nova-types",
+				"phone",
+				"search-answer-unavailable:unavailable-search-instance",
+			],
+		]);
+	}
+});
+
 it.each(["'yes'", "join('', '0', '2')", `count(${field("phone")})`])(
 	"keeps a stop when the entire Search test %s cannot return a Boolean",
 	async (test) => {

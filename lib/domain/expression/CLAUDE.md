@@ -42,9 +42,9 @@ reference in wording or an independent value in a current translation. HQ
 reads a Search condition's property names on the server. The worker name
 check applies to the values the device supplies to that condition and to a
 case list filter the device also evaluates.
-A catalog entry alone makes no platform claim. React drops the exact key
-`__proto__` from case snapshots, so the catalog and all worker reads exclude
-it, including a child of an untyped restored case. A Search requirement
+A catalog entry alone makes no platform claim. A case property named
+`__proto__` is an own property. The action boundary encodes that key
+for React Flight and restores it in Preview. A Search requirement
 checks the relative path and period rules first. A query's device values go
 through the same checks whether a pattern chooses the query or filters a row.
 
@@ -420,12 +420,21 @@ date/datetime pair authored in Nova is `incompatible-values` reason `date-dateti
 relationship resolution, assignment representation rules, and slot-specific
 availability.
 
-A Search requirement or check may count the answer nodes of a field in
-scope (`ruleSets.ts::countedSearchAnswer`). The field is a typed input
-reference. Core casts the whole check to Boolean, so a count needs a
-comparison or another operator that consumes it. Logical operators with
-multiple operands, `not` and the test of `if` convert a numeric count to
-boolean. A one-clause group prints its child alone and performs no conversion.
+A Search requirement, check or device branch of a Search filter may read
+a named answer by input UUID, or all answer nodes with `search-field-nodes`.
+The current query supplies both its ordinary instance and the legacy alias.
+An earlier inline query with a distinct name supplies its answers only when
+it ran on every route. Bind it by module UUID. Preserve an unavailable
+source in a statically skipped branch by its typed standalone or inline name.
+The checker follows Core's lazy boolean and conditional operators and blocks
+any edit that could reach it. An answer entered by a worker can change and
+cannot prove that a branch is permanently disabled.
+
+Core casts the whole Search check to Boolean, so a count or a joined
+answer needs a comparison or another operator that consumes it. Logical
+operators with multiple operands, `not` and the test of `if` convert scalar
+operands to boolean. Arithmetic converts its operands to numbers.
+A one-clause group prints its child alone and performs no conversion.
 When removing the other operand in the builder, keep a surviving answer
 count boolean with `> 0`. In a restored-case or property filter a bare
 count is valid and selects a position. Each filter on the case, its
@@ -440,9 +449,9 @@ supplies a position. In `coalesce`, a later argument can supply the result
 only if all earlier arguments can be blank. Core keeps scalar booleans
 including false and finite counts including zero, even inside an `if`
 or `switch`. The function table marks calls that always return a finite
-number. Conversions such as `int` can return NaN, which Core skips. Keep
-the same rules for which calls a Search field can use. Its record rules
-exclude `cond`.
+number. Conversions such as `int` can return NaN, which Core skips.
+Check the arguments of `cond` in alternating condition and value positions,
+ending with the fallback value.
 
 HQ interpolates the dots in a Search requirement before it can supply
 a case. A property filter there can select by position, but cannot use
@@ -459,11 +468,14 @@ HQ's `cond` in a column uses the corresponding conditional tree.
 When these results disagree on type, `branchResult` reports a text column
 with `mixedColumnOutput` and leaves each arm intact. The same expression in
 a device list filter keeps the chosen scalar's native class for the test.
-Guards, arithmetic, comparison operands, independent order calculations
-and typed case writes keep their own rules. A null arm stays neutral.
+An arithmetic operation in a column converts the selected scalar to a
+number. `string-length` counts the UTF-16 units of its text. These conversions
+also apply within a test. A direct comparison, a whole-number quotient, an
+independent order calculation and a typed case write keep their own rules.
+A null arm stays neutral.
 `resultPathIndex` follows only the paths to returned values so that the
 checker distinguishes assignments from their operands. The reader uses
-`columnOutputPathIndex` to follow printed arguments too, keeping a
+`columnOutputPathIndex` to follow converted arguments too, keeping a
 displayed choice from typing one property by another.
 `outputSlotConstraint` gives the editor the same boundary for narrowing
 choices by their siblings.
@@ -849,6 +861,8 @@ device alone evaluates it: the admission cell
 `vocabulary/cells.ts::patternCell`, held in form logic and, among record
 rules, at a Search prompt's `required.when` and `validation.rule` and in
 device positions of `case_search_filter` and `search_input_predicate`.
+An empty Java pattern finds a match even on an empty answer. Keep it
+and longer expressions intact in device rules.
 When a pattern chooses the Search clause or value, check all device values
 for untyped reads like `case[1]/village` against each worker's XPath name
 alphabet. The case at that position has no declared type to supply a
@@ -873,6 +887,11 @@ A Search result can have different children from the restored record.
 An ordered comparison of a date and time with a number in a suite case
 expression uses `heldCoreComparison` to keep Core's day comparison.
 
+- A case change's target or link can select one restored ID with an
+  optional type check. `restoredCaseKey` recognizes a single ID test and
+  a fixed type in the same predicate or separate predicates, preserving
+  both operands and their order. A name or other property can match
+  several cases. It never identifies a single restored record on its own.
 - When a calculation reads a submitted case change, derive the answer from
   its placement. A worker name or fixed text property can read the original
   answer directly. If another change creates a trimmed answer for the same

@@ -81,7 +81,10 @@ import {
 	emitCsqlTree,
 } from "../../csql/emitter";
 import { csqlClauseWrapper, printCsql } from "../../csql/print";
-import { checkCsqlRepresentability } from "../../csql/representability";
+import {
+	type CsqlRepresentabilityIssue,
+	checkCsqlRepresentability,
+} from "../../csql/representability";
 import {
 	rejectedSearchJsonComparison,
 	rejectedSearchJsonFunction,
@@ -168,7 +171,8 @@ export type SearchRowReading =
 			/** `differs:<kind>`, the kind of the source node at which the row's
 			 *  wrapper first differs from Nova's own wrapper of its reading (the
 			 *  wrapper's own node where nothing bound), or `parse:syntax` where
-			 *  the grammar reads no wrapper. */
+			 *  the grammar reads no wrapper. `csql:<reason>` where a bound
+			 *  row fails emission admission without a known source refusal. */
 			readonly reason: string;
 	  };
 
@@ -2843,12 +2847,74 @@ function guards(
 		: undefined;
 }
 
+/** The authoring gate also rejects trees a stored CSQL row cannot spell, or
+ * that a proposed rewrite alone could introduce. Only name a source refusal
+ * where the issue establishes one. In particular the binder already refuses
+ * a property written on the right, or a query function in a value position,
+ * before the device values are bound. */
+function representabilityClaim(
+	issue: CsqlRepresentabilityIssue,
+): Pick<Refusal, "entryId" | "key"> | undefined {
+	// A bad argument belongs to this row. The server refusal entry's
+	// historical quote-error function did not occur in this CSQL.
+	const invalidArgument = { entryId: HQ_REFUSES, key: ROW_KEY };
+	switch (issue.reason) {
+		case "system-datetime-value":
+			return issue.details?.property
+				? {
+						entryId:
+							C[
+								"date-opened-closed-on-or-last-modified-compared-with-any@csql-metadata:date_opened"
+							].entry,
+						key: `csql-metadata:${issue.details.property}`,
+					}
+				: undefined;
+		case "epoch-days-not-whole":
+		case "calendar-date-add-needs-whole-number":
+			// HQ value_functions.py::value_to_date takes integral days and
+			// _get_timedelta refuses fractional calendar quantities.
+			return invalidArgument;
+		case "value-list-placement":
+			// A decoded value refused by its native consumer. Other list
+			// restrictions include Nova's own choice of timestamp equality.
+			return issue.details?.placement === "json" ? invalidArgument : undefined;
+		case "case-query-in-runtime-value":
+		case "related-count-on-value-side":
+		case "form-context-value-not-csql":
+			// A result row or form is absent when the device builds the
+			// request. Queries over the device's own data bind their own rows.
+			return {
+				entryId:
+					C["an-expression-core-cannot-evaluate-as-its-author-meant"].entry,
+			};
+		case "comparison-needs-case-property":
+		case "case-property-on-value-side":
+		case "unsupported-related-count":
+		case "self-relation-not-queryable":
+		case "csql-string-not-quotable":
+		case "subcase-count-needs-nonnegative-whole-number":
+		case "multiple-property-scopes":
+		case "pattern-match-not-csql":
+		case "raw-argument-not-evaluated":
+		case "invalid-search-index-step":
+			return undefined;
+		default: {
+			const exhaustive: never = issue.reason;
+			throw new Error(`No reader decision for CSQL issue ${exhaustive}.`);
+		}
+	}
+}
+
+type BindingFailure =
+	| Refusal
+	| { readonly unrecognized: true; readonly reason: string };
+
 /** The checker's and representability's refusal of a bound row, as its claim. */
 function refusalOf(
 	candidate: Expression,
 	context: ExpressionContext,
 	env: SearchRowEnv,
-): Refusal | undefined {
+): BindingFailure | undefined {
 	// The server reads the index keys. A query across restored case types
 	// supplies a device value, even when a position selects its one row.
 	const named = nameGrammarEntry(candidate, context.slot.slot);
@@ -2878,15 +2944,12 @@ function refusalOf(
 		};
 	}
 	const issue = checkCsqlRepresentability(candidate, context)[0];
-	if (issue !== undefined)
-		return {
-			entryId:
-				issue.reason === "case-query-in-runtime-value"
-					? DEVICE_QUERY
-					: HQ_REFUSES,
-			detail: { name: "_xpath_query", reason: `csql:${issue.reason}` },
-		};
-	return undefined;
+	if (issue === undefined) return undefined;
+	const claim = representabilityClaim(issue);
+	const reason = `csql:${issue.reason}`;
+	return claim === undefined
+		? { unrecognized: true, reason }
+		: { ...claim, detail: { name: "_xpath_query", reason } };
 }
 
 /** The rewrites of the device values a row splices in, all withheld when
@@ -3085,7 +3148,7 @@ function readParsedSearchFilterRow(
 	context: ExpressionContext,
 	env: SearchRowEnv,
 ): SearchRowReading {
-	let firstRefusal: Refusal | undefined;
+	let firstRefusal: BindingFailure | undefined;
 	// Where the source's wrapper first differs from Nova's own wrapper of a
 	// reading, for the defect line of a row left unrecognized.
 	let differing: FormSyntax = source;
@@ -3249,7 +3312,9 @@ function readParsedSearchFilterRow(
 	// A binding that passed the checker and printed back unequal leaves the
 	// row Nova's to explain, whatever another binding was refused for.
 	if (firstRefusal !== undefined && !differs)
-		return { ok: false, claim: rowClaim(firstRefusal, source) };
+		return "unrecognized" in firstRefusal
+			? { ok: false, ...firstRefusal }
+			: { ok: false, claim: rowClaim(firstRefusal, source) };
 	// A query of the device's data the row reads in a spelling Nova's print
 	// does not write (HQ's page writes a table row's column as `rows[1]/column`,
 	// which Nova prints under its guard for no rows), the row otherwise

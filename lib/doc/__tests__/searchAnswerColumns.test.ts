@@ -19,6 +19,7 @@
 import { describe, expect, it } from "vitest";
 import { compileCczParts } from "@/lib/commcare/compileParts";
 import { expandDoc } from "@/lib/commcare/expander";
+import { moduleCaseListOrderPlan } from "@/lib/commcare/suite/case-list/orderPlanOptions";
 import { columnContentSnapshot } from "@/lib/doc/caseListColumnMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import {
@@ -333,6 +334,63 @@ describe("the stored shape of a column over the Search answers follows its menu 
 			...column,
 			searchResultCalculation: { expression: formula, searchOnly: true },
 		});
+	});
+
+	it("keeps each sorted copy on its own header through storage, a heading edit and a direction change", () => {
+		const { doc, moduleUuid, column } = fixture();
+		const sorted = admitted(doc, [
+			{ kind: "updateColumn", moduleUuid, uuid: column.uuid, sortPatch: SORT },
+		]);
+		const copy = {
+			...structuredClone(ordinaryOf(column)),
+			header: "Other search",
+			uuid: NEW_COLUMN,
+			sort: { direction: "asc", priority: 1 } as const,
+		};
+		const add = {
+			kind: "addColumn",
+			moduleUuid,
+			column: copy,
+			afterInList: column.uuid,
+			afterInDetail: column.uuid,
+		} as const;
+		// A new duplicate does not gain an independent key by accident.
+		const duplicate = commit(sorted, [add]);
+		expect(
+			duplicate.ok ? [] : duplicate.findings.map((finding) => finding.code),
+		).toContain("CASE_LIST_SORT_PROPERTY_AMBIGUOUS");
+		const imported = { ...copy, separateSortGroup: 1 };
+		const adopted = admitted(sorted, [{ ...add, column: imported }]);
+		const store = createBlueprintDocStore();
+		store.getState().load(blueprintDocSchema.parse(toPersistableDoc(adopted)));
+		const edits = commit(store.getState().doc, [
+			{
+				kind: "updateColumn",
+				moduleUuid,
+				uuid: copy.uuid,
+				column: columnContentSnapshot({ ...imported, header: "Search again" }),
+			},
+			{
+				kind: "updateColumn",
+				moduleUuid,
+				uuid: copy.uuid,
+				sortPatch: { direction: "desc", priority: 1 },
+			},
+		]);
+		if (!edits.ok) throw new Error(JSON.stringify(edits.findings));
+		store.getState().applyMany(edits.mutations);
+		const edited = store.getState().doc;
+		expect(columnIn(edited, copy.uuid)).toEqual({
+			...imported,
+			header: "Search again",
+			sort: { direction: "desc", priority: 1 },
+		});
+		const plan = moduleCaseListOrderPlan(
+			edited.modules[moduleUuid],
+			edited,
+			true,
+		);
+		expect(plan.authored.map(({ landsOn }) => landsOn)).toEqual([1, 2]);
 	});
 
 	it("comes back exactly with undo and goes again with redo", () => {

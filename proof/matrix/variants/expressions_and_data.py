@@ -772,6 +772,14 @@ def a_property_without_a_case_type(authoring, app_id):
     )
 
 
+def relationship_container_as_a_property(authoring, app_id):
+    """The case's whole collection of links is not a scalar case property."""
+    _language(
+        authoring, app_id, "count(instance('casedb')/casedb/case[index = 'north'])",
+        "relationship-container-as-a-property", declare=(("casedb", "jr://instance/casedb"),),
+    )
+
+
 def time_ordered_comparison(authoring, app_id):
     """A calculation ordering an answer against a time (``/data/code < '15:00'``)."""
     _language(authoring, app_id, "if(/data/code < '15:00', 'before', 'after')", "time-ordered-comparison")

@@ -7854,13 +7854,87 @@ def _missing_search_answers(text, supplied):
     """RemoteQuerySessionManager.getEvaluationContextWithUserInputInstance installs the current
     query's id and the legacy alias. A completed inline query on the same frame may supply another
     named set of answers. Strings sent to HQ never read device instances."""
-    ids = _instance_ids_read(text)
-    if ids is None:
+    if not isinstance(text, str) or "search-input:results" not in text:
+        return False
+    tree = expression_tree(text)
+    if not tree:
         return None
-    return any(
-        (key == "search-input:results" or key.startswith("search-input:results:"))
-        and key.partition(":")[2] not in supplied for key in ids
-    )
+
+    def missing(key):
+        return ((key == "search-input:results" or key.startswith("search-input:results:"))
+                and key.partition(":")[2] not in supplied)
+
+    def visit(node):
+        """(May access a missing instance, fixed truth, fixed scalar).
+
+        QueryPrompt and the data reference run on the device. XPathIfFunc, XPathCondFunc and
+        XPathBoolExpr skip unselected operands. Only a guard independent of the worker's answers
+        can permanently disable a read, including after a different answer is entered.
+        """
+        kind = node[0]
+        unknown = (False, None, None)
+        if kind == "text":
+            return False, bool(node[1]), node[1]
+        if kind == "number":
+            number = float(node[1])
+            return False, abs(number) > 1e-12, number
+        if kind == "negative":
+            reads, _, value = visit(node[1])
+            return (reads, abs(value) > 1e-12, -value) if isinstance(value, float) else (reads, None, None)
+        if kind == "path":
+            root = node[1]
+            reads = root.startswith("instance:") and missing(root.partition(":")[2])
+            return reads or any(visit(child)[0] for child in node[3]), None, None
+        if kind == "binary":
+            _, op, left, right = node
+            reads, truth, a = visit(left)
+            if op in {"and", "or"} and truth is (op == "or"):
+                return reads, truth, None
+            other, second, b = visit(right)
+            result = None
+            if op in {"and", "or"}:
+                if truth is not None or second is (op == "or"):
+                    result = second
+            elif isinstance(a, str) and isinstance(b, str) and op in {"=", "!="}:
+                result = (a == b) == (op == "=")
+            elif isinstance(a, float) and isinstance(b, float):
+                equal = abs(a - b) < 1e-12  # XPathEqExpr
+                result = {"=": equal, "!=": not equal, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}.get(op)
+            return reads or other, result, None
+        if kind != "call":
+            return unknown
+        _, name, args = node
+        if name == "instance" and len(args) == 1 and args[0][0] == "text":
+            return missing(args[0][1]), None, None
+        if name in {"true", "false"} and not args:
+            return False, name == "true", None
+        if name == "not" and len(args) == 1:
+            reads, truth, _ = visit(args[0])
+            return reads, None if truth is None else not truth, None
+        if name in {"if", "cond"} and len(args) >= 3 and len(args) % 2 == 1:
+            outcomes = set()
+            for index in range(0, len(args), 2):
+                reads, test, _ = visit(args[index])
+                if reads:
+                    return True, None, None
+                if index + 1 == len(args):
+                    outcomes.add(test)
+                    break
+                if test is False:
+                    continue
+                reads, choice, _ = visit(args[index + 1])
+                if reads:
+                    return True, None, None
+                outcomes.add(choice)
+                if test is True:
+                    break
+            return False, outcomes.pop() if len(outcomes) == 1 else None, None
+        operands = [visit(child) for child in args]
+        if name == "concat" and all(isinstance(value, str) for _, _, value in operands):
+            return False, None, "".join(value for _, _, value in operands)
+        return any(reads for reads, _, _ in operands), None, None
+
+    return visit(tree)[0]
 
 
 def _search_supplied_names(at, config):
@@ -8263,6 +8337,17 @@ translatable_enum_over_relation = _column_reader(
 )
 translatable_enum_over_relation.__doc__ = (
     """``menus-and-case-lists/translatable-enum-on-a-column-that-is-not-a-calculated-property-…``."""
+)
+
+translatable_text_on_owner_name = _column_reader(
+    lambda at, column, detail, kind, module: (
+        _format(column) == "translatable-enum"
+        and not column.get("useXpathExpression")
+        and isinstance(field := column.get("field"), str)
+        and PROPERTY_NAME.fullmatch(field) is not None
+        and ":" not in field and field.split("/")[-1] == "#owner_name"
+        and not ("/" in field and _offers_search(module))
+    )
 )
 
 enum_xml_special_key = _column_reader(
@@ -9427,6 +9512,21 @@ def _direct_case_child_count(tree):
     return args is not None and _bare_read(args[0], "child") == "*"
 
 
+def _scalar_column_conversion(node):
+    """Scalar arities in Core. A single min/max path can also consume a collection."""
+    if node[0] != "call":
+        return False
+    _, name, args = node
+    if name in ("pow", "atan2"):
+        return len(args) == 2
+    if name in ("min", "max"):
+        return len(args) > 1 or (len(args) == 1 and args[0][0] != "path")
+    return len(args) == 1 and name in {
+        "abs", "acos", "asin", "atan", "ceiling", "cos", "double", "exp", "floor",
+        "int", "log", "log10", "number", "round", "sin", "sqrt", "string-length", "tan",
+    }
+
+
 def case_row_alternatives(use):
     """Classify calculations over the row from their HQ expressions.
 
@@ -9456,6 +9556,11 @@ def case_row_alternatives(use):
     if not tree:
         return None
 
+    if not is_filter and distance_without_coordinates(use, None):
+        # Displaying both alternatives is safe. Sorting by one that isn't
+        # a location is a refusal, so don't claim this field as held too.
+        return None
+
     if isinstance(module.get("search_config") or {}, dict):
         # HQ's CaseDBXMLGenerator can omit whole containers that a restored
         # case always has. An empty default CaseSearch offers no such route.
@@ -9463,8 +9568,29 @@ def case_row_alternatives(use):
             return ("calculated-outside-value-expression" if _offers_search(module)
                     else "calculated-lifting-into-value-expression")
         if (is_filter and tree[0] == "binary" and tree[1] in ("=", "!=", ">", ">=", "<", "<=")
-                and _direct_case_child_count(tree[2]) and tree[3][0] == "number"):
-            return "outside-predicate" if _offers_search(module) else "lifts-into-predicate"
+                and tree[3][0] == "number"):
+            if _direct_case_child_count(tree[2]):
+                return "outside-predicate" if _offers_search(module) else "lifts-into-predicate"
+            # EvaluationContext supplies an ordinal for the predicate's
+            # case. XPathPositionFunc with an argument instead requires
+            # that child's first reference, absent on an unset property.
+            if not _offers_search(module):
+                if _call_of(tree[2], "position", 0) is not None:
+                    return "lifts-into-predicate"
+                child = _call_of(tree[2], "position", 1)
+                if child and _column_property_name(child[0]) not in (None, "case_name", "userid"):
+                    return "outside-predicate"
+
+        # XPathSleepFunc always calls Thread.sleep before returning its
+        # second argument. A calculated cell cannot discard that delay.
+        # A device predicate already has its own per-case wait semantics.
+        wait = _call_of(tree, "sleep", 2)
+        if (wait and wait[0][0] == "number" and type(wait[0][1]) is int and 1 <= wait[0][1] <= 2_147_483_647
+                and not _offers_search(module)):
+            if is_filter and wait[1] in (["call", "true", []], ["call", "false", []]):
+                return "lifts-into-predicate"
+            if not is_filter and _column_property_name(wait[1]):
+                return "calculated-outside-value-expression"
 
     # XPathArithExpr, XPathConcatFunc and XPathStringFunc convert the
     # selected object, including when a guard tests the converted result.
@@ -9487,8 +9613,9 @@ def case_row_alternatives(use):
         if not is_filter and node[0] == "binary" and node[1] in {"+", "-", "*", "div", "mod"}:
             if all(None not in alternatives(arg, True) for arg in node[2:]):
                 return {"number"}
-        if not is_filter and (node[0] == "negative" or _call_of(node, "double", 1)):
-            if None not in alternatives(node[1] if node[0] == "negative" else node[2][0], True):
+        if not is_filter and (node[0] == "negative" or _scalar_column_conversion(node)):
+            args = [node[1]] if node[0] == "negative" else node[2]
+            if all(None not in alternatives(arg, True) for arg in args):
                 return {"number"}
         if not is_filter and (_call_of(node, "string", 1)
                               or (node[:2] == ["call", "concat"] and len(node[2]) >= 2)):
@@ -9511,7 +9638,7 @@ def case_row_alternatives(use):
 
 def outside_row_predicate(use, manifest):
     at = _json(use)
-    return (at is not None and isinstance(at.value, str) and "*" in at.value
+    return (at is not None and isinstance(at.value, str) and ("*" in at.value or "position" in at.value)
             and case_row_alternatives(use) == "outside-predicate")
 
 
@@ -9744,6 +9871,8 @@ def _search_calculation_placement(use):
             return None
         if kind == "call":
             name, args = parts
+            if _scalar_column_conversion(node) and all(operand(arg, numeric=True) for arg in args):
+                return "number"
             if name == "abs":
                 return "number" if _exact_search_integer(node) is not None else None
             if name in ("starts-with", "ends-with", "contains"):
@@ -10697,6 +10826,73 @@ def calculated_distance_without_property(use, manifest):
         return None
     calculation = sort.get("sort_calculation")
     return sort.get("type") == "distance" and sort.get("field") == "" and isinstance(calculation, str) and bool(calculation.strip())
+
+
+_POINT_COMPONENT = re.compile(
+    r"[\x00-\x20]*[+-]?(?:NaN|Infinity|(?:"
+    r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|"
+    r"0[xX](?:[0-9A-Fa-f]+(?:\.[0-9A-Fa-f]*)?|\.[0-9A-Fa-f]+)[Pp][+-]?[0-9]+"
+    r")[fFdD]?)[\x00-\x20]*"
+)
+
+
+def distance_without_coordinates(use, manifest):
+    """Follow HQ's positional reference to the first column with that text.
+    A status label is valid display text. With Distance, Core's GeoPointData
+    instead needs two to four numbers. A text property can hold a point.
+    """
+    at, column, detail, kind, _ = _column(use)
+    if (kind != "short" or column is None or not column.get("useXpathExpression") or _format(column) != "plain"
+            or at.key != "field" or not isinstance(at.value, str)):
+        return False
+    sorts = [row for row in (detail.get("sort_elements") or []) if isinstance(row, dict)
+             and row.get("type") == "distance" and row.get("field")]
+    if not sorts:
+        return False
+    columns = _columns(detail)
+    if next((one for one in columns if one.get("field") == at.value), None) is not column:
+        return False
+    if not any((named := _sorted_column(columns, row["field"])) and named.get("field") == at.value for row in sorts):
+        return False
+
+    properties = {**_case_properties(use), "case_name": "text"}
+
+    def invalid(node, *, known_name=None, excluded=()):
+        text = _lookup_fixed_result_text(node)
+        if text is not None:
+            if not text:
+                return False
+            # DataUtil.splitOnSpaces drops empty components. GeoPointData.cast
+            # reads each with Double.parseDouble, including altitude and accuracy.
+            parts = [part for part in text.split(" ") if part]
+            return not (2 <= len(parts) <= 4 and all(_POINT_COMPONENT.fullmatch(part) for part in parts))
+        choice = _call_of(node, "if", 3) or _call_of(node, "cond", 3)
+        if choice:
+            test, yes, no = choice
+            fixed = _fixed_search_test(test, on_case=True)
+            if fixed is not None:
+                return invalid(yes if fixed else no, known_name=known_name, excluded=excluded)
+            if (test[:2] in (["binary", "="], ["binary", "!="]) and _column_property_name(test[2]) == "case_name"
+                    and test[3][0] == "text" and test[3][1]):
+                name = test[3][1]
+                match, other = (yes, no) if test[1] == "=" else (no, yes)
+                if known_name is not None:
+                    return invalid(match if name == known_name else other, known_name=known_name)
+                if name in excluded:
+                    return invalid(other, excluded=excluded)
+                results = [invalid(match, known_name=name), invalid(other, excluded=(*excluded, name))]
+                if True in results:
+                    return True
+                return None if None in results else False
+            return None
+        if _case_condition_type(node, properties) in ("number", "boolean"):
+            return True
+        if prop := _column_property_name(node):
+            return properties.get(prop) not in (None, "text", "geopoint")
+        return None
+
+    tree = expression_tree(at.value)
+    return invalid(tree) if tree else None
 
 
 def distance_on_translated_calculation(use, manifest):
@@ -20224,6 +20420,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/16pp-clickable-icon-on-the-case-detail-whatever-its-endpoint": clickable_icon_on_detail,
     "menus-and-case-lists/clickable-icon-with-an-unusable-form-endpoint": clickable_icon_unusable,
     "menus-and-case-lists/21p-translatable-enum-key-outside-a-za-z0-9": translatable_enum_key_grammar,
+    "menus-and-case-lists/translatable-text-on-owner-name": translatable_text_on_owner_name,
     "menus-and-case-lists/translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-offers": (
         translatable_enum_over_relation
     ),
@@ -20346,6 +20543,7 @@ VALUE_CLASSES = {
     "menus-and-case-lists/two-different-values-for-the-same-form-context": competing_form_context_values,
     "menus-and-case-lists/sort-calculation-without-a-typed-value": independent_sort_without_scalar,
     "menus-and-case-lists/distance-sort-without-a-location-field": calculated_distance_without_property,
+    "menus-and-case-lists/distance-on-a-calculation-without-coordinates": distance_without_coordinates,
     "menus-and-case-lists/distance-on-a-translated-calculated-field": distance_on_translated_calculation,
     "menus-and-case-lists/type-index-cache-and-index-order-2": sort_type_index,
     "expressions-and-data/image-tiff-heif": tiff_heif,

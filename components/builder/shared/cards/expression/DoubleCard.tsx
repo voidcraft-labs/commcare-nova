@@ -6,9 +6,8 @@
 // type. The result type is always `decimal`.
 //
 // Type-checker rule (per `checkExpression`'s `case "double":`):
-// operand must be text-shaped or numeric; geopoints / dates /
-// datetimes / times are rejected because their wire-form numeric
-// coercion is undefined. Errors land at `[..., "value"]`.
+// a column converts the selected scalar. Other slots need text or
+// numbers. Errors land at `[..., "value"]`.
 
 "use client";
 import type { ExpressionOfKind } from "@/lib/domain/expression";
@@ -18,9 +17,11 @@ import {
 	doubleOperandConstraint,
 	type Expression,
 	literal,
+	outputSlotConstraint,
 	type SlotConstraint,
 	term,
 } from "@/lib/domain/expression";
+import { usePredicateEditContext } from "../../editorContext";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { appendSlot, type EditorPath } from "../../path";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
@@ -47,6 +48,7 @@ export function DoubleCard({
 	path,
 	constraint,
 }: DoubleCardProps) {
+	const { expressionContext } = usePredicateEditContext();
 	// Operand errors render via the `ExpressionPicker` shell's
 	// `CardShell` footer at `[..., "value"]`; no parallel
 	// `<InlineError>` is needed here.
@@ -68,7 +70,9 @@ export function DoubleCard({
 					value={value.value}
 					onChange={setOperand}
 					path={appendSlot(path, "value")}
-					constraint={doubleOperandConstraint(constraint)}
+					constraint={doubleOperandConstraint(
+						outputSlotConstraint(expressionContext, constraint),
+					)}
 					variant="nested"
 				/>
 			</div>

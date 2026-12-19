@@ -13,6 +13,7 @@ import {
 	arithOperandConstraint,
 	CALL_ROWS,
 	type CallFunction,
+	convertsColumnOperands,
 	type Expression,
 	type ExpressionContext,
 	type ExpressionOfKind,
@@ -21,6 +22,7 @@ import {
 	leastAuthoredArity,
 	literal,
 	offeredCalls,
+	outputSlotConstraint,
 	printedValueConstraint,
 	type ScalarType,
 	type SlotConstraint,
@@ -54,11 +56,27 @@ export function callRow(fn: CallFunction): FunctionRow {
 	return row;
 }
 
+/** A conversion in a column always asks Core to read the selected
+ * scalar, including inside a test. A cond() only passes the caller's
+ * result position on to its answers. Keep a Search sequence intact. */
+export function editedCallArguments(
+	call: ExpressionOfKind<"call">,
+	ctx: ExpressionContext,
+	constraint: SlotConstraint = ANY_CONSTRAINT,
+): readonly ArgumentUse[] {
+	const operands = convertsColumnOperands(call)
+		? outputSlotConstraint(ctx, constraint)
+		: call.fn === "cond"
+			? constraint
+			: ANY_CONSTRAINT;
+	return functionArguments(call.fn, call.args.length, operands);
+}
+
 /** Each argument of a call of `fn` with `count` arguments. */
 export function functionArguments(
 	fn: CallFunction,
 	count: number,
-	result: SlotConstraint = ANY_CONSTRAINT,
+	operands: SlotConstraint = ANY_CONSTRAINT,
 ): readonly ArgumentUse[] {
 	const row = callRow(fn);
 	return Array.from({ length: count }, (_, index): ArgumentUse => {
@@ -67,11 +85,11 @@ export function functionArguments(
 		// the value after the first that holds, or the last.
 		if (fn === "cond" && index % 2 === 0 && index < count - 1)
 			return { kind: "condition", name };
-		if (fn === "string" && count === 1)
+		if (operands.columnOutput)
 			return {
 				kind: "value",
 				name,
-				constraint: printedValueConstraint(result),
+				constraint: printedValueConstraint(operands),
 			};
 		const type = row.paramTypes?.[index];
 		return {

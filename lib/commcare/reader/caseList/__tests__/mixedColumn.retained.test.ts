@@ -74,12 +74,19 @@ it("retains the row itself as the source of a calculated, sorted and filtered ch
 	const app = expandDoc(reading.doc) as unknown as AppJson;
 	const printed = app.modules[0].case_details.short;
 	expect(sameXPathText(String(printed.filter), "count(*) > 5")).toBe(true);
-	expect(printed.columns.at(-1)?.field).toBe("count(*)");
+	// HQ also stores fields for sorting alone. Bind the order to the
+	// displayed calculation's actual position among the exported fields.
+	const position = printed.columns.findIndex(
+		({ field }) => field === "count(*)",
+	);
+	expect(printed.columns[position]).toMatchObject({
+		header: { en: "Result 1" },
+	});
 	// The count supplies the default integer comparison, so the document
 	// only needs the direction and priority. HQ still needs its type.
 	expect(printed.sort_elements).toContainEqual(
 		expect.objectContaining({
-			field: `_cc_calculated_${printed.columns.length - 1}`,
+			field: `_cc_calculated_${position}`,
 			type: "int",
 		}),
 	);
@@ -583,13 +590,45 @@ it.each([
 		if (reading.kind !== "account") throw new Error(reading.kind);
 		expect(reading.findings).toMatchObject([
 			{
-				code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+				code: "menus-and-case-lists/distance-on-a-calculation-without-coordinates",
+				standing: "fix-in-hq",
 				detail: { reason: "validator:CASE_LIST_DISTANCE_NEEDS_LOCATION" },
 			},
 		]);
 	},
 	120_000,
 );
+
+it("keeps a distance order when the calculation can give only coordinates or a blank", async () => {
+	const field = "if(case_name = 'Ada', '1 2', '')";
+	const reading = await readColumns([field], undefined, "distance");
+	if (reading.kind !== "read")
+		throw new Error(
+			JSON.stringify("findings" in reading ? reading.findings : reading.kind),
+		);
+	expect(reading.declaration.runsOnlyOn).toBe("android");
+	const list = reading.doc.modules[reading.doc.moduleOrder[0]].caseListConfig;
+	expect(
+		list?.columns.find(({ header }) => header === "Result 1"),
+	).toMatchObject({
+		kind: "calculated",
+		sort: { comparator: "distance" },
+	});
+	const app = expandDoc(reading.doc) as unknown as AppJson;
+	const printed = app.modules[0].case_details.short;
+	const position = printed.columns.findIndex((column) =>
+		sameXPathText(String(column.field), field),
+	);
+	expect(printed.columns[position]).toMatchObject({
+		header: { en: "Result 1" },
+	});
+	expect(printed.sort_elements).toContainEqual(
+		expect.objectContaining({
+			field: `_cc_calculated_${position}`,
+			type: "distance",
+		}),
+	);
+}, 120_000);
 
 it("converts the actual selection to a number in a displayed calculation", async () => {
 	const reading = await readColumns([

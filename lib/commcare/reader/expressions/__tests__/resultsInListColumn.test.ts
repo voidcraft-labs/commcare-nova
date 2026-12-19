@@ -1431,26 +1431,21 @@ describe("a list column that reads a search's results", () => {
 				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
 			);
 			expect(result.defects).toEqual([]);
-			if (position === 2) {
-				expect(result).toMatchObject({
-					kind: "account",
-					findings: [
-						{
-							code: COLUMN,
-							place: { kind: "case-list" },
-							detail: { reason: "calculated-sort-placement" },
-						},
-					],
-				});
-				return;
-			}
 			if (result.kind !== "read")
 				throw new Error(JSON.stringify(result.findings));
 			const published = (exportedBody(result.draft.doc) as AppJson).modules[0]
 				.case_details.short;
-			expect(published.columns[1].field).toEqual(published.columns[2].field);
+			expect(published.columns[1].field === published.columns[2].field).toBe(
+				position === 1,
+			);
+			expect(
+				sameXPathText(
+					String(published.columns[1].field),
+					String(published.columns[2].field),
+				),
+			).toBe(true);
 			expect(published.sort_elements).toMatchObject([
-				{ field: "_cc_calculated_1" },
+				{ field: `_cc_calculated_${position}` },
 			]);
 		},
 	);

@@ -7,6 +7,7 @@ from lxml import etree
 
 from proof.core.artifacts import TEMPLATE_RESTORE, XFORMS
 from proof.core.test_session import form_step
+from proof.editors.conftest import write_evidence
 from proof.editors.test_remaining_save_to_case import _survey_run
 from proof.editors.test_save_to_case_left_empty import EMPTY_ID, STRUCTURE
 from proof.editors.test_save_to_case_type_expression import CASE, CONFIGURATION, _built_archive, _source
@@ -20,6 +21,7 @@ from proof.hq.test_case_processing import _submission
 from proof.matrix import ops, registry, retain
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
+from proof.matrix.variants.questions import _block
 from proof.observe.hqside import _patched
 from proof.observe.manifest import expression_tree
 from proof.observe.sessions import admitted, unmarked_submission
@@ -91,6 +93,45 @@ def _round_trip(state, record, editor_driver, core_runner, tmp_path, base, sourc
             sent = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
     return readings
+
+
+@pytest.mark.parametrize("key", [
+    "current()/../../../make_case/case/@case_id",
+    "concat(/data/make_case/case/@case_id, 'x')",
+], ids=["allocated", "derived"])
+def test_case_lookup_cannot_see_a_fresh_id(hq, core_runner, editor_driver, tmp_path, key):
+    """A direct read of this case ID works. The same ID in a selector gives no restored case."""
+    from casexml.apps.case.exceptions import IllegalCaseId
+
+    selector = f"instance('casedb')/casedb/case[@case_id = {key} and @case_type = 'visit']/@case_id"
+
+    def source(xmlns):
+        block, binds = _block("again", "visit", "<update><outcome/></update>", selector,
+                              [("update/outcome", 'calculate="/data/selection"')], "/data")
+        xml = _source(xmlns, "'visit'").replace("</make_case>", f"</make_case>{block}")
+        xml = xml.replace("</instance>", '</instance><instance id="casedb" src="jr://instance/casedb"/>')
+        return xml.replace("<itext>", f"{binds}<itext>")
+
+    def observe(stored, app, form, name):
+        [bind] = stored.findall(f".//{{{XFORMS}}}bind[@nodeset='/data/again/case/@case_id']")
+        assert expression_tree(bind.attrib["calculate"]) == expression_tree(selector)
+        run = _survey_run(core_runner, app, form, {f"/data/{name}": "Recorded"})
+        assert run["end"] == "submission-refused", run
+        step = form_step(run)
+        write_evidence("fresh-lookup", step)
+        assert step["processing"]["class"] == STRUCTURE and EMPTY_ID in step["processing"]["message"]
+        submission, _ = unmarked_submission(run)
+        created, updated = etree.fromstring(submission).iter(f"{{{CASE}}}case")
+        assert created.get("case_id") and not updated.get("case_id")
+        assert updated.findtext(f"{{{CASE}}}update/{{{CASE}}}outcome") == "Recorded"
+        applied = operations.process_case_blocks(state, submission)
+        assert isinstance(applied.refusal, IllegalCaseId) and not applied.touched
+
+    with hq_check(CONFIGURATION) as (state, record), hq_redis.shared(None):
+        _round_trip(
+            state, record, editor_driver, core_runner, tmp_path, registry.base("hq-case-management"), source, observe,
+            refusal="questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+        )
 
 
 @pytest.mark.parametrize("initialized", [True, False], ids=["initialized", "blank"])

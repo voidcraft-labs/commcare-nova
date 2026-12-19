@@ -150,6 +150,15 @@ operand in a comparison or a test nested under a logical operator or `if`.
 The slot checker decides where it can stand. A Search requirement or check
 needs a boolean result at the root.
 
+`search-answers()` selects the fields of the current Search. A filter
+on those fields can read `search-answer-name()` and `choice-value()`.
+Keep a saved wildcard, legacy alias or earlier query distinct. For example,
+`search-answers('earlier', 'Households')` binds the menu identity, just
+as `#search/households/village` binds an earlier answer. The printer can
+also show an unavailable source retained inside a disabled rule. Its
+second argument is the prior inline name or an empty string for a
+standalone Search. The checker requires a new source before enabling it.
+
 `AuthoringScope` holds one call's names and types. Fields and Search answers are
 local to their form or module; lookup columns are local to their table. Data
 definitions and location names must come from the authorized invocation.

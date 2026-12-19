@@ -9,7 +9,7 @@ surface manifest and the reader in `lib/commcare/CLAUDE.md` and
 binding CommCare facts in `docs/architecture/complex-apps.md`, and the proof
 lane in `proof/README.md`.
 
-**Step 7 is not finished.** Its foundation is built, and 51 entries of the
+**Step 7 is not finished.** Its foundation is built, and 42 entries of the
 surface manifest are still HELD-NEW: Nova cannot hold them yet, and each one
 stops a bring-in as "not yet" where a source holds it. Step 7's plan is
 [`7-rest-of-model.md`](7-rest-of-model.md), with its shared rules for proof,
@@ -38,9 +38,7 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   code: `lib/commcare/reader/caseList/`). Left: a read
   of `session/data/fingerprintquery` anywhere but the plain path in a form; a
   read of a Search's answers in the search results detail outside the reads a
-  walk has decided; a tile grouping index name outside one XML name; a list
-  filter or calculated column outside the record vocabulary, including
-  arithmetic that needs a number from incompatible alternatives; and Android
+  walk has decided, a tile grouping index name outside one XML name, and Android
   lookup settings outside the fixed text form Nova holds (names stored per
   language, extras outside the supported scope, results keyed by another
   expression, blank localized headings, tiles).
@@ -51,14 +49,11 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   message on a field Nova guards; a search value that queries cases, a table
   or places, which the union and the checker hold but no editor offers; an
   address field holding a choice list; owner exclusions, defaults, choice
-  filters and the Search button's condition outside the typed vocabulary;
-  choices from a node sequence other than a table's rows; receivers outside
-  the address topic grammar; a Search field whose key HQ compiles as a
-  related-record query (a count, or several conditions); a required or
-  validation test over more than the field, its siblings, the session and the
-  worker; a heading HQ writes as Python's text of a value; heading names and
-  keys outside Nova's grammar; and the record rule set's wider vocabulary in a
-  search filter.
+  filters and the Search button's condition outside the typed vocabulary.
+  Other gaps include receivers outside the address topic grammar, a Search
+  field whose key HQ compiles as a related-record query (a count or several
+  conditions), a heading HQ writes as Python's text of a value, and heading
+  names and keys outside Nova's grammar.
 - **Forms and case management** (`forms-and-case-management`; design:
   sections F1 to F4 of
   [Forms and XForms](step-7/forms-and-xforms.md#f1-selection-identity-and-entry-execution)
@@ -108,12 +103,9 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   Nova's installation model does not find packages.
 - **XForms** (`xform`; design: sections X1 to X6 of
   [Forms and XForms](step-7/forms-and-xforms.md#x1-question-kinds-structure-and-addresses);
-  code: `lib/commcare/reader/xform/`). Left: the form rule set's wider
-  vocabulary (Core's comparison and coercion); a case property read by a name
-  outside Nova's property names; choices from an arbitrary node set; a Save to
-  Case block whose markup Nova does not write; a case type given as an
-  expression; a keyed create id beyond `idFrom`'s keys; and Save to Case
-  expressions outside the typed vocabularies.
+  code: `lib/commcare/reader/xform/`). Remaining gaps include choices from
+  an arbitrary node set, a Save to Case type given as an expression and a
+  keyed create ID beyond `idFrom`'s keys.
 
 ## Other work
 

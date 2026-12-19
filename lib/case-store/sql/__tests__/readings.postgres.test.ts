@@ -180,6 +180,15 @@ test("filters and displays the current case's child count before and after an un
 		expression: concat(ifExpr(eq(known, known), phone, known), slash, children),
 		deviceText: true as const,
 	};
+	const expanded = {
+		uuid: testUuid("expanded-phone"),
+		expression: concat(
+			{ kind: "call", fn: "join", args: [slash, phone] },
+			slash,
+			children,
+		),
+		deviceText: true as const,
+	};
 	const visitType: CaseType = {
 		name: "visit",
 		properties: [
@@ -191,7 +200,7 @@ test("filters and displays the current case's child count before and after an un
 		caseType: "visit",
 		caseTypeSchemas: new Map([[visitType.name, visitType]]),
 		reading: CASEDB_READING,
-		calculated: [displayed, forced, skipped, delayed],
+		calculated: [displayed, forced, skipped, delayed, expanded],
 	};
 	const snapshot = await store.query(query);
 	const values = (rows: typeof snapshot) =>
@@ -214,6 +223,7 @@ test("filters and displays the current case's child count before and after an un
 	).toMatchObject({
 		[skipped.uuid]: "known/known/known/6",
 		[delayed.uuid]: "/6",
+		[expanded.uuid]: "/6",
 	});
 	// The second conjunct sees the empty child created by the first.
 	const predicate = and(eq(phone, literal("")), gt(children, literal(6)));
@@ -243,6 +253,82 @@ test("filters and displays the current case's child count before and after an un
 		datumNodeTest: gt(children, literal(7)),
 	});
 	expect(values(rows)).toEqual({ missing: "8", several: "10" });
+});
+
+test("alternating reads and counts share the row without accumulating skipped branches or copying every prefix", async ({
+	db,
+}) => {
+	const keys = Array.from({ length: 24 }, (_, i) => `answer_${i}`);
+	const visit: CaseType = {
+		name: "visit",
+		properties: keys.map((name) => ({
+			name,
+			label: proseText(name),
+			data_type: "text",
+		})),
+	};
+	await db
+		.insertInto("cases")
+		.values(
+			["left", "right"].map((case_name) =>
+				makeCaseRow({
+					app_id: APP,
+					project_id: PROJECT,
+					case_id: case_name,
+					case_name,
+					case_type: visit.name,
+					properties: JSON.stringify({ [keys[0]]: "" }),
+				}),
+			),
+		)
+		.execute();
+	const ctx = {
+		...context(db, "UTC"),
+		caseTypeSchemas: new Map([[visit.name, visit]]),
+	};
+	const forced = (name: string): Expression => ({
+		kind: "call",
+		fn: "string",
+		args: [term(prop(visit.name, name))],
+	});
+	const size = () =>
+		count(term({ kind: "choice-row-node", detail: "children" }));
+	const branch = ifExpr(
+		eq(prop(visit.name, "case_name"), literal("left")),
+		concat(forced(keys[0]), size()),
+		concat(forced(keys[1]), size()),
+	);
+	const query = (width: number) => {
+		const series = concat(
+			size(),
+			...keys.slice(0, width).flatMap((name) => [forced(name), size()]),
+		);
+		return db
+			.selectFrom("cases as c")
+			.select([
+				"c.case_id",
+				compileExpression(series, ctx).as("counts"),
+				compileExpression(branch, ctx).as("chosen"),
+			])
+			.orderBy("c.case_id");
+	};
+	const payload = (width: number) => {
+		const compiled = query(width).compile();
+		return compiled.sql.length + JSON.stringify(compiled.parameters).length;
+	};
+	expect(payload(24)).toBeLessThan(payload(8) * 4);
+	const full = query(24);
+	// A key can enter and leave the list once. The old growing arrays
+	// repeated the first name at every subsequent count.
+	const prefixes = full.compile().parameters.filter(Array.isArray);
+	expect(
+		prefixes.flat().filter((key) => key === keys[0]).length,
+	).toBeLessThanOrEqual(4);
+	const counts = `7${keys.map((_, i) => 7 + i).join("")}`;
+	expect(await full.execute()).toEqual([
+		{ case_id: "left", counts, chosen: "7" },
+		{ case_id: "right", counts, chosen: "8" },
+	]);
 });
 
 test("a saved ID lookup keeps the type guard in either predicate order", async ({

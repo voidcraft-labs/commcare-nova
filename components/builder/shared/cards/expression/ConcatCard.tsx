@@ -23,6 +23,7 @@ import {
 	type Expression,
 	type ExpressionOfKind,
 	literal,
+	outputSlotConstraint,
 	printedValueConstraint,
 	type SlotConstraint,
 	term,
@@ -75,6 +76,9 @@ export function ConcatCard({
 	const [moveAnnouncement, setMoveAnnouncement] = useState("");
 	const rowIdentity = useStableListIdentity(value.parts);
 	const ctx = usePredicateEditContext();
+	const partConstraint = printedValueConstraint(
+		outputSlotConstraint(ctx.expressionContext, constraint),
+	);
 	const edit = useExpressionEdit(
 		value,
 		admitReplacement ?? ((next) => ctx.admitExpressionChange?.(path, next)),
@@ -214,7 +218,7 @@ export function ConcatCard({
 							)}
 							<PartRow
 								part={part}
-								constraint={printedValueConstraint(constraint)}
+								constraint={partConstraint}
 								partIndex={i}
 								isOnlyOne={value.parts.length === 1}
 								onUpdate={(next) => updatePart(i, next)}

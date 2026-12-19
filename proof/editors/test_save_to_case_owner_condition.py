@@ -122,8 +122,12 @@ def _observe(state, core_runner, app, form, decision, action):
     assert applied.refusal is None
     server = applied.touched[CASE_ID].case
     assert server.case_json["visits"] == "2"
+    owner = transaction.findtext(f"{{{CASE}}}{action}/{{{CASE}}}owner_id")
+    if action == "update" and owner == "":
+        worker = etree.fromstring(submission).xpath("string(//*[local-name()='meta']/*[local-name()='userID'])")
+        assert worker and server.owner_id == transaction.attrib["user_id"] == worker
     return (
-        transaction.findtext(f"{{{CASE}}}{action}/{{{CASE}}}owner_id"),
+        owner,
         device.get("owner_id"),
         server.owner_id,
     )

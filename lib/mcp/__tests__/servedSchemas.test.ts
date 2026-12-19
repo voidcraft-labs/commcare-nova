@@ -86,17 +86,24 @@ beforeAll(async () => {
 	);
 });
 
+// Reuse each dialect's meta-schema and the compiled validator for each
+// served input. The tools/list response stays fixed for this whole suite.
+const draft07 = new Ajv({ strict: false, validateFormats: false });
+const draft2020 = new Ajv2020({ strict: false, validateFormats: false });
+function compileInput(schema: Json) {
+	const validator =
+		typeof schema.$schema === "string" && schema.$schema.includes("draft-07")
+			? draft07
+			: draft2020;
+	return validator.compile(schema);
+}
+
 it("publishes input schemas that a validator for their declared dialect can compile", () => {
 	const refused: string[] = [];
 	for (const tool of listed) {
 		const schema = tool.inputSchema as Json;
-		const declared = schema.$schema;
-		const Validator =
-			typeof declared === "string" && declared.includes("draft-07")
-				? Ajv
-				: Ajv2020;
 		try {
-			new Validator({ strict: false, validateFormats: false }).compile(schema);
+			compileInput(schema);
 		} catch (error) {
 			refused.push(
 				`${tool.name}: a JSON Schema validator could not compile the input schema this tool publishes (${reason(error)}). Clients hand this schema to their model provider as it is, so look for a reference that points nowhere or a keyword holding the wrong kind of value.`,
@@ -178,14 +185,7 @@ function served(name: string) {
  *  schema's declared dialect: `true`, or what the validator refused. */
 function takes(name: string, input: Json) {
 	const schema = served(name).inputSchema as Json;
-	const Validator =
-		typeof schema.$schema === "string" && schema.$schema.includes("draft-07")
-			? Ajv
-			: Ajv2020;
-	const validate = new Validator({
-		strict: false,
-		validateFormats: false,
-	}).compile(schema);
+	const validate = compileInput(schema);
 	return validate(input) || validate.errors;
 }
 

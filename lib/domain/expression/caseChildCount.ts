@@ -1,3 +1,4 @@
+import { FUNCTION_REGISTRY } from "../expressionFunctions";
 import { CASE_NODE_ATTRIBUTE_PROPERTIES } from "../standardCaseProperties";
 import { type ExpressionNode, expressionChildren } from "./children";
 import { calculationTruth, clockAnswerAlwaysPresent } from "./clockCalculation";
@@ -227,16 +228,53 @@ export function priorCaseChildren(
 			visit(values[values.length - 1], pending);
 			return;
 		}
+		// Ordinary function arguments are evaluated before consumption.
+		// A whole node-set is expanded, so an absent child stays absent.
+		// A call like sleep() passes a lazy value back to its consumer.
+		if (node.kind === "call" || node.kind === "concat") {
+			const args = node.kind === "call" ? node.args : node.parts;
+			const spec = FUNCTION_REGISTRY.get(
+				node.kind === "call" ? node.fn : "concat",
+			);
+			const many = spec?.manyArguments?.(args.length);
+			const pass = spec?.passThrough?.(args.length);
+			const joint =
+				many?.size && spec?.manyArgumentsJointly
+					? [...many].map((i) => args[i])
+					: undefined;
+			const scalar = joint?.some(
+				(arg) =>
+					(arg.kind === "term" && arg.term.kind === "literal") ||
+					arg.kind === "count" ||
+					arg.kind === "arith",
+			);
+			const whole =
+				!joint ||
+				joint.every(
+					(arg) =>
+						arg.kind === "project" ||
+						(arg.kind === "term" && arg.term.kind === "prop"),
+				);
+			const unpack = new Reads();
+			const possible = new Reads();
+			args.forEach((arg, index) => {
+				if (pass?.has(index)) visit(arg, pending);
+				else if (!many?.has(index) || scalar) visit(arg, unpack);
+				else visit(arg, whole ? new Reads() : possible);
+			});
+			// weighted-checklist reads two whole node-sets together or
+			// unpacks both values. Keep a conditional result uncertain.
+			for (const name of possible.changes.keys()) read.add(name, false);
+			for (const [name, sure] of unpack.changes) read.add(name, sure);
+			return;
+		}
 		// XPathCmpExpr evaluates both operands before unpacking either.
-		// Ordinary function arguments are lazy nodesets too. Equality and
-		// arithmetic instead unpack the left side before reading the right.
+		// Equality and arithmetic instead unpack the left side first.
 		const delayed =
 			node.kind === "lt" ||
 			node.kind === "lte" ||
 			node.kind === "gt" ||
-			node.kind === "gte" ||
-			node.kind === "concat" ||
-			node.kind === "call"
+			node.kind === "gte"
 				? new Reads()
 				: undefined;
 		for (const child of expressionChildren(node))

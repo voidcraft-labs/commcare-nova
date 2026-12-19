@@ -997,7 +997,7 @@ describe("the scan of an app's expressions", () => {
 		]);
 	});
 
-	it("declares a property a query of every case reads on the slot's own type, and a case keyed on the own case's id on that case's", () => {
+	it("declares a property on a case keyed by its ID without assigning other restored rows to the form", () => {
 		const app = doc();
 		const relevant: SlotContextRef = {
 			entity: "field",
@@ -1029,8 +1029,34 @@ describe("the scan of an app's expressions", () => {
 		);
 		expect(scanned.caseProperties).toEqual([
 			{ caseType: "patient", property: "score" },
-			{ caseType: "patient", property: "tag" },
 		]);
+		const reading = readExpressions(
+			app,
+			[
+				registration(
+					app,
+					relevant,
+					`count(${CASES}[travel_zone = 'north']) > 0`,
+				),
+			],
+			readEnv(),
+		);
+		expect(reading.declaredProperties).toEqual([]);
+		expect(reading.bound[0]).toMatchObject({
+			kind: "gt",
+			left: {
+				kind: "count",
+				via: {
+					where: [
+						{
+							left: {
+								term: { kind: "restored-property", name: "travel_zone" },
+							},
+						},
+					],
+				},
+			},
+		});
 	});
 
 	it("declares a property of the case a menu above chose on its type, read in a form's display condition", () => {

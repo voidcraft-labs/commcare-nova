@@ -2945,6 +2945,13 @@ A form's destinations and its otherwise run in the running app the way they run 
 
 ## The completed-search context and the case list registration form
 
+Search requirements, validations and the device side of a request can read
+the whole answer collection. Use the query's actual answer nodes in worker
+order, including multiple values, named inputs and blanks. A named parent
+query uses the earlier menu's answers. A disabled reference to an unavailable
+source relies on Core’s lazy operators. Never evaluate the skipped arm or
+substitute answers from the active menu for that source.
+
 A Web Apps Details-only calculated column can show an optional text prompt
 from the same non-inline, search-first menu. The row-selected Detail entry
 keeps the result-page receipt in `previewEntryRecords.ts` while the Preview

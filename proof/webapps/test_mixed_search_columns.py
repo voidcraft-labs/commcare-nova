@@ -158,7 +158,9 @@ def test_web_apps_sorted_inline_answer_reverses_the_returned_order(
                     query, results = run.screens
                     assert "query-submit-button" in query["query"]["buttons"], query
                     listing = results["list"]
-                    assert [column["text"] for column in listing["headers"]] == ["Name", header, inline.SAVED, inline.VILLAGE]
+                    assert [column["text"] for column in listing["headers"]] == [
+                        "Name", header, inline.SAVED, inline.VILLAGE, inline.BACKUP,
+                    ]
                     assert [(row["id"], [cell["text"] for cell in row["cells"]]) for row in listing["rows"]] == [
-                        (row, [*values, village]) for row, values in expected
+                        (row, [*values, village, values[1]]) for row, values in expected
                     ]

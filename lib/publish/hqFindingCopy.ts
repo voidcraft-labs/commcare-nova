@@ -195,7 +195,7 @@ export const FINDING_COPY: Readonly<
 	},
 	"case-list-filter": {
 		never:
-			"This filter counts fields that can differ between a Search result and a saved case. You can use specific case properties instead.",
+			"Nova can’t tell which cases this filter will show on every route to the list. You can check which values the filter uses in CommCare HQ.",
 	},
 	"case-list-optimizations": {
 		never: "This uses a case list speed setting, which Nova doesn't bring in.",
@@ -565,6 +565,8 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
  * get past it. `findingLine` adds the name itself ("In CommCare HQ: …").
  */
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	"menus-and-case-lists/distance-on-a-calculation-without-coordinates":
+		"This list sorts by distance, but a calculation can give a value the device can’t read as a location. In CommCare HQ, you can change the calculation to give coordinates or a blank, or choose a different sort order.",
 	"case-search/required-or-validation-test-outside-what-nova-types":
 		"This question checks answers from a Search that hasn’t run on this route. You can change the check in CommCare HQ to use answers from the current Search.",
 	"case-search/xpath-query-condition-nova-s-checker-refuses":
@@ -620,6 +622,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"Android keeps the Search results without the answers that produced them. Remove this calculated column in CommCare HQ, or use this feature in a Web Apps-only app.",
 	"menus-and-case-lists/search-calculation-without-query":
 		"Workers can reach this column without running the Search it needs. When the calculation reads the missing answers or results, the list or Details can fail to open. In CommCare HQ, you can use a property of the case instead or make sure the Search runs first wherever this column appears.",
+	"menus-and-case-lists/translatable-text-on-owner-name":
+		"CommCare HQ offers Translatable Text only for calculated properties. To keep showing the owner’s name, you can save a copy of any phrases you need and choose Plain for this field in CommCare HQ.",
 	"menus-and-case-lists/detail-max-select-value-above-101-on-android-only-app":
 		"Android cannot open the form from this several-case list. In CommCare HQ’s Case List settings, you can let workers choose one case at a time, or open the workflow in Web Apps if they need to choose several.",
 	"menus-and-case-lists/case-tile-group-path-through-a-scalar-index":
@@ -748,6 +752,7 @@ export function findingLine(finding: Finding): {
 						finding.standing,
 						finding.cause,
 						finding.code,
+						finding.detail.reason,
 					),
 		named: finding.detail.name ?? null,
 	};
@@ -758,6 +763,7 @@ function manifestSentence(
 	standing: FindingStanding,
 	cause: FixCause | undefined,
 	code: string,
+	reason: string | undefined,
 ): string {
 	if (standing === "fix-in-hq") {
 		if (Object.hasOwn(FIX_IN_HQ_ENTRY_SENTENCES, code))
@@ -767,6 +773,20 @@ function manifestSentence(
 				`The finding for "${code}" is something to change in CommCare HQ but carries no cause, so there is no sentence to choose. A manifest finding takes its cause from fixCauseOf(entry).`,
 			);
 		return fixInHqSentence(subject, cause);
+	}
+	if (
+		code === "menus-and-case-lists/detail-filter-value-outside-predicate" ||
+		code ===
+			"menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression"
+	) {
+		if (reason === "arm-unavailable:count-search-row-children")
+			return "This counts fields that can differ between a Search result and a saved case. You can count specific case properties instead.";
+		if (reason === "call:position")
+			return "The list can stop loading when this property is missing. To use the case’s position in the list, you can use position() with nothing inside the parentheses.";
+		if (reason === "call:sleep")
+			return "This calculation makes workers wait on each row. You can remove the wait in CommCare HQ and keep the value it returns.";
+		if (subject === "case-list-columns")
+			return "Nova can’t keep this column’s calculation and sort order together. You can check the calculation and its order in CommCare HQ.";
 	}
 	if (code === "expressions-and-data/a-form-expression-outside-what-nova-types")
 		return "Nova can’t tell which record or value this expression reads. You can give the expression a specific source in CommCare HQ.";

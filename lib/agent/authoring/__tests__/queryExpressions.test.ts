@@ -622,6 +622,8 @@ it.each([
 	"not(all(count(#search/age), contains(#search/age, 'a'), contains(#search/age, 'b')))",
 	"if(count(#search/age), true(), false())",
 	"if(string-length('a'), true(), false())",
+	"if(false(), count(search-answers('unavailable', 'inline')) > 0, true())",
+	"true() or count(search-answers('unavailable-all', '', search-answer-name() = 'village')) > 0",
 	"string-length('a') and true()",
 	"join('', '0', '2') + 1 = 3",
 	"-join('', '0', '2') = -2",

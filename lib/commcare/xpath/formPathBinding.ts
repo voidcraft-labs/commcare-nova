@@ -1,3 +1,4 @@
+import { partAnswer } from "@/lib/domain/answers";
 import {
 	restoredCaseKey,
 	restoredLeafType,
@@ -18,7 +19,10 @@ import {
 	readsCurrentSearchAnswers,
 	serverOnlySearchSlot,
 } from "@/lib/domain/expression/profiles";
-import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
+import {
+	listChildCountSlot,
+	positionedRestoredSearchCase,
+} from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	datumRefKey,
@@ -197,6 +201,23 @@ function expressionTerm(
 			: undefined;
 }
 
+/** Index declarations once for all the unqualified reads of the same
+ * catalog. A literal restored child can match any number of types. */
+const propertyOwners = partAnswer(
+	"Case property declarations in form queries",
+	(types: ExpressionContext["facts"]["caseTypes"]) => {
+		const owners = new Map<string, Set<string>>();
+		for (const type of types)
+			for (const { name } of type.properties) {
+				const prior = owners.get(name);
+				if (prior) prior.add(type.name);
+				else owners.set(name, new Set([type.name]));
+			}
+		return owners;
+	},
+	{ heldWhileDeriving: true },
+);
+
 /** A reviewed source expression can retain a physical detail when the
  * builder changes its comparison or position through the formula editor. */
 function sourceLookupProperty(
@@ -275,11 +296,7 @@ function rowValue(
 		first.where.length === 0 &&
 		anyChild(first.node) &&
 		(isQueriedChoiceSlot(context.slot.slot) ||
-			(row.kind === "case" &&
-				(context.slot.slot === "case_list_filter" ||
-					context.slot.slot === "case_list_column_expression" ||
-					context.slot.slot === "case_list_sort_expression" ||
-					context.slot.slot === "case_list_mapping_condition")))
+			(row.kind === "case" && listChildCountSlot(context.slot.slot)))
 	)
 		return { kind: "choice-row-node", detail: "children" };
 	if (row.kind === "worker-group") {
@@ -493,7 +510,9 @@ function rowValue(
 			!named.attribute &&
 			row.root === "casedb" &&
 			((context.ruleSet === "form" &&
-				CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name)) ||
+				(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
+					(row.caseType === undefined &&
+						["name", "date-opened", "external-id"].includes(named.name)))) ||
 				(isQueriedChoiceSlot(context.slot.slot) &&
 					(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
 						["name", "date-opened", "external-id"].includes(named.name))))
@@ -542,39 +561,37 @@ function rowValue(
 		if (caseType === undefined && !isStandardCaseListProperty(property)) {
 			if (row.root === "casedb" && isQueriedChoiceSlot(context.slot.slot))
 				return { kind: "restored-property", name: property };
-			const declares = (type: string) =>
-				context.facts.caseTypes.some(
-					(candidate) =>
-						candidate.name === type &&
-						candidate.properties.some((value) => value.name === property),
-				);
-			const hint = expressionTerm(binder.hint(whole));
+			const owners = propertyOwners(context.facts.caseTypes).get(property);
+			const prior = binder.hint(whole);
+			const hint =
+				prior?.kind === "project" ? prior.value : expressionTerm(prior);
 			if (
 				hint?.kind === "prop" &&
 				hint.property === property &&
 				hint.caseType !== undefined &&
-				declares(hint.caseType)
+				owners?.has(hint.caseType)
 			)
 				caseType = hint.caseType;
 			else {
-				const matches = context.facts.caseTypes.filter((type) =>
-					type.properties.some((value) => value.name === property),
-				);
-				// A name on an unqualified restore row can refer to different
-				// case types. Keep the worker's literal child name in that case.
+				// Neither a neighboring edit nor the later addition of a
+				// declaration should capture an existing literal read.
 				if (
-					matches.length !== 1 &&
 					row.root === "casedb" &&
-					context.ruleSet === "form"
+					context.ruleSet === "form" &&
+					!named.attribute &&
+					restoredLeafType(named.name, false) &&
+					(owners?.size !== 1 ||
+						(hint?.kind === "restored-property" && hint.name === named.name))
 				)
 					return { kind: "restored-property", name: named.name };
-				if (matches.length !== 1)
+				const first = owners?.values().next().value;
+				if (owners?.size !== 1 || first === undefined)
 					refuse(
 						"case-query-untyped",
 						whole,
-						`You can add [@case_type = '${matches[0]?.name ?? "visit"}'] so this query knows which records to read.`,
+						`You can add [@case_type = '${first ?? "visit"}'] so this query knows which records to read.`,
 					);
-				caseType = matches[0].name;
+				caseType = first;
 			}
 		}
 		return {

@@ -313,6 +313,11 @@ show the name of its case-sharing group or the current worker’s username for a
 case they own. An owner outside the worker’s synced groups appears blank.
 **ID** shows the stored owner identifier.
 
+Some older CommCare HQ apps use **Translatable Text** on an owner’s name.
+CommCare HQ now offers that format only for calculated properties. If Nova
+flags this field, you can copy any phrases you need and choose **Plain** in
+the Case List or Case Detail editor to keep showing the owner’s name.
+
 Calculated values and filters using `today()` follow your local day in Preview,
 just as form questions do. On a device they use the device’s local day. This
 keeps a case due today from appearing overdue because the server is already
@@ -656,8 +661,18 @@ can show “Visit 2” for one case and “Visit pending” for another.
 The choice keeps its original values, so you can still edit the number
 and the wording separately.
 
+If you add 1 to that choice, CommCare shows 3 for a visit numbered 2.
+For “pending” it shows `NaN`, which means it couldn't turn the word into
+a number. To keep the word visible, add 1 in the numbered branch of the
+calculation and leave “pending” as the other result.
+
 For **Distance from worker**, each possible result needs to hold coordinates
-or be blank. To show **Translated text** and sort that column by distance,
+or be blank. For example, a calculation can show “Pending” in a list, but a
+device can't work out the distance to “Pending”. If this stops you bringing
+an app in, you can change the calculation in CommCare HQ to give a blank
+when the location is missing, or choose another sort order.
+
+To show **Translated text** and sort that column by distance,
 choose a single location property. If a calculation picks between locations,
 use a separate column for the distance order. You can hide it from Results
 in **Rows**. On a tile, give the calculation a place on the grid.
@@ -912,6 +927,13 @@ When a Search field is required based on a worker’s saved cases, its rule
 can count matching cases or select a property by position. To check the
 value of that property against another value on the same case, you can
 use a Search validation.
+
+Search rules can also work with several answers together. For example,
+a rule can join the answers and check the length of the combined text.
+If a rule asks for answers from a Search that workers haven't run on this
+route, Nova shows where the rule needs attention. A calculation can keep
+an unused reference when a fixed condition always skips it. Nova checks
+that condition again when you edit it.
 
 Web Apps and Android both evaluate Search rules when the screen opens.
 If a starting answer fails a check, Search can still open. If a

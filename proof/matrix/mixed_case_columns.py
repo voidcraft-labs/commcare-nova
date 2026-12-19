@@ -32,6 +32,7 @@ FLAG = "if(case_name = 'Cora', 'true', case_name = 'Bea')"
 DAY = "cond(case_name = 'Ada', date('1970-01-01'), case_name = 'Bea', 'pending', '')"
 LABEL = "concat('V', string(if(case_name = 'Bea', '02', 2)))"
 TOTAL = "if(case_name = 'Ada', 2, 'pending') + 1"
+LENGTH = "string-length(if(case_name = 'Ada', 2, 'pending'))"
 CHECK = "if(string(if(case_name = 'Ada', 2, 'pending')) = '2', 'yes', 'no')"
 BEA, ADA, CORA = "mixed-patient-0", "mixed-patient-1", "mixed-patient-2"
 DAN, EVE, FLO = "mixed-patient-3", "mixed-patient-4", "mixed-patient-5"
@@ -60,7 +61,7 @@ def patients(document):
 
 def _headers(stage):
     return ["Name", "Visit code" if stage == "edited" else "Code", "Flag", "Due", "Contact", "Next visit",
-            "Label", "Total", "Ready"]
+            "Label", "Total", "Ready", "Length"]
 
 
 def _held(project, stage):
@@ -71,7 +72,7 @@ def _held(project, stage):
     assert [column.header["en"] for column in patients.columns] == _headers(stage)
     # Nova writes the two branches of cond as nested if, including the final empty string.
     due = DAY if stage == "source" else "if(case_name = 'Ada', date('1970-01-01'), if(case_name = 'Bea', 'pending', ''))"
-    expected = (NUMBER, FLAG, due, "coalesce(phone, 0)", "visits + 1", LABEL, TOTAL, CHECK)
+    expected = (NUMBER, FLAG, due, "coalesce(phone, 0)", "visits + 1", LABEL, TOTAL, CHECK, LENGTH)
     for column, expression in zip(patients.columns[1:], expected, strict=True):
         assert column.useXpathExpression and same(column.field, expression), (stage, column.field, expression)
     for menu, condition in ((numbers, NUMBER), (flags, FLAG)):
@@ -99,6 +100,7 @@ def _claims(uses, read):
         "/modules/0/case_details/short/columns/6/field": "calculated-lifting-into-value-expression",
         "/modules/0/case_details/short/columns/7/field": "calculated-lifting-into-value-expression",
         "/modules/0/case_details/short/columns/8/field": "calculated-lifting-into-value-expression",
+        "/modules/0/case_details/short/columns/9/field": "calculated-lifting-into-value-expression",
         "/modules/1/case_details/short/filter": "lifts-into-predicate",
         "/modules/2/case_details/short/filter": "lifts-into-predicate",
     }, (stage, classes)
@@ -116,7 +118,7 @@ def _claims(uses, read):
         assert found == [(f"menus-and-case-lists/{entry}", "held")], (stage, path, found)
 
     calculation = "usexpathexpression-field-xpath-lifting-into-valueexpression"
-    for index in range(1, 9):
+    for index in range(1, 10):
         for key in ("field", "useXpathExpression"):
             held(0, f"columns/{index}/", f"DetailColumn.{key}", calculation)
     for index in range(3):
@@ -129,10 +131,11 @@ def _calculations(doc, stage):
     patients, numbers, flags = [doc["modules"][key]["caseListConfig"] for key in doc["moduleOrder"]]
     columns = [column for column in patients["columns"] if column["kind"] == "calculated"]
     assert [column["header"] for column in columns] == _headers(stage)[1:]
-    code, flag, due, contact, visits, label, total, check = columns
+    code, flag, due, contact, visits, label, total, check, length = columns
     add = total["expression"]
     assert add["kind"] == "arith" and add["op"] == "+" and add["right"]["term"]["value"] == 1
     assert add["left"]["then"]["term"]["value"] == 2 and add["left"]["else"]["term"]["value"] == "pending"
+    assert length["expression"] == {"kind": "call", "fn": "string-length", "args": [add["left"]]}
     assert check["expression"]["cond"]["left"]["args"] == [add["left"]]
     joined = label["expression"]
     assert joined["kind"] == "concat" and joined["parts"][0]["term"]["value"] == "V"
@@ -268,6 +271,7 @@ def stages(project, driver, evidence):
         _column(LABEL, "Label", useXpathExpression=True),
         _column(TOTAL, "Total", useXpathExpression=True),
         _column(CHECK, "Ready", useXpathExpression=True),
+        _column(LENGTH, "Length", useXpathExpression=True),
     ], sort_elements=[
         _sort("_cc_calculated_1", "int", "ascending", "first"),
         _sort("_cc_calculated_4", "plain", "descending", "last"),
@@ -297,12 +301,12 @@ def check(stage, headers, rows, numbers, flags):
     # Code 02 ties 2, both before 10. Descending Contact puts 2 before 10 as text.
     # Where the missing phone gives 0, numeric Next visit puts Cora's 2 before Ada's 10.
     assert rows == [
-        (BEA, ["Bea", "02", "true", "pending", "desk", "1", "V02", "NaN", "no"]),
-        (FLO, ["Flo", "2", "false", "", "2", "1", "V2", "NaN", "no"]),
-        (EVE, ["Eve", "2", "false", "", "10", "1", "V2", "NaN", "no"]),
-        (CORA, ["Cora", "2", "true", "", "0", "2", "V2", "NaN", "no"]),
-        (ADA, ["Ada", "2", "false", "1970-01-01", "0", "10", "V2", "3", "yes"]),
-        (DAN, ["Dan", "10", "false", "", "office", "1", "V2", "NaN", "no"]),
+        (BEA, ["Bea", "02", "true", "pending", "desk", "1", "V02", "NaN", "no", "7"]),
+        (FLO, ["Flo", "2", "false", "", "2", "1", "V2", "NaN", "no", "7"]),
+        (EVE, ["Eve", "2", "false", "", "10", "1", "V2", "NaN", "no", "7"]),
+        (CORA, ["Cora", "2", "true", "", "0", "2", "V2", "NaN", "no", "7"]),
+        (ADA, ["Ada", "2", "false", "1970-01-01", "0", "10", "V2", "3", "yes", "1"]),
+        (DAN, ["Dan", "10", "false", "", "office", "1", "V2", "NaN", "no", "7"]),
     ]
     # Only Ada has position 2 before sorting. Cora's true is text, while Bea's is a Boolean.
     assert numbers == [(ADA, ["Ada"])]

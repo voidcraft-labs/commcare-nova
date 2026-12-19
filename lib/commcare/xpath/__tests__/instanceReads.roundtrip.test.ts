@@ -27,6 +27,7 @@ import type {
 	ExpressionSlotRef,
 } from "@/lib/domain/expression/types";
 import { expressionSchema } from "@/lib/domain/expression/types";
+import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { projectSearchUses } from "@/lib/domain/projectSearches";
 import { parseFormExpression } from "../expressionAst";
 
@@ -79,6 +80,14 @@ function refusal(source: string, slot: ExpressionSlotRef) {
 	const parsed = parseFormExpression(source, { doc, slot, lookup });
 	if (parsed.ok) throw new Error(`${source} parsed`);
 	return parsed.issues.map((issue) => [issue.code, issue.message]);
+}
+
+function restoredNames(expression: Expression) {
+	const names: string[] = [];
+	walkExpressionTerms(expression, (term) => {
+		if (term.kind === "restored-property") names.push(term.name);
+	});
+	return names;
 }
 
 describe("secondary-instance reads in form logic", () => {
@@ -194,23 +203,84 @@ describe("secondary-instance reads in form logic", () => {
 				VISIT,
 			),
 		);
-		expect(
-			refusal(
-				`${cases}[@case_type = 'household' or district = 'north']/case_name`,
-				VISIT,
-			).map(([code]) => code),
-		).toEqual(["case-query-untyped"]);
+		// A disjunction doesn't guarantee that every matching row is a
+		// household. Both types' districts participate in this query.
+		const either = `${cases}[@case_type = 'household' or district = 'north']/case_name`;
+		expect(restoredNames(parse(either, VISIT))).toEqual(["district"]);
+		expect(restoredNames(parse(plain, VISIT))).toEqual([]);
 	});
 
 	it("never takes an inner candidate's own ID as evidence of the outer type", () => {
 		const cases = "instance('casedb')/casedb/case";
 		const inner = `${cases}[(@case_id) = @case_id][district = 'north']`;
+		const source = `count(${cases}[@case_type = 'patient'][count(${inner}) > 0])`;
+		expect(restoredNames(parse(source, VISIT))).toEqual(["district"]);
+	});
+
+	it("retains the literal child of an unqualified case even if a later declaration uses that name", () => {
+		const source =
+			"count(instance('casedb')/casedb/case[travel_zone = 'north'])";
+		const current = roundTrip(source, VISIT, source);
+		expect(current).toMatchObject({
+			kind: "count",
+			via: {
+				kind: "cases",
+				source: "casedb",
+				where: [
+					{
+						left: { term: { kind: "restored-property", name: "travel_zone" } },
+					},
+				],
+			},
+		});
+		const expanded = editDoc(doc, (draft) => {
+			draft.caseTypes
+				?.find((type) => type.name === "household")
+				?.properties.push({
+					name: "travel_zone",
+					label: proseText("Travel zone"),
+				});
+		});
+		const edit = source.replace("north", "south");
+		const scope = { doc: expanded, slot: VISIT, lookup };
+		const kept = parseFormExpression(edit, { ...scope, current });
 		expect(
-			refusal(
-				`count(${cases}[@case_type = 'patient'][count(${inner}) > 0])`,
-				VISIT,
-			).map(([code]) => code),
-		).toEqual(["case-query-untyped"]);
+			kept.ok && kept.expression && restoredNames(kept.expression),
+		).toEqual(["travel_zone"]);
+		// A new expression still resolves its unique declaration.
+		expect(parseFormExpression(edit, scope)).toMatchObject({
+			ok: true,
+			expression: {
+				via: {
+					where: [
+						{
+							left: {
+								term: {
+									kind: "prop",
+									property: "travel_zone",
+									caseType: "household",
+								},
+							},
+						},
+					],
+				},
+			},
+		});
+	});
+
+	it("keeps unavailable attributes and the index container out of literal property comparisons", () => {
+		const cases = "instance('casedb')/casedb/case";
+		for (const [path, reason] of [
+			["@travel_zone", "case-row-attribute"],
+			["index", "case-query-untyped"],
+			["attachment", "case-query-untyped"],
+		]) {
+			const issues = refusal(`count(${cases}[${path} = 'north'])`, VISIT);
+			expect(
+				issues.map(([code]) => code),
+				path,
+			).toEqual([reason]);
+		}
 	});
 
 	it("round-trip what the search found, typed as the searched case type", () => {
@@ -238,12 +308,8 @@ describe("secondary-instance reads in form logic", () => {
 		});
 		/* The same read of every case on the device names no row type, and two
 		 * case types declare `district`. */
-		expect(
-			refusal(
-				"instance('casedb')/casedb/case[district = 'north']/case_name",
-				CHECK_IN,
-			).map(([code]) => code),
-		).toEqual(["case-query-untyped"]);
+		const all = "instance('casedb')/casedb/case[district = 'north']/case_name";
+		expect(restoredNames(roundTrip(all, CHECK_IN, all))).toEqual(["district"]);
 	});
 
 	it("keeps project-space result children even when their names are unknown or also name case attributes", () => {

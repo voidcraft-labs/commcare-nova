@@ -4197,6 +4197,19 @@ describe("comparisons a device runs between two moments", () => {
 	const filterErrors = (expression: Expression) =>
 		slotOutcome(rulesDoc(), FILTER, expression).errors;
 
+	it("keeps device child counts out of server search even when a case is in scope", () => {
+		const children = count(
+			term({ kind: "choice-row-node", detail: "children" }),
+		);
+		const expression = gt(children, literal(5));
+		expect(filterErrors(expression)).toEqual([]);
+		expect(
+			slotOutcome(searchDoc(), PREDICATE, expression).errors,
+		).toContainEqual(
+			expect.objectContaining({ reason: "count-needs-list-row" }),
+		);
+	});
+
 	it("refuses a casedb system date ordered against a moment in a case list filter", () => {
 		expect(filterErrors(gte(opened, now()))).toMatchObject([
 			{

@@ -89,6 +89,33 @@ function mappingOf(
 }
 
 describe("updateCaseListColumn", () => {
+	it("keeps separate sort ownership on an imported calculation without offering a wire setting", () => {
+		const body = {
+			kind: "calculated",
+			header: "Priority",
+			expression: term(literal("Priority")),
+		} as const;
+		const current: Column = {
+			...body,
+			uuid: TARGET_UUID,
+			separateSortGroup: 2,
+		};
+		expect(
+			columnUpdateInputSchema.safeParse({ ...body, separateSortGroup: 2 })
+				.success,
+		).toBe(false);
+		const label = columnUpdateInputSchema.parse({
+			...body,
+			header: "Visit priority",
+		});
+		expect(
+			stampColumnUuid(label, TARGET_UUID, undefined, current),
+		).toMatchObject({
+			header: "Visit priority",
+			separateSortGroup: 2,
+		});
+	});
+
 	it("keeps the imported inline spelling when the replacement keeps its calculation", () => {
 		const body = {
 			kind: "calculated",

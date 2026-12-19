@@ -86,6 +86,37 @@ def test_reading_a_missing_child_can_change_a_later_count(core_runner):
     assert [item.get("value") for item in found["values"]] == ["", "1", "0", "7", "", "8", "1", "", "8"], found
 
 
+def test_case_position_requires_a_reference_and_sleep_runs_before_display(core_runner):
+    """A filter's row ordinal and an optional child's own position are
+    different inputs. A delay in a cell is observable even if printing the
+    cell would produce the same name without it.
+    """
+    row = "instance('casedb')/casedb/case"
+    for update in ("", "<update><phone/></update>"):
+        block = _case("selected", _create("patient", "Ada") + update)
+        result = core_runner.evaluate(
+            formBase64=base64.b64encode(LOOKUP_FORM).decode(),
+            restoreBase64=base64.b64encode(_restore(block)).decode(),
+            expressions=[
+                f"count({row}[position() = 1])",
+                f"count({row}[position(phone) >= 0])",
+                f"string(sleep(1, {row}/case_name))",
+                # A negative wait reaches Thread.sleep. A pass-through
+                # implementation would instead return Ada again.
+                f"string(sleep(-1, {row}/case_name))",
+            ],
+        )
+        ordinal, child, waited, invalid = result["values"]
+        assert ordinal.get("value") == "1", result
+        if update:
+            assert child.get("value") == "1", result
+        else:
+            assert child["error"]["class"] == "org.javarosa.xpath.XPathTypeMismatchException", result
+            assert "position" in child["error"]["message"] and "empty" in child["error"]["message"], result
+        assert waited.get("value") == "Ada", result
+        assert invalid["error"]["class"] == "java.lang.IllegalArgumentException", result
+
+
 def test_one_case_has_different_child_counts_in_a_search_and_a_restore(hq, core_runner):
     """Use the CaseDBFixture that HQ's case_search.utils returns and the
     OTA restore of the very same case. Core evaluates each row in place.

@@ -144,6 +144,7 @@ import {
 	sharedOperandValue,
 	sharingScope,
 } from "./bindOnce";
+import { withCaseChildren } from "./caseChildCount";
 import {
 	certifiedFuzzyMatch,
 	indexTokens,
@@ -172,7 +173,6 @@ import {
 	multiSelectComparisonText,
 	orderedCaseNumber,
 	rowEffects,
-	withCaseChildren,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -281,8 +281,12 @@ export function compileListFilter(
 	context: PredicateCompileContext,
 ): Expression<SqlBool> {
 	if (context.reading === "search") return compilePredicate(pred, context);
+	if (context.reading === "casedb" && !context.caseChildren)
+		return withCaseChildren(pred, context, (row) =>
+			compileListFilter(pred, row),
+		);
 	const ctx: PredicateCompileContext = {
-		...withCaseChildren(pred, context),
+		...context,
 		operandPosition: "case-node-test",
 	};
 	const conjuncts = topLevelConjuncts(pred);
@@ -360,9 +364,10 @@ function readsListedCase(condition: DomainExpression): boolean {
 /** Compile a `DomainExpression` to a Kysely `Expression<SqlBool>`. */
 export function compilePredicate(
 	pred: DomainExpression,
-	input: PredicateCompileContext,
+	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	const ctx = withCaseChildren(pred, input);
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(pred, ctx, (row) => compilePredicate(pred, row));
 	const restoredThreshold = sameTypeRestoredThreshold(
 		pred,
 		ctx.currentCaseType,

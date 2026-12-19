@@ -3625,11 +3625,11 @@
 		"id": "expressions-and-data/a-form-expression-outside-what-nova-types",
 		"area": "expressions-and-data",
 		"section": "XPath functions and structure",
-		"item": "a device expression with no single typed reference for a selected value, including a custom property on a case whose type is known only at runtime",
+		"item": "a device expression whose selected value has no unambiguous scalar type or reference, such as a whole collection of case links used as a property",
 		"surfaceKeys": [],
 		"noSurfaceKey": "the correspondence between the expression, its evaluation scope and the catalog is not a property of an XPath token",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: A query can reach several case types without identifying one property in the catalog. A property whose case type is established, a reference to a generated node in scope and a bare comparison of a date and timestamp retain their identities and Core semantics.",
+		"dispositionCell": "**REFUSED**: Core builds the index element as a container with one child per relationship (CaseChildElement.buildIndexTreeElement). Comparing the container as one property identifies no scalar value. A named link or a custom property on restored cases keeps its identity even when several case types can match.",
 		"subject": "expressions",
 		"platforms": {
 			"kind": "none",
@@ -3643,7 +3643,7 @@
 		"reasons": [
 			{
 				"kind": "untypeable",
-				"named": "A query can reach several case types without identifying one property in the catalog. A property whose case type is established, a reference to a generated node in scope and a bare comparison of a date and timestamp retain their identities and Core semantics."
+				"named": "Core builds the index element as a container with one child per relationship (CaseChildElement.buildIndexTreeElement). Comparing the container as one property identifies no scalar value. A named link or a custom property on restored cases keeps its identity even when several case types can match."
 			}
 		]
 	},

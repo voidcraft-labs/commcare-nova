@@ -12,7 +12,7 @@
 // separator) and `%` (no XPath meaning).
 //
 // Type-checker rule (per `checkExpression`'s `case "arith":`):
-// both operands must resolve to numeric types. Errors land at
+// a column converts its operands. Other slots need numbers. Errors land at
 // `[..., "left"]` and `[..., "right"]`; the editor captures each
 // inline next to its operand picker.
 
@@ -36,9 +36,11 @@ import {
 	arithOperandConstraint,
 	type Expression,
 	literal,
+	outputSlotConstraint,
 	type SlotConstraint,
 	term,
 } from "@/lib/domain/expression";
+import { usePredicateEditContext } from "../../editorContext";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { appendSlot, type EditorPath } from "../../path";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
@@ -101,6 +103,10 @@ function EditableArithCard({
 	// so a parallel `<InlineError>` here would render the same
 	// message twice.
 
+	const { expressionContext } = usePredicateEditContext();
+	const operand = arithOperandConstraint(
+		outputSlotConstraint(expressionContext, constraint),
+	);
 	const setLeft = (next: Expression) => {
 		onChange(arith(value.op, next, value.right));
 	};
@@ -119,7 +125,7 @@ function EditableArithCard({
 				value={value.left}
 				onChange={setLeft}
 				path={appendSlot(path, "left")}
-				constraint={arithOperandConstraint(constraint)}
+				constraint={operand}
 				variant="nested"
 			/>
 			<div className="pt-1">
@@ -129,7 +135,7 @@ function EditableArithCard({
 				value={value.right}
 				onChange={setRight}
 				path={appendSlot(path, "right")}
-				constraint={arithOperandConstraint(constraint)}
+				constraint={operand}
 				variant="nested"
 			/>
 		</div>

@@ -39,6 +39,7 @@ import {
 	scalarDataType,
 } from "@/lib/domain/expression";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { MAX_SEPARATE_SORT_GROUP } from "@/lib/domain/modules";
 import { resolveSearchResultDetailRoute } from "@/lib/domain/searchResultDetail";
 import {
 	type ModuleExpressionContexts,
@@ -153,6 +154,31 @@ export function hqExpressionField(
 	rewrites?: RewriteControl,
 	resultRewrites?: RewriteControl,
 ): WireExpr {
+	// HQ matches the first field with exactly the same text. Keep the
+	// worker's original sort on this calculation when normalization
+	// would merge its key with an earlier one. Grouping preserves even
+	// a nodeset and evaluates the expression exactly once.
+	if (
+		screen === "results" &&
+		column.kind === "calculated" &&
+		column.separateSortGroup
+	) {
+		const { separateSortGroup, ...ordinary } = column;
+		let grouped = hqExpressionField(
+			ordinary,
+			mod,
+			doc,
+			screen,
+			lookupNaming,
+			expressions,
+			rewrites,
+			resultRewrites,
+		);
+		// Also bound the projection of a candidate still being validated.
+		const count = Math.min(separateSortGroup, MAX_SEPARATE_SORT_GROUP);
+		for (let index = 0; index < count; index++) grouped = w.paren(grouped);
+		return grouped;
+	}
 	if (column.kind === "calculated") {
 		// HQ keeps the type on the source menu even when the listing
 		// menu owns the query, the Results detail and its calculation.

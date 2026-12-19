@@ -3261,16 +3261,19 @@ describe("a Search field Nova cannot hold", () => {
 				};
 				const rule = promptsOf(body)[1].required as JsonObject;
 				rule.test = `${rule.test} or "${hint}" = "plain"`;
-				const input = withTable(
-					await inputFor(body, { recordDialect: recordDialectRoundTrip }),
-				);
-				const outcome = readHqApp({
-					...input,
-					lookup: {
-						...input.lookup,
-						definitions: new Map([[TABLE_T.id, TABLE_T]]),
-					},
-				});
+				const read = async (source: JsonObject) => {
+					const input = withTable(
+						await inputFor(source, { recordDialect: recordDialectRoundTrip }),
+					);
+					return readHqApp({
+						...input,
+						lookup: {
+							...input.lookup,
+							definitions: new Map([[TABLE_T.id, TABLE_T]]),
+						},
+					});
+				};
+				const outcome = await read(body);
 				expect(outcome.defects).toEqual([]);
 				if (found) {
 					if (outcome.kind !== "read")
@@ -3294,6 +3297,16 @@ describe("a Search field Nova cannot hold", () => {
 							},
 						},
 					});
+					const published = exportedBody(doc, {
+						expand: { lookupNaming: lookupWireNaming([TABLE_T]) },
+					});
+					const test = (promptsOf(published)[1].required as JsonObject).test;
+					expect(test).toContain("concat(");
+					expect(test).not.toContain(hint);
+					const fresh = await read(published);
+					expect(fresh.defects).toEqual([]);
+					if (fresh.kind !== "read")
+						throw new Error(JSON.stringify(fresh.findings));
 				} else {
 					if (outcome.kind !== "account")
 						throw new Error("missing source rule refusal");

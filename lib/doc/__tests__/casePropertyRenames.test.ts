@@ -54,8 +54,10 @@ import {
 import {
 	ancestorPath,
 	concat,
+	count,
 	eq,
 	formField,
+	gt,
 	literal,
 	term,
 } from "@/lib/domain/expression/builders";
@@ -271,6 +273,24 @@ describe("explicit app-wide case-property rename", () => {
 				expect(result.nextDoc).toBe(start);
 			}
 		}
+
+		it("protects a form count across restored cases against a rename in either direction", () => {
+			const name = "travel_zone";
+			const doc = editDoc(fixture(), (draft) => {
+				const field = draft.fields[FIELD_A];
+				if (field.kind !== "text")
+					throw new Error("Expected the first question.");
+				field.relevant = gt(
+					count({
+						kind: "cases",
+						source: "casedb",
+						where: [eq({ kind: "restored-property", name }, literal("north"))],
+					}),
+					literal(0),
+				);
+			});
+			checkMoves(doc, name);
+		});
 
 		it.each(["ID", "position"])(
 			"protects a Search check on a case chosen by %s",

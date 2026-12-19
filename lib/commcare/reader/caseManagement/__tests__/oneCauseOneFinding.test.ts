@@ -21,8 +21,8 @@
  *   id's finding at the block, its `nova_keyed_<id>` repeat and that repeat's
  *   count standing under it (`saveToCase.ts::claimAccepted`).
  * - The gate's reasons a reader stage meets first or the settle maps
- *   (`index.ts::settleCaseChanges`): a case id that reads the id of a case the
- *   form creates (`CASE_OPERATION_TARGET_INVALID` reason `id-of-target`), a
+ *   (`index.ts::settleCaseChanges`): a lookup for a fresh ID that returns
+ *   no case in the restore (`saveToCase.ts::selectsFreshId`), a
  *   read of a repeat's case or answer from outside its rows
  *   (`CASE_OPERATION_REPEAT_CORRELATION`, `CASE_OPERATION_AMBIGUOUS_REFERENCE`),
  *   a link to a captured file as a case's name or external id
@@ -616,7 +616,7 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 		string,
 	])[] = [
 		[
-			"a case id that reads the id of a case the form creates",
+			"a lookup by the fresh ID of a case the form creates",
 			() =>
 				app([
 					own,
@@ -632,7 +632,7 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 					ABC,
 					"@case_id = concat(current()/../../../mk/case/@case_id, &apos;&apos;)",
 				),
-			`${VOCABULARY} @question:nova_operations/again`,
+			`${TARGET_ID} @question:nova_operations/again`,
 		],
 		[
 			"a change in one repeat of the case a create in another makes",
