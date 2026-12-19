@@ -5121,6 +5121,7 @@
 		"section": "Question types",
 		"item": "`type` on a SaveToCase property leaf (a create, update or index child; Vellum writes its own `xsd:dateTime` on `…/case/@date_modified`)",
 		"surfaceKeys": [
+			"xform:model/bind@type",
 			"jr-type:anyURI",
 			"jr-type:barcode",
 			"jr-type:base64Binary",

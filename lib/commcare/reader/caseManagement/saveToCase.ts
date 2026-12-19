@@ -269,7 +269,7 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	),
 	leafType: refuse(
 		`${Q}/type-on-a-savetocase-property-leaf-a-create-update-or-index`,
-		"jr-type:string",
+		"xform:model/bind@type",
 	),
 	attachment: refuse(
 		`${Q}/attachment-inside-a-savetocase-block`,
@@ -1229,8 +1229,8 @@ interface FormBlocks {
 		readonly place: HqPlace;
 		readonly claim: Claim<"refuse">;
 		readonly detail?: FindingDetail;
-		/** The node in the block whose value makes the class, where the refusal's record stands,
-		 *  where that is not the block's own node (an attachment, a reserved row). */
+		/** The node whose value makes the class if not the block's own node.
+		 *  A guard inherits the owning block's site, including a bind outside the data tree. */
 		readonly at?: XmlNode;
 	}[];
 	/** Generated guards are keyed by the full path of the block they protect. */
@@ -2418,6 +2418,11 @@ function readBlock(
 	const binds = bindsUnder(xform, block.path);
 	const bindAt = (key: string) => binds.get(key);
 	const calc = (key: string) => bindAt(key)?.attribs.calculate;
+	const failBind = (
+		claim: Claim<"refuse">,
+		element: Element,
+		attribute: "relevant" | "constraint" | "required" | "type" | "calculate",
+	): BlockRead => ({ ok: false, claim, at: { element, attribute } });
 	const refusedPart = deviceRefusedStructure(
 		xform,
 		block,
@@ -2429,7 +2434,8 @@ function readBlock(
 		return fail(refusedPart.claim, undefined, refusedPart.at);
 	const casePath = [...block.path, "case"];
 	const idPath = [...casePath, "@case_id"];
-	const idCalculate = calc("case/@case_id");
+	const idBind = bindAt("case/@case_id");
+	const idCalculate = idBind?.attribs.calculate;
 	const rootSetvalue = xform.setvalues.find(
 		(one) =>
 			one.event === "xforms-ready" &&
@@ -2437,7 +2443,7 @@ function readBlock(
 	);
 	const creates = parts.has("create");
 	const basic = basicCaseReading(form);
-	const targetText = calc("case/@case_id");
+	const targetText = idCalculate;
 	if (
 		!creates &&
 		(parts.has("update") || parts.has("close")) &&
@@ -2591,22 +2597,19 @@ function readBlock(
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
 	// A bind on the block's own node, and a constraint or a type on a leaf.
-	if (bindAt("")?.attribs.relevant !== undefined)
-		return fail(SAVE_TO_CASE_CLAIMS.blockRelevance);
+	const blockBind = bindAt("");
+	if (blockBind?.attribs.relevant !== undefined)
+		return failBind(SAVE_TO_CASE_CLAIMS.blockRelevance, blockBind, "relevant");
 	for (const [key, bind] of binds) {
 		if (key.includes("@")) continue;
 		if (bind.attribs.constraint !== undefined)
-			return fail(SAVE_TO_CASE_CLAIMS.leafConstraint);
+			return failBind(SAVE_TO_CASE_CLAIMS.leafConstraint, bind, "constraint");
 		// Vellum's Save to Case bind list has no Required setting. In
 		// particular, this is separate from a required source question.
 		if (bind.attribs.required !== undefined)
-			return {
-				ok: false,
-				claim: SAVE_TO_CASE_CLAIMS.leafRequired,
-				at: { element: bind, attribute: "required" },
-			};
+			return failBind(SAVE_TO_CASE_CLAIMS.leafRequired, bind, "required");
 		if (key !== "" && key !== "case" && bind.attribs.type !== undefined)
-			return fail(SAVE_TO_CASE_CLAIMS.leafType);
+			return failBind(SAVE_TO_CASE_CLAIMS.leafType, bind, "type");
 	}
 	const attachment = parts.get("attachment");
 	if (attachment !== undefined)
@@ -2706,10 +2709,11 @@ function readBlock(
 			};
 		} else if (
 			rootSetvalue === undefined &&
+			idBind !== undefined &&
 			idCalculate !== undefined &&
 			repeatedBlockScope(xform, block) === undefined
 		)
-			return fail(SAVE_TO_CASE_CLAIMS.liveCreateId);
+			return failBind(SAVE_TO_CASE_CLAIMS.liveCreateId, idBind, "calculate");
 		else if (rootSetvalue !== undefined && rootSetvalue.value !== undefined) {
 			if (
 				blankOnOpening(xform, rootSetvalue, idPath) &&
@@ -5918,15 +5922,25 @@ export function readSaveToCaseBlocks(
 	// A guard is held only with its final proposal. Identifying a shared
 	// update can refuse the block after its individual links have been read.
 	const acceptedBlocks = new Set(reading.proposals.map((one) => one.block));
-	const failedBlocks = [...reading.failed];
+	const failedBlocks = new Map(reading.failed.map((one) => [one.block, one]));
 	for (const guard of guards) {
 		const block = guardOwners.get(guard);
-		const owner = failedBlocks.find((one) => one.block === block);
+		const owner = block === undefined ? undefined : failedBlocks.get(block);
 		// A sibling refused whole by the form stage need not be in the
 		// proposal list. Its guard belongs to the same finding.
 		const refusedOwner =
 			owner === undefined ? refusedGuardOwner(xform, guard) : undefined;
-		if (owner !== undefined) reading.failed.push({ ...owner, block: guard });
+		// A malformed region can include its guard. A particular role or
+		// type on the owner, however, is not the guard's role or type.
+		if (owner !== undefined)
+			reading.failed.push({
+				...owner,
+				block: guard,
+				...(owner.at === undefined &&
+					owner.claim.key?.startsWith("vellum-markup:") && {
+						at: { element: owner.block.element },
+					}),
+			});
 		else if (refusedOwner !== undefined)
 			reading.failed.push({
 				block: guard,
@@ -6128,13 +6142,12 @@ function fieldIdsOf(field: DraftField): string[] {
 	return ids;
 }
 
+type FailedBlock = FormBlocks["failed"][number];
+
 /** One finding at the block's place, covering the block, its binds and its
  *  setvalues; nothing for a block the data tree refused, whose refusal the form
  *  stage made over all three. */
-function refuseBlock(
-	xform: ReadXForm,
-	failed: FormBlocks["failed"][number],
-): void {
+function refuseBlock(xform: ReadXForm, failed: FailedBlock): void {
 	const { block, place, claim, detail, at } = failed;
 	if (block.refusal !== undefined) return;
 	// The refusal's record stands where its class is, where that is not the block's own node; a
@@ -6143,7 +6156,7 @@ function refuseBlock(
 		xform.cursor.refuseSubtree(block.element, claim, place, detail);
 	else xform.cursor.refuseSubtreeAt(block.element, at, claim, place, detail);
 	for (const [key, bind] of bindsUnder(xform, block.path)) {
-		if (key.includes("@")) reachElement(xform, bind, claim);
+		if (key.includes("@")) reachElement(xform, bind, failed);
 		else
 			for (const attribute of Object.keys(bind.attribs))
 				if (
@@ -6156,18 +6169,18 @@ function refuseBlock(
 						"readonly",
 					].includes(attribute)
 				)
-					reachNode(xform, { element: bind, attribute }, claim);
+					reachNode(xform, { element: bind, attribute }, failed, key);
 	}
 	if (
 		claim === SAVE_TO_CASE_CLAIMS.linkUnicodeName &&
 		typeof detail?.name === "string"
 	)
 		for (const bind of sourceIndexBinds(xform, block, detail.name))
-			reachElement(xform, bind, claim);
+			reachElement(xform, bind, failed);
 	for (const bind of laterBindsUnder(xform, block.path))
-		reachElement(xform, bind, claim);
+		reachElement(xform, bind, failed);
 	for (const setvalue of setvaluesUnder(xform, block.path))
-		reachElement(xform, setvalue, claim);
+		reachElement(xform, setvalue, failed);
 }
 
 /** A node a refused block reaches outside its own element (a bind, a setvalue, a wrapper the
@@ -6175,8 +6188,33 @@ function refuseBlock(
  *  the refusal's entry only at each key the lane names the node by (`regionKey`, a bind's other
  *  attributes by their own name, a bind's `type` also by the type Core reads, `bindType`) where
  *  that entry names it, so no record names a key another node holds. */
-function reachNode(xform: ReadXForm, node: XmlNode, claim: Claim): void {
+function reachNode(
+	xform: ReadXForm,
+	node: XmlNode,
+	{ claim, at }: FailedBlock,
+	boundPath?: string,
+): void {
 	xform.cursor.partOf(node, claim);
+	// A bind finding stands on the offending attribute. The rest of the
+	// region is covered by that refusal, but the clock's type and a guard's
+	// calculation say nothing about a property type or the create's ID.
+	// Other leaves with the same unsupported setting still count.
+	if (at !== undefined && claim.key?.startsWith("xform:model/bind@")) {
+		if (node.element === at.element) {
+			const type = bindType(node);
+			if (type !== undefined) xform.cursor.within(node, claim, [type]);
+			return;
+		}
+		if (
+			!boundPath?.startsWith("case/") ||
+			!(
+				claim === SAVE_TO_CASE_CLAIMS.leafType ||
+				claim === SAVE_TO_CASE_CLAIMS.leafRequired ||
+				claim === SAVE_TO_CASE_CLAIMS.leafConstraint
+			)
+		)
+			return;
+	}
 	const region = regionKey(xform, node);
 	const key =
 		region === undefined &&
@@ -6192,11 +6230,15 @@ function reachNode(xform: ReadXForm, node: XmlNode, claim: Claim): void {
 }
 
 /** `reachNode` of an element and each attribute it holds. */
-function reachElement(xform: ReadXForm, element: Element, claim: Claim): void {
-	reachNode(xform, { element }, claim);
+function reachElement(
+	xform: ReadXForm,
+	element: Element,
+	failed: FailedBlock,
+): void {
+	reachNode(xform, { element }, failed);
 	for (const attribute of Object.keys(element.attribs))
 		if (!attribute.startsWith("xmlns:"))
-			reachNode(xform, { element, attribute }, claim);
+			reachNode(xform, { element, attribute }, failed);
 }
 
 /** Claims every accepted block, the binds and setvalues under it, and each
@@ -6444,22 +6486,22 @@ function claimAccepted(
 			if (container === "selected-cases" || container === "selected-case") {
 				for (const [key, attributeBind] of bindsUnder(xform, node.path))
 					if (key.startsWith("@") && !key.includes("/"))
-						reachElement(xform, attributeBind, claim);
+						reachElement(xform, attributeBind, failedIn);
 				for (const one of iterationSetvalues(xform, node))
-					reachElement(xform, one.element, claim);
+					reachElement(xform, one.element, failedIn);
 			}
 			if (claim === X.questionIdGrammar && failedIn.at !== undefined)
 				xform.cursor.partOf({ element: node.element }, claim);
-			else reachNode(xform, { element: node.element }, claim);
+			else reachNode(xform, { element: node.element }, failedIn);
 			for (const attribute of Object.keys(node.element.attribs))
 				if (!attribute.startsWith("xmlns"))
-					reachNode(xform, { element: node.element, attribute }, claim);
+					reachNode(xform, { element: node.element, attribute }, failedIn);
 			const bind = xform.binds.get(node);
 			if (bind?.logic.relevant !== undefined)
 				reachNode(
 					xform,
 					{ element: bind.element, attribute: "relevant" },
-					claim,
+					failedIn,
 				);
 			continue;
 		}

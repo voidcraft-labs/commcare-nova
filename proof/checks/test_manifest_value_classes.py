@@ -2367,6 +2367,8 @@ def _questions():
             accepted("form", heads, "jr-control:input", "h:body[1]/input[1]"),
         ),
         "questions/type-on-a-savetocase-property-leaf-a-create-update-or-index": (
+            refused("form", leaves, "xform:model/bind@type", "model[1]/bind[2]/@type"),
+            accepted("form", leaves, "xform:model/bind@type", "model[1]/bind[1]/@type"),
             refused("form", leaves, "jr-type:dateTime", "model[1]/bind[2]/@type"),
             accepted("form", leaves, "jr-type:dateTime", "model[1]/bind[1]/@type"),
         ),

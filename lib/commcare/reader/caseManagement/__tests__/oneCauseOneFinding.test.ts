@@ -49,6 +49,7 @@
  * twice") and `unrecognized` findings for the nodes around it, or a reading
  * the gate refuses with no finding, which `heldReading.ts` fails.
  */
+import { findAll } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -71,6 +72,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { parseXml } from "../../../xmlParse";
 import {
 	type ExportEdits,
 	exportedBody,
@@ -583,6 +585,66 @@ it.each(["patient", "visit"])(
 );
 
 describe("a Save to Case change the gate refuses, as its one finding", () => {
+	const created = "/data/nova_operations/mk/case";
+	it.each([
+		{
+			name: "a live ID",
+			entry: LIVE_CREATE_ID,
+			target: `${created}/@case_id`,
+			replace: `<setvalue event="xforms-ready" ref="${created}/@case_id" value="uuid()"/>`,
+			with: `<bind nodeset="${created}/@case_id" calculate="uuid()"/>`,
+			attribute: "calculate",
+			keys: ["xform:model/bind@calculate"],
+		},
+		{
+			name: "a typed property",
+			entry:
+				"questions/type-on-a-savetocase-property-leaf-a-create-update-or-index",
+			target: `${created}/create/case_name`,
+			replace: `<bind nodeset="${created}/create/case_name"`,
+			with: `<bind type="xsd:dateTime" nodeset="${created}/create/case_name"`,
+			attribute: "type",
+			keys: ["xform:model/bind@type", "jr-type:dateTime"],
+		},
+	])("locates $name at its bind alone, even beside a guard", async (test) => {
+		let bind = 0;
+		const doc = app([own, visitCreate()]);
+		const outcome = await readBack(
+			doc,
+			{
+				xml: (source) => {
+					const xml = replaceOnce(source, test.replace, test.with);
+					const binds = findAll(
+						(node) => node.name === "bind",
+						parseXml(xml).children,
+					);
+					expect(
+						binds.some((one) =>
+							one.attribs.nodeset?.includes("/nova_guard_mk_"),
+						),
+					).toBe(true);
+					bind =
+						1 + binds.findIndex((node) => node.attribs.nodeset === test.target);
+					return xml;
+				},
+			},
+			{ claims: "full" },
+		);
+		expect(bind).toBeGreaterThan(0);
+		expect(account(outcome)).toEqual([
+			`${test.entry} @question:nova_operations/mk`,
+		]);
+		const rows = [...outcome.claims.records()].filter(
+			(row) => row.entry === test.entry,
+		);
+		expect(new Set(rows.map((row) => row.key))).toEqual(new Set(test.keys));
+		for (const row of rows)
+			expect(
+				row.where.endsWith(`/bind[${bind}]/@${test.attribute}`),
+				row.where,
+			).toBe(true);
+	});
+
 	it("locates the ambiguous case name at the calculation that needs one row", async () => {
 		const doc = app([own, visitCreate()]);
 		const outcome = await readBack(
@@ -756,17 +818,6 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 				),
 			undefined,
 			`${VOCABULARY} @question:nova_operations/mk`,
-		],
-		[
-			"a root create's id calculated by a bind, which HQ's form builder writes as a setvalue",
-			() => app([own, visitCreate()]),
-			(xml) =>
-				replaceOnce(
-					xml,
-					'<setvalue event="xforms-ready" ref="/data/nova_operations/mk/case/@case_id" value="uuid()"/>',
-					'<bind nodeset="/data/nova_operations/mk/case/@case_id" calculate="uuid()"/>',
-				),
-			`${LIVE_CREATE_ID} @question:nova_operations/mk`,
 		],
 		[
 			"a create's block with no Save to Case role (its guard under it)",
