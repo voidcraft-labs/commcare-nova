@@ -1365,11 +1365,19 @@ function authoredCaseGroup(xform: ReadXForm, block: ReadSaveToCaseBlock) {
  *  form looks among the same binds. */
 const BIND_STEPS = new WeakMap<
 	readonly Element[],
-	readonly {
-		readonly element: Element;
-		readonly steps: readonly string[] | undefined;
-	}[]
+	ReadonlyMap<Element, readonly string[] | undefined>
 >();
+
+function bindSteps(xform: ReadXForm) {
+	const binds = xform.parsed.binds;
+	const read = BIND_STEPS.get(binds);
+	if (read !== undefined) return read;
+	const paths = new Map<Element, readonly string[] | undefined>();
+	for (const element of binds)
+		paths.set(element, pathSteps(element.attribs.nodeset ?? ""));
+	BIND_STEPS.set(binds, paths);
+	return paths;
+}
 
 /** The binds of `form` on paths under `prefix`, by path relative to it. */
 function bindsUnder(
@@ -1377,17 +1385,8 @@ function bindsUnder(
 	prefix: readonly string[],
 ): Map<string, Element> {
 	const root = xform.parsed.dataRoot.name;
-	const binds = xform.parsed.binds;
-	let read = BIND_STEPS.get(binds);
-	if (read === undefined) {
-		read = binds.map((element) => ({
-			element,
-			steps: pathSteps(element.attribs.nodeset ?? ""),
-		}));
-		BIND_STEPS.set(binds, read);
-	}
 	const out = new Map<string, Element>();
-	for (const { element, steps } of read) {
+	for (const [element, steps] of bindSteps(xform)) {
 		if (steps === undefined || steps[0] !== "/" || steps[1] !== root) continue;
 		const path = steps.slice(2);
 		if (
@@ -1425,9 +1424,10 @@ function laterBindsUnder(
 ): Element[] {
 	const first = new Set(bindsUnder(xform, prefix).values());
 	const root = xform.parsed.dataRoot.name;
+	const paths = bindSteps(xform);
 	return xform.parsed.binds.filter((element) => {
 		if (first.has(element)) return false;
-		const steps = pathSteps(element.attribs.nodeset ?? "");
+		const steps = paths.get(element);
 		if (steps === undefined || steps[0] !== "/" || steps[1] !== root)
 			return false;
 		const path = steps.slice(2);
@@ -1464,6 +1464,54 @@ interface BlockRead {
 	readonly proposal?: Omit<ProposedBlock, "uuid" | "id" | "action"> & {
 		readonly kind: "create" | "update" | "close";
 	};
+}
+
+/** The settings Vellum drops from its Save to Case bind list. A type
+ *  belongs to a property only on a direct child of an action. Required
+ *  includes the block itself, while constraints start inside it. Look up
+ *  the actual target for each use, including a second bind on one node. */
+function droppedBindSetting(
+	xform: ReadXForm,
+	{ element, attribute }: XmlNode,
+): Claim<"refuse"> | undefined {
+	if (
+		attribute !== "type" &&
+		attribute !== "constraint" &&
+		attribute !== "required"
+	)
+		return;
+	const path = bindSteps(xform).get(element);
+	if (path?.[0] !== "/" || path[1] !== xform.parsed.dataRoot.name) return;
+	const last = path.at(-1) ?? "";
+	const onAttribute = last.startsWith("@");
+	const target = xform.nodes.get(
+		path.slice(2, onAttribute ? -1 : undefined).join("/"),
+	);
+	if (target === undefined) return;
+	if (target.role !== "SaveToCase" && !isInsideBlock(target)) return;
+	if (attribute === "constraint") {
+		if (
+			onAttribute
+				? !Object.hasOwn(target.element.attribs, last.slice(1))
+				: target.role === "SaveToCase"
+		)
+			return;
+		return SAVE_TO_CASE_CLAIMS.leafConstraint;
+	}
+	if (onAttribute) return;
+	if (attribute === "required") return SAVE_TO_CASE_CLAIMS.leafRequired;
+	const action = target.parent;
+	const transaction = action?.parent;
+	return action !== null &&
+		["create", "update", "index"].includes(localName(action.element)) &&
+		transaction?.parent?.role === "SaveToCase" &&
+		localName(transaction.element) === "case" &&
+		elementNamespace(
+			transaction.element,
+			xform.parsed.scope(transaction.element),
+		) === CASE_TRANSACTION_NS
+		? SAVE_TO_CASE_CLAIMS.leafType
+		: undefined;
 }
 
 /** The questions a block's form reads, by data path, for capture links and keys. */
@@ -2596,21 +2644,23 @@ function readBlock(
 			caseOperationCaseTypeNameProblem(editorLabel) !== undefined)
 	)
 		return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
-	// A bind on the block's own node, and a constraint or a type on a leaf.
+	// A container type or a constraint on the block itself is a structural
+	// stop. Prefer the exact setting if the same block also has one.
 	const blockBind = bindAt("");
 	if (blockBind?.attribs.relevant !== undefined)
 		return failBind(SAVE_TO_CASE_CLAIMS.blockRelevance, blockBind, "relevant");
+	let outsideShape = false;
 	for (const [key, bind] of binds) {
 		if (key.includes("@")) continue;
-		if (bind.attribs.constraint !== undefined)
-			return failBind(SAVE_TO_CASE_CLAIMS.leafConstraint, bind, "constraint");
-		// Vellum's Save to Case bind list has no Required setting. In
-		// particular, this is separate from a required source question.
-		if (bind.attribs.required !== undefined)
-			return failBind(SAVE_TO_CASE_CLAIMS.leafRequired, bind, "required");
-		if (key !== "" && key !== "case" && bind.attribs.type !== undefined)
-			return failBind(SAVE_TO_CASE_CLAIMS.leafType, bind, "type");
+		for (const attribute of ["constraint", "required", "type"] as const) {
+			if (bind.attribs[attribute] === undefined) continue;
+			if (attribute === "type" && (key === "" || key === "case")) continue;
+			const claim = droppedBindSetting(xform, { element: bind, attribute });
+			if (claim !== undefined) return failBind(claim, bind, attribute);
+			outsideShape = true;
+		}
 	}
+	if (outsideShape) return { ok: false };
 	const attachment = parts.get("attachment");
 	if (attachment !== undefined)
 		return fail(SAVE_TO_CASE_CLAIMS.attachment, undefined, attachment);
@@ -6169,7 +6219,7 @@ function refuseBlock(xform: ReadXForm, failed: FailedBlock): void {
 						"readonly",
 					].includes(attribute)
 				)
-					reachNode(xform, { element: bind, attribute }, failed, key);
+					reachNode(xform, { element: bind, attribute }, failed);
 	}
 	if (
 		claim === SAVE_TO_CASE_CLAIMS.linkUnicodeName &&
@@ -6192,7 +6242,6 @@ function reachNode(
 	xform: ReadXForm,
 	node: XmlNode,
 	{ claim, at }: FailedBlock,
-	boundPath?: string,
 ): void {
 	xform.cursor.partOf(node, claim);
 	// A bind finding stands on the offending attribute. The rest of the
@@ -6206,12 +6255,8 @@ function reachNode(
 			return;
 		}
 		if (
-			!boundPath?.startsWith("case/") ||
-			!(
-				claim === SAVE_TO_CASE_CLAIMS.leafType ||
-				claim === SAVE_TO_CASE_CLAIMS.leafRequired ||
-				claim === SAVE_TO_CASE_CLAIMS.leafConstraint
-			)
+			claim.key !== `xform:model/bind@${node.attribute}` ||
+			droppedBindSetting(xform, node) !== claim
 		)
 			return;
 	}

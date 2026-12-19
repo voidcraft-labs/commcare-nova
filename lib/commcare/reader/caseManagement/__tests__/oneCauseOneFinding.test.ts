@@ -585,7 +585,13 @@ it.each(["patient", "visit"])(
 );
 
 describe("a Save to Case change the gate refuses, as its one finding", () => {
-	const created = "/data/nova_operations/mk/case";
+	const block = "/data/nova_operations/mk";
+	const created = `${block}/case`;
+	const property = `${created}/create/case_name`;
+	const outside = "questions/savetocase-block-outside-nova-s-own-block-shape";
+	const typed =
+		"questions/type-on-a-savetocase-property-leaf-a-create-update-or-index";
+	const constrained = "questions/constraint-on-savetocase-case-leaves";
 	it.each([
 		{
 			name: "a live ID",
@@ -598,9 +604,8 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 		},
 		{
 			name: "a typed property",
-			entry:
-				"questions/type-on-a-savetocase-property-leaf-a-create-update-or-index",
-			target: `${created}/create/case_name`,
+			entry: typed,
+			target: property,
 			replace: `<bind nodeset="${created}/create/case_name"`,
 			with: `<bind type="xsd:dateTime" nodeset="${created}/create/case_name"`,
 			attribute: "type",
@@ -644,6 +649,117 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 				row.where,
 			).toBe(true);
 	});
+
+	it.each([
+		{
+			name: "a typed action",
+			bind: `<bind nodeset="${created}/create" type="xsd:string"/>`,
+		},
+		{
+			name: "a block constraint",
+			bind: `<bind nodeset="${block}" constraint="true()"/>`,
+		},
+	])("treats $name alone as a structural stop", async ({ bind }) => {
+		const outcome = await readBack(
+			app([own, visitCreate()]),
+			{
+				xml: (xml) => replaceOnce(xml, "</model>", `${bind}</model>`),
+			},
+			{ claims: "full" },
+		);
+		expect(account(outcome)).toEqual([
+			`${outside} @question:nova_operations/mk`,
+		]);
+		const rows = [...outcome.claims.records()].filter(({ entry }) =>
+			[outside, typed, constrained].includes(entry),
+		);
+		expect(new Set(rows.map((row) => row.key))).toEqual(
+			new Set(["mug:SaveToCase"]),
+		);
+		expect(rows.some((row) => row.where.endsWith("/mk[1]"))).toBe(true);
+	});
+
+	it.each([
+		{
+			attribute: "type",
+			value: "xsd:string",
+			entry: typed,
+			before: [`${created}/create`],
+			after: [`${created}/create`, property],
+			targets: [property],
+		},
+		{
+			attribute: "required",
+			value: "true()",
+			entry: outside,
+			before: [],
+			after: [block, created, created],
+			targets: [property, block, created],
+		},
+		{
+			attribute: "constraint",
+			value: "true()",
+			entry: constrained,
+			before: [block],
+			after: [created, `${created}/create`, block],
+			targets: [property, created, `${created}/create`],
+		},
+	])(
+		"records every matching $attribute site and no other bind",
+		async (test) => {
+			const setting = `${test.attribute}="${test.value}"`;
+			const bind = (target: string) => `<bind nodeset="${target}" ${setting}/>`;
+			const start = `<bind nodeset="${property}"`;
+			const expected = new Set<string>();
+			const outcome = await readBack(
+				app([own, visitCreate()]),
+				{
+					xml: (source) => {
+						const xml = replaceOnce(
+							replaceOnce(
+								source,
+								start,
+								`${test.before.map(bind).join("")}${start} ${setting}`,
+							),
+							"</model>",
+							`${test.after.map(bind).join("")}</model>`,
+						);
+						const binds = findAll(
+							(one) => one.name === "bind",
+							parseXml(xml).children,
+						);
+						for (const [index, one] of binds.entries()) {
+							if (
+								!test.targets.includes(one.attribs.nodeset) ||
+								one.attribs[test.attribute] !== test.value
+							)
+								continue;
+							const site = `bind[${index + 1}]/@${test.attribute}`;
+							expected.add(`${site} xform:model/bind@${test.attribute}`);
+							if (test.attribute === "type")
+								expected.add(`${site} jr-type:string`);
+						}
+						return xml;
+					},
+				},
+				{ claims: "full" },
+			);
+			expect(account(outcome)).toEqual([
+				`${test.entry} @question:nova_operations/mk`,
+			]);
+			const rows = [...outcome.claims.records()].filter(
+				(row) => row.entry === test.entry,
+			);
+			expect(expected.size).toBeGreaterThan(1);
+			expect(
+				new Set(
+					rows.map(
+						(row) => `${row.where.split("/").slice(-2).join("/")} ${row.key}`,
+					),
+				),
+			).toEqual(expected);
+		},
+	);
 
 	it("locates the ambiguous case name at the calculation that needs one row", async () => {
 		const doc = app([own, visitCreate()]);
