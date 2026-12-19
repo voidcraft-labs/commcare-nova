@@ -15,9 +15,11 @@ import * as placements from "../../../suite/case-list/inlineResultPropertyPlacem
 import { moduleCaseListOrderPlan } from "../../../suite/case-list/orderPlanOptions";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import * as candidates from "../../candidate";
+import * as catalogs from "../../caseManagement/catalog";
 import { heldAppOf } from "../../held";
 import { readHqApp } from "../../index";
 import { sameXPathText } from "../../syntaxCompare";
+import * as details from "../details";
 import { uuid } from "./fixtures";
 import type { AppJson, Detail } from "./listReading";
 
@@ -143,7 +145,11 @@ it("settles projected properties and separate sort targets in batches across men
 					name: "client",
 					properties: [
 						{ name: "village", label: "Village", data_type: "text" },
-						{ name: "dob", label: "Born", data_type: "date" },
+						...Array.from({ length: size }, (_, index) => ({
+							name: `dob_${index}`,
+							label: `Born ${index}`,
+							data_type: "date" as const,
+						})),
 					],
 				},
 			],
@@ -176,17 +182,16 @@ it("settles projected properties and separate sort targets in batches across men
 		const body = exportedBody(source, {
 			root: { cloudcare_enabled: true },
 		}) as AppJson;
-		// The Results column is the only reader of the held date. A
-		// Search prompt for dob would declare the property independently.
+		// Each menu adds a new ordinary field and a new held date to
+		// the same type. Only the Results column reads that date.
 		const born =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/dob";
-		for (const {
-			case_details: { short },
-		} of body.modules) {
+		for (const [index, menu] of body.modules.entries()) {
+			const { short } = menu.case_details;
 			for (const [field, label] of [
 				[guarded, "First"],
 				[village, "Second"],
-				[born, "Born"],
+				[`${born}_${index}`, "Born"],
 			])
 				short.columns.push({
 					...short.columns[0],
@@ -194,6 +199,11 @@ it("settles projected properties and separate sort targets in batches across men
 					header: { en: label },
 					useXpathExpression: true,
 				});
+			short.columns.push({
+				...short.columns[0],
+				field: `district_${index}`,
+				header: { en: "District" },
+			});
 			short.sort_elements = [1, 2, 3].map(positionalSort);
 		}
 		const input = await inputFor(body, {
@@ -201,6 +211,8 @@ it("settles projected properties and separate sort targets in batches across men
 			recordDialect: recordDialectRoundTrip,
 		});
 		const proposals = vi.spyOn(candidates, "withCandidate");
+		const menus = vi.spyOn(details, "readCaseDetails");
+		const indexes = vi.spyOn(catalogs, "catalogEdit");
 		const entries = vi.spyOn(projections, "entrySessionDatums");
 		const routes = vi.spyOn(
 			placements,
@@ -208,9 +220,16 @@ it("settles projected properties and separate sort targets in batches across men
 		);
 		let changes = 0;
 		let visits = 0;
+		let catalogBuilds = 0;
 		try {
 			const result = readHqApp(input, {
 				onStage() {
+					// Rebuilding an index per menu revisits every earlier
+					// field and sorts a growing list of declarations.
+					if (menus.mock.calls.length)
+						catalogBuilds += indexes.mock.calls.length;
+					menus.mockClear();
+					indexes.mockClear();
 					// Observe the real stage checking the inline routes, without
 					// depending on a stage number or timing a busy CI worker.
 					if (routes.mock.calls.length) {
@@ -232,12 +251,21 @@ it("settles projected properties and separate sort targets in batches across men
 				throw new Error(JSON.stringify(result.findings));
 			const { doc } = result.draft;
 			expect(doc.moduleOrder).toHaveLength(size);
-			expect(
-				doc.caseTypes?.find((type) => type.name === "client")?.properties,
-			).toContainEqual(
-				expect.objectContaining({ name: "dob", data_type: "date" }),
+			const properties =
+				doc.caseTypes?.find((type) => type.name === "client")?.properties ?? [];
+			expect(properties.map(({ name }) => name)).toEqual(
+				[
+					"village",
+					...Array.from({ length: size }, (_, index) => [
+						`dob_${index}`,
+						`district_${index}`,
+					]).flat(),
+				].sort(),
 			);
-			for (const id of doc.moduleOrder) {
+			expect(
+				properties.filter(({ data_type }) => data_type === "date"),
+			).toHaveLength(size);
+			for (const [index, id] of doc.moduleOrder.entries()) {
 				const menu = doc.modules[id];
 				expect(menu.caseListConfig?.columns.slice(1)).toMatchObject([
 					{ header: "First" },
@@ -245,9 +273,13 @@ it("settles projected properties and separate sort targets in batches across men
 					{
 						header: "Born",
 						searchResultCalculation: {
-							expression: { kind: "project", value: { property: "dob" } },
+							expression: {
+								kind: "project",
+								value: { property: `dob_${index}` },
+							},
 						},
 					},
+					{ header: "District", field: `district_${index}` },
 				]);
 				expect(
 					moduleCaseListOrderPlan(menu, doc, true).authored.map(
@@ -255,17 +287,21 @@ it("settles projected properties and separate sort targets in batches across men
 					),
 				).toEqual([1, 2, 3]);
 			}
-			return { changes, visits };
+			return { changes, visits, catalogBuilds };
 		} finally {
+			indexes.mockRestore();
+			menus.mockRestore();
 			routes.mockRestore();
 			entries.mockRestore();
 			proposals.mockRestore();
 		}
 	}
 	const one = await count(1);
+	expect(one.catalogBuilds).toBe(1);
 	expect(one.changes).toBeGreaterThan(0);
 	expect(one.visits).toBeGreaterThan(0);
 	const many = await count(12);
+	expect(many.catalogBuilds).toBe(one.catalogBuilds);
 	expect(many.changes).toBe(one.changes);
 	expect(many.visits).toBeLessThanOrEqual(one.visits * 12);
 });

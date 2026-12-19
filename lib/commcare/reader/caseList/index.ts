@@ -104,9 +104,11 @@ import {
 	sourceCode,
 } from "./columns";
 import {
+	type CaseListDeclaration,
 	type CaseListReading,
 	caseListReadings,
 	DETAIL_CLAIMS,
+	declareCaseListProperties,
 	displayNames,
 	dormantFormContextSource,
 	readCaseDetails,
@@ -195,12 +197,14 @@ export function* readCaseListsSteps(
 	/* Each read from the drafts before any detail is read, which writes neither a form's case
 	 * changes, a menu's case type nor its stored details. */
 	const choices = choiceProperties(ctx, app);
+	const declarations: CaseListDeclaration[] = [];
 	for (const [at, module] of app.modules.entries()) {
 		if (at > 0 && at % MENUS_READ_PER_STEP === 0) yield;
-		readCaseDetails(ctx, module, (property, type) =>
+		readCaseDetails(ctx, module, declarations, (property, type) =>
 			choices.has(JSON.stringify([type ?? module.module.caseType, property])),
 		);
 	}
+	declareCaseListProperties(ctx, declarations);
 	yield;
 	declareNumericSortsBeforeBinding(ctx, app);
 }
