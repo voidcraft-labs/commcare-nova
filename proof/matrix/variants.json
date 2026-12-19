@@ -21777,6 +21777,53 @@
 		]
 	},
 	{
+		"id": "hq-case-management/child-search-requires-an-answer-from-its-parent",
+		"base": "hq-case-management",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"entry": "case-search/earlier-search-answers",
+		"change": {
+			"op": "named",
+			"name": "child_search_requires_an_answer_from_its_parent"
+		},
+		"holds": [
+			{
+				"key": "app",
+				"pointer": "/appSettings/runsOnlyOn",
+				"value": "web-apps"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/searchResultsName",
+				"value": "households"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/name",
+				"value": "village"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/searchResultsName",
+				"value": "members"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/name",
+				"value": "status_note"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/required/when/left/term/kind",
+				"value": "input"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/required/when/right/term/value",
+				"value": "north"
+			}
+		]
+	},
+	{
 		"id": "hq-case-management/close-on-a-text-answer",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/a-basic-form-s-own-case-s-close-or-open-condition-on-another",

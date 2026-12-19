@@ -676,6 +676,33 @@ def child_menu_selecting_from_the_search_reads_it(authoring, app_id):
     )
 
 
+def child_search_requires_an_answer_from_its_parent(authoring, app_id):
+    """Members requires a note only for a household in the north. Only the earlier Search asks for village.
+    Leave both forms' logic alone so the child's requirement is the only read of that earlier answer."""
+    from proof.matrix.variants.menus_and_case_lists import parent_selection_of_an_inline_search
+
+    # As above, use a case-first parent without the Android-only date-time form.
+    _pages.delete_form(authoring, app_id, 0, 3)
+    _pages.delete_form(authoring, app_id, 0, 0)
+    parent_selection_of_an_inline_search(authoring, app_id)
+    prompt = _field("status_note", "Status note")
+    prompt["required"] = {
+        "test": "instance('search-input:results:households')/input/field[@name = 'village'] = 'north'",
+        "text": {"en": "Give a note."},
+        "doc_type": "Assertion",
+    }
+    _set_each(
+        authoring,
+        app_id,
+        ("/cloudcare_enabled", True),
+        ("/modules/0/search_config/instance_name", "households"),
+        ("/modules/1/search_config/instance_name", "members"),
+        ("/modules/1/search_config/properties", [prompt]),
+        ("/modules/1/search_config/inline_search", True),
+        ("/modules/1/search_config/auto_launch", True),
+    )
+
+
 # Holding rows -----------------------------------------------------------------------------------------------------
 
 # hq-search: Clients, the menu whose search shows its fields first.

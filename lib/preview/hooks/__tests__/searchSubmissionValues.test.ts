@@ -42,6 +42,7 @@ import {
 	whenInput,
 } from "@/lib/domain/expression";
 import { chosenCaseId } from "@/lib/domain/expression/chosenCase";
+import { earlierSearchInputs } from "@/lib/domain/expression/context";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
 import { proseText } from "@/lib/domain/prose";
 import { translationUnitsById } from "@/lib/domain/translationUnits";
@@ -152,6 +153,7 @@ it("uses the completed parent Search when a submitted filter chooses a clause", 
 					uuid: parent,
 					name: "Households",
 					caseType: "household",
+					forms: [{ name: "Review household", type: "followup" }],
 					caseSearchConfig: { formsReadSearch: true },
 					caseListConfig: {
 						...caseListConfig([]),
@@ -164,6 +166,7 @@ it("uses the completed parent Search when a submitted filter chooses a clause", 
 					uuid: child,
 					name: "Members",
 					caseType: "member",
+					forms: [{ name: "Review member", type: "followup" }],
 					parentCaseModuleUuid: parent,
 					caseListConfig: config,
 				},
@@ -175,6 +178,9 @@ it("uses the completed parent Search when a submitted filter chooses a clause", 
 	);
 	const saved = doc.modules[child].caseListConfig;
 	if (!saved) throw new Error("Missing child list");
+	expect(earlierSearchInputs(doc, child)?.suppliers.get(parent)).toBe(
+		"households",
+	);
 	vi.mocked(usePreviewDevice).mockReturnValue(webAppsDevice());
 	const { result, rerender, unmount } = renderHook(
 		({ cohort }) =>

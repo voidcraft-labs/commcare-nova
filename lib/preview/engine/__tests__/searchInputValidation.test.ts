@@ -1855,6 +1855,7 @@ describe("searchInputSubmissionErrors — Search screen required conditions and 
 			kind: "search-field-nodes",
 			unavailable: { inline: "inline" },
 		});
+		const failures: unknown[] = [];
 		const submit = (opening?: string) => {
 			const config = resolveCaseListConfig({
 				columns: [],
@@ -1890,7 +1891,14 @@ describe("searchInputSubmissionErrors — Search screen required conditions and 
 				{
 					openingAnswers:
 						opening === undefined ? undefined : new Map([["query", opening]]),
-					evaluateOnDevice: evaluateOnWorker,
+					evaluateOnDevice: async (xpath) => {
+						try {
+							return await evaluateOnWorker(xpath);
+						} catch (error) {
+							failures.push(error);
+							throw error;
+						}
+					},
 				},
 			);
 		};
@@ -1899,9 +1907,14 @@ describe("searchInputSubmissionErrors — Search screen required conditions and 
 		const blocked = await submit("^Alice$");
 		expect(blocked.openingBlocked).toBe(true);
 		expect(blocked.errors.get("query")).toBe("Choose another name.");
-		await expect(submit("[")).rejects.toThrow(
-			"The regular expression is invalid.",
-		);
+		// Opening turns an evaluator error into a named screen refusal,
+		// while an ordinary posted check returns the evaluator error.
+		await expect(submit("[")).rejects.toMatchObject({
+			reason: { kind: "search-opening-check", input: "Name" },
+		});
+		expect(failures).toMatchObject([
+			{ message: "The regular expression is invalid." },
+		]);
 		const accepted = await submit("^Ben$");
 		expect(accepted.errors.size).toBe(0);
 	});
