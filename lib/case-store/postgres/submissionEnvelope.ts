@@ -92,6 +92,7 @@ import {
 	prepareCaseScalarTextValue,
 	prepareNativeCaseScalarTextValue,
 	RESERVED_CASE_OPERATION_TYPES,
+	savedLinkLookupType,
 	savesFormattedInstant,
 	sharedCaseIdOriginPrefix,
 	skippedRetypeGuardType,
@@ -1331,7 +1332,11 @@ function linkLookupType(step: ProgramStep, index: number): string | undefined {
 		)
 	)
 		return;
-	return step.expressionSnapshotTypes.links.get(index) ?? link.targetType;
+	return (
+		savedLinkLookupType(link) ??
+		step.expressionSnapshotTypes.links.get(index) ??
+		link.targetType
+	);
 }
 
 /** Core evaluates [@case_id = value and @case_type = type] over the
@@ -4964,7 +4969,10 @@ async function resolveOperationProgram(
 			const id = evaluatedText(value);
 			expressionIds.push(id);
 			const link = instances[index].envelope.operation.links?.[linkIndex];
-			if (link?.keepTargetId || link?.nativeIndex === "lookup")
+			if (
+				link &&
+				(link.keepTargetId || savedLinkLookupType(link) !== undefined)
+			)
 				expressionIds.push(receivedCaseDatetimeText(id));
 		}
 		for (const caseId of instances[
@@ -5669,7 +5677,9 @@ async function resolveOperationProgram(
 			}
 			const value = evaluatedText(bag?.links.get(linkIndex));
 			const opened = openingRows?.get(value);
+			const lookupType = savedLinkLookupType(link);
 			const expectedSnapshotType =
+				lookupType ??
 				instance.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
 				link.targetType;
 			const selectedLink =
@@ -5683,7 +5693,7 @@ async function resolveOperationProgram(
 			// empty index, even when a matching case has since become visible.
 			// A hit still has to pass the live access and self-link checks.
 			let lookupId: string | undefined;
-			if (link.nativeIndex === "lookup") {
+			if (lookupType !== undefined) {
 				const type = openingRows
 					? opened?.case_type
 					: knownDeviceRow(value)?.caseType;

@@ -25,7 +25,7 @@ import {
 } from "@/lib/session/hooks";
 import { useEngineController } from "../hooks/useEngineController";
 import { useReloadableResource } from "../hooks/useReloadableResource";
-import { loadCaseDatabaseSnapshotAction } from "./caseDataBinding";
+import { loadCaseDatabaseSnapshotAction } from "./caseActions";
 import type { CaseDatabaseControllerState } from "./engineController";
 import {
 	appReadsPlaces,

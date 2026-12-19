@@ -121,6 +121,9 @@ async function people(
 						...list.columns,
 						{
 							...calculatedColumn(status, "Status", local),
+							...(calculation === undefined && {
+								sort: columnSort("desc", 0),
+							}),
 							searchResultCalculation: {
 								expression:
 									calculation ?? concat(term(name), term(literal(" / ")), hits),
@@ -506,15 +509,23 @@ it.each(["android", "web-apps"] as const)(
 			restores: 0,
 			journals: 0,
 		});
+		// The authored descending sort uses the Results value. The saved
+		// alternative would fail on Ben before it could order either row.
+		expect(
+			await loadCasesAction({ ...request, search: true, inputValues: {} }),
+		).toMatchObject({
+			kind: "rows",
+			totalCount: 2,
+			rows: [{ case_id: "a-zoe", calculated: { [status]: "Zoe / 2" } }],
+		});
 		if (platform === "android") {
-			// A worker can pick a headed column even without an authored sort.
-			// The first page by case ID would instead start with Zoe.
+			// The worker can switch to ascending order.
 			const sorted = await loadCasesAction({
 				...request,
 				search: true,
 				inputValues: {},
 				sortChoice: {
-					picks: [{ column: status, reversed: false }],
+					picks: [{ column: status, reversed: true }],
 					thenListOrder: true,
 				},
 			});
@@ -652,7 +663,7 @@ it("reports a decoded NUL in Android Search with or without sorting and records 
 	}
 }, 15_000);
 
-it("keeps the mixed Search column on page two and in Web Apps Details", async () => {
+it("sorts by a mixed Search value before paging and keeps it in Web Apps Details", async () => {
 	const home = testUuid("search-home");
 	const fixture = buildDoc({
 		appId,
@@ -672,13 +683,14 @@ it("keeps the mixed Search column on page two and in Web Apps Details", async ()
 				caseListConfig: {
 					columns: [
 						plainColumn(testUuid("search-name"), "case_name", "Name", {
-							sort: columnSort("asc", 0),
+							sort: columnSort("asc", 1),
 						}),
 						{
 							...calculatedColumn(status, "Status", term(literal("Local"))),
+							sort: columnSort("asc", 0),
 							searchResultCalculation: {
 								expression: ifExpr(
-									eq(prop("person", "case_name"), literal("Zoe")),
+									eq(prop("person", "case_name"), literal("Ada")),
 									term(input(home)),
 									term(literal(1)),
 								),
@@ -710,13 +722,13 @@ it("keeps the mixed Search column on page two and in Web Apps Details", async ()
 	const doc = verdict.nextDoc;
 	const { request, records, page, openDetail } = await pagedPeople(
 		doc,
-		"Zoe",
+		"Ada",
 		webAppsDevice(),
 		{ home: "West" },
 	);
-	// Zoe comes first by ID. Ordering by Name puts the only answer read
-	// just past the 50 rows that all take the numeric branch.
-	const [zoe, ...others] = records.map(({ id }) => id);
+	// Both ID and Name put Ada first. The submitted text sorts after
+	// all 50 numeric branches, which use Name to break their ties.
+	const [ada, ...others] = records.map(({ id }) => id);
 	const first = await page(0);
 	if (first.kind !== "rows") throw new Error(JSON.stringify(first));
 	expect(first.totalCount).toBe(51);
@@ -727,14 +739,14 @@ it("keeps the mixed Search column on page two and in Web Apps Details", async ()
 	if (second.kind !== "rows") throw new Error(JSON.stringify(second));
 	if (!second.resultDetailReceipt)
 		throw new Error("Page two needs a signed Details opening.");
-	expect(second.rows).toMatchObject([{ case_id: zoe }]);
+	expect(second.rows).toMatchObject([{ case_id: ada }]);
 	const west = { kind: "value", text: "West" };
 	expect(projectCalculatedValue(second.rows[0].calculated[status])).toEqual(
 		west,
 	);
-	const detail = await openDetail(zoe, second.resultDetailReceipt);
+	const detail = await openDetail(ada, second.resultDetailReceipt);
 	if (detail.kind !== "row") throw new Error(JSON.stringify(detail));
-	expect(detail.row.case_id).toBe(zoe);
+	expect(detail.row.case_id).toBe(ada);
 	expect(projectCalculatedValue(detail.row.calculated[status])).toEqual(west);
 
 	const { moduleUuid } = request;
@@ -762,11 +774,11 @@ it("keeps the mixed Search column on page two and in Web Apps Details", async ()
 		});
 		expect(await step({ kind: "page", offset: 50 })).toMatchObject({
 			screen: "results",
-			renderedResults: { rows: [{ recordId: zoe, cells: cells("West") }] },
+			renderedResults: { rows: [{ recordId: ada, cells: cells("West") }] },
 		});
-		expect(await step({ kind: "select", caseIds: [zoe] })).toMatchObject({
+		expect(await step({ kind: "select", caseIds: [ada] })).toMatchObject({
 			screen: "details",
-			record: { case_id: zoe },
+			record: { case_id: ada },
 			fields: cells("West"),
 		});
 	} finally {

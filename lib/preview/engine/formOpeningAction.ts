@@ -86,6 +86,7 @@ import type {
 } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import { previewRegisterAction } from "./caseListRegisterAction";
+import { encodeCaseReply } from "./casePropertyTransport";
 import { deviceReceiptRangeSchema } from "./deviceJournal";
 import { readRetainedEndpointCaseFixture } from "./endpointCaseFixture";
 import {
@@ -302,7 +303,7 @@ export async function readFormOpeningAction(
 			kind: "reopen",
 			message: FORM_RECORDS_UNLOADED,
 		} as const;
-	return result;
+	return result.kind === "opening" ? encodeCaseReply(result) : result;
 }
 
 /** Claim the result on the signed step before rewinding it into the form.

@@ -2,10 +2,17 @@ import { z } from "zod";
 import type { CaseRow } from "@/lib/case-store";
 import { type BlueprintDoc, entryCaseTypes } from "@/lib/domain";
 import { ancestorLink } from "@/lib/domain/advancedModule";
-import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
+import {
+	compileCasePropertyValidator,
+	createCasePropertyValidator,
+} from "@/lib/domain/expression/casePropertyValidator";
 import { caseTypeToJsonSchema } from "@/lib/domain/expression/jsonSchema";
 import { FormEvaluationInputError } from "@/lib/preview/engine/formEvaluationTypes";
 import type { CaseDatabaseSnapshot } from "@/lib/preview/engine/xpathInstances";
+import {
+	decodeCaseProperties,
+	encodeCaseProperties,
+} from "./casePropertyTransport";
 
 const identity = z
 	.string()
@@ -13,6 +20,37 @@ const identity = z
 	.max(200)
 	.refine((value) => value.trim().length > 0);
 const timestamp = z.iso.datetime({ offset: true }).optional();
+// Keep the tool's record-shaped input schema. Zod, like Flight, omits the
+// exact __proto__ member when parsing a record. Validate its value too.
+const scenarioProperties = z
+	.preprocess(
+		(input, ctx) => {
+			if (!input || typeof input !== "object" || Array.isArray(input))
+				return input;
+			if (Object.hasOwn(input, "\0")) {
+				ctx.addIssue({
+					code: "custom",
+					message: "Invalid case property name.",
+				});
+				return z.NEVER;
+			}
+			return encodeCaseProperties(input);
+		},
+		z.record(
+			z
+				.string()
+				.min(1)
+				.max(200)
+				.describe("Case property name, up to 200 characters."),
+			z.union([
+				z.string().max(10_000),
+				z.number(),
+				z.array(z.string().max(10_000)).max(100),
+			]),
+		),
+	)
+	.transform((properties) => decodeCaseProperties(properties));
+
 export const evaluationScenarioSchema = z
 	.strictObject({
 		records: z
@@ -22,20 +60,7 @@ export const evaluationScenarioSchema = z
 					caseType: identity,
 					name: z.string().min(1).max(1000).optional(),
 					parentId: identity.optional(),
-					properties: z
-						.record(
-							z
-								.string()
-								.min(1)
-								.max(200)
-								.describe("Case property name, up to 200 characters."),
-							z.union([
-								z.string().max(10_000),
-								z.number(),
-								z.array(z.string().max(10_000)).max(100),
-							]),
-						)
-						.optional(),
+					properties: scenarioProperties.optional(),
 					openedOn: timestamp,
 					modifiedOn: timestamp,
 					closedOn: timestamp,
@@ -66,7 +91,7 @@ export function evaluationScenarioCases(
 	const validators = new Map(
 		[...types].map(([name, type]) => [
 			name,
-			ajv.compile(caseTypeToJsonSchema(type)),
+			compileCasePropertyValidator(ajv, caseTypeToJsonSchema(type)),
 		]),
 	);
 	const records = new Map(

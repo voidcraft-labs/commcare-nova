@@ -53,7 +53,6 @@ import {
 } from "@/lib/domain/expression/context";
 import { EMPTY_LOOKUP_TYPES } from "@/lib/domain/expression/lookupTypes";
 import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
-import { readsSearchConstraintCaseQuery } from "@/lib/domain/expression/ruleSets";
 import type {
 	Expression,
 	ModuleExpressionSlotRef,
@@ -377,7 +376,7 @@ export function searchConstraintsReadRestoredCases(
 			input.kind !== "hidden" &&
 			[input.required?.when, input.validation?.rule].some(
 				(predicate) =>
-					predicate !== undefined && readsSearchConstraintCaseQuery(predicate),
+					predicate !== undefined && expressionReadsCaseDatabase(predicate),
 			),
 	);
 }
@@ -586,7 +585,7 @@ export function emitPreviewSearchPredicate(
 	const constraintCases =
 		isSearchPromptConstraint(types.slot.slot) &&
 		environment.caseDatabase != null &&
-		readsSearchConstraintCaseQuery(predicate)
+		expressionReadsCaseDatabase(predicate)
 			? environment.caseDatabase
 			: undefined;
 	return {
@@ -605,6 +604,7 @@ export function emitPreviewSearchPredicate(
 			lookupData,
 			caseDatabase: constraintCases,
 			caseTypes: environment.doc.caseTypes ?? [],
+			organization: environment.doc,
 			sessionData: environment.sessionData,
 		}),
 	};

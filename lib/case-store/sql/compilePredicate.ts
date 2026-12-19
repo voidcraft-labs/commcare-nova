@@ -92,6 +92,7 @@ import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17Double
 import {
 	canonicalIntegerText,
 	coercedEquality,
+	countsRowChildren,
 	type EqualityOperand,
 	readsRestoredCaseCount,
 	sameTypeRestoredThreshold,
@@ -171,6 +172,7 @@ import {
 	multiSelectComparisonText,
 	orderedCaseNumber,
 	rowEffects,
+	withCaseChildren,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
 import {
@@ -220,7 +222,11 @@ const eb = expressionBuilder<Database, keyof Database>();
 export type PredicateCompileContext = TermCompileContext &
 	Pick<
 		ExpressionCompileContext,
-		"rowEffects" | "remainingReplays" | "deferredWait" | "columnEvaluation"
+		| "rowEffects"
+		| "remainingReplays"
+		| "deferredWait"
+		| "columnEvaluation"
+		| "caseChildren"
 	>;
 
 /**
@@ -276,7 +282,7 @@ export function compileListFilter(
 ): Expression<SqlBool> {
 	if (context.reading === "search") return compilePredicate(pred, context);
 	const ctx: PredicateCompileContext = {
-		...context,
+		...withCaseChildren(pred, context),
 		operandPosition: "case-node-test",
 	};
 	const conjuncts = topLevelConjuncts(pred);
@@ -333,7 +339,8 @@ function readsListedCase(condition: DomainExpression): boolean {
 			else if (
 				node.kind === "exists" ||
 				node.kind === "missing" ||
-				(node.kind === "count" && isRelationPath(node.via))
+				(node.kind === "count" && isRelationPath(node.via)) ||
+				countsRowChildren(node)
 			)
 				reads = true;
 		},
@@ -353,8 +360,9 @@ function readsListedCase(condition: DomainExpression): boolean {
 /** Compile a `DomainExpression` to a Kysely `Expression<SqlBool>`. */
 export function compilePredicate(
 	pred: DomainExpression,
-	ctx: PredicateCompileContext,
+	input: PredicateCompileContext,
 ): Expression<SqlBool> {
+	const ctx = withCaseChildren(pred, input);
 	const restoredThreshold = sameTypeRestoredThreshold(
 		pred,
 		ctx.currentCaseType,

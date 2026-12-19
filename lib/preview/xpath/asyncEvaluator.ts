@@ -1,4 +1,5 @@
 import type { SyntaxNode } from "@lezer/common";
+import { ASYNC_XPATH_FUNCTIONS } from "./asyncFunctions";
 import { type ChoiceProjection, projectChoices } from "./choiceRows";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
 import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
@@ -41,13 +42,7 @@ import {
 } from "./runtimeValues";
 import { dayNumberEpochOf, type EvalContext, type XPathValue } from "./types";
 
-export const ASYNC_XPATH_FUNCTIONS: ReadonlySet<string> = new Set([
-	"decrypt-string",
-	"encrypt-string",
-	"regex",
-	"replace",
-	"sleep",
-]);
+export { ASYNC_XPATH_FUNCTIONS };
 
 export interface XPathAsyncEvaluationTools {
 	readonly deviceTimeZone?: string;

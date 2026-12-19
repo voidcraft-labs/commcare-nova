@@ -102,6 +102,164 @@ function context(
 	};
 }
 
+test("filters and displays the current case's child count before and after an unsynced change", async ({
+	db,
+}) => {
+	const visit = (id: string) =>
+		makeCaseRow({
+			app_id: APP,
+			project_id: PROJECT,
+			case_type: "visit",
+			case_id: id,
+			owner_id: "owner",
+		});
+	await db
+		.insertInto("cases")
+		.values([
+			visit("missing"),
+			{ ...visit("no-owner"), owner_id: null },
+			{ ...visit("blank"), properties: JSON.stringify({ phone: "" }) },
+			{
+				...visit("several"),
+				external_id: "ext",
+				location_id: "loc",
+				properties: JSON.stringify({ userid: "owner", tags: ["a", "b"] }),
+				saved_case_properties: JSON.stringify({ status: "ready" }),
+			},
+		])
+		.execute();
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: "actor",
+		ownerId: "owner",
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	const children = count(term({ kind: "choice-row-node", detail: "children" }));
+	const displayed = {
+		uuid: testUuid("children"),
+		expression: children,
+		deviceText: true as const,
+	};
+	const phone = term(prop("visit", "phone"));
+	const forced = {
+		uuid: testUuid("after-phone"),
+		expression: concat(
+			{ kind: "call", fn: "string", args: [phone] },
+			term(literal(":")),
+			children,
+		),
+		deviceText: true as const,
+	};
+	const visitType: CaseType = {
+		name: "visit",
+		properties: [
+			{ name: "phone", label: proseText("Phone"), data_type: "text" },
+		],
+	};
+	const query = {
+		appId: APP,
+		caseType: "visit",
+		caseTypeSchemas: new Map([[visitType.name, visitType]]),
+		reading: CASEDB_READING,
+		calculated: [displayed, forced],
+	};
+	const snapshot = await store.query(query);
+	const values = (rows: typeof snapshot) =>
+		Object.fromEntries(
+			rows.map((row) => [row.case_id, row.calculated[displayed.uuid]]),
+		);
+	expect(values(snapshot)).toEqual({
+		missing: "6",
+		"no-owner": "5",
+		blank: "7",
+		several: "10",
+	});
+	expect(
+		Object.fromEntries(
+			snapshot.map((row) => [row.case_id, row.calculated[forced.uuid]]),
+		),
+	).toEqual({ missing: ":7", "no-owner": ":6", blank: ":7", several: ":11" });
+	// The second conjunct sees the empty child created by the first.
+	const predicate = and(eq(phone, literal("")), gt(children, literal(6)));
+	expect(values(await store.query({ ...query, predicate }))).toEqual({
+		missing: "6",
+		blank: "7",
+		several: "10",
+	});
+	const patch = await store.readCaseDatabasePatch({
+		appId: APP,
+		caseIds: ["missing"],
+	});
+	const rows = await store.query({
+		...query,
+		restoreScope: { ownerIds: ["owner"] },
+		deviceCasePatch: {
+			...patch,
+			rows: patch.rows.map((row) => ({
+				...row,
+				external_id: "",
+				location_id: "",
+				deviceEmptyLocationId: true as const,
+				deviceEmptyExternalId: true as const,
+			})),
+		},
+		predicate: gt(children, literal(7)),
+		datumNodeTest: gt(children, literal(7)),
+	});
+	expect(values(rows)).toEqual({ missing: "8", several: "10" });
+});
+
+test("a saved ID lookup keeps the type guard in either predicate order", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: "visit",
+			}),
+		)
+		.execute();
+	const read = (id: string, type: string, separate: boolean) => {
+		const key = eq(literal(id), prop(type, "case_id"));
+		const guard = eq(
+			{ kind: "case-row-type" },
+			{ kind: "case-type", caseType: type },
+		);
+		return compileExpression(
+			{
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: separate ? [key, guard] : [and(guard, key)],
+				},
+				value: { kind: "restored-property", name: "case_id", attribute: true },
+			},
+			context(db, "UTC"),
+		);
+	};
+	expect(
+		await db
+			.selectNoFrom([
+				read(CHILD, "visit", true).as("separate"),
+				read(CHILD, "visit", false).as("combined"),
+				read(CHILD, "household", true).as("wrong_type"),
+				read(PARENT, "visit", false).as("missing"),
+			])
+			.executeTakeFirstOrThrow(),
+	).toEqual({
+		separate: CHILD,
+		combined: CHILD,
+		wrong_type: null,
+		missing: null,
+	});
+});
+
 test("indexes and restores a legacy case with no status as open", async ({
 	db,
 }) => {
@@ -1747,13 +1905,39 @@ test("a mixed column keeps printable non-finite numbers but never orders NaN in 
 	const pending = term(literal("pending"));
 	const choose = (value: Expression) =>
 		ifExpr(eq(num(1), num(1)), value, pending);
-	const examples: [Expression, string][] = [
+	const examples: [Expression, string, number?][] = [
 		[choose(gt(nan, num(-1))), "false"],
 		[choose(gte(nan, nan)), "false"],
 		[ifExpr(gt(nan, num(-1)), num(1), pending), "pending"],
 		[choose(gt(divide(1), num(1))), "true"],
 		[choose(gt(num(-1), divide(-1))), "true"],
 		[choose(nan), "NaN"],
+		[arith("+", choose(num(2)), num(1)), "3", 3],
+		[{ kind: "call", fn: "string-length", args: [choose(num(12))] }, "2", 2],
+		[
+			{
+				kind: "call",
+				fn: "string-length",
+				args: [ifExpr(eq(num(1), num(2)), num(12), pending)],
+			},
+			"7",
+			7,
+		],
+		[{ kind: "call", fn: "abs", args: [choose(num(-2))] }, "2", 2],
+		[
+			arith("+", ifExpr(eq(num(1), num(2)), num(2), pending), num(1)),
+			"NaN",
+			Number.NaN,
+		],
+		[
+			arith(
+				"*",
+				ifExpr(eq(num(1), num(2)), num(2), term(literal("02"))),
+				num(4),
+			),
+			"8",
+			8,
+		],
 		[choose(divide(1)), "Infinity"],
 		[choose(divide(-1)), "-Infinity"],
 		[coalesce(nan, pending), "pending"],
@@ -1772,8 +1956,11 @@ test("a mixed column keeps printable non-finite numbers but never orders NaN in 
 			]),
 		)
 		.executeTakeFirstOrThrow();
-	for (const [index, [expression, expected]] of examples.entries()) {
-		expect(row[`shown_${index}`], JSON.stringify(expression)).toBe(expected);
+	for (const [index, [expression, expected, numeric]] of examples.entries()) {
+		// An arithmetic result is numeric even when its operands vary by row.
+		expect(row[`shown_${index}`], JSON.stringify(expression)).toBe(
+			numeric ?? expected,
+		);
 		expect(row[`ordered_${index}`], JSON.stringify(expression)).toBe(expected);
 	}
 });

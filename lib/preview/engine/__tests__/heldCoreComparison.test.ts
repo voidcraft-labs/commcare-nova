@@ -79,10 +79,28 @@ it.each([webAppsDevice(), androidDevice()])(
 							uuid: formUuid,
 							name: "Review visit",
 							type: "followup",
-							fields: questions(
-								gt(seen, literal("2026-04-06T11:00:00.000Z")),
-								eq(seen, literal("2026-04-06T07:00:00.000-05:00")),
-							),
+							fields: [
+								...questions(
+									gt(seen, literal("2026-04-06T11:00:00.000Z")),
+									eq(seen, literal("2026-04-06T07:00:00.000-05:00")),
+								),
+								f({
+									kind: "text",
+									id: "after_fine",
+									relevant: {
+										...gt(seen, literal("2026-04-06T11:00:00.1234Z")),
+										heldCoreComparison: true,
+									},
+								}),
+								f({
+									kind: "text",
+									id: "exact_spelling",
+									relevant: {
+										...eq(seen, literal("2026-04-06T12:00:00.000000Z")),
+										heldCoreComparison: true,
+									},
+								}),
+							],
 						},
 					],
 				},
@@ -105,6 +123,8 @@ it.each([webAppsDevice(), androidDevice()])(
 			{ path: "later", visible: true },
 			{ path: "imported_same", visible: false },
 			{ path: "same", visible: true },
+			{ path: "after_fine", visible: false },
+			{ path: "exact_spelling", visible: true },
 		]);
 	},
 );

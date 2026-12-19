@@ -11,6 +11,8 @@ import {
 import type { SerializedWire, WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import { materializableCaseTypes, type SearchInputDef } from "@/lib/domain";
 import { partAnswer } from "@/lib/domain/answers";
+import { earlierSearchInputs } from "@/lib/domain/expression/context";
+import { searchCheckNeedsWorker } from "@/lib/preview/xpath/asyncFunctions";
 import { toBoolean } from "@/lib/preview/xpath/coerce";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
 import type { XPathInstance } from "@/lib/preview/xpath/runtimeValues";
@@ -54,6 +56,9 @@ export function searchCheckInstances(
 	environment: PreviewSearchEnvironment,
 ) {
 	const screen = searchScreenInstances(session, environment);
+	const suppliers = environment.earlierSearchAnswers?.size
+		? earlierSearchInputs(environment.doc, environment.moduleUuid)?.suppliers
+		: undefined;
 	const named = new WeakMap<SearchInputValues, Map<string, XPathInstance>>();
 	return function instancesFor(
 		answers: SearchInputValues,
@@ -61,7 +66,7 @@ export function searchCheckInstances(
 		test: WireExpr,
 		caseTypes?: ReturnType<typeof materializableCaseTypes>,
 	) {
-		const instances = screen(answers, needed, caseTypes);
+		const instances = screen(answers, needed, caseTypes, suppliers);
 		if (
 			!answers.size ||
 			(!needed.has(SEARCH_INPUT_INSTANCE_ID) && !needed.has("search-input"))
@@ -226,6 +231,20 @@ function namedAnswerReads(test: WireExpr): ReadonlySet<string> | undefined {
 	return visit(test) ? names : undefined;
 }
 
+/** A generated pattern runs locally if reached. Other worker calls must
+ * start there, without drawing entropy or evaluating an earlier operand
+ * twice. This includes clauses of a combined, guarded assertion. */
+function requiresWorker(test: WireExpr): boolean {
+	if (
+		test.k === "call" &&
+		test.fn !== "regex" &&
+		test.fn !== "replace" &&
+		searchCheckNeedsWorker(test.fn)
+	)
+		return true;
+	return wireChildren(test).some(requiresWorker);
+}
+
 /**
  * Whether an obligation holds over the Search screen's world: the answers,
  * the session with the datums supplied before the list, and, where the
@@ -249,6 +268,7 @@ function evaluateCheck(
 	// is the device's to judge.
 	for (const instance of printed.instances)
 		if (!instances.has(instance.id)) return undefined;
+	if (requiresWorker(test)) return { source: printed.text, instances };
 	try {
 		return toBoolean(
 			evaluate(printed.text, {

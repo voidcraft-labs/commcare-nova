@@ -2625,6 +2625,16 @@ own. At action dispatch, `toRscSerializableDoc` makes the plain-object copy
 React Flight accepts, including records the store holds with a null prototype.
 Raw identity reads need no candidate.
 
+React Flight omits an object member named `__proto__`. Preview encodes that
+exact case property only at the action response boundary
+(`engine/casePropertyTransport.ts`). NUL is unavailable to XML names and
+Postgres jsonb. The client restores the name before any display, formula or
+form opening reads the value. This includes the property type, related
+records, completed searches and submission patches. Signed openings and stored
+cases keep their original names. App Tests validate scenario records with
+the same escape around Zod's record parser and an exact Ajv pattern for a
+declared property of that name. A read alone grants no write.
+
 Running Results reads at most 50 cases per page. The action clamps every caller to a bounded window, appends a stable case-id sort tie-breaker, and returns the full matching total plus the effective offset (which may move backward after concurrent deletion). The client resets to page one whenever module, case type, authored configuration, submitted Search, assigned-case exclusion, or destructive replacement changes; an ordinary data update may retain the page, and the server's effective offset keeps a shrunken population from producing a false no-data state. Quick Filter is explicitly page-local whenever more matching cases exist. A canonical Details URL loads its case directly by identity when the row is off-page or excluded, but still sends the live display configuration and case-type catalog so that one row receives the same calculated-column projection as Results; the identity read never inherits Results filtering, sorting, or pagination. Empty worker searches carry an authored-only match count, so Preview says Search caused zero matches only when Cases available would otherwise reveal a row. Deterministic input/config failures use `invalid-search`, not a retryable transport error.
 
 ### Case order on one Preview device

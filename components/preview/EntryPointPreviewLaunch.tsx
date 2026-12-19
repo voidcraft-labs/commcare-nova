@@ -13,11 +13,12 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { entrySelectionKey, type Uuid, uuidSchema } from "@/lib/domain";
-import { loadCasesAction } from "@/lib/preview/engine/caseDataBinding";
+import { loadCasesAction } from "@/lib/preview/engine/caseActions";
 import type {
 	LoadCasesResult,
 	ParentCaseSelection,
 } from "@/lib/preview/engine/caseDataBindingTypes";
+import { decodeCaseReply } from "@/lib/preview/engine/casePropertyTransport";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { loadEntryPointOtherCasesAction } from "@/lib/preview/entryPointLaunchAction";
 import { useCaseDataRevision } from "@/lib/preview/hooks/caseDataInvalidation";
@@ -470,7 +471,7 @@ function EndpointCasesOfType(
 								parentCase: props.parentCase,
 								page: { offset: otherPage * 50, limit: 50 },
 								device: withNavigationWidth(device),
-							}),
+							}).then(decodeCaseReply),
 					}
 				: { notReady: { kind: "loading" } },
 		loading: { kind: "loading" },

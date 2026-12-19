@@ -84,6 +84,9 @@ it("keeps a saved status beside the lifecycle and reads the built-in modificatio
 	});
 	const ctx = context(new Map([["casedb", instance]]));
 	const record = "instance('casedb')/casedb/case[@case_id='case-1']";
+	// Name, two dates, index, attachment, userid, district and saved
+	// status. The saved modification date cannot shadow the built-in.
+	expect(evaluate(`count(${record}/*)`, ctx)).toBe(8);
 	expect(evaluate(`string(${record}/*[1])`, ctx)).toBe("Ada");
 	expect(evaluate(`string(${record}/@status)`, ctx)).toBe("closed");
 	expect(evaluate(`string(${record}/status)`, ctx)).toBe("Needs review");

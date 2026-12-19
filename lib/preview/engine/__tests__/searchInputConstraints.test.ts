@@ -108,6 +108,108 @@ const ssn = simpleSearchInputDef(SSN, "ssn", "SSN", "text", "ssn", {
 });
 const INPUTS = [name, phone, ssn];
 
+describe("the full device function vocabulary on Search", () => {
+	it("joins answer text synchronously and keeps both kinds of asynchronous calls on the worker", async () => {
+		const fields: SearchInputDef[] = [
+			{
+				...name,
+				required: {
+					when: eq(
+						{
+							kind: "call",
+							fn: "sleep",
+							args: [term(literal(0)), term(literal("x"))],
+						},
+						literal("x"),
+					),
+				},
+				validation: {
+					rule: eq(
+						{
+							kind: "call",
+							fn: "join",
+							args: [
+								term(literal(" ")),
+								term(input(NAME)),
+								term(literal("district")),
+							],
+						},
+						literal("north district"),
+					),
+					message: "Choose north",
+				},
+			},
+			{
+				...phone,
+				validation: {
+					rule: eq(
+						{
+							kind: "call",
+							fn: "replace",
+							args: [term(input(PHONE)), term(literal("-")), term(literal(""))],
+						},
+						literal("123"),
+					),
+					message: "Choose 123",
+				},
+			},
+		];
+		const world = constraintEnvironment(fields);
+		const values = new Map([
+			["name", "south"],
+			["phone", "1-12"],
+		]);
+		const options = { evaluateOnDevice: evaluatePatternSource };
+		const args = [fields, values, SESSION, world] as const;
+		expect(
+			searchInputRequiredMarks(WEB_APPS_RULES, ...args).get("name"),
+		).toBeUndefined();
+		expect(
+			(
+				await searchInputRequiredMarksOnDevice(WEB_APPS_RULES, ...args, options)
+			).get("name"),
+		).toBe(true);
+		expect(searchInputConstraintErrors(WEB_APPS_RULES, ...args)).toEqual(
+			new Map([["name", "Choose north"]]),
+		);
+		expect(
+			await searchInputConstraintErrorsOnDevice(
+				WEB_APPS_RULES,
+				...args,
+				options,
+			),
+		).toEqual(
+			new Map([
+				["name", "Choose north"],
+				["phone", "Choose 123"],
+			]),
+		);
+		expect(
+			await searchInputConstraintErrorsOnDevice(
+				ANDROID_RULES,
+				...args,
+				options,
+			),
+		).toEqual(new Map());
+		const open = readSearchScreenConditionsAtOpen(...args);
+		const worker = vi.fn(evaluatePatternSource);
+		await open?.(worker);
+		expect(worker.mock.calls.map(([xpath]) => xpath.source)).toEqual([
+			expect.stringContaining("sleep("),
+			expect.stringContaining("replace("),
+		]);
+		values.set("name", "north");
+		values.set("phone", "1-23");
+		expect(
+			await searchInputConstraintErrorsOnDevice(
+				WEB_APPS_RULES,
+				...args,
+				options,
+			),
+		).toEqual(new Map());
+	});
+});
+
 describe("a Search check that counts answers", () => {
 	const answer = term(input(PHONE));
 	const hasPhone = gt(count(answer), literal(0));

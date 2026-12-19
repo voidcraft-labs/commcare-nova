@@ -891,6 +891,29 @@ describe("a piece only the XPath worker runs", () => {
 		).toEqual(eq(prop("member", "case_name"), literal("Ada")));
 	});
 
+	it.each(["", "^a", "a".repeat(1001)])(
+		"chooses a clause with the Java device pattern at index %#",
+		async (pattern) => {
+			const north = eq(prop("member", "case_name"), term(literal("Ada")));
+			const south = eq(prop("member", "home_village"), term(literal("South")));
+			const { doc, moduleUuid } = withRule(
+				ifExpr(matchesPattern(term(ref("mode")), pattern), north, south),
+				["mode"],
+			);
+			const query = await searched(
+				doc,
+				moduleUuid,
+				{ mode: "bea" },
+				undefined,
+				worker,
+			);
+			expect(query).toMatchObject({
+				unevaluated: false,
+				query: pattern === "" ? north : south,
+			});
+		},
+	);
+
 	it("folds a pattern from an answer before the store sees the Search condition", async () => {
 		const { doc, moduleUuid } = withRule(
 			ifExpr(

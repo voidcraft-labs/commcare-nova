@@ -4,7 +4,7 @@ import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { menuOffersRecordType } from "@/lib/domain/modules";
 import { workerListDocument } from "../workerModule";
-import { loadCasesAction } from "./caseDataBinding";
+import { loadCasesAction } from "./caseActions";
 import { caseRowToFormPreload, viewerTimeZone } from "./caseDataBindingClient";
 import type { DeviceJournal } from "./deviceJournal";
 import { type PreviewDevice, withNavigationWidth } from "./previewDevice";

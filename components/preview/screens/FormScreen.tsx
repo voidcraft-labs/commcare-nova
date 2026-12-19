@@ -108,7 +108,7 @@ import {
 } from "@/lib/preview/caseListRegistration";
 import { parentCaseConstraint } from "@/lib/preview/caseSelectionNavigation";
 import type { SetvalueRefusalDetails } from "@/lib/preview/engine/answerCast";
-import { submitFormAction } from "@/lib/preview/engine/caseDataBinding";
+import { submitFormAction } from "@/lib/preview/engine/caseActions";
 import {
 	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,

@@ -27,7 +27,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { BlueprintDoc, CaseType, LanguageTag, Uuid } from "@/lib/domain";
-import { loadSearchResultsSnapshotAction } from "@/lib/preview/engine/caseDataBinding";
+import { loadSearchResultsSnapshotAction } from "@/lib/preview/engine/caseActions";
 import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
 import type { ParentCaseSelection } from "@/lib/preview/engine/caseDataBindingTypes";
 import { previewDataRefusalSubject } from "@/lib/preview/engine/dataRefusal";

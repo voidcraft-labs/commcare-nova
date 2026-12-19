@@ -22,15 +22,16 @@ import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
 } from "@/lib/preview/caseSelectionNavigation";
-import { loadSearchResultsSnapshotAction } from "@/lib/preview/engine/caseDataBinding";
+import { loadSearchResultsSnapshotAction } from "@/lib/preview/engine/caseActions";
 import {
 	blueprintRevisionDigest,
 	viewerTimeZone,
 } from "@/lib/preview/engine/caseDataBindingClient";
+import { decodeCaseReply } from "@/lib/preview/engine/casePropertyTransport";
 import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
 import {
 	claimFormSearchResultAction,
-	readFormOpeningAction,
+	readFormOpeningAction as requestOpening,
 } from "@/lib/preview/engine/formOpeningAction";
 import {
 	FORM_RECORDS_UNLOADED,
@@ -125,6 +126,13 @@ interface FormEntryScreenProps {
 	screen: Screen;
 	onSubmittedActivities?: (facts: readonly ActivityFact[]) => void;
 }
+async function readFormOpeningAction(
+	...args: Parameters<typeof requestOpening>
+) {
+	const result = await requestOpening(...args);
+	return result.kind === "opening" ? decodeCaseReply(result) : result;
+}
+
 type OpeningResult = Awaited<ReturnType<typeof readFormOpeningAction>>;
 type RequestResult =
 	| { kind: "loading" }
