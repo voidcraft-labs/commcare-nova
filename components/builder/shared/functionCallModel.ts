@@ -136,16 +136,11 @@ export function canAddArgument(call: ExpressionOfKind<"call">): boolean {
  *  condition and weight). `cond` keeps its last value last. */
 export function addArgument(
 	call: ExpressionOfKind<"call">,
-	constraint: SlotConstraint = ANY_CONSTRAINT,
 ): ExpressionOfKind<"call"> {
 	if (!canAddArgument(call)) return call;
 	const { step } = argumentBounds(call.fn);
 	const count = call.args.length + step;
-	const uses = functionArguments(
-		call.fn,
-		count,
-		call.fn === "cond" ? constraint : ANY_CONSTRAINT,
-	);
+	const uses = functionArguments(call.fn, count);
 	if (call.fn === "cond") {
 		const last = call.args[call.args.length - 1];
 		const head = call.args.slice(0, -1);

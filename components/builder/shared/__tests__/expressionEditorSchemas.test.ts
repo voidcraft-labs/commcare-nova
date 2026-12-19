@@ -6,7 +6,7 @@ import {
 	arith,
 	checkExpression,
 	coalesce,
-	type ExpressionOfKind,
+	ifExpr,
 	literal,
 	literalType,
 	lt,
@@ -24,7 +24,6 @@ import {
 	isAuthorableExpressionKind,
 	isCardValue,
 } from "../expressionEditorSchemas";
-import { addArgument } from "../functionCallModel";
 import { defaultExpressionForSlot } from "../primitives/ExpressionPicker";
 import { locateRuleNode } from "../ruleNavigation";
 import { buildTermDefault } from "../termEditorModel";
@@ -112,12 +111,17 @@ describe("actual slot defaults used by expression menus", () => {
 		const text = term(literal("02"));
 		const number = term(literal(7));
 		const zero = term(literal(0));
-		const choices: ExpressionOfKind<"call"> = {
-			kind: "call",
-			fn: "cond",
-			args: [matchAll(), text, number],
-		};
-		const column = arith("+", choices, number);
+		// The reader lifts cond() in a column to nested if expressions.
+		const choice = ifExpr(matchAll(), text, number);
+		const column = arith(
+			"+",
+			{
+				kind: "call",
+				fn: "abs",
+				args: [choice],
+			},
+			number,
+		);
 		const at = (...path: (string | number)[]) => {
 			const location = locateRuleNode(column, path, {
 				...context,
@@ -126,13 +130,10 @@ describe("actual slot defaults used by expression menus", () => {
 			if (!location) throw new Error("Missing arithmetic operand");
 			return location.constraint;
 		};
-		const next = addArgument(choices, at("left"));
-		expect(next.args).toEqual([matchAll(), text, matchAll(), zero, number]);
-		expect(
-			checkExpression(arith("+", next, number), context.expressionContext)
-				.errors,
-		).toEqual([]);
-		const answer = at("left", "call", "args", 1);
+		expect(checkExpression(column, context.expressionContext).errors).toEqual(
+			[],
+		);
+		const answer = at("left", "call", "args", 0, "if", "then");
 		expect(
 			buildTermDefault("literal", { ...context, userProperties: [] }, answer),
 		).toEqual(literal(0));
@@ -144,6 +145,7 @@ describe("actual slot defaults used by expression menus", () => {
 				"value",
 			),
 		).toEqual(coalesce(zero, zero));
+		expect(choice.then).toEqual(term(literal("02")));
 	});
 
 	it.each(["if", "switch", "coalesce"] as const)(

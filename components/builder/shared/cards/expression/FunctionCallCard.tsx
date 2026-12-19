@@ -212,7 +212,7 @@ export function FunctionCallCard({
 				<Button
 					type="button"
 					variant="ghost"
-					onClick={() => changeArguments(addArgument(value, constraint))}
+					onClick={() => changeArguments(addArgument(value))}
 				>
 					<Icon icon={tablerPlus} width="14" height="14" />
 					<span>Add {nextName.toLowerCase()}</span>
