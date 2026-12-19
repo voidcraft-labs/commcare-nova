@@ -11639,10 +11639,13 @@ def _android_callout_shapes():
     ("short", True, False, False),
 ])
 @pytest.mark.parametrize("sorted_column", [False, True])
-def test_inline_result_own_text_property_positive_classifier(manifest, position, inline, own_id, expected, sorted_column):
+@pytest.mark.parametrize("property_name", ["village", "dob"])
+def test_inline_result_own_text_property_positive_classifier(
+    manifest, position, inline, own_id, expected, sorted_column, property_name,
+):
     identity = "current()/@case_id" if own_id else "@case_id"
     source = ("instance('results:inline')/results/case[not(commcare_is_related_case = true())]"
-              f"[@case_id = {identity}]/village")
+              f"[@case_id = {identity}]/{property_name}")
     menu = _search_module(auto_launch=True, inline_search=inline, properties=[_prompt("village")])
     menu["case_details"] = {
         "doc_type": "DetailPair",

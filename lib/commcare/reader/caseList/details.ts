@@ -101,7 +101,7 @@ import {
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import { indexTarget } from "../caseManagement/basicActions";
-import { catalogEdit, noteProperty } from "../caseManagement/catalog";
+import { catalogEdit } from "../caseManagement/catalog";
 import {
 	type Claim,
 	defineClaims,
@@ -2884,7 +2884,18 @@ export function readCaseDetails(
 	const catalog = ctx.draft.caseTypes ?? [];
 	const properties = joined.columns.flatMap((column) => {
 		const body = column.proposal.column;
-		if (body.kind === "calculated" || typeof body.field !== "string") return [];
+		if (body.kind === "calculated") {
+			// The exact own-result calculation is already bound. Unlike a
+			// pending expression, it won't register its read later. Search
+			// need not ask for the property the result column displays.
+			const value = body.expression;
+			return body.inlineResultProperty &&
+				value.kind === "term" &&
+				value.term.kind === "prop"
+				? [[value.term.caseType, value.term.property] as const]
+				: [];
+		}
+		if (typeof body.field !== "string") return [];
 		// The worker's own record is no case type of the catalog.
 		if (body.readFrom === "worker-record") return [];
 		return typesOf(column).flatMap((type) =>
@@ -2905,11 +2916,22 @@ export function readCaseDetails(
 	)
 		ctx.writeDraft(() => {
 			ctx.draft.caseTypes = produce(ctx.draft.caseTypes ?? [], (draft) => {
+				const edit = catalogEdit(draft);
 				for (const [owner, property] of properties) {
-					if (!draft.some((type) => type.name === owner))
-						draft.push({ name: owner, properties: [] });
-					noteProperty(draft, owner, property, ctx.input.held?.caseTypes);
+					if (!edit.types.has(owner)) {
+						const type = { name: owner, properties: [] };
+						draft.push(type);
+						edit.types.set(owner, type);
+					}
+					if (edit.property(owner, property)) continue;
+					const row = edit.property(owner, property, true);
+					const held = ctx.input.held?.caseTypes.declaredTypeOf(
+						owner,
+						property,
+					);
+					if (row && held !== undefined) row.data_type = held;
 				}
+				edit.order();
 			});
 		});
 	if (caseType !== undefined)

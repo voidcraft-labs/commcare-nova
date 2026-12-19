@@ -176,6 +176,8 @@ it("settles projected properties and separate sort targets in batches across men
 		const body = exportedBody(source, {
 			root: { cloudcare_enabled: true },
 		}) as AppJson;
+		// The Results column is the only reader of the held date. A
+		// Search prompt for dob would declare the property independently.
 		const born =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/dob";
 		for (const {
@@ -230,6 +232,11 @@ it("settles projected properties and separate sort targets in batches across men
 				throw new Error(JSON.stringify(result.findings));
 			const { doc } = result.draft;
 			expect(doc.moduleOrder).toHaveLength(size);
+			expect(
+				doc.caseTypes?.find((type) => type.name === "client")?.properties,
+			).toContainEqual(
+				expect.objectContaining({ name: "dob", data_type: "date" }),
+			);
 			for (const id of doc.moduleOrder) {
 				const menu = doc.modules[id];
 				expect(menu.caseListConfig?.columns.slice(1)).toMatchObject([
