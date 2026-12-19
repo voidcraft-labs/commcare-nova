@@ -11,6 +11,7 @@ import pytest
 from lxml import etree
 
 from proof.checks.manifest_value_classes import _worker_name_acceptance
+from proof.checks.xpath_tree import same
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step, screens
 from proof.editors import compare, pages
@@ -34,6 +35,7 @@ WEB = replace(BASE, declaration=Declaration("web-apps"))
 NAME = "Member visits"
 MENU = "Members"
 SELECTED = "selected-member"
+MEMBER_FILTER = "Ωprobe = 'x' and __proto__ = 'exact value'"
 ORIGINAL = "aΩprobe"
 OTHER = "aΩrenamed"
 MISSING = "aΩmissing"
@@ -53,7 +55,12 @@ DATABASE = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
     casedata.CaseRecord(
         "excluded-member", "member", "A different member", casedata.USER_ID, STAMP, STAMP, "lookup-1",
         (("Ωprobe", "no"), ("probe", "x"), (ORIGINAL, "wrong member"), (MISSING, "wrong record"),
-         ("travel_zone", "north"), ("current_status", "active"), ("patient_type", "adult")),
+         ("travel_zone", "north"), ("current_status", "active"), ("patient_type", "adult"),
+         ("__proto__", "exact value")),
+    ),
+    casedata.CaseRecord(
+        "near-match", "member", "Another member", casedata.USER_ID, STAMP, STAMP, None,
+        (("Ωprobe", "x"), ("__proto__", "different"), ("__Proto__", "exact value")),
     ),
     casedata.CaseRecord(
         SELECTED, "member", "Selected member", casedata.USER_ID, STAMP, STAMP, None, tuple(VALUES.items()),
@@ -121,7 +128,7 @@ def _author(author, *, web_only=False):
     ops.upload_form_source(author, app_id, 0, 0, lambda title: _source(title, web_only), "member-read")
     _pages.save_case_actions(author, app_id, 0, 0, updates={"review_note": "/data/note"})
     columns = [_pages.column("name", "Name")]
-    case_lists.save_list(author, app_id, 0, columns=columns, sort_elements=[], filter="Ωprobe = 'x'")
+    case_lists.save_list(author, app_id, 0, columns=columns, sort_elements=[], filter=MEMBER_FILTER)
     _pages.save_case_detail(author, app_id, 0, columns=columns)
 
     # The Basic tab keeps an existing preload but offers no Add control (hq_case_management.py).
@@ -353,6 +360,7 @@ def _journey(author, worker, observe, *, base=BASE):
         name = f"case-reads-{worker}-{phase}"
         [menu] = operations.held_app(state, app_id).modules
         [held] = menu.forms
+        assert same(menu.case_details.short.filter, MEMBER_FILTER), menu.case_details.short.filter
         assert (menu.unique_id, held.unique_id, held.xmlns) == (module.unique_id, form.unique_id, form.xmlns)
         loads = {"/data/loaded": key, "/data/absent": MISSING}
         if phase == "hq":
@@ -373,13 +381,13 @@ def _journey(author, worker, observe, *, base=BASE):
             "absent": "", "missing": "", "greek": "x", "underscore": "underscored", "dotted": "dotted", "note": NOTE,
             "exact": "exact value", "mixed": "mixed value", "own_value": "own value",
             "literal_name": "", "literal_owner_id": "", "literal_status": "", "literal_userid": DATABASE.user_id,
-            # The member hidden by the filter and a case of another type
+            # The first member hidden by the filter and a case of another type
             # both appear in the restore, but the selected case is south.
             "count_north": "2", "count_west": "0",
             # Name, two dates, userid, index and attachment, plus the
             # outreach case's five stored properties. Attributes do not count.
             "loaded_children": "11", "enough_children": "1",
-            # The other member has only the legacy spellings. The outreach
+            # The first member has only the legacy spellings. The outreach
             # case has conflicting legacy values, and the selected case
             # supplies none of these attributes, even as empty strings.
             "matches_external_id": "1", "present_external_id": "1",
@@ -450,10 +458,12 @@ def test_signed_web_apps_reads_the_selected_member_after_republishing(hq, editor
 
     with hq_check(WEB.configuration) as (state, _):
         author = Authoring(state, {}, WEB.id, editor_driver, state.operation)
-        excluded, selected, outreach = DATABASE.cases
+        excluded, near_match, selected, outreach = DATABASE.cases
         values = {**VALUES, GEORGIAN: GEORGIAN_VALUE, "aaprobe": "Latin a"}
         excluded = replace(excluded, properties=(*excluded.properties, (GEORGIAN, "wrong member")))
-        database = replace(DATABASE, cases=(excluded, replace(selected, properties=tuple(values.items())), outreach))
+        database = replace(DATABASE, cases=(
+            excluded, near_match, replace(selected, properties=tuple(values.items())), outreach,
+        ))
 
         def observe(app_id, name, loaded):
             with serve(

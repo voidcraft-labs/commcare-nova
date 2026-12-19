@@ -22,30 +22,28 @@ from proof.webapps.session import Session
 pytestmark = pytest.mark.reader("webapps")
 
 
-def _references(value):
-    if isinstance(value, list):
-        for child in value:
-            yield from _references(child)
-    elif isinstance(value, dict):
-        if value.get("kind") == "input":
-            yield value.get("supplier"), value["searchInputUuid"]
-        for child in value.values():
-            yield from _references(child)
-
-
 def _prompt(doc, expected):
     child, family = doc["moduleOrder"]
     member = doc["modules"][child]["caseListConfig"]
     [earlier] = doc["modules"][family]["caseListConfig"]["searchInputs"]
     prompt, choice = member["searchInputs"]
-    assert choice["name"] == "household"
+    assert choice["kind"] == "advanced" and choice["name"] == "household"
     assert choice["options"]["kind"] == "query" and choice["options"]["tableId"]
     assert prompt["name"] == earlier["name"] == "first_name"
-    parent_answer = (family, earlier["uuid"])
+    parent_answer = {"kind": "term", "term": {"kind": "input", "supplier": family, "searchInputUuid": earlier["uuid"]}}
+    # The excluded choice can carry the request predicate (rows.ts::classifySearchRows).
+    # Both that condition and the choices themselves read the earlier answer.
+    assert choice["options"]["rows"] == parent_answer
+    query = choice["predicate"]
+    assert query["kind"] == "if" and query["cond"] == prompt["required"]["when"], query
+    assert query["cond"]["kind"] == "eq" and query["cond"]["left"] == parent_answer
+    assert query["cond"]["right"]["term"]["value"] == "North"
+    assert (query["then"]["kind"], query["else"]["kind"]) == ("neq", "eq")
     rule = prompt["validation"]["rule"]
-    assert parent_answer in set(_references(prompt["required"]["when"]))
-    assert parent_answer in set(_references(member["searchCondition"]))
-    assert set(_references(rule)) == {parent_answer, (None, prompt["uuid"])}, rule
+    assert rule["kind"] == "eq" and rule["left"]["fn"] == "join", rule
+    separator, parent, current = rule["left"]["args"]
+    assert separator["term"]["value"] == " " and parent == parent_answer, rule
+    assert current["term"] == {"kind": "input", "relativeToAnswer": True, "searchInputUuid": prompt["uuid"]}, rule
     assert rule["right"]["term"]["value"] == f"North {expected}", rule
     return prompt
 
@@ -114,6 +112,13 @@ def test_saved_parent_answers_control_the_child_search(
             assert fresh["declaration"] == source["declaration"]
             assert set(fresh["firstPublish"]) == {row["id"] for row in fresh["firstPublishPlaces"]}
             evidence(f"{stage}-review", {"places": fresh["firstPublishPlaces"], "doc": fresh["held"][0]["found"]})
+            guards = {path for row in fresh["firstPublishPlaces"] if row["id"] == "empty-rows-guard"
+                      for path in row["places"]}
+            assert guards == ({
+                "/menu/0/search_config/default_properties",
+                "/menu/0/search_config/properties/0/required/test",
+                "/menu/0/search_config/properties/0/validations/0/test",
+            } if stage == "source" else set()), (stage, guards)
             _prompt(fresh["held"][0]["found"], expected)
             if adopted is None:
                 outgoing = fresh
