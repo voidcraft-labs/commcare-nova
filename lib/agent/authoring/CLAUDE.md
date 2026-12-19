@@ -158,6 +158,9 @@ as `#search/households/village` binds an earlier answer. The printer can
 also show an unavailable source retained inside a disabled rule. Its
 second argument is the prior inline name or an empty string for a
 standalone Search. The checker requires a new source before enabling it.
+Android drops earlier answers. A choice, requirement, request or check on
+a field with a starting answer that uses them needs Web Apps. A field that
+always starts blank runs its check only on Web Apps.
 
 `AuthoringScope` holds one call's names and types. Fields and Search answers are
 local to their form or module; lookup columns are local to their table. Data

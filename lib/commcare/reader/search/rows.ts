@@ -23,6 +23,7 @@ import { literalInstantMicros } from "@/lib/domain/expression/instantOperand";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
+import { androidNeedsEarlierSearchAnswers } from "@/lib/domain/expression/searchAnswerReads";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import {
@@ -2058,6 +2059,17 @@ export function classifySearchRows(
 			if (classes.has(part as SearchRowRuntimeClass))
 				row.cursor.takePart("defaultValue", part, claim);
 		const rowContext = contexts({ slot: "case_search_filter" });
+		if (
+			read.conjuncts.some((one) =>
+				androidNeedsEarlierSearchAnswers(one, rowContext),
+			)
+		)
+			ctx.accounting.claimEntry(
+				site,
+				EXPRESSION_CLAIMS.earlierSearchAnswers.entry,
+				ROW_VALUE,
+				place,
+			);
 		if (read.conjuncts.some((one) => readsWebOnlyCaseProperty(one, rowContext)))
 			ctx.accounting.claimEntry(
 				site,

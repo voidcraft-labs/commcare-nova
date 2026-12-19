@@ -4,7 +4,7 @@ import pytest
 
 from proof.android import observe
 from proof.formplayer.hq import serve
-from proof.matrix.parent_search_answers import FAMILY, MEMBER, configure, records, save
+from proof.matrix.parent_search_answers import FAMILY, MEMBER, configure, records, save, settings
 from proof.observe.record import Blobs
 from proof.webapps import hq as webapps_hq
 
@@ -12,12 +12,12 @@ from proof.webapps import hq as webapps_hq
 pytestmark = pytest.mark.reader("android")
 
 
-@pytest.mark.parametrize("slot", ["required", "validation", "started", "filter"])
+@pytest.mark.parametrize("slot", ["required", "validation", "started", "filter", "choices"])
 def test_parent_answers_on_the_child_search(hq, android_documents, editor_driver, android_walk_evidence, slot):
     # The same two queries run in test_android_keeps_named_search_results_without_prompt_answers.
     # Use HQ's release to observe why the worker needs Web Apps for the additional read.
     document = android_documents["search-named-parent"]
-    with webapps_hq.project(document) as project:
+    with webapps_hq.project(document, configure=settings) as project:
         configure(project, slot)
         save(project, editor_driver, slot, "source")
         with serve(project.unit, document, project.app_id, database=records(document)) as release:
@@ -41,6 +41,14 @@ def test_parent_answers_on_the_child_search(hq, android_documents, editor_driver
         assert not child["sources"][f"search-input:{FAMILY}"], completed
     else:
         assert not children, completed
-        error = str(walk)
-        assert f"search-input:{FAMILY}" in error, walk
-        assert "has not been loaded" in error or "does not exist in the form" in error, walk
+        error = walk["raised"]
+        if slot == "filter":
+            assert error["class"] == "org.javarosa.xpath.XPathMissingInstanceException", error
+            assert f"search-input:{FAMILY}" in error["message"], error
+        else:
+            # The phone catches the same missing instance in the constructor.
+            # The activity then opens with no controller, before a second press.
+            assert error["class"] == "java.lang.NullPointerException", error
+            assert "CommCareActivity.getUIManager()" in error["message"], error
+            assert "CommCareActivity.isManagedUiActivity" in error["stack"], error
+            assert "Queries.open" in error["stack"], error

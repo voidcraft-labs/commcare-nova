@@ -415,10 +415,14 @@ and emission all walk those parts structurally — nothing scans a string.
 deliberate name-backed references: they are identities Nova does not own.
 Everything else resolves through a UUID, which is why renaming, moving, or
 reordering an object rewrites no stored expression. A case-property rename
-reaches reads inside a record query too, because each such read stores its
-row's case type: from a `@case_type` literal, from a `@case_id` of a known
-source, or else the one case type that declares the property; a query that
-gets its type from none of these is refused (`case-query-untyped`).
+reaches typed reads inside a record query too. They store the row’s case
+type from an `@case_type` literal, an `@case_id` of a known source, or the
+one case type that declares the property. A form can also read a named
+child across restored case types. That `restored-property` keeps the exact
+child name, and a rename that would change the read stops. The form can
+count all direct children of restored cases without giving those children
+a shared type. An entire collection of links used as one property still
+has no scalar identity (`case-query-untyped`).
 
 **A person still types and reads `#form/first_name`.** The CodeMirror surface
 prints current names from identity and parses once, at commit

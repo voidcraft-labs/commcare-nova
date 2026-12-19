@@ -173,6 +173,50 @@ describe("the scan of an app's expressions", () => {
 		});
 	});
 
+	it("keeps the chosen patient's children under count without declaring a wildcard property", async () => {
+		const row = "[instance('picked')/results/value[2] = @case_id]";
+		const reading = await selectedPatientQuery(`${row}[count(*) > 5]/*`);
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const app = reading.draft.doc;
+		const children = { kind: "choice-row-node", detail: "children" };
+		expect(app.fields[fieldNamed(app, "note")]).toMatchObject({
+			relevant: {
+				kind: "gt",
+				left: {
+					kind: "count",
+					via: {
+						kind: "project",
+						of: {
+							kind: "cases",
+							source: "casedb",
+							where: [
+								{ kind: "eq" },
+								{
+									kind: "gt",
+									left: {
+										kind: "count",
+										via: { kind: "term", term: children },
+									},
+								},
+							],
+						},
+						value: children,
+					},
+				},
+			},
+		});
+		expect(
+			app.caseTypes?.flatMap((type) => type.properties.map((p) => p.name)),
+		).not.toContain("*");
+		expect(await selectedPatientQuery(`${row}[* = 'single']`)).toMatchObject({
+			kind: "account",
+			defects: [],
+			findings: [{ detail: { reason: "row-scope" } }],
+		});
+	});
+
 	it("refuses the whole selected patient list as one case ID", async () => {
 		const result = await selectedPatientQuery(
 			"[@case_id = instance('picked')/results/value]",

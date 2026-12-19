@@ -32,6 +32,7 @@ import {
 	instantLeaves,
 } from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
+import { androidNeedsEarlierSearchAnswers } from "@/lib/domain/expression/searchAnswerReads";
 import {
 	type CheckError,
 	checkExpression,
@@ -1847,6 +1848,14 @@ export function* readExpressionsSteps(
 		if (outcome.kind === "held") {
 			bound[index] = outcome.tree;
 			held.set(index, outcome.tree);
+			if (context && androidNeedsEarlierSearchAnswers(outcome.tree, context))
+				claims.push({
+					source: index,
+					entryId: EXPRESSION_CLAIMS.earlierSearchAnswers.entry,
+					place: registration.place,
+					key: registration.key,
+					detail: { name },
+				});
 			if (context && readsWebOnlyCaseProperty(outcome.tree, context))
 				claims.push({
 					source: index,

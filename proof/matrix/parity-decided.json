@@ -318,6 +318,7 @@
 		"hq-case-lists/time-since-in-fortnights",
 		"hq-case-lists/time-since-in-years",
 		"hq-case-lists/translatable-text-key-with-a-space",
+		"hq-case-lists/translatable-text-on-owner-name",
 		"hq-case-lists/translatable-text-over-a-parent-property",
 		"hq-case-lists/translatable-text-over-a-parent-property-beside-search",
 		"hq-case-lists/translatable-text-over-a-property",
@@ -851,6 +852,7 @@
 		"hq-questions/save-to-case-link-name-outside-grammar",
 		"hq-questions/save-to-case-link-stops-form-designer",
 		"hq-questions/save-to-case-live-id",
+		"hq-questions/save-to-case-name-from-several-repeat-rows",
 		"hq-questions/save-to-case-number-call-in-write",
 		"hq-questions/save-to-case-number-retyped-as-a-date",
 		"hq-questions/save-to-case-open-condition",
@@ -943,6 +945,8 @@
 		"hq-saved-pages/tile-cell-bordered-and-shaded"
 	],
 	"hq-search": [
+		"hq-search/a-query-chosen-by-an-unavailable-inline-search",
+		"hq-search/a-required-answer-from-an-unavailable-inline-search",
 		"hq-search/address-choice-shares-its-receiver-with-text",
 		"hq-search/address-field",
 		"hq-search/address-fills-a-single-choice-by-position",

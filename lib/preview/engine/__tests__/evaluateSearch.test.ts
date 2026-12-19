@@ -1786,10 +1786,13 @@ it("uses the named parent Search for child choices, validation and filter decisi
 	expect(
 		slotContext(doc, slot, new Map())?.searchChoiceSuppliers?.get(parent),
 	).toBe("parent_results");
+	const worker = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	const session = previewSessionValues(worker, webAppsDevice());
+	const android = previewSessionValues(worker, androidDevice());
 	const options = (earlier: Record<string, string>) =>
 		resolveSearchInputChoices(
 			prompt,
-			{ context: {}, user: {}, userPropertySlugs: {} },
+			session,
 			{
 				doc,
 				moduleUuid: child,
@@ -1813,7 +1816,40 @@ it("uses the named parent Search for child choices, validation and filter decisi
 	);
 	if (!validation) throw new Error("Missing child validation");
 	expect(checkExpression(pilot, validation).errors).toEqual([]);
-	const session = { context: {}, user: {}, userPropertySlugs: {} };
+	const refusal = {
+		code: "arm-unavailable",
+		reason: "platform-unavailable",
+		platform: { feature: "earlier-search-answers", platform: "android" },
+	};
+	const filter = slotContext(
+		doc,
+		{ entity: "module", uuid: child, slot: "case_search_filter" },
+		new Map(),
+	);
+	if (!filter || !config.searchCondition)
+		throw new Error("Missing child filter");
+	expect(
+		checkExpression(config.searchCondition, {
+			...filter,
+			platforms: ["web-apps"],
+		}).errors,
+	).toEqual([]);
+	expect(
+		checkExpression(config.searchCondition, {
+			...filter,
+			platforms: ["android"],
+		}).errors,
+	).toContainEqual(expect.objectContaining(refusal));
+	expect(
+		checkExpression(pilot, {
+			...validation,
+			platforms: ["android"],
+			validatesOnSearchOpening: true,
+		}).errors,
+	).toContainEqual(expect.objectContaining(refusal));
+	expect(
+		checkExpression(pilot, { ...validation, platforms: ["android"] }).errors,
+	).toEqual([]);
 	const answers = new Map([["parent_cohort", "Pilot"]]);
 	for (const cohort of ["Pilot", "Regular"]) {
 		const world = {
@@ -1831,6 +1867,15 @@ it("uses the named parent Search for child choices, validation and filter decisi
 		expect(errors.get(prompt.name)).toBe(
 			cohort === "Pilot" ? undefined : "Choose the pilot cohort.",
 		);
+		expect(
+			searchInputConstraintErrors(
+				{ searchFieldChecks: false },
+				[prompt],
+				answers,
+				android,
+				world,
+			).size,
+		).toBe(0);
 		const wire = await evaluateSearchCsqlRuntime({
 			...world,
 			caseListConfig: config,

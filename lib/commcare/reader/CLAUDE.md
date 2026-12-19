@@ -951,7 +951,10 @@ the source's text.
 
 Search requirements and checks run in Core's query context. Bind the current
 answers and their legacy alias there. A named earlier Search must have run
-on every route to this menu. An unavailable answer source can be retained
+on every route to this menu. An earlier answer needed by a request or
+when the screen opens limits the app to Web Apps. Android drops the
+answers as it keeps the results, and ignores a check on a field that
+always starts blank. An unavailable answer source can be retained
 only behind a guard Core can never take. The same availability check applies
 to a device decision that selects the filter sent to HQ. Keep a raw string
 inside an assertion intact when HQ's scanner finds an instance after one
@@ -1593,14 +1596,13 @@ A change that holds one removes its line.
   path returns through a repeat, Core copies the original row's position
   over the shared prefix, so a shorter route to the same answer also
   qualifies. This comparison never substitutes a bare or absolute path
-  for `current()`. After an earlier type change, prefer the guarded
-  link that checks the opening type and writes the new type, even if a preceding
-  lookup has the same selector. The reader keeps previous
-  guarded names when they still fit the ordered checks, including when an
-  update beside a bare own arm reads as the own arm at the same block path.
-  After an edit in HQ, keep as many previous guarded names as the
-  ordered checks allow. Always reserve checks required by a type
-  change. Break ties in index order.
+  for `current()`. A check can belong only to a link that names a type
+  the selected ID can have at that point. A different label needs an
+  earlier type change on the same ID. The checked operation inherits
+  that change's condition. An empty label never owns the check.
+  Among eligible names, keep as many previous guarded names as the
+  ordered checks allow, including when an update beside a bare own arm
+  reads as the own arm at the same block path. Break ties in index order.
   An independent type assignment on a check keeps that update separate.
   A later connection to the selected ID keeps its saved label even when
   only an earlier check changed the selected case's type.

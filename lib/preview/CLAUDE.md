@@ -543,6 +543,11 @@ checks the current answer-only guards even when a browser sent an older
 request without those guards. An authored check that needs the worker
 can still leave an independent generated condition for the server to
 check. On the device the first failed check ends that field's checks.
+The Results read receives only this menu’s answers. When rechecking a
+submission, it defers a check only if evaluation reaches a missing answer
+instance that an earlier Search supplies on this route. A condition that
+fails before reading the earlier answer still fails, as does an independent
+generated guard. On the device a reached missing instance remains an error.
 Each Search press takes a fresh snapshot of the submitted answers, even
 when the draft is unchanged. Android stays on Search only for the specific
 submission that found nothing. Ordinary rerenders retain that snapshot.

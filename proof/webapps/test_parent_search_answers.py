@@ -5,13 +5,14 @@ from dataclasses import replace
 
 import pytest
 
+from proof.checks.xpath_tree import same
 from proof.hq import operations, redis as hq_redis
 from proof.hq.conftest import nova_shaped_upload
 from proof.hq.seams import also_granted, api_rate_limits
 from proof.matrix import retain
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases.search import BASE
-from proof.matrix.parent_search_answers import MESSAGE, WRONG, configure, records, save
+from proof.matrix.parent_search_answers import MESSAGE, WRONG, configure, records, save, settings
 from proof.matrix.registry import Declaration
 from proof.matrix.search_worker_pattern import matched_search_read
 from proof.webapps import hq as webapps_hq
@@ -37,7 +38,9 @@ def _prompt(doc, expected):
     child, family = doc["moduleOrder"]
     member = doc["modules"][child]["caseListConfig"]
     [earlier] = doc["modules"][family]["caseListConfig"]["searchInputs"]
-    [prompt] = member["searchInputs"]
+    prompt, choice = member["searchInputs"]
+    assert choice["name"] == "household"
+    assert choice["options"]["kind"] == "query" and choice["options"]["tableId"]
     assert prompt["name"] == earlier["name"] == "first_name"
     parent_answer = (family, earlier["uuid"])
     rule = prompt["validation"]["rule"]
@@ -62,13 +65,17 @@ def _visit(project, runner, driver, database, stage, expected, evidence):
         evidence(f"{stage}-worker", {"screens": run.screens, "requests": [r.params for r in release.hq.searches]})
         assert not run.page_errors and not run.dialogs, run.screens
         parents, blank, rejected, selected = run.screens
+        queries = [exchange.json() for exchange in run.answered("navigate_menu")]
+        child = next(q for q in queries if q.get("type") == "query" and len(q["displays"]) == 2)
+        [picker] = [p for p in child["displays"] if p["id"] == "household"]
+        assert picker["itemsetChoicesKey"] == ["North"] and picker["itemsetChoices"] == ["first_name"], picker
         assert [row["id"] for row in parents["list"]["rows"]] == [f"row-{database.cases[0].case_id}"]
         assert blank["query"]["prompts"][0]["error"] == MESSAGE, blank
         assert rejected["query"]["prompts"][0]["error"] == WRONG, rejected
         assert [row["id"] for row in selected["list"]["rows"]] == [f"row-{expected.lower()}"], selected
         members = [r for r in release.hq.searches if r.values("case_type") == ("patient",)]
         assert members and all(
-            any("first_name != 'absent'" in part for part in r.values("_xpath_query")) for r in members
+            any(same(part, "first_name != 'absent'") for part in r.values("_xpath_query")) for r in members
         ), [r.params for r in members]
 
 
@@ -79,7 +86,7 @@ def test_saved_parent_answers_control_the_child_search(
 
     document = webapps_documents["search-named-parent"]
     database = records(document)
-    with webapps_hq.project(document) as project:
+    with webapps_hq.project(document, configure=settings) as project:
         configure(project, "all")
         unit, app_id = project.unit, project.app_id
         author = Authoring(unit, {}, document.id, editor_driver, unit.operation)

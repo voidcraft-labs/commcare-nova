@@ -4328,6 +4328,32 @@
 		"gates": []
 	},
 	{
+		"id": "case-search/earlier-search-answers",
+		"area": "case-search",
+		"section": "Case search",
+		"subsection": "Search prompts",
+		"item": "A child Search uses answers supplied by an earlier Search when opening or preparing its request",
+		"surfaceKeys": [],
+		"noSurfaceKey": "This depends on a reference between Search screens, the route carrying it and whether the child uses it on Android.",
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: Keep the earlier Search by menu identity. Android retains its results but loses the answers that Web Apps supplies to the child.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "RUNS / UNAVAILABLE (the phone keeps the results of the earlier Search without its answers)",
+			"webApps": { "reading": "runs" },
+			"android": {
+				"reading": "unavailable",
+				"note": "the phone keeps the results of the earlier Search without its answers"
+			}
+		},
+		"emission": {
+			"cell": "The named answer instance of the earlier Search",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
 		"id": "case-search/validation-calls-original-context",
 		"area": "case-search",
 		"section": "Case search",

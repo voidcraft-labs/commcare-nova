@@ -59,6 +59,7 @@ import {
 import {
 	arith,
 	concat,
+	eq,
 	formField,
 	ifExpr,
 	literal,
@@ -869,6 +870,12 @@ it("checks the link to the new type on first import and after HQ swaps the link 
 	const selector = valueBind(body, "/case/index/home").calculate;
 	expect(selector).toContain("@case_type = 'household'");
 	expect(valueBind(body, "/case/index/site").calculate).toBe(selector);
+	const conditional = withCandidate(doc, (draft) => {
+		const change = draft.forms[FORM].caseOperations?.[0];
+		if (change?.action !== "update") throw new Error("Missing the conversion.");
+		change.condition = eq(formField(id("key")), literal("convert"));
+	});
+	expect(runValidation(conditional, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	// The old guarded name now belongs to the unguarded link. The selector
 	// and the number of checks alone still match the old choice.
 	const swapped = withCandidate(doc, (draft) => {
@@ -879,6 +886,7 @@ it("checks the link to the new type on first import and after HQ swaps the link 
 	});
 	for (const [result, lookup, checked] of [
 		[readHqApp(await inputFor(body)), "home", "site"],
+		[readHqApp(await inputFor(exportedBody(conditional))), "home", "site"],
 		[await readBody(doc, exportedBody(swapped)), "site", "home"],
 	] as const) {
 		if (result.kind !== "read")

@@ -434,6 +434,13 @@ The checker follows Core's lazy boolean and conditional operators and blocks
 any edit that could reach it. An answer entered by a worker can change and
 cannot prove that a branch is permanently disabled.
 
+Android drops a named Search's answers when it keeps its results. Use
+`androidNeedsEarlierSearchAnswers` both at the gate and when detecting
+what a document can run. Choices, requirements, device query clauses
+and checks on fields that can start with an answer need Web Apps for
+a read from an earlier Search. Android ignores a check on a field that
+always starts blank, even after the worker types an answer.
+
 Core casts the whole Search check to Boolean, so a count or a joined
 answer needs a comparison or another operator that consumes it. Logical
 operators with multiple operands, `not` and the test of `if` convert scalar
@@ -885,7 +892,10 @@ Python or Postgres.
 ## Record rules worth knowing
 
 The row wildcard in `count(*)` is the existing `choice-row-node` with
-`detail: "children"`. An ordinary case list can count it in its filter,
+`detail: "children"`. A form query over restored cases can count a row's
+children in a predicate or count the children projected from all matching
+rows. The checker validates the whole query before counting its results.
+An ordinary case list can count it in its filter,
 columns, sort and mappings. This gives no scalar meaning to a wildcard.
 A Search result can have different children from the restored record.
 An ordered comparison of a date and time with a number in a suite case

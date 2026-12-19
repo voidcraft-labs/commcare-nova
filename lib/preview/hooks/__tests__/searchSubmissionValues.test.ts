@@ -173,6 +173,8 @@ it("uses the completed parent Search when a submitted filter chooses a clause", 
 			doc.modules[parent].searchResultsName = "households";
 		},
 	);
+	const saved = doc.modules[child].caseListConfig;
+	if (!saved) throw new Error("Missing child list");
 	vi.mocked(usePreviewDevice).mockReturnValue(webAppsDevice());
 	const { result, rerender, unmount } = renderHook(
 		({ cohort }) =>
@@ -199,7 +201,7 @@ it("uses the completed parent Search when a submitted filter chooses a clause", 
 					keyed: false,
 					doc,
 					moduleUuid: child,
-					caseListConfig: config,
+					caseListConfig: saved,
 					wire: result.current.value,
 				}),
 			).toMatchObject({

@@ -393,6 +393,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"case-search/name-check-allows-both-quote-delimiters",
 	],
 	"search-starting-dates": ["case-search/default-value-on-a-date-range-input"],
+	"earlier-search-answers": ["case-search/earlier-search-answers"],
 	"barcode-search-field": ["case-search/appearance-barcode-scan"],
 	"search-field-groups": ["case-search/is-group-group-key"],
 	"search-unmatched-heading": [

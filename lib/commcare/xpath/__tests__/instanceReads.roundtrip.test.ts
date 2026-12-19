@@ -22,6 +22,8 @@ import {
 	instanceReadsDoc,
 	reads,
 } from "@/lib/domain/expression/__tests__/instanceReadsFixture";
+import { slotContext } from "@/lib/domain/expression/context";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type {
 	Expression,
 	ExpressionSlotRef,
@@ -316,8 +318,18 @@ describe("secondary-instance reads in form logic", () => {
 				],
 			},
 		});
-		expect(refusal(`${byId}/*`, VISIT)).toHaveLength(1);
-		expect(refusal(`count(${cases}[* = 'ready'])`, VISIT)).toHaveLength(1);
+		const context = slotContext(doc, VISIT);
+		if (!context) throw new Error("Missing form calculation");
+		for (const value of [selected, enough])
+			expect(
+				checkExpression(parse(value, VISIT), context).errors,
+				value,
+			).toEqual([]);
+		for (const value of [`${byId}/*`, `count(${cases}[* = 'ready'])`])
+			expect(
+				checkExpression(parse(value, VISIT), context).errors,
+				value,
+			).toContainEqual(expect.objectContaining({ code: "row-scope" }));
 		const results =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())]";
 		expect(refusal(`count(${results}/*)`, CHECK_IN)).toHaveLength(1);

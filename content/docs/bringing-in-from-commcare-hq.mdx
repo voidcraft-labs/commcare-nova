@@ -122,6 +122,11 @@ with the same name later leaves the calculation looking across types.
 To compare a case link with a value, the form needs to name the link it
 uses, such as the link to the household.
 
+A calculation can count all the entries loaded for a case with
+`count(*)` inside a case query. This includes system entries such as the
+case name and dates, along with blank values. To count answered questions,
+you can check the values you care about individually.
+
 If a patient has no flag, checking its value can leave a blank value in the
 open form. A later calculation that counts flags can then count that blank.
 Android Preview shows how the form opens the first time. On a phone that

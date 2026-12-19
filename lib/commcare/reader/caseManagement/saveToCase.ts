@@ -4884,6 +4884,7 @@ function matchIndexChecks(
 	guarded: Set<string>,
 ): boolean {
 	if (checks.length === 0) return true;
+	if (checks.length > links.length) return false;
 	chargeWork("visit", links.length);
 	const preferred = links.filter((link) => link.held);
 	if (preferred.length === 0) {
@@ -5901,7 +5902,12 @@ export function readSaveToCaseBlocks(
 				read.lastGuard !== undefined)
 		) {
 			const changes = earlierChanges.get(read.target.caseType) ?? [];
-			changes.push(read);
+			// A check that depends on this type change inherits its operation
+			// condition (caseTargetOrder). Check that branch here and leave
+			// any separate condition on the type leaf intact. The final
+			// comparison still requires the inherited condition on the wire.
+			const { condition: _inherited, ...applied } = read;
+			changes.push(applied);
 			earlierChanges.set(read.target.caseType, changes);
 		}
 		if (read.block.authoredScopeLength !== undefined) {

@@ -1062,6 +1062,104 @@ it.each([
 	},
 );
 
+it("uses the completed household Search for required marks and submitted checks", async () => {
+	const parent = testUuid("households");
+	const child = testUuid("members");
+	const id = testUuid("household-cohort");
+	const pilot = eq(
+		term({ kind: "input", searchInputUuid: id, supplier: parent }),
+		literal("Pilot"),
+	);
+	const fields = [
+		simpleSearchInputDef(
+			testUuid("member-name"),
+			"name",
+			"Name",
+			"text",
+			"case_name",
+			{
+				required: { when: pilot, message: "Please add a name." },
+				validation: { rule: pilot, message: "Choose a pilot household." },
+			},
+		),
+	];
+	const doc = buildDoc(
+		{
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{ name: "member", parent_type: "household", properties: [] },
+			],
+			modules: [
+				{
+					uuid: parent,
+					name: "Households",
+					caseType: "household",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...caseListConfig([]),
+						searchInputs: [
+							simpleSearchInputDef(id, "cohort", "Cohort", "text", "case_name"),
+						],
+					},
+					forms: [{ name: "Review household", type: "followup" }],
+				},
+				{
+					uuid: child,
+					name: "Members",
+					caseType: "member",
+					parentCaseModuleUuid: parent,
+					caseListConfig: { ...caseListConfig([]), searchInputs: fields },
+					forms: [{ name: "Review member", type: "followup" }],
+				},
+			],
+		},
+		(doc) => {
+			doc.modules[parent].searchResultsName = "households";
+		},
+	);
+	const session = previewSessionValues(
+		previewAsMe({ id: "worker", name: "Worker" }, doc),
+		webAppsDevice(),
+	);
+	const value = new Map([["name", "Anne"]]);
+	const onSubmit = vi.fn();
+	const onChange = vi.fn();
+	const view = (cohort: string) => (
+		<SearchInputForm
+			searchInputs={fields}
+			caseType={doc.caseTypes?.[1]}
+			session={session}
+			environment={{
+				doc,
+				moduleUuid: child,
+				earlierSearchAnswers: new Map([[parent, { cohort }]]),
+			}}
+			platformRules={WEB_APPS_RULES}
+			value={value}
+			onChange={onChange}
+			onSubmit={onSubmit}
+		/>
+	);
+	const { rerender, unmount } = render(view("Regular"), {
+		wrapper: BuilderSessionProvider,
+	});
+	const press = () =>
+		fireEvent.click(screen.getByRole("button", { name: "Search" }));
+	try {
+		expect(screen.queryByText("Required.")).toBeNull();
+		press();
+		await screen.findByText("Choose a pilot household.");
+		expect(onSubmit).not.toHaveBeenCalled();
+		rerender(view("Pilot"));
+		await screen.findByText("Required.");
+		press();
+		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(value));
+		expect(onSubmit).toHaveBeenCalledOnce();
+	} finally {
+		unmount();
+	}
+});
+
 it.each(["field", "collection"] as const)(
 	"rechecks the opening when an earlier Search changes a choice drawn from its %s",
 	async (source) => {

@@ -9,6 +9,9 @@ from dataclasses import replace
 from proof.checks.xpath_tree import same
 from proof.editors import pages
 from proof.hq import operations
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases.lookups import make_tables
+from proof.matrix.bases.search import DISTRICTS
 from proof.observe import casedata
 
 
@@ -34,15 +37,29 @@ def records(document):
     return replace(database, cases=(parent, *children))
 
 
+def settings(config):
+    return replace(config, privileges=config.privileges | {"LOOKUP_TABLES"},
+                   flags=config.flags | {"CASE_SEARCH_ADVANCED"})
+
+
 def configure(project, slot):
     from corehq.apps.app_manager.models.base import Assertion
-    from corehq.apps.app_manager.models.case_search import DefaultCaseSearchProperty
+    from corehq.apps.app_manager.models.case_search import CaseSearchProperty, DefaultCaseSearchProperty, Itemset
 
     app = operations.held_app(project.unit, project.app_id)
     child, parent = [menu.search_config for menu in app.modules]
     assert (child.instance_name, parent.instance_name) == ("MemberLookup", "FamilyLookup")
     [prompt] = child.properties
     assert prompt.name == parent.properties[0].name == "first_name"
+    if slot in ("all", "choices"):
+        # HQ requires the table in the editor. The worker's options come
+        # from the parent's submitted answers, which have different keys.
+        author = Authoring(project.unit, {}, project.document.id, operation=project.unit.operation)
+        make_tables(author, [DISTRICTS])
+        child.properties.append(CaseSearchProperty(
+            name="household", label={"en": "Household"}, input_="select1", exclude=True,
+            itemset=Itemset(instance_id="item-list:districts", nodeset=ANSWER, label="@name", value=".", sort="."),
+        ))
     if slot in ("all", "required"):
         prompt.required = Assertion(test=NORTH, text={"en": MESSAGE})
     if slot in ("all", "validation", "started"):
@@ -61,7 +78,10 @@ def save(project, driver, slot, stage):
     app = operations.held_app(project.unit, project.app_id)
     child, parent = [menu.search_config for menu in app.modules]
     assert (child.instance_name, parent.instance_name) == ("MemberLookup", "FamilyLookup")
-    [prompt] = child.properties
+    prompt, *choices = child.properties
+    if slot in ("all", "choices"):
+        [choice] = choices
+        assert choice.itemset.instance_id == "item-list:districts" and same(choice.itemset.nodeset, ANSWER)
     if slot in ("all", "required"):
         assert prompt.required.text["en"] == MESSAGE and FAMILY in prompt.required.test
     if slot in ("all", "validation", "started"):

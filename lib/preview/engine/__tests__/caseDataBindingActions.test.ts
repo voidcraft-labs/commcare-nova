@@ -38,6 +38,7 @@ import {
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import type { Expression } from "@/lib/domain/expression";
 import {
+	and,
 	between,
 	count,
 	dateAdd,
@@ -70,6 +71,7 @@ import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import {
 	androidDevice,
+	WEB_APPS_RULES,
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
@@ -104,6 +106,7 @@ import {
 	evaluateSearchCsqlRuntime,
 	searchCsqlRejected,
 } from "../searchCsqlRuntime";
+import { manualSearchSubmission } from "../searchInputValidation";
 import { type ServerSearchWorld, serverRecordsRead } from "../serverSearchRead";
 
 type CaseQuery = CaseStore["query"];
@@ -3020,6 +3023,175 @@ describe("loadCasesAction", () => {
 		} finally {
 			reported.mockRestore();
 		}
+	});
+
+	it("keeps a child Search's device checks and rechecks independent answers when opening Results", async () => {
+		const parent = testUuid("cohort-search");
+		const child = testUuid("member-search");
+		const cohort = testUuid("cohort");
+		const phone = testUuid("member-phone");
+		const previous = term({
+			kind: "input",
+			searchInputUuid: cohort,
+			supplier: parent,
+		});
+		const pilot = eq(previous, literal("Pilot"));
+		const childList = {
+			...caseListConfig([{ field: "case_name", header: "Patient" }]),
+			searchInputs: [
+				simpleSearchInputDef(phone, "phone", "Phone", "text", "phone", {
+					required: { when: pilot, message: "Enter the phone number." },
+					validation: {
+						rule: and(not(eq(input(phone), literal("blocked"))), pilot),
+						message: "Choose another number.",
+					},
+				}),
+				simpleSearchInputDef(
+					testUuid("member-name"),
+					"name",
+					"Name",
+					"text",
+					"case_name",
+					{
+						validation: { rule: pilot },
+					},
+				),
+			],
+		};
+		const built = buildDoc({
+			appId: APP_ID,
+			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{
+					name: "patient",
+					parent_type: "household",
+					properties: [{ name: "phone", label: "Phone" }],
+				},
+			],
+			modules: [
+				{
+					uuid: parent,
+					name: "Households",
+					caseType: "household",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Household" }]),
+						searchInputs: [
+							simpleSearchInputDef(
+								cohort,
+								"cohort",
+								"Cohort",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Review household",
+							type: "followup",
+							fields: [f({ kind: "text", id: "note", label: "Note" })],
+						},
+					],
+				},
+				{
+					uuid: child,
+					name: "Patients",
+					caseType: "patient",
+					parentCaseModuleUuid: parent,
+					caseSearchConfig: {},
+					caseListConfig: childList,
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "text", id: "note", label: "Note" })],
+						},
+					],
+				},
+			],
+		});
+		const doc = assertAdmittedPreviewDoc(
+			editDoc(built, (draft) => {
+				draft.modules[parent].searchResultsName = "cohort_results";
+			}),
+		);
+		const device = webAppsDevice();
+		const submit = (previousAnswer?: string) =>
+			manualSearchSubmission(
+				WEB_APPS_RULES,
+				childList,
+				"patient",
+				new Map([
+					["phone", "555"],
+					["name", "Ada"],
+				]),
+				undefined,
+				{
+					doc,
+					moduleUuid: child,
+					earlierSearchAnswers:
+						previousAnswer === undefined
+							? undefined
+							: new Map([[parent, { cohort: previousAnswer }]]),
+				},
+				{},
+			);
+		// Only the Results replay may defer this check. A missing earlier
+		// query on the device itself is still an evaluation failure.
+		await expect(submit()).rejects.toMatchObject({
+			missingInstance: true,
+			missedIn: "search-input:results:cohort_results",
+		});
+		expect((await submit("Other")).errors.get("phone")).toBe(
+			"Choose another number.",
+		);
+		const submitted = await submit("Pilot");
+		expect(submitted.errors.size).toBe(0);
+
+		const { getSession } = await import("@/lib/auth-utils");
+		const { withProjectContext } = await import("@/lib/case-store");
+		const { loadCasesAction } = await import("../caseDataBinding");
+		const querySearchResults = emptySearchResults();
+		const results = (inputValues: Record<string, string>) => {
+			vi.mocked(getSession).mockResolvedValueOnce({
+				user: { id: OWNER_A },
+				session: { id: "preview-session" },
+			} as unknown as Awaited<ReturnType<typeof getSession>>);
+			vi.mocked(withProjectContext).mockResolvedValueOnce(
+				actionStore({ query: appCaseQuery(), querySearchResults }),
+			);
+			return loadCasesAction({
+				appId: APP_ID,
+				caseType: "patient",
+				moduleUuid: child,
+				device,
+				blueprint: doc,
+				caseListConfig: childList,
+				inputValues,
+				chosenCaseIds: { [parent]: "household-1" },
+			});
+		};
+		const posted = Object.fromEntries(submitted.values);
+		expect(await results(posted)).toMatchObject({
+			kind: "empty",
+			searchMatchCount: 0,
+		});
+		// A retained submission can be rechecked against edited settings.
+		// A short-circuit failure and a generated quote guard still apply.
+		expect(await results({ ...posted, phone: "blocked" })).toMatchObject({
+			kind: "invalid-search",
+			message: "Choose another number.",
+			repair: "inputs",
+		});
+		expect(
+			await results({ ...posted, name: `O'Brien said "hello"` }),
+		).toMatchObject({
+			kind: "invalid-search",
+			repair: "inputs",
+		});
+		expect(querySearchResults).toHaveBeenCalledTimes(1);
 	});
 
 	it("rejects an invalid calendar quantity before querying cases", async () => {

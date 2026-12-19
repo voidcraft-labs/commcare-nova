@@ -79,6 +79,7 @@ export type SlotName = SlotContextRef["slot"];
  * for INERT, `refuse` for HELD-NEW and REFUSED.
  */
 export const EXPRESSION_CLAIMS = defineClaims("expressions", {
+	earlierSearchAnswers: take("case-search/earlier-search-answers", null),
 	webCasePropertyRead: take(
 		"expressions-and-data/web-apps-case-property-read",
 		null,
