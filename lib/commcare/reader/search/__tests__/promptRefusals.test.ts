@@ -42,6 +42,7 @@ import {
 	searchAddressReceiverSchema,
 } from "@/lib/domain/modules";
 import { unavailableUses } from "@/lib/domain/platformUses";
+import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import { resolveSearchInputChoices } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { lookupWireNaming } from "../../../lookup/naming";
 import { searchAddressReceiverCompatibility } from "../../../validator/rules/case-list/searchAddressReceiverCompatibility";
@@ -91,7 +92,7 @@ const itemset = (instance: string, nodeset: string, label = "name") => ({
 	nodeset,
 	label,
 	value: "code",
-	sort: "",
+	sort: "code",
 });
 
 const TABLE = itemset("item-list:t", "instance('item-list:t')/t_list/t");
@@ -1031,7 +1032,11 @@ it("keeps the findings for stale Search references when switching the source to 
 			"search",
 			"phone",
 		],
-		["unrecognized", "search", "schema:DefaultCaseSearchProperty.defaultValue"],
+		[
+			`${S}xpath-query-condition-nova-s-checker-refuses`,
+			"search",
+			"_xpath_query",
+		],
 		[
 			`${S}required-or-validation-test-outside-what-nova-types`,
 			"search",
@@ -1164,7 +1169,7 @@ const CASES: readonly Case[] = [
 		],
 	},
 	{
-		title: "a field whose choices read other than a table's item list",
+		title: "case choices whose editor source is blank",
 		edit: (body) => {
 			const prompt = first(body);
 			prompt.input_ = "select1";
@@ -1182,14 +1187,14 @@ const CASES: readonly Case[] = [
 		],
 	},
 	{
-		title: "a field whose choices read below a table's items",
+		title: "a field whose choice binding has no sort for the editor",
 		edit: (body) => {
 			const prompt = first(body);
 			prompt.input_ = "select1";
-			prompt.itemset = itemset(
-				"item-list:t",
-				"instance('item-list:t')/t_list/t/code",
-			);
+			prompt.itemset = {
+				...itemset("item-list:t", "instance('item-list:t')/t_list/t/code"),
+				sort: "",
+			};
 		},
 		findings: [
 			[
@@ -3256,7 +3261,9 @@ describe("a Search field Nova cannot hold", () => {
 				};
 				const rule = promptsOf(body)[1].required as JsonObject;
 				rule.test = `${rule.test} or "${hint}" = "plain"`;
-				const input = withTable(await inputFor(body));
+				const input = withTable(
+					await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+				);
 				const outcome = readHqApp({
 					...input,
 					lookup: {
@@ -3265,14 +3272,88 @@ describe("a Search field Nova cannot hold", () => {
 					},
 				});
 				expect(outcome.defects).toEqual([]);
-				expect(outcome.kind).toBe("account");
-				if (outcome.kind !== "account")
-					throw new Error("missing source rule refusal");
-				expect(outcome.findings.map((x) => x.code)).toEqual([
-					found
-						? "case-search/required-or-validation-test-outside-what-nova-types"
-						: "expressions-and-data/lookup-table-instance-undiscovered-in-suite",
-				]);
+				if (found) {
+					if (outcome.kind !== "read")
+						throw new Error(JSON.stringify(outcome.findings));
+					const { doc } = outcome.draft;
+					const condition =
+						doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[1];
+					expect(condition).toMatchObject({
+						required: {
+							when: {
+								kind: "or",
+								clauses: expect.arrayContaining([
+									expect.objectContaining({
+										kind: "eq",
+										left: {
+											kind: "term",
+											term: { kind: "literal", value: hint },
+										},
+									}),
+								]),
+							},
+						},
+					});
+				} else {
+					if (outcome.kind !== "account")
+						throw new Error("missing source rule refusal");
+					expect(outcome.findings.map((x) => x.code)).toEqual([
+						"expressions-and-data/lookup-table-instance-undiscovered-in-suite",
+					]);
+				}
+			},
+		);
+
+		it.each(["required", "validation"])(
+			"keeps a table read used only in a %s test across publish",
+			async (slot) => {
+				const body = exportedBody(PROMPTS);
+				const search = promptsOf(body)[1];
+				const test = "count(instance('item-list:t')/t_list/t) > 0";
+				const assertion = { test, text: { en: "Choose a code" } };
+				if (slot === "required") search.required = assertion;
+				else search.validations = [assertion];
+				const read = async (source: JsonObject) => {
+					const told = withTable(
+						await inputFor(source, { recordDialect: recordDialectRoundTrip }),
+					);
+					const outcome = readHqApp({
+						...told,
+						lookup: {
+							...told.lookup,
+							definitions: new Map([[TABLE_T.id, TABLE_T]]),
+						},
+					});
+					expect(outcome.defects).toEqual([]);
+					if (outcome.kind !== "read")
+						throw new Error(JSON.stringify(outcome.findings));
+					const { doc } = outcome.draft;
+					const input =
+						doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[1];
+					expect(input).toMatchObject({
+						[slot]: {
+							message: assertion.text.en,
+							[slot === "required" ? "when" : "rule"]: {
+								kind: "gt",
+								left: {
+									kind: "count",
+									via: { kind: "table-rows", tableId: TABLE_T.id },
+								},
+							},
+						},
+					});
+					return doc;
+				};
+				const published = exportedBody(await read(body), {
+					expand: { lookupNaming: lookupWireNaming([TABLE_T]) },
+				});
+				const prompt = promptsOf(published)[1];
+				expect(
+					slot === "required"
+						? prompt.required
+						: (prompt.validations as JsonObject[])[0],
+				).toMatchObject(assertion);
+				await read(published);
 			},
 		);
 
@@ -3421,7 +3502,9 @@ describe("a Search field Nova cannot hold", () => {
 			overTable(body);
 			first(body).itemset = { ...TABLE, label: "code", sort: "code" };
 			edit(body);
-			const told = withTable(await inputFor(body));
+			const told = withTable(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			);
 			const outcome = readHqApp({
 				...told,
 				lookup: {
@@ -3439,6 +3522,189 @@ describe("a Search field Nova cannot hold", () => {
 				),
 			};
 		};
+		const missingBinding = `${S}itemset-nodeset-other-than-a-table-s-item-list`;
+		const groups = {
+			nodeset: "instance('groups')/groups/group",
+			label: "name",
+			value: "@id",
+			sort: "name",
+		};
+		it("names a missing set of choices at the Search field", async () => {
+			const findings = await account((body) => {
+				first(body).input_ = "select1";
+				delete first(body).itemset;
+			});
+			expect(findings).toEqual([[missingBinding, "search", "case_name"]]);
+		});
+		it("hands an untold editor table to Project data even for worker groups", async () => {
+			const body = exportedBody(PROMPTS);
+			overTable(body);
+			first(body).itemset = { ...groups, instance_id: "item-list:t" };
+			const outcome = readHqApp(await inputFor(body));
+			expect(outcome.defects).toEqual([]);
+			expect(outcome.kind).toBe("read");
+			expect(
+				outcome.claims.handOffs
+					.filter(({ key }) => key.startsWith("schema:Itemset."))
+					.map(({ to, subject, key }) => [to, subject, key]),
+			).toEqual(
+				["instance_id", "nodeset", "label", "value", "sort"].map((part) => [
+					"lookup-table-read",
+					"t",
+					`schema:Itemset.${part}`,
+				]),
+			);
+		});
+		it.each([
+			["select1", "group"],
+			["select", "group"],
+			["checkbox", "group"],
+			["select1", "*"],
+		])(
+			"keeps a %s over each worker's groups (%s) only with an editor table",
+			async (widget, row) => {
+				const edit = (body: JsonObject, known: boolean) => {
+					first(body).input_ = widget;
+					first(body).itemset = {
+						...groups,
+						nodeset: `instance('groups')/groups/${row}`,
+						...(known && { instance_id: "item-list:t" }),
+					};
+				};
+				expect(await account((body) => edit(body, false))).toEqual([
+					[missingBinding, "search", "case_name"],
+				]);
+				const { doc, respelled } = await readTold((body) => edit(body, true));
+				expect(respelled).not.toContainEqual(
+					expect.arrayContaining([INSTANCE]),
+				);
+				const moduleUuid = doc.moduleOrder[0];
+				const field = doc.modules[moduleUuid].caseListConfig?.searchInputs[0];
+				if (field === undefined || !isSelectSearchInput(field))
+					throw new Error("The worker's choice is missing.");
+				expect(field.options).toMatchObject({
+					kind: "query",
+					tableId: TABLE_T.id,
+					rows: {
+						kind: "worker-groups",
+						...(row === "*" && { anyChildRow: true }),
+						where: [],
+					},
+				});
+				const choices = (
+					workerGroups: { id: string; name: string; details: [] }[],
+					prompt = field,
+				) =>
+					resolveSearchInputChoices(
+						prompt,
+						{
+							context: {
+								userid: "worker-id",
+								username: "builder",
+								drift: "0",
+								appversion: "24",
+								deviceid: "device",
+							},
+							user: {},
+							userPropertySlugs: {},
+						},
+						{
+							doc,
+							moduleUuid,
+							caseDatabase: { rows: [], indices: [], workerGroups },
+						},
+					);
+				expect(
+					choices([
+						{ id: "a", name: "West", details: [] },
+						{ id: "b", name: "East", details: [] },
+					]),
+				).toMatchObject([
+					{ label: "East", value: "b" },
+					{ label: "West", value: "a" },
+				]);
+				// Core rejects a path with no child in the fixture. A valid
+				// path whose filter narrows to zero rows is a different case.
+				expect(readPreviewScreen(() => choices([]))).toMatchObject({
+					kind: "refused",
+					refusal: { reason: { kind: "empty-instance", instanceId: "groups" } },
+				});
+				if (
+					field.options.kind !== "query" ||
+					field.options.rows.kind !== "worker-groups"
+				)
+					throw new Error("Missing group query.");
+				expect(
+					choices([{ id: "a", name: "West", details: [] }], {
+						...field,
+						options: {
+							...field.options,
+							rows: { ...field.options.rows, where: [{ kind: "match-none" }] },
+						},
+					}),
+				).toEqual([]);
+			},
+		);
+		it("does not infer the editor table from a predicate or projection", async () => {
+			const findings = await account((body) => {
+				overTable(body);
+				first(body).itemset = {
+					...groups,
+					nodeset: `${groups.nodeset}[count(${TABLE.nodeset}) > 0]`,
+					sort: `${TABLE.nodeset}[1]/code`,
+				};
+			});
+			expect(findings).toEqual([[missingBinding, "search", "case_name"]]);
+		});
+		it.each(["nodeset", "label", "value", "sort"])(
+			"does not invent a missing %s on ordinary table choices",
+			async (key) => {
+				const findings = await account((body) => {
+					overTable(body);
+					const binding: JsonObject = { ...TABLE };
+					delete binding[key];
+					first(body).itemset = binding;
+				});
+				expect(findings).toEqual([[missingBinding, "search", "case_name"]]);
+			},
+		);
+		it.each([
+			["instance('item-list:t')/t_list/*", "code"],
+			["instance('item-list:t')/t_list/t/code", "."],
+		])(
+			"recovers the editor table from %s and keeps the worker paths",
+			async (nodeset, path) => {
+				const read = (instance: string | undefined) =>
+					readTold((body) => {
+						first(body).itemset = {
+							nodeset,
+							label: path,
+							value: path,
+							sort: path,
+							...(instance !== undefined && { instance_id: instance }),
+						};
+					});
+				const named = await read("item-list:t");
+				const { doc } = named;
+				expect(
+					doc.modules[doc.moduleOrder[0]].caseListConfig?.searchInputs[0],
+				).toMatchObject({
+					options: { kind: "query", tableId: TABLE_T.id },
+				});
+				expect(named.respelled).not.toContainEqual(
+					expect.arrayContaining([INSTANCE]),
+				);
+				for (const instance of [undefined, ""]) {
+					const recovered = await read(instance);
+					expect(recovered.doc).toEqual(named.doc);
+					expect(recovered.respelled).toContainEqual([
+						INSTANCE,
+						"/modules/0/search_config/properties/0/itemset/instance_id",
+						"list-settings-respelled",
+					]);
+				}
+			},
+		);
 		it.each([
 			[
 				"names no instance",

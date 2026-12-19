@@ -25,6 +25,7 @@ import {
 	type CaseOperation,
 	type CaseOperationLink,
 	linkRequiresTypeGuard,
+	savedLinkLookupType,
 } from "./forms";
 import { formRouteUuids, menuFormUuidsOf } from "./listedForms";
 import { moduleIsCaseFirst } from "./menuForms";
@@ -45,7 +46,7 @@ export function caseLinkUsesLookup(
 	link: CaseOperationLink,
 ): boolean {
 	return (
-		link.nativeIndex === "lookup" ||
+		savedLinkLookupType(link) !== undefined ||
 		(operation.action === "own" &&
 			linkRequiresTypeGuard(link) &&
 			formSelectsSeveralCases(doc, formUuid))
@@ -255,8 +256,8 @@ function sharedBindInput(value: ExpressionNode): boolean {
 }
 
 /** One required match protects every copy of that selector in the block,
- * whichever name the reader assigned the check to. A saved lookup always
- * tests its label. A guarded link can test an earlier type after a retype. */
+ * whichever name the reader assigned the check to. A saved lookup may
+ * test a different type from its label, as can a retyped guarded link. */
 function lookupHasGuard(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -278,7 +279,10 @@ function lookupHasGuard(
 		opening ??= caseOperationExpressionSnapshotTypes(doc, formUuid).get(
 			operation.uuid,
 		)?.links;
-		if ((opening?.get(index) ?? other.targetType) === link.targetType)
+		if (
+			(opening?.get(index) ?? other.targetType) ===
+			(savedLinkLookupType(link) ?? link.targetType)
+		)
 			return true;
 	}
 	return false;

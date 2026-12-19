@@ -3242,6 +3242,22 @@
 			}
 		],
 		[
+			"search-answer-name",
+			{
+				"minArgs": 0,
+				"maxArgs": 0,
+				"argumentStep": null
+			}
+		],
+		[
+			"search-answers",
+			{
+				"minArgs": 0,
+				"maxArgs": -1,
+				"argumentStep": null
+			}
+		],
+		[
 			"search-count-compare",
 			{
 				"minArgs": 4,

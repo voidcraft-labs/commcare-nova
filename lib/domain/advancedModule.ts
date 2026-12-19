@@ -438,7 +438,7 @@ function linkFactsFrom(
 				}
 				const byTarget = new Map<string, string[]>();
 				for (const link of operation.links ?? []) {
-					if (link.target === null) continue;
+					if (link.target === null || link.targetType === "") continue;
 					const pair = pairOf(pairKey(childType, link.targetType));
 					if (
 						link.relationship === "child" &&
@@ -597,6 +597,7 @@ const stableTargetsOf = documentAnswerBy(
 				const previous = targets.get(link.identifier);
 				if (previous === null) continue;
 				const unstable =
+					link.targetType === "" ||
 					(previous !== undefined && previous !== link.targetType) ||
 					caseLinkCanClear(doc, formUuid, operation, link);
 				targets.set(link.identifier, unstable ? null : link.targetType);

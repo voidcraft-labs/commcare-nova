@@ -138,6 +138,8 @@ export const QUERY_FUNCTIONS: ReadonlyMap<string, FunctionArity> = new Map([
 		"worker-record": [1, 1],
 		"device-records": [0, -1],
 		"device-context-values": [0, -1],
+		"search-answers": [0, -1],
+		"search-answer-name": [0, 0],
 		"choice-value": [0, 0],
 		"search-results": [1, -1],
 		"search-result-at": [2, -1],

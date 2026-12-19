@@ -17,6 +17,7 @@ import type {
 import { caseContextLine } from "@/lib/domain/caseFormContext";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
+import { eq, literal, prop, term } from "@/lib/domain/expression";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
@@ -28,8 +29,10 @@ import { produce } from "@/lib/domain/produce";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import {
 	canonicalSearchAnswerColumn,
+	readsSearchInstance,
 	resolveSearchResultDetailRoute,
 	searchResultCalculationCanRun,
+	searchResultPlacement,
 } from "@/lib/domain/searchResultDetail";
 import { searchResultPlacementCheck } from "@/lib/domain/searchResultPlacements";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
@@ -49,8 +52,8 @@ import {
 	deviceLookupResultFormulaWire,
 } from "../../suite/case-list/deviceLookup";
 import {
-	inlineResultPropertyColumnSupported,
 	inlineResultPropertyPlacementsSupported,
+	inlineResultPropertyReading,
 } from "../../suite/case-list/inlineResultPropertyPlacements";
 import { hqMappingKeyIsExpression } from "../../suite/case-list/keyVariable";
 import {
@@ -63,7 +66,6 @@ import { serializeWire } from "../../xpath/wire/serialize";
 import { withCandidate } from "../candidate";
 import type { DraftApp, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
-import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { levelControl, type PrintLevel } from "../expressions/printLevel";
 import { sameSlotText } from "../expressions/readExpression";
 import { detailSourceSpans } from "../fixtureRows";
@@ -1534,13 +1536,18 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			missingExpandedQuery,
 		);
 		const movedAnswers = settleSearchAnswerColumns(ctx, module.uuid);
+		ctx.doc = settleInlineResultPropertyColumns(
+			ctx.doc,
+			module.uuid,
+			reading,
+			placementAvailable,
+		);
 		const columns = new Map<string, Column>(
 			ctx.doc.modules[module.uuid]?.caseListConfig?.columns.map((column) => [
 				column.uuid,
 				column,
 			]),
 		);
-		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading, columns);
 		const separate = { short: new Set<number>(), long: new Set<number>() };
 		const route = menuWithInheritedCaseSettings(ctx.doc, module.uuid);
 		// Evaluate the source before any first-publish rewrite. HQ joins
@@ -1569,18 +1576,20 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 						missingExpandedQuery &&
 						expandedColumnReadsSearch(column)));
 			if (!joined.resultSources) {
-				if (column?.kind !== "calculated") continue;
+				if (column?.kind !== "calculated" || column.inlineResultProperty)
+					continue;
 				for (const screen of ["short", "long"] as const) {
 					const position = joined[screen];
 					if (position === undefined || !missingQuery(screen)) continue;
 					const site = reading[screen];
 					ctx.accounting.findingAt(
-						EXPRESSION_CLAIMS[
-							"usexpathexpression-field-xpath-outside-valueexpression"
-						],
+						COLUMN_CLAIMS.missingQuery,
 						site.place,
 						`${site.pointer}/columns/${position}/field`,
-						{ reason: "search-result-calculation-placement" },
+						{
+							name: column.header,
+							reason: "search-result-calculation-placement",
+						},
 					);
 				}
 				continue;
@@ -1593,14 +1602,30 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 					ctx.pending.outcome(ordinary).expression === undefined)
 			)
 				continue;
+			const calculation =
+				column?.kind === "calculated" && column.searchResultCalculation
+					? column
+					: undefined;
+			const placement =
+				route && calculation && searchResultPlacement(route, calculation);
 			const unavailable =
-				route &&
-				column?.kind === "calculated" &&
-				column.searchResultCalculation &&
-				!searchResultCalculationCanRun(route, column);
+				placement &&
+				calculation &&
+				!searchResultCalculationCanRun(placement, calculation);
+			// An unsupported layout is not evidence of a missing instance.
+			// On a local list Core selects the Results arm. A fixed test
+			// inside that arm can still keep the read unreachable.
+			const skipsQuery =
+				placement?.resultRoute === "may-skip-search" &&
+				readsSearchInstance(tree);
 			function claim(site: JsonCursor) {
 				const screen = site.place.kind === "case-detail" ? "long" : "short";
-				if (unavailable || missingQuery(screen))
+				if (skipsQuery || missingQuery(screen))
+					site.refuse("field", COLUMN_CLAIMS.missingQuery, {
+						name: column?.header,
+						reason: "search-result-calculation-placement",
+					});
+				else if (unavailable)
 					site.refuse("field", COLUMN_CLAIMS.unavailableCalculation, {
 						reason: "search-result-calculation-placement",
 					});
@@ -1679,39 +1704,90 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 }
 
 /** Short includes this native calculation only where the bound case
- * catalog and all entries agree on the exact text row that supplies it. */
+ * catalog and all entries agree on the primary row that supplies it.
+ * A non-text property needs the actual Results projection. For example,
+ * the device displays the returned spelling of a date. */
 function settleInlineResultPropertyColumns(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	reading: CaseListReading,
-	columns: ReadonlyMap<string, Column>,
-): void {
+	available: ReturnType<typeof searchResultPlacementCheck>,
+): BlueprintDoc {
+	if (
+		!reading.joined.columns.some(
+			({ proposal: { column } }) =>
+				column.kind === "calculated" && column.inlineResultProperty,
+		)
+	)
+		return doc;
 	const module = menuWithInheritedCaseSettings(doc, moduleUuid);
-	if (!module) return;
+	if (!module?.caseListConfig || !module.caseType) return doc;
+	const columns = new Map(
+		module.caseListConfig.columns.map((column) => [column.uuid, column]),
+	);
 	let placements: boolean | undefined;
+	const projections = new Map<Uuid, string>();
 	for (const [index, joined] of reading.joined.columns.entries()) {
 		const proposed = joined.proposal.column;
 		if (proposed.kind !== "calculated" || !proposed.inlineResultProperty)
 			continue;
 		const column = columns.get(reading.uuids[index]);
+		if (column && !available(module, column, undefined, "short")) {
+			joined.proposal.json.refuse("field", COLUMN_CLAIMS.missingQuery, {
+				name: column.header,
+				reason: "search-result-calculation-placement",
+			});
+			continue;
+		}
 		placements ??= inlineResultPropertyPlacementsSupported(doc, module);
-		if (
+		const held =
 			placements &&
 			column?.kind === "calculated" &&
-			inlineResultPropertyColumnSupported(doc, module, column)
-		)
+			inlineResultPropertyReading(doc, module, column);
+		if (
+			held &&
+			column?.kind === "calculated" &&
+			column.expression.kind === "term" &&
+			column.expression.term.kind === "prop"
+		) {
+			if (held === "projection")
+				projections.set(column.uuid, column.expression.term.property);
 			joined.proposal.json.take(
 				"field",
 				COLUMN_CLAIMS.inlineResultOwnProperty,
 				String,
 			).value;
-		else
+		} else
 			joined.proposal.json.refuse(
 				"field",
 				COLUMN_CLAIMS.unavailableCalculation,
 				{ reason: "inline-result-text-placement" },
 			);
 	}
+	if (projections.size === 0) return doc;
+	const type = module.caseType;
+	const id = prop(type, "case_id");
+	return withCandidate(doc, (draft) => {
+		for (const column of draft.modules[moduleUuid]?.caseListConfig?.columns ??
+			[]) {
+			const property = projections.get(column.uuid);
+			if (column.kind !== "calculated" || !property) continue;
+			delete column.inlineResultProperty;
+			column.expression = term(literal(""));
+			column.searchResultCalculation = {
+				searchOnly: true,
+				expression: {
+					kind: "project",
+					of: {
+						kind: "cases",
+						source: "search-results",
+						where: [eq(id, { ...id, listedCase: true })],
+					},
+					value: prop(type, property),
+				},
+			};
+		}
+	});
 }
 
 /**
@@ -1795,14 +1871,17 @@ function settleSearchResultDetailColumns(
 				};
 			}
 		}
+		const missingQuery =
+			column?.kind === "calculated" &&
+			branch &&
+			!("text" in branch) &&
+			((missingExpandedQuery && !("onList" in branch && branch.onList)) ||
+				searchResultPlacement(module, column).resultRoute ===
+					"may-skip-search");
 		if (
 			column?.kind === "calculated" &&
 			branch &&
-			(!missingExpandedQuery ||
-				!expandedColumnReadsSearch({
-					...column,
-					searchResultDetail: branch,
-				})) &&
+			!missingQuery &&
 			resolveSearchResultDetailRoute(module, column, branch)
 		) {
 			joined.proposal.json.take(
@@ -1823,8 +1902,11 @@ function settleSearchResultDetailColumns(
 			// Details above a form without the submitted Search answers.
 			joined.proposal.json.refuse(
 				"field",
-				COLUMN_CLAIMS.unavailableCalculation,
+				missingQuery
+					? COLUMN_CLAIMS.missingQuery
+					: COLUMN_CLAIMS.unavailableCalculation,
 				{
+					name: column?.header,
 					reason: "search-result-calculation-placement",
 				},
 			);

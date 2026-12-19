@@ -562,16 +562,15 @@ def test_worker_choice_projection_belongs_to_its_supplied_row(manifest, source, 
     ("repeat", "uuid()", "/data/q", "household", True, True),
     ("repeat", "concat('nova-case-v1:k:', current()/../../../../q)", "concat(/data/q, '-x')", "household", True, True),
     ("root", "'household-01'", "/data/q", "household", True, True),
-    ("root", "uuid()", "' '", "household", True, False),
-    ("root", "uuid()", "replace('', '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')", "household", True, False),
+    ("root", "uuid()", "' '", "household", True, True),
+    ("root", "uuid()", "replace('', '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')", "household", True, True),
     ("root", "'household-01'", "/data/q", "household", False, False),
     ("root", "'worker-01'", "/data/q", "commcare-user", False, False),
 ])
 def test_a_later_owner_on_any_create(manifest, scope, case_id, calculate, case_type, creates, expected):
     """Contract: ``later_owner_on_create`` decides the condition on a later owner of every Save to Case create,
-    at the root or in each row of a repeat, under any case id, and nothing else: an owner blank on every
-    submission, an update's owner and the worker's record's owner are other entries' uses. The plausible
-    failures: the class held only on Nova's own guarded fresh root create, and a blank owner counted held."""
+    at the root or in each row of a repeat, under any case id. An update's owner and the worker's
+    record's owner have separate entries. An unguarded blank updates the owner too."""
     case = f'<case xmlns="{CASE_NS}" case_id="" date_modified="" user_id="">'
     start = "<create><case_type/><case_name/><owner_id/></create>" if creates else ""
     block = f'<change vellum:role="SaveToCase" vellum:case_type="{case_type}">{case}{start}<update><owner_id/></update></case></change>'
@@ -1862,6 +1861,52 @@ def _detail_module(columns=(), long_columns=(), doc_type="Module", short=None, l
 
 def _column(field="name", fmt="plain", **fields):
     return {"doc_type": "DetailColumn", "field": field, "format": fmt, "header": {"en": field}, **fields}
+
+
+def test_case_row_count_needs_the_direct_children_of_a_case(manifest):
+    def classify(expr, search=()):
+        app = _app([_detail_module(
+            columns=[_column(expr, useXpathExpression=True), _column(expr)],
+            long_columns=[_column(expr, useXpathExpression=True)],
+            search_config={"doc_type": "CaseSearch", "properties": list(search)},
+            short={"doc_type": "Detail", "filter": f"{expr} > 5"},
+            long={"doc_type": "Detail"},
+        )])
+        return {use.where: kind for key in ("schema:Detail.filter", "schema:DetailColumn.field")
+                for use in _app_uses(app, manifest, key) if (kind := classes.case_row_alternatives(use))}
+
+    assert classify("count( * )") == {
+        "/modules/0/case_details/short/columns/0/field": "calculated-lifting-into-value-expression",
+        "/modules/0/case_details/short/filter": "lifts-into-predicate",
+    }
+    assert classify("count(*)", search=[_prompt("phone")]) == {
+        "/modules/0/case_details/short/columns/0/field": "calculated-outside-value-expression",
+        "/modules/0/case_details/short/filter": "outside-predicate",
+    }
+    for expr in ("*", "count(@*)", "count(index/*)", "count(*[1])", "count(child)", "count(*) + 1"):
+        assert not classify(expr), expr
+
+
+def _case_count_shapes():
+    def menu(search):
+        prompts = [_prompt("phone")] if search else []
+        return _app([_detail_module(
+            columns=[_column("count(*)", useXpathExpression=True)],
+            short={"doc_type": "Detail", "filter": "count(*) > 5"},
+            search_config={"doc_type": "CaseSearch", "properties": prompts, "auto_launch": search, "inline_search": search},
+        )])
+
+    return {
+        f"menus-and-case-lists/{entry}": (
+            refused("app", menu(True), key, where),
+            accepted("app", menu(False), key, where),
+        )
+        for entry, key, where in (
+            ("detail-filter-value-outside-predicate", "schema:Detail.filter", "/case_details/short/filter"),
+            ("usexpathexpression-field-xpath-outside-valueexpression", "schema:DetailColumn.field",
+             "/case_details/short/columns/0/field"),
+        )
+    }
 
 
 def _search_module(**config):
@@ -4295,6 +4340,21 @@ def _search_and_menus():
     def search(*modules, **fields):
         return _app(list(modules), **fields)
 
+    def answer_check(verdict, test, *, required=False, **settings):
+        check = {"doc_type": "Assertion", "test": test, "text": {"en": "Choose a village."}}
+        prompt = _prompt("village", **({"required": check} if required else {"validations": [check]}))
+        key = "required" if required else "validations/0"
+        return verdict("app", search(_search_module(properties=[prompt], **settings)),
+                       "schema:Assertion.test", f"{prompts}/{key}/test")
+
+    def answer_filter(verdict, test, **settings):
+        row = _default("_xpath_query", f"""if({test}, "village = 'north'", "village = 'south'")""")
+        return verdict("app", search(_search_module(default_properties=[row], **settings)),
+                       "csql-key:_xpath_query", f"{config}/default_properties/0/property")
+
+    def has_answer(source):
+        return f"count(instance('{source}')/input/field[@name = 'village']) > 0"
+
     def guarded_name_check(checked, pattern, *, text=None, property_name="case_name"):
         fields = "instance('search-input:results')/input/field"
         answer = f"{fields}[@name = 'client_name']"
@@ -4888,6 +4948,24 @@ def _search_and_menus():
               for name, fields in (("1home", {}), ("home", {}), ("été", {}), ("-", {}), ("--x", {}),
                                    ("home.address", {"input_": "select1"}),
                                    ("home.address", {"validations": [{"doc_type": "Assertion", "test": "true()"}]}))),
+        ),
+        "case-search/required-or-validation-test-outside-what-nova-types": (
+            answer_check(refused, has_answer("search-input:results:inline"), required=True),
+            answer_check(refused, has_answer("search-input:results"), inline_search=True, auto_launch=True),
+            answer_check(accepted, has_answer("search-input:results:inline"), inline_search=True, auto_launch=True),
+            answer_check(accepted, has_answer("search-input:results:visits"),
+                         inline_search=True, auto_launch=True, instance_name="visits"),
+            answer_check(accepted, has_answer("search-input")),
+            answer_check(accepted, "count(instance('item-list:districts')/districts_list/districts) > 0", required=True),
+            answer_check(accepted, "join(' ', ., 'district') = 'north district'"),
+        ),
+        "case-search/xpath-query-condition-nova-s-checker-refuses": (
+            answer_filter(refused, has_answer("search-input:results:inline")),
+            answer_filter(refused, has_answer("search-input:results"), inline_search=True, auto_launch=True),
+            answer_filter(accepted, has_answer("search-input:results")),
+            answer_filter(accepted, has_answer("search-input")),
+            answer_filter(accepted, "regex(instance('commcaresession')/session/context/username, '')"),
+            answer_filter(accepted, """\"instance('search-input:results:inline')\" = 'label'"""),
         ),
         "case-search/appearance-address-with-required-or-validations": (
             refused(
@@ -7721,6 +7799,13 @@ def _save_to_case_effects():
     create = "<create><owner_id/></create>"
     case_type = "vellum-markup:model/instance//*@vellum:case_type"
     owner_type_path = "{http://example.org/t}op[1]/@vellum:case_type"
+    extra = _form(
+        data=(f'<op vellum:role="SaveToCase" vellum:case_type="patient"><case xmlns="{CASE_NS}">'
+              '<create><case_name/></create><update><note/></update><note/></case></op><name/>'),
+        model=('<bind nodeset="/data/op/case/create/case_name" calculate="/data/name" required="true()"/>'
+               '<bind nodeset="/data/name" type="xsd:string" required="true()"/>'),
+        body='<input ref="/data/name"/>',
+    )
 
     def with_link(name, actions):
         return _form(
@@ -7751,6 +7836,14 @@ def _save_to_case_effects():
         )
 
     return {
+        "questions/savetocase-child-lost-on-editor-save": (
+            refused("form", extra, "xform:model/instance//*", f"{{{CASE_NS}}}case[1]/{{{CASE_NS}}}note[1]"),
+            accepted("form", extra, "xform:model/instance//*", f"{{{CASE_NS}}}update[1]/{{{CASE_NS}}}note[1]"),
+        ),
+        "questions/savetocase-block-outside-nova-s-own-block-shape": (
+            refused("form", extra, "xform:model/bind@required", "bind[1]/@required"),
+            accepted("form", extra, "xform:model/bind@required", "bind[2]/@required"),
+        ),
         "questions/savetocase-reaches-registration-case-before-managed-create": (
             refused("app", registration(registration_target), ROLE, role),
             accepted("app", registration("'previously-created'"), ROLE, role),
@@ -11467,14 +11560,16 @@ def _android_callout_shapes():
     ("long", True, True, False),
     ("short", True, False, False),
 ])
-def test_inline_result_own_text_property_positive_classifier(manifest, position, inline, own_id, expected):
+@pytest.mark.parametrize("sorted_column", [False, True])
+def test_inline_result_own_text_property_positive_classifier(manifest, position, inline, own_id, expected, sorted_column):
     identity = "current()/@case_id" if own_id else "@case_id"
     source = ("instance('results:inline')/results/case[not(commcare_is_related_case = true())]"
               f"[@case_id = {identity}]/village")
     menu = _search_module(auto_launch=True, inline_search=inline, properties=[_prompt("village")])
     menu["case_details"] = {
         "doc_type": "DetailPair",
-        position: {"doc_type": "Detail", "columns": [_column(source, useXpathExpression=True)]},
+        position: {"doc_type": "Detail", "columns": [_column(source, useXpathExpression=True)],
+                   "sort_elements": [{"doc_type": "SortElement", "field": "_cc_calculated_0"}] if sorted_column else []},
     }
     field, = _app_uses(_app([menu]), manifest, "schema:DetailColumn.field")
     assert classes.inline_search_result_own_text_property(field, manifest) is expected
@@ -11682,12 +11777,10 @@ def test_standalone_returned_case_calculation():
     assert decisions(label, f"concat('Found: ', {choice})") == expected
     assert decisions("concat('V', string(if(case_name = 'Bea', '02', 2)))", f"string({choice})") == expected
     inferred = "concat('Total: ', if(case_name = 'Ada', previous_count, 7) + 1)"
-    assert decisions(inferred, f"string({choice})") == [(long, search, manifest_usage.HELD)]
+    assert decisions(inferred, f"string({choice})") == expected
     operand = "if(case_name = 'Ada', 2, 'pending')"
     for formula in ("concat('Total: ', {} + 1)", "if(string({}) = '2', 'yes', 'no')"):
-        assert decisions(formula.format(operand), formula.format(choice)) == [
-            (short, refused, manifest_usage.HELD_NEW),
-        ]
+        assert decisions(formula.format(operand), formula.format(choice)) == expected
 
 
 def test_returned_case_calculation_requires_available_results(manifest):
@@ -11722,8 +11815,9 @@ def test_returned_case_calculation_requires_available_results(manifest):
         assert decision(invalid) == (False, None), invalid
     assert decision("case_name", local=count) == (False, None)
     menu["search_config"]["search_button_display_condition"] = "1 = 0"
-    assert decision(count) == (False, "calculated-outside-value-expression")
+    assert decision(count) == (False, "search-calculation-without-query")
     assert decision(f"if(false(), {count}, case_name)") == (True, None)
+    assert decision(f"if(false(), {count}, case_name)", guarded=False) == (True, None)
     menu["search_config"]["inline_search"] = True
     assert decision(count) == (False, None)
     menu["search_config"] = {"doc_type": "CaseSearch", "auto_launch": True}
@@ -11777,25 +11871,26 @@ def test_returned_case_property_keeps_its_type_in_an_operand(manifest):
         ordinary, result = [one for one in uses.uses if one.key == "schema:DetailColumn.field"]
         return classes.case_row_alternatives(ordinary), classes.search_result_calculation(result, manifest)
 
-    refused = ("calculated-outside-value-expression", False)
     displayed = ("calculated-lifting-into-value-expression", True)
     for conversion, pending in (("string({})", "pending"), ("concat('Status: ', {})", "Status: pending")):
         guard = f"if({conversion} = '{pending}', 'yes', 'no')"
         for declared in ("int", "decimal"):
-            assert decisions("total", declared, "'pending'", guard) == refused
+            assert decisions("total", declared, "'pending'", guard) == displayed
             assert decisions("total", declared, "'pending'", conversion) == displayed
             assert decisions("total", declared, "2", guard) == (None, True)
             assert decisions("total", declared, "./quantity", guard) == (None, True)
         for declared in ("text", "single_select", "multi_select"):
             assert decisions("tags", declared, "'pending'", guard) == (None, True)
-            assert decisions("tags", declared, "2", guard) == refused
-        assert decisions("tags", "multi_select", "code", guard) == refused
+            assert decisions("tags", declared, "2", guard) == displayed
+        assert decisions("tags", "multi_select", "code", guard) == displayed
 
     guard = "if(string({}) = 'pending', 'yes', 'no')"
     for reverse in (False, True):
         assert decisions("total", "int", "''", guard, reverse=reverse) == (None, True)
         assert decisions("total", "int", "''", "{} + 1", reverse=reverse) == (None, True)
-        assert decisions("total", "int", "' '", guard, reverse=reverse) == refused
+        assert decisions("total", "int", "' '", guard, reverse=reverse) == displayed
+        for formula in ("{} + 1", "1 - {}", "{} * 2", "{} div 2", "{} mod 2", "-({})"):
+            assert decisions("total", "int", "'pending'", formula, reverse=reverse) == displayed
         for name, declared, literal in (
             ("seen", "date", "'2024-02-29'"),
             ("seen", "datetime", "'2024-02-29T09:30:00.123Z'"),
@@ -11803,11 +11898,11 @@ def test_returned_case_property_keeps_its_type_in_an_operand(manifest):
         ):
             for formula in (guard, "string({})", "{}"):
                 assert decisions(name, declared, literal, formula, reverse=reverse) == (None, True)
-            assert decisions(name, declared, "'pending'", guard, reverse=reverse) == refused
+            assert decisions(name, declared, "'pending'", guard, reverse=reverse) == displayed
     for clock in ("'9:15'", "'09:15:00'", "'9:15:00.1234'"):
         assert decisions("visit_time", "time", clock, guard) == (None, True)
     for label in ("'10:3'", "'10:30Z'", "string('10:30')"):
-        assert decisions("visit_time", "time", label, guard) == refused
+        assert decisions("visit_time", "time", label, guard) == displayed
         assert decisions("visit_time", "time", label, "string({})") == displayed
     assert decisions("visit_time", "time", "'10:30'", "{} = '09:00'") == (None, True)
     assert decisions("visit_time", "time", "'10:30'", "{} < '09:00'") == (None, False)
@@ -11818,7 +11913,7 @@ def test_returned_case_property_keeps_its_type_in_an_operand(manifest):
         assert decisions("visit_time", "time", "'10:30'", condition) == (None, False)
         assert decisions("visit_time", "time", "'10:30'", condition.replace("{}", "({} = '09:00')")) == (None, True)
     assert decisions("seen", "datetime", "'2024-02-29T09:30:00.1234Z'", guard) == (None, False)
-    assert decisions("seen", "date", "'2024-02-29T09:30:00Z'", guard) == refused
+    assert decisions("seen", "date", "'2024-02-29T09:30:00Z'", guard) == displayed
     nested = "if(case_name = 'Ben', '2024-02-29', '2025-01-02')"
     assert decisions("seen", "date", nested, guard) == (None, False)
     nested = "if(case_name = 'Ben', '09:00', '10:00')"
@@ -11872,18 +11967,20 @@ def test_sorting_a_standalone_search_calculation(manifest, source):
                 for use in _app_uses(app, manifest, "schema:DetailColumn.field") if use.where.endswith("/1/field")}
 
     held = (True, None)
-    refused = (False, "calculated-outside-value-expression")
+    refused = (False, "search-calculation-without-query")
     assert placements() == {"short": held, "long": held}
     pair["short"]["sort_elements"] = [
         {"doc_type": "SortElement", "field": "_cc_calculated_1", "type": "plain", "direction": "descending"},
     ]
-    assert placements() == {"short": refused, "long": refused}
+    assert placements() == {"short": held, "long": held}
     long["field"] = f"count( {source} )"
-    assert placements() == {"short": refused, "long": refused}
+    assert placements() == {"short": held, "long": held}
     long["field"] = f"if(count(current()/../../results) > 0, count({source}), case_name)"
-    assert placements() == {"short": refused, "long": held}
+    assert placements() == {"short": held, "long": held}
     long.update(field=count["field"], header={"en": "Another count"})
-    assert placements() == {"short": refused, "long": held}
+    assert placements() == {"short": held, "long": held}
+    app["modules"][0]["search_config"]["search_button_display_condition"] = "false()"
+    assert placements() == {"short": refused, "long": refused}
 
 
 @pytest.mark.parametrize("kind", ["short", "long"])
@@ -11893,19 +11990,26 @@ def test_search_calculation_checks_the_operands_of_arithmetic(manifest, kind):
     detail = pair.pop("long")
     pair[kind] = detail
     answer = "instance('search-input:results')/input/field[@name = 'village']"
-    for function, numeric in (("string", False), ("count", True)):
+    def recognized(formula):
+        detail["columns"][0]["field"] = formula
+        field, = _app_uses(body, manifest, "schema:DetailColumn.field")
+        return classes.search_result_calculation(field, manifest)
+
+    for function in ("string", "count"):
         choice = f"if(case_name = 'Ada', {function}({answer}), 2)"
-        for formula, held in ((choice, True), (f"{choice} + 1", numeric), (f"1 - {choice}", numeric)):
-            detail["columns"][0]["field"] = formula
-            field, = _app_uses(body, manifest, "schema:DetailColumn.field")
-            assert classes.search_result_calculation(field, manifest) is held, formula
+        for formula in (choice, f"{choice} + 1", f"1 - {choice}", f"-({choice})",
+                        f"concat('Total ', ({choice} * 2) div 3 mod 4)", f"if({choice} + 1 = 2, 'one', 'other')"):
+            assert recognized(formula), formula
+        assert not recognized(f"{choice} + undeclared")
+        assert not recognized(f"{choice} div unknown()")
+        assert not recognized(f"1 - {choice.replace('village', 'unoffered')}")
 
 
 def test_hidden_search_action_decides_the_live_field_and_preserves_the_dead_answer():
     from proof.checks import parity
 
     held = parity.SEARCH_RESULT_CALCULATION
-    unavailable = "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression"
+    unavailable = "menus-and-case-lists/search-calculation-without-query"
     field = "/modules/0/case_details/short/columns/0/field"
     answer = "instance('search-input:results')/input/field[@name = 'village']"
     base = _standalone_result_detail_app("village")
@@ -11928,11 +12032,11 @@ def test_hidden_search_action_decides_the_live_field_and_preserves_the_dead_answ
 
     mixed = f"if(case_name = 'Ada', string({answer}), 2)"
     assert decisions("1 = 1", mixed) == [(field, held, manifest_usage.HELD)]
-    assert decisions("1 = 0", mixed) == [(field, unavailable, manifest_usage.HELD_NEW)]
+    assert decisions("1 = 0", mixed) == [(field, unavailable, manifest_usage.REFUSED)]
     for test in ("abs(2) = 2", "starts-with('Ada', 'Ad')", "contains('Ada', 'd')", "ends-with('Ada', 'a')",
                  "contains(case_name, '')", "ends-with(case_name, '')", "contains(case_name, case_name)",
                  "starts-with(case_name, concat('', ''))", "case_name = case_name", "@case_id = @case_id"):
-        assert decisions("1 = 0", f"if({test}, string({answer}), 2)") == [(field, unavailable, manifest_usage.HELD_NEW)]
+        assert decisions("1 = 0", f"if({test}, string({answer}), 2)") == [(field, unavailable, manifest_usage.REFUSED)]
         assert decisions("1 = 0", f"if({test}, 2, string({answer}))") == [(field, held, manifest_usage.HELD)]
     for test in ("1 = 0", "2 = 0", "not(1 = 1)"):
         assert decisions("1 = 0", f"if({test}, string({answer}), case_name)") == [(field, held, manifest_usage.HELD)]
@@ -11962,7 +12066,7 @@ def test_hidden_search_refuses_prompt_text_but_keeps_fixed_detail_text(manifest,
         assert not classes.standalone_result_detail_text(field, manifest)
         assert not classes.standalone_result_detail_without_prompt(field, manifest)
         assert not classes.search_result_calculation(field, manifest)
-        assert classes.case_row_alternatives(field) == "calculated-outside-value-expression"
+        assert classes.case_row_alternatives(field) == "search-calculation-without-query"
     menu["search_config"]["auto_launch"] = False
     for field in _app_uses(app, manifest, "schema:DetailColumn.field"):
         assert classes.case_row_alternatives(field) is None
@@ -12005,7 +12109,7 @@ def test_expanded_details_require_the_owners_query(manifest, layout, inline, ava
         return next(use for use in _app_uses(app, manifest, "schema:DetailColumn.field") if "/long/" in use.where)
 
     column = pair["long"]["columns"][0]
-    refusal = None if available else "calculated-outside-value-expression"
+    refusal = None if available else "search-calculation-without-query"
     if not inline:
         for name, predicate in [("village", classes.standalone_result_detail_text),
                                 ("missing", classes.standalone_result_detail_without_prompt)]:
@@ -12060,7 +12164,7 @@ def test_named_tile_search_answer_only_runs_in_a_slot_or_sort(manifest, borrowed
                      if use.where.endswith(f"/columns/{index}/field"))
         return classes.case_row_alternatives(field), classes.search_result_calculation(field, manifest)
 
-    refusal = ("calculated-outside-value-expression", False)
+    refusal = ("search-calculation-without-query", False)
     held = (None, True)
     assert decision() == refusal
     short["sort_elements"] = [{"doc_type": "SortElement", "field": slots[0]["field"]}]
@@ -12227,11 +12331,7 @@ def test_sorting_an_inline_search_calculation_cannot_discard_its_saved_alternati
                                 classes.case_row_alternatives(use))
                      for use in uses if use.where.endswith(("/1/field", "/2/field"))}
         assert len(decisions) == 4
-        for path, decision in decisions.items():
-            sorted_here = "/short/" in path or copy not in (
-                "different header", "different literal", "if to cond", "cond with self", "cond spacing")
-            assert decision == ((False, "calculated-outside-value-expression")
-                                if index == 2 and path.endswith("/2/field") and sorted_here else (True, None)), path
+        assert all(decision == (True, None) for decision in decisions.values()), decisions
 
 
 @pytest.mark.parametrize(("field", "override", "refused"), [
@@ -12261,15 +12361,15 @@ def test_a_search_sort_override_must_preserve_the_actual_key(manifest, field, ov
     assert classes.beside_a_field_on_another_format(use, manifest) is refused
 
 
-@pytest.mark.parametrize(("rule", "held"), [
-    ({"type": "plain", "blanks": "first"}, True),
-    ({"type": "plain"}, True),
-    ({"type": "string", "blanks": ""}, True),
-    ({"type": "plain", "direction": "descending", "blanks": "first"}, False),
-    ({"type": "plain", "blanks": "last"}, False),
-    ({"type": "int", "blanks": "first"}, False),
+@pytest.mark.parametrize("rule", [
+    {"type": "plain", "blanks": "first"},
+    {"type": "plain"},
+    {"type": "string", "blanks": ""},
+    {"type": "plain", "direction": "descending", "blanks": "first"},
+    {"type": "plain", "blanks": "last"},
+    {"type": "int", "blanks": "first"},
 ])
-def test_sorting_an_inline_search_calculation_after_a_hidden_field(manifest, rule, held):
+def test_sorting_an_inline_search_calculation_after_a_hidden_field(manifest, rule):
     rows = "instance('search-input:results:inline')/input/field"
     answer = f"if(count({rows}) > 0, {rows}[@name = 'village'], '')"
     saved = _column(f"if(count(current()/../../results) > 0, case_name, {answer})", useXpathExpression=True)
@@ -12283,7 +12383,7 @@ def test_sorting_an_inline_search_calculation_after_a_hidden_field(manifest, rul
     pair["long"]["columns"] = [_column("case_name"), deepcopy(saved)]
     uses = _app_uses(app, manifest, "schema:DetailColumn.field")
     assert [classes.search_result_calculation(use, manifest)
-            for use in uses if use.where.endswith("/1/field")] == [held, held]
+            for use in uses if use.where.endswith("/1/field")] == [True, True]
 
 
 def test_inline_search_calculations_require_their_own_query_and_each_answer_path(manifest):
@@ -12337,7 +12437,7 @@ def test_inline_search_calculations_require_their_own_query_and_each_answer_path
 def _search_case_choice_editor_source():
     nodeset = "instance('casedb')/casedb/case[@case_type = 'patient'][@status = 'open']"
 
-    def app(*, editor_table=None, source=nodeset, **bindings):
+    def app(*, editor_table=None, source=nodeset, input_="select1", **bindings):
         itemset = {
             "doc_type": "Itemset",
             "nodeset": source,
@@ -12348,12 +12448,13 @@ def _search_case_choice_editor_source():
         itemset.update(bindings)
         if editor_table is not None:
             itemset["instance_id"] = editor_table
-        menu = _search_module(properties=[_prompt("name", input_="select1", itemset=itemset)])
+        menu = _search_module(properties=[_prompt("name", input_=input_, itemset=itemset)])
         menu["forms"] = [_form_json("none")]
         return _app([menu], _attachments={"f.xml": _form().decode()})
 
     table = "item-list:districts"
     rows = f"instance('{table}')/districts_list/districts"
+    groups = "instance('groups')/groups/group"
 
     def binding(shape, key, value, **options):
         return shape("app", app(editor_table=table, source=rows, **{key: value}),
@@ -12411,6 +12512,31 @@ def _search_case_choice_editor_source():
             accepted("app", app(editor_table=table, source=f"instance('{table}')/districts_list/*"),
                      "schema:Itemset.nodeset", "/itemset/nodeset"),
         ),
+        "case-search/itemset-nodeset-other-than-a-table-s-item-list": (
+            *(refused("app", app(input_=widget, source=groups, label="name", value="@id", sort="name"),
+                      "schema:Itemset.nodeset", "/itemset/nodeset")
+              for widget in ("select1", "select", "checkbox")),
+            refused("app", app(source=f"{groups}[count({rows}) > 0]", editor_table=""),
+                    "schema:Itemset.nodeset", "/itemset/nodeset"),
+            refused("app", app(source="instance('groups')/groups/*", label="name", value="@id", sort="name"),
+                    "schema:Itemset.nodeset", "/itemset/nodeset"),
+            refused("app", app(source="instance('search-input:results')/input/field", sort="."),
+                    "schema:Itemset.nodeset", "/itemset/nodeset"),
+            *(refused("app", app(source=rows, editor_table=table, **{key: ""}),
+                      "schema:Itemset.nodeset", "/itemset/nodeset") for key in ("label", "value", "sort")),
+            accepted("app", app(source=groups, editor_table=table, label="name", value="@id", sort="name"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(source="instance('groups')/groups/*", editor_table=table,
+                                label="name", value="@id", sort="name"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset"),
+            # The specific omitted-source refusal for restored case selections owns this one.
+            accepted("app", app(), "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(source=f"instance('{table}')/districts_list/*"),
+                     "schema:Itemset.nodeset", "/itemset/nodeset"),
+            accepted("app", app(source=rows + "/name[. != '']", editor_table=""),
+                     "schema:Itemset.nodeset", "/itemset/nodeset",
+                     lookup_fields=({"districts": {"id", "name"}},)),
+        ),
         "case-search/case-itemset-without-an-editor-source": (
             refused("app", app(), "schema:Itemset.nodeset", "/itemset/nodeset"),
             accepted("app", app(editor_table="item-list:districts"), "schema:Itemset.nodeset", "/itemset/nodeset"),
@@ -12464,6 +12590,7 @@ def _navigation_audio_address_shapes():
 
 
 SHAPES = {
+    **_case_count_shapes(),
     "application-and-settings/translations-generated-navigation-audio-without-local-reference": _navigation_audio_address_shapes(),
     "application-and-settings/translations-generated-navigation-relative-audio-address": (
         refused("app", _app([_module(media_audio={"en": "jr://file/commcare/audio/original.mp3"})],

@@ -10,7 +10,6 @@ import {
 } from "@/lib/domain/expression/distance";
 import { keepDeviceComparisons } from "@/lib/domain/expression/heldComparisons";
 import {
-	countedSearchAnswer,
 	isWorkerRestoredCaseQuery,
 	type RestoredPropertyFilter,
 	restoredPropertyNode,
@@ -371,6 +370,10 @@ function readSelector(
  * just as the semantic checker narrows a restored-case row. */
 function guardedRecordType(nodes: readonly Node[]): string | undefined {
 	for (const node of nodes) {
+		if (node.kind === "binary" && node.operator === "and") {
+			const found = guardedRecordType([node.left, node.right]);
+			if (found !== undefined) return found;
+		}
 		if (node.kind !== "binary" || node.operator !== "=") continue;
 		for (const [left, right] of [
 			[node.left, node.right],
@@ -465,16 +468,9 @@ function compiler(
 		}
 	}
 	const branch = caseNodeTest ? nodeTest : value;
-	// Logical operators accept a count of Search answers as a presence
-	// test. Keep the numeric operand intact for the owning slot's checker.
-	function testOperand(node: Node): ObjectValue {
-		if (caseNodeTest) return nodeTest(node);
-		if (isCall(node, "count")) {
-			const result = value(node);
-			if (isExpression(result) && countedSearchAnswer(result)) return result;
-		}
-		return predicate(node);
-	}
+	// Logical operators and if() can take a scalar as their test. Keep
+	// its type intact for the owning slot's checker.
+	const testOperand = nodeTest;
 	function searchScalarCall(
 		name: string,
 		args: readonly Node[],
@@ -728,6 +724,8 @@ function compiler(
 				)
 					return { ...reference, spelling: qualifier };
 				if (name === "search" && reference.kind === "input") {
+					if (qualifier === "legacy")
+						return { ...reference, legacySearchInstance: true };
 					if (qualifier === "current")
 						return { ...reference, relativeToAnswer: true };
 					if (qualifier === "original")
@@ -736,7 +734,7 @@ function compiler(
 				throw new AuthoringInputError(
 					name === "field"
 						? "Use absolute, relative or current as the second argument for a form path."
-						: 'Use search(field, "current") or search(field, "original") for a Search validation.',
+						: 'Use search(field, "current") or search(field, "original") for a Search validation. A saved reference can also use "legacy".',
 				);
 			}
 			if (name === "session") {
@@ -973,6 +971,50 @@ function compiler(
 		if (name === "choice-value") {
 			arity(name, args);
 			return { kind: "term", term: { kind: "choice-row-node" } };
+		}
+		if (name === "search-answer-name") {
+			arity(name, args);
+			return {
+				kind: "term",
+				term: { kind: "choice-row-node", detail: "search-field-name" },
+			};
+		}
+		if (name === "search-answers") {
+			arity(name, args);
+			const mode = args.length ? string(args[0]) : "fields";
+			const prior = mode === "earlier" || mode === "earlier-all";
+			const skipped = mode === "unavailable" || mode === "unavailable-all";
+			if (
+				prior || skipped
+					? !args[1]
+					: !["fields", "all", "legacy", "legacy-all"].includes(mode)
+			)
+				throw new AuthoringInputError(
+					"To filter answers, start with search-answers('fields', condition).",
+				);
+			const source = skipped ? string(args[1]) : undefined;
+			const of = {
+				kind: "term",
+				term: {
+					kind: "search-field-nodes",
+					...(source !== undefined && {
+						unavailable: source ? { inline: source } : "standalone",
+					}),
+					...(prior && {
+						supplier: bindings.chosenCaseMenu(string(args[1])).module,
+					}),
+					...(mode.startsWith("legacy") && { legacySearchInstance: true }),
+					...((mode === "all" || mode.endsWith("-all")) && { anyChild: true }),
+				},
+			};
+			const conditions = args.slice(prior || skipped ? 2 : 1);
+			return conditions.length === 0
+				? of
+				: {
+						kind: "filtered-nodes",
+						of,
+						where: conditions.map(compiler(bindings, true).nodeTest),
+					};
 		}
 		if (name === "device-context-values") {
 			arity(name, args);
@@ -1318,12 +1360,26 @@ function compiler(
 		if (name === "count") {
 			arity(name, args);
 			const operand = args[0];
+			if (operand.kind === "wildcard") {
+				if (args.length !== 1)
+					throw new AuthoringInputError(
+						"Use count(*) on its own to count the values on this case.",
+					);
+				return {
+					kind: "count",
+					via: {
+						kind: "term",
+						term: { kind: "choice-row-node", detail: "children" },
+					},
+				};
+			}
 			if (
 				(operand.kind === "reference" && operand.namespace === "search") ||
 				(operand.kind === "call" &&
 					[
 						"device-records",
 						"device-context-values",
+						"search-answers",
 						"search-results",
 						"search-result-at",
 						"row-value",
@@ -1768,6 +1824,11 @@ function compiler(
 		}
 		const scalar = searchScalarCall(name, args, true);
 		if (scalar !== undefined) return scalar;
+		if (
+			CASE_BOOLEAN_CALLS.has(name) &&
+			FUNCTION_REGISTRY.get(name)?.returnType === "boolean"
+		)
+			return value(node);
 		if (name === "ancestor-id") {
 			arity(name, args);
 			const via = relation(args[0]);

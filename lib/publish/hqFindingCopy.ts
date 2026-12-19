@@ -192,11 +192,10 @@ export const FINDING_COPY: Readonly<
 	},
 	"case-list-columns": {
 		never: "This uses a column format, which Nova doesn't bring in.",
-		"not-yet": "A column here is set up in a way Nova can't hold yet.",
 	},
 	"case-list-filter": {
-		"not-yet":
-			"The case list filter here is more than Nova can read as a condition yet.",
+		never:
+			"This filter counts fields that can differ between a Search result and a saved case. You can use specific case properties instead.",
 	},
 	"case-list-optimizations": {
 		never: "This uses a case list speed setting, which Nova doesn't bring in.",
@@ -213,9 +212,7 @@ export const FINDING_COPY: Readonly<
 			"This orders the case list by a value whose kind Nova can't tell, which Nova doesn't bring in.",
 	},
 	"case-preloads": {},
-	"case-property-names": {
-		"not-yet": "A case property name here is one Nova can't hold yet.",
-	},
+	"case-property-names": {},
 	"case-sharing": {},
 	"case-tile-group-index": {},
 	"case-tiles": {
@@ -259,7 +256,6 @@ export const FINDING_COPY: Readonly<
 	expressions: {
 		never:
 			"An expression here reads a place's or the worker's information under a name Nova can't hold, such as one that differs from another only in capital letters.",
-		"not-yet": "An expression here is more than Nova can read yet.",
 	},
 	"form-case-management": {
 		"not-yet":
@@ -327,6 +323,8 @@ export const FINDING_COPY: Readonly<
 	"question-types": {},
 	repeats: {},
 	"save-to-case": {
+		never:
+			"Nova can’t match this Save to Case question to one case change. You can review its source and the case it updates in CommCare HQ.",
 		"not-yet": "This uses a Save to Case question, which Nova can't hold yet.",
 	},
 	"search-default-filters": {
@@ -567,6 +565,10 @@ export const FIX_IN_HQ_SENTENCES: Readonly<
  * get past it. `findingLine` adds the name itself ("In CommCare HQ: …").
  */
 export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
+	"case-search/required-or-validation-test-outside-what-nova-types":
+		"This question checks answers from a Search that hasn’t run on this route. You can change the check in CommCare HQ to use answers from the current Search.",
+	"case-search/xpath-query-condition-nova-s-checker-refuses":
+		"This filter uses answers from a Search that hasn’t run on this route. You can change the filter in CommCare HQ to use answers from the current Search.",
 	// HQ's Case Search editor never lets a person type a group's name or key:
 	// case_claim.js::search_properties.subscribe names each group
 	// group_header_<its row> and gives every field the key of the group above
@@ -616,6 +618,8 @@ export const FIX_IN_HQ_ENTRY_SENTENCES: Readonly<Record<string, string>> = {
 		"The form builder marks this Case Property name as an error because it contains a Roman numeral character. In CommCare HQ, you can choose a name with ordinary letters or digits. If existing cases use this property, move its values before switching the mapping.",
 	"menus-and-case-lists/standalone-search-result-list-answer-without-web-apps":
 		"Android keeps the Search results without the answers that produced them. Remove this calculated column in CommCare HQ, or use this feature in a Web Apps-only app.",
+	"menus-and-case-lists/search-calculation-without-query":
+		"Workers can reach this column without running the Search it needs. When the calculation reads the missing answers or results, the list or Details can fail to open. In CommCare HQ, you can use a property of the case instead or make sure the Search runs first wherever this column appears.",
 	"menus-and-case-lists/detail-max-select-value-above-101-on-android-only-app":
 		"Android cannot open the form from this several-case list. In CommCare HQ’s Case List settings, you can let workers choose one case at a time, or open the workflow in Web Apps if they need to choose several.",
 	"menus-and-case-lists/case-tile-group-path-through-a-scalar-index":
@@ -764,6 +768,8 @@ function manifestSentence(
 			);
 		return fixInHqSentence(subject, cause);
 	}
+	if (code === "expressions-and-data/a-form-expression-outside-what-nova-types")
+		return "Nova can’t tell which record or value this expression reads. You can give the expression a specific source in CommCare HQ.";
 	if (code === "questions/close-the-worker-record-in-save-to-case")
 		return "This form can close a worker’s own record. Nova brings in updates to worker records. You can review the close in CommCare HQ.";
 	const sentence =

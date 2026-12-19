@@ -1,8 +1,8 @@
 """A worker chooses a village clause. HQ intersects it with the active clients filter.
 
 Core's XPathRegexFunc.regex uses find(), so ^a matches amina and misses bea.
-The two workers have the same cases. Changing only the pattern must swap their
-results without narrowing either worker's ordinary list.
+An empty pattern matches both. Changing only the pattern in Nova must pick
+the new clause without narrowing either worker's ordinary list.
 """
 
 from copy import deepcopy
@@ -23,6 +23,7 @@ from proof.observe.sessions import answered_cases
 from proof.webapps import hq as webapps_hq
 
 VARIANT = "hq-search/filter-chosen-by-a-pattern-on-the-worker-name"
+EMPTY_PATTERN = "hq-search/filter-chosen-by-an-empty-pattern"
 RUNTIME_CHOICE = "case-search/clause-chosen-at-runtime-by-a-condition-over-session-worker"
 ORDER = "+priority:numeric"
 MATCHES = {"north": ["north-2", "north-10"], "south": ["south-3", "south-11"]}
@@ -182,9 +183,10 @@ def _pattern(condition):
     return choice["cond"]
 
 
-def exercise_search(document, driver, observe):
+def exercise_search(document, driver, observe, *, empty_pattern):
     workers = _workers(document)
-    variant, = [row for row in registry.load_variants() if row.id == VARIANT]
+    source = EMPTY_PATTERN if empty_pattern else VARIANT
+    variant, = [row for row in registry.load_variants() if row.id == source]
     change = variant.change
 
     def configure(author, app_id):
@@ -210,7 +212,8 @@ def exercise_search(document, driver, observe):
         doc = adopted["doc"]
         module = doc["moduleOrder"][1]
         condition = doc["modules"][module]["caseListConfig"]["searchCondition"]
-        pattern, villages = ("^b", ("south", "north")) if stage == "edited" else ("^a", ("north", "south"))
+        initial = ("", ("north", "north")) if empty_pattern else ("^a", ("north", "south"))
+        pattern, villages = ("^b", ("south", "north")) if stage == "edited" else initial
         assert _pattern(imported)["pattern"] == _pattern(condition)["pattern"] == pattern, (imported, condition)
         # Publishing may split off the list's own clauses. Locate the
         # conditional on the saved page independently of the reader's log.
@@ -239,7 +242,7 @@ def exercise_search(document, driver, observe):
             _pattern(changed)["pattern"] = "^b"
             return {"kind": "setCaseListMeta", "uuid": module, "patch": {"searchCondition": changed}}
 
-    exercise_saved_search(document, driver, "worker-pattern", configure, inspect)
+    exercise_saved_search(document, driver, "empty-pattern" if empty_pattern else "worker-pattern", configure, inspect)
 
 
 COUNT_ANSWERS = ("2", "-1", "2026-01-01")

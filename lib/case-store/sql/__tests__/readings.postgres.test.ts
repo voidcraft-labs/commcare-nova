@@ -151,6 +151,35 @@ test("filters and displays the current case's child count before and after an un
 		),
 		deviceText: true as const,
 	};
+	const text = (value: Expression): Expression => ({
+		kind: "call",
+		fn: "string",
+		args: [value],
+	});
+	const known = term(literal("known"));
+	const slash = term(literal("/"));
+	const skipped = {
+		uuid: testUuid("skipped-phone"),
+		expression: concat(
+			coalesce(known, text(phone)),
+			slash,
+			switchExpr(known, [switchCase(literal("other"), text(phone))], known),
+			slash,
+			{
+				kind: "call",
+				fn: "cond",
+				args: [eq(known, literal("other")), text(phone), known],
+			},
+			slash,
+			children,
+		),
+		deviceText: true as const,
+	};
+	const delayed = {
+		uuid: testUuid("delayed-phone"),
+		expression: concat(ifExpr(eq(known, known), phone, known), slash, children),
+		deviceText: true as const,
+	};
 	const visitType: CaseType = {
 		name: "visit",
 		properties: [
@@ -162,7 +191,7 @@ test("filters and displays the current case's child count before and after an un
 		caseType: "visit",
 		caseTypeSchemas: new Map([[visitType.name, visitType]]),
 		reading: CASEDB_READING,
-		calculated: [displayed, forced],
+		calculated: [displayed, forced, skipped, delayed],
 	};
 	const snapshot = await store.query(query);
 	const values = (rows: typeof snapshot) =>
@@ -180,6 +209,12 @@ test("filters and displays the current case's child count before and after an un
 			snapshot.map((row) => [row.case_id, row.calculated[forced.uuid]]),
 		),
 	).toEqual({ missing: ":7", "no-owner": ":6", blank: ":7", several: ":11" });
+	expect(
+		snapshot.find((row) => row.case_id === "missing")?.calculated,
+	).toMatchObject({
+		[skipped.uuid]: "known/known/known/6",
+		[delayed.uuid]: "/6",
+	});
 	// The second conjunct sees the empty child created by the first.
 	const predicate = and(eq(phone, literal("")), gt(children, literal(6)));
 	expect(values(await store.query({ ...query, predicate }))).toEqual({

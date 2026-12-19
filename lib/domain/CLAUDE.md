@@ -1023,10 +1023,13 @@ answers are invalid on both carriers. The running preview executes both
 
 An imported Save to Case connection can hold `nativeIndex`. The value `empty`
 preserves an explicit empty calculation on a removal. The value `lookup`
-keeps a type-filtered expression whose missing result removes the connection.
+filters on `targetType` at form opening. Where the lookup filters on a
+different type, `{ lookupType }` keeps that case type reference separately
+from the label submitted on the connection. A miss removes the connection.
 A new expression link requires a successful match. A direct ID with
-`keepTargetId` has no type filter. Only a removal can carry an empty
-`targetType`, which adds no case type or relationship to the catalog.
+`keepTargetId` has no type filter. A saved direct ID, a lookup with its
+own filter or a removal can carry an empty `targetType`. The empty label
+adds no case type or relationship to the catalog.
 A removal, a lookup miss or a direct ID that trims to blank clears the
 identifier on the child, regardless of the parent type or relationship.
 When several connections could lead to a parent, an ancestor read needs
@@ -1480,7 +1483,9 @@ Search read. A fixed guard within the Results formula can still exclude
 an unreachable read. Use `searchResultCalculationNeedsWebApps` for an
 edit, a platform change and an app brought in from HQ.
 An imported inline property keeps its qualified lookup when only the
-label changes. Adding a Results calculation replaces that lookup, even
+label or sort changes. A text property uses the row's own value. Other
+properties keep the typed Results projection so the worker sees the
+returned node's spelling. Adding a Results calculation replaces the text lookup, even
 when the saved alternative still names the same property. The builder
 and the shared tool remove `inlineResultProperty` on that edit. The
 validator rejects a column carrying both instructions.
@@ -1490,6 +1495,9 @@ own answers and results.
 An inline calculation that reads the answers alone may use the ordinary
 slot when the builder gives it a sort or a tile. Its platform check and
 Android evaluation follow the same formula in either slot.
+Sorting a calculation over returned cases or one with a saved
+alternative keeps its Results slot. Both display and sort take the
+value selected on that route.
 
 A project-supplied search has a catalog UUID and display name in app settings.
 Each participating menu holds the UUID and ordered named values. The values

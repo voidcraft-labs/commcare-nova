@@ -15,11 +15,11 @@ import {
 } from "@/components/shadcn/select";
 import {
 	ANY_CONSTRAINT,
+	arithOperandConstraint,
 	type Expression,
 	type ExpressionOfKind,
 	formField,
 	literal,
-	numericConstraint,
 	type SlotConstraint,
 	term,
 	valueList,
@@ -49,11 +49,13 @@ interface GeneralValueCardProps<
 		| "value-list",
 > {
 	readonly value: ExpressionOfKind<K>;
+	readonly constraint?: SlotConstraint;
 	readonly onChange: (next: Expression) => void;
 	readonly path: EditorPath;
 }
 
 export function NegateCard({
+	constraint,
 	value,
 	onChange,
 	path,
@@ -63,7 +65,7 @@ export function NegateCard({
 			value={value.value}
 			onChange={(next) => onChange({ ...value, value: next })}
 			path={appendKindSlot(path, "negate", "value")}
-			constraint={numericConstraint()}
+			constraint={arithOperandConstraint(constraint)}
 			variant="nested"
 		/>
 	);

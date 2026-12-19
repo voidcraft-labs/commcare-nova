@@ -1571,6 +1571,10 @@ function collectCatalogFacts(
 				if (block.typeExpression || block.retypeExpression)
 					for (const type of owners) if (heldType(type)) addType(type);
 				for (const link of block.links) {
+					if (typeof link.nativeIndex === "object")
+						addType(link.nativeIndex.lookupType);
+					// A blank index label supplies no type or parent relation.
+					if (link.targetType === "") continue;
 					addType(link.targetType);
 					if (link.target === null) continue;
 					links.push({
@@ -2549,6 +2553,9 @@ export function catalogAsRead(
 					for (const type of owners)
 						if (caseTypeIn(doc.caseTypes, type)) addType(type);
 				for (const link of op.links ?? []) {
+					if (typeof link.nativeIndex === "object")
+						addType(link.nativeIndex.lookupType);
+					if (link.targetType === "") continue;
 					addType(link.targetType);
 					if (link.target === null) continue;
 					const relationships =

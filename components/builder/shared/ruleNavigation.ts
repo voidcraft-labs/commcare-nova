@@ -533,7 +533,7 @@ function locateExpression(
 						value.value,
 						[first],
 						remaining.slice(1),
-						doubleOperandConstraint(),
+						doubleOperandConstraint(constraint),
 						"Source value",
 					)
 				: undefined;
@@ -543,7 +543,7 @@ function locateExpression(
 						value.value,
 						[first, second],
 						remaining.slice(2),
-						numericConstraint(),
+						arithOperandConstraint(constraint),
 						"Source value",
 					)
 				: undefined;
@@ -553,7 +553,9 @@ function locateExpression(
 					value.left,
 					[first],
 					remaining.slice(1),
-					arithOperandConstraint(),
+					arithOperandConstraint(
+						value.op === "quotient" ? undefined : constraint,
+					),
 					"First number",
 				);
 			}
@@ -562,7 +564,9 @@ function locateExpression(
 						value.right,
 						[first],
 						remaining.slice(1),
-						arithOperandConstraint(),
+						arithOperandConstraint(
+							value.op === "quotient" ? undefined : constraint,
+						),
 						"Second number",
 					)
 				: undefined;

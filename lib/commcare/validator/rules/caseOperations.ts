@@ -1540,17 +1540,25 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
-		const savedUnlink =
-			link.target === null && operation.placement?.kind === "save-to-case";
+		const savedBlankLabel =
+			link.targetType === "" &&
+			operation.placement?.kind === "save-to-case" &&
+			(link.target === null ||
+				link.keepTargetId === true ||
+				typeof link.nativeIndex === "object");
 		// A connection references the worker's record without writing to it.
-		if (
-			link.targetType !== USERCASE_CASE_TYPE &&
-			!(savedUnlink && link.targetType === "")
-		)
+		if (link.targetType !== USERCASE_CASE_TYPE && !savedBlankLabel)
 			validateCaseType(ctx, operation, link.targetType, errors);
+		if (
+			typeof link.nativeIndex === "object" &&
+			link.nativeIndex.lookupType !== USERCASE_CASE_TYPE
+		)
+			validateCaseType(ctx, operation, link.nativeIndex.lookupType, errors);
 		if (
 			link.nativeIndex !== undefined &&
 			(link.keepTargetId ||
+				(typeof link.nativeIndex === "object" &&
+					link.nativeIndex.lookupType === link.targetType) ||
 				!linkKeepsNativeIndex(link.nativeIndex, link.target) ||
 				placementsOfForm().placements.get(operation.uuid)?.placement.kind !==
 					"save-to-case")
@@ -3835,10 +3843,24 @@ function validateTextExpression(
 		facet === "rename" && operation.placement?.kind === "save-to-case"
 			? operation.placement
 			: undefined;
+	// An unguarded Save to Case update can intentionally clear an owner.
+	// The initial owner and a later update on one create are distinct slots.
+	const nativeOwner =
+		facet !== "owner" || operation.placement?.kind !== "save-to-case"
+			? undefined
+			: slot.slot === "case_operation_later_owner"
+				? operation.ownerAfterCreate?.nativeUpdate
+				: operation.action === "update"
+					? operation.placement.nativeOwnerUpdate
+					: undefined;
+	const allowsEmptyOwner = nativeOwner !== undefined && !nativeOwner.guarded;
 	const blank =
-		allowsEmptyName || nativeRename?.noRenameGuard ? "allow" : "reject";
+		allowsEmptyName || nativeRename?.noRenameGuard || allowsEmptyOwner
+			? "allow"
+			: "reject";
 	const prepared =
-		nativeRename?.rawRename && nativeRename.noRenameGuard
+		(nativeRename?.rawRename && nativeRename.noRenameGuard) ||
+		(nativeOwner?.raw && allowsEmptyOwner)
 			? prepareNativeCaseScalarTextValue(expression.term.value, blank)
 			: prepareCaseScalarTextValue(expression.term.value, blank);
 

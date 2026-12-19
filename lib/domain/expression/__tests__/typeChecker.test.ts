@@ -3194,6 +3194,7 @@ describe("form comparisons", () => {
 		["#form/t < '10:00'", ["time-ordering"]],
 		["'09:30' < #form/n", ["time-ordering"]],
 		["#form/time_hidden < 5", ["time-ordering"]],
+		["#form/d = '2024-01-01T10:00:00'", ["incompatible-values:date-datetime"]],
 		["#form/n < 'a:b'", ["number-value"]],
 		// An author's number leaves Nova's typed ordering, which compares
 		// moments, and a number names none.

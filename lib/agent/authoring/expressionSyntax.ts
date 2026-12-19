@@ -5,6 +5,7 @@ import { AuthoringInputError } from "./errors";
 
 /** A transient parse tree, never stored or executed. Uses the existing grammar. */
 export type AuthoredExpression =
+	| { kind: "wildcard" }
 	| { kind: "literal"; value: string | number | boolean | null; decimal?: true }
 	| { kind: "reference"; namespace: string; path: string[] }
 	| { kind: "call"; name: string; args: AuthoredExpression[] }
@@ -66,10 +67,14 @@ export function parseAuthoringExpression(
 			`Invalid expression near character ${error.from + 1}.`,
 		);
 	const text = (node: SyntaxNode) => source.slice(node.from, node.to);
-	function children(node: SyntaxNode) {
+	function children(node: SyntaxNode, count = false) {
 		const result: SyntaxNode[] = [];
 		for (let child = node.firstChild; child; child = child.nextSibling) {
-			if (expressionNodes.has(child.name)) result.push(child);
+			if (
+				expressionNodes.has(child.name) ||
+				(count && child.name === "NameTest" && child.getChild("Wildcard"))
+			)
+				result.push(child);
 			else if (!separators.has(child.name)) {
 				throw new AuthoringInputError(
 					`Use a named reference for ${text(child)}.`,
@@ -79,6 +84,8 @@ export function parseAuthoringExpression(
 		return result;
 	}
 	function visit(node: SyntaxNode): AuthoredExpression {
+		if (node.name === "NameTest" && node.getChild("Wildcard"))
+			return { kind: "wildcard" };
 		if (node.name === "StringLiteral")
 			return { kind: "literal", value: text(node).slice(1, -1) };
 		if (node.name === "NumberLiteral")
@@ -106,7 +113,7 @@ export function parseAuthoringExpression(
 			return {
 				kind: "call",
 				name: text(name),
-				args: children(args).map(visit),
+				args: children(args, text(name) === "count").map(visit),
 			};
 		}
 		const operands = children(node);

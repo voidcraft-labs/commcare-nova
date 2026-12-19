@@ -18,6 +18,7 @@ import {
 } from "@/lib/domain";
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { term } from "@/lib/domain/expression/builders";
+import { restoredLeafType } from "@/lib/domain/expression/chosenCase";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { nameNeedsWebApps } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
@@ -168,26 +169,47 @@ export const PRELOAD_CLAIMS = defineClaims("caseManagement.preloads", {
 	),
 });
 
-/** The finding for a preload HQ's build reads from a case child no property
- *  name of Nova's names (`preloadReadOf`): the checker's own refusal of a case
- *  property outside Nova's name grammar, which the expression stage gives a
- *  form expression reading one (`findings.ts::nameGrammarEntry`). */
-export const UNNAMED_PRELOAD =
-	EXPRESSION_CLAIMS["a-form-expression-outside-what-nova-types"];
-
-/** After validate_property has required an ASCII initial, a Unicode
- * suffix still has to be readable in XForm.add_case_preloads' XPath. */
-export function preloadNameRefusal(
-	name: string | undefined,
-): typeof UNNAMED_PRELOAD | undefined {
-	if (name === undefined) return UNNAMED_PRELOAD;
-	if (authoredCasePropertyNameSchema.safeParse(name).success) return undefined;
-	for (let index = 0; index < name.length; index++)
-		if (name.charCodeAt(index) > 0x7f)
-			return EXPRESSION_CLAIMS[
-				"update-key-holding-a-non-ascii-core-name-character"
-			];
-	return UNNAMED_PRELOAD;
+/** A source-only property spelling can still be an ordinary field
+ * default. A read of the literal child of the restored case must never
+ * turn into the case name or a similarly named metadata attribute. Use the
+ * form's case ID to retain the same ancestor walk through an editable
+ * projection. A container such as index has no scalar equivalent. */
+export function preloadDefault(
+	read: ReturnType<typeof preloadReadOf>,
+	caseType: string,
+	noDefault: Claim<"refuse">,
+): { value: Expression } | { refusal: Claim<"refuse"> } {
+	if (read.name !== undefined) {
+		if (!authoredCasePropertyNameSchema.safeParse(read.name).success)
+			return {
+				refusal:
+					EXPRESSION_CLAIMS[
+						"update-key-holding-a-non-ascii-core-name-character"
+					],
+			};
+		return {
+			value: term({ kind: "form-case", caseType, property: read.name }),
+		};
+	}
+	if (!read.child || !restoredLeafType(read.child, false))
+		return { refusal: noDefault };
+	return {
+		value: {
+			kind: "project",
+			of: {
+				kind: "cases",
+				source: "casedb",
+				where: [
+					{
+						kind: "eq",
+						left: term({ kind: "prop", caseType, property: "case_id" }),
+						right: term({ kind: "form-case", caseType, property: "case_id" }),
+					},
+				],
+			},
+			value: { kind: "restored-property", name: read.child },
+		},
+	};
 }
 
 /** The rows a case preload's question reads under, in the table's order. */
@@ -472,25 +494,17 @@ export function readPreloads(
 				// A historical newline can name a built-in case child whose plain
 				// spelling HQ refuses. The equivalent ordinary default is the
 				// existing editable representation for that class.
-				const canEmit =
-					read.name === undefined ||
+				if (
+					read.name !== undefined &&
 					!hqBuildRefusesProperty(
 						read.name === "case_name" ? "name" : read.name,
-					);
-				if (
-					canEmit &&
-					(!read.name || holdsAsOpeningAssignment(read.indices, read.name)) &&
+					) &&
+					holdsAsOpeningAssignment(read.indices, read.name) &&
 					!holdsEarlierDefault(ctx, form, { kind: "own" }, path, property) &&
 					!(multi && topLevel)
 				) {
-					const { indices, name } = read;
-					if (!name) {
-						refuseEntry(UNNAMED_PRELOAD, field.place, {
-							name: property,
-							reason: "name:case-property",
-						});
-						continue;
-					}
+					const { indices } = read;
+					const name = read.name;
 					recordLateAssignment(form, {
 						field,
 						source: { kind: "own" },
@@ -533,7 +547,7 @@ export function readPreloads(
 					refuseEntry(PRELOAD_CLAIMS.noDefault, field.place);
 					continue;
 				}
-				const { indices, name } = preloadReadOf(property);
+				const { indices } = read;
 				if (indices.some((segment) => segment !== "parent")) {
 					refuseEntry(PRELOAD_CLAIMS.otherPath, field.place, {
 						name: property,
@@ -567,22 +581,16 @@ export function readPreloads(
 					if (authored) candidates.push({ field, place: field.place });
 					continue;
 				}
-				const unnamed = preloadNameRefusal(name);
-				if (name === undefined || unnamed !== undefined) {
-					// HQ's build reads a child element no property name of Nova's names.
-					refuseEntry(unnamed ?? UNNAMED_PRELOAD, field.place, {
+				const result = preloadDefault(read, readType, PRELOAD_CLAIMS.noDefault);
+				if ("refusal" in result) {
+					refuseEntry(result.refusal, field.place, {
 						name: property,
 						reason: "name:case-property",
 					});
 					continue;
 				}
-				const caseRead: Term = {
-					kind: "form-case",
-					caseType: readType,
-					property: name,
-				};
 				rows.add(indices.length > 0 ? "parent" : "plain");
-				writeDefault(ctx, form, field, term(caseRead));
+				writeDefault(ctx, form, field, result.value);
 				// The read walks the indices the document links its type through, which
 				// are HQ's `parent/` steps only where they are as many and all `parent`.
 				candidates.push({
@@ -825,11 +833,12 @@ const CASE_CHILD_ELEMENTS: ReadonlySet<string> = new Set([
  * name HQ's build reads the same way without the newline, or a child element
  * of every case (`CASE_CHILD_ELEMENTS`). The `name` is `undefined` for every other such name
  * (`name`, `owner_id`, `case_id`, `status`, a reserved word such as `type`),
- * a child Nova's property grammar has no name for.
+ * a literal child read through a projection keyed by the form's case ID.
  */
 export function preloadReadOf(property: string): {
 	readonly indices: readonly string[];
 	readonly name: string | undefined;
+	readonly child?: string;
 } {
 	const newline = property.endsWith("\n");
 	const indices = (newline ? property.slice(0, -1) : property).split("/");
@@ -840,7 +849,9 @@ export function preloadReadOf(property: string): {
 		(last === "name" ||
 			last === "owner_id" ||
 			HQ_CASE_RESERVED_WORDS.has(last));
-	return { indices, name: unnamed ? undefined : last };
+	return unnamed
+		? { indices, name: undefined, child: last }
+		: { indices, name: last };
 }
 
 /**

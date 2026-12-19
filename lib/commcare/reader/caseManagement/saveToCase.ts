@@ -113,6 +113,7 @@ import {
 	VELLUM_NS,
 } from "../../xmlNamespaces";
 import {
+	anyNameTest,
 	type FormSyntax,
 	literalInstanceId,
 	visitSyntax,
@@ -131,6 +132,7 @@ import { withCandidate } from "../candidate";
 import { type Claim, defineClaims, derived, refuse, take } from "../claims";
 import type { DraftForm, DraftModule, ReadContext } from "../context";
 import { EXPRESSION_CLAIMS } from "../expressions/findings";
+import { casedbRow } from "../expressions/folds";
 import { printSlot } from "../expressions/readExpression";
 import { externalKey } from "../identity";
 import { externalIdentityMap, reReadUuidOf } from "../identityMap";
@@ -201,6 +203,7 @@ import {
 	modelNodeAt,
 	storedFormSource,
 } from "./saveToCaseCompare";
+import { sameAtGeneratedBinds } from "./selectorPaths";
 
 const Q = "questions";
 const F = "forms-and-case-writes";
@@ -218,6 +221,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	outsideShape: refuse(
 		`${Q}/savetocase-block-outside-nova-s-own-block-shape`,
 		MUG,
+	),
+	leafRequired: refuse(
+		`${Q}/savetocase-block-outside-nova-s-own-block-shape`,
+		"xform:model/bind@required",
 	),
 	linkUnicodeName: refuse(
 		`${Q}/savetocase-link-name-outside-nova-s-identifier-grammar`,
@@ -266,6 +273,10 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	),
 	attachment: refuse(
 		`${Q}/attachment-inside-a-savetocase-block`,
+		"xform:model/instance//*",
+	),
+	childLostOnSave: refuse(
+		`${Q}/savetocase-child-lost-on-editor-save`,
 		"xform:model/instance//*",
 	),
 	workerRecordClose: refuse(
@@ -318,7 +329,8 @@ export const SAVE_TO_CASE_CLAIMS = defineClaims("caseManagement.saveToCase", {
 	/** A block a device refuses on every submission: its case id is the case a
 	 *  menu chooses on a form that chooses none, or a blank literal, or it links
 	 *  its case to itself (`index.ts::settleCaseChanges`, over the gate; and
-	 *  `readBlock`, where the source spells a blank literal id, or a link whose
+	 *  `readBlock`, where the source spells a blank literal id, a selector
+	 *  with no possible ID (`unusableCaseSelector`), or a link whose
 	 *  value is the block's own case id, which no gate document carries); and a
 	 *  block whose structure Core refuses whenever it is submitted
 	 *  (`deviceRefusedStructure`). */
@@ -800,6 +812,51 @@ function ungroup(node: FormSyntax | undefined): FormSyntax | undefined {
 function literalOf(text: string | undefined): string | undefined {
 	const node = ungroup(parse(text));
 	return node?.kind === "string" ? node.value : undefined;
+}
+
+/** A case always has several children (CaseChildElement adds the name,
+ * dates, index and attachment). Core compares single values: XPathEqExpr
+ * unpacks both operands and XPathCmpExpr converts both to numbers. Reading
+ * all the children there throws in XPathNodeset.unpack, even if one matches.
+ * A candidate skipped by a previous test supplies no ID either. Only a
+ * required comparison on this case counts, never an optional branch or a
+ * comparison inside another row. count(*) consumes the collection intact. */
+function unusableCaseSelector(node: FormSyntax | undefined): boolean {
+	if (node?.kind !== "child") return false;
+	const path = casedbRow(node);
+	const id = path?.rest[0];
+	if (
+		path?.rest.length !== 1 ||
+		!id?.attribute ||
+		id.name !== "case_id" ||
+		id.where.length
+	)
+		return false;
+	function childrenOfCase(value: FormSyntax): boolean {
+		if (value.kind === "group") return childrenOfCase(value.value);
+		if (value.kind === "axis" && value.axis === "child")
+			return anyNameTest(value.value);
+		if (
+			value.kind === "child" &&
+			!value.descendant &&
+			value.left?.kind === "self"
+		)
+			return childrenOfCase(value.step);
+		return anyNameTest(value);
+	}
+	function requiresComparison(test: FormSyntax): boolean {
+		if (test.kind === "group") return requiresComparison(test.value);
+		if (test.kind !== "binary") return false;
+		if (test.op === "and")
+			return requiresComparison(test.left) || requiresComparison(test.right);
+		if (test.op === "or")
+			return requiresComparison(test.left) && requiresComparison(test.right);
+		return (
+			["=", "!=", "<", "<=", ">", ">="].includes(test.op) &&
+			(childrenOfCase(test.left) || childrenOfCase(test.right))
+		);
+	}
+	return path.row.where.some(requiresComparison);
 }
 
 /**
@@ -2540,15 +2597,25 @@ function readBlock(
 		if (key.includes("@")) continue;
 		if (bind.attribs.constraint !== undefined)
 			return fail(SAVE_TO_CASE_CLAIMS.leafConstraint);
+		// Vellum's Save to Case bind list has no Required setting. In
+		// particular, this is separate from a required source question.
+		if (bind.attribs.required !== undefined)
+			return {
+				ok: false,
+				claim: SAVE_TO_CASE_CLAIMS.leafRequired,
+				at: { element: bind, attribute: "required" },
+			};
 		if (key !== "" && key !== "case" && bind.attribs.type !== undefined)
 			return fail(SAVE_TO_CASE_CLAIMS.leafType);
 	}
 	const attachment = parts.get("attachment");
 	if (attachment !== undefined)
 		return fail(SAVE_TO_CASE_CLAIMS.attachment, undefined, attachment);
-	for (const name of parts.keys())
+	// Vellum rebuilds this list from the four recognized actions. It
+	// discards any other child even when Core skips it on submission.
+	for (const [name, child] of parts)
 		if (!["create", "update", "close", "index"].includes(name))
-			return { ok: false };
+			return fail(SAVE_TO_CASE_CLAIMS.childLostOnSave, undefined, child);
 	const site = (key: string, attribute: string): ClaimSite => {
 		const element = bindAt(key) as Element;
 		return { element, attribute };
@@ -2677,7 +2744,10 @@ function readBlock(
 		// for an empty id) and HQ's server refuses the submission
 		// (`casedb_base.py::get`, `IllegalCaseId`). Blank as the gate reads a
 		// literal case id (`prepareCaseScalarTextValue`, `CASE_OPERATION_TARGET_INVALID`).
-		const idLiteral = literalOf(idText);
+		const idNode = ungroup(parse(idText));
+		if (unusableCaseSelector(idNode))
+			return fail(SAVE_TO_CASE_CLAIMS.deviceRefuses);
+		const idLiteral = idNode?.kind === "string" ? idNode.value : undefined;
 		if (idLiteral !== undefined) {
 			const prepared = prepareCaseScalarTextValue(idLiteral, "reject");
 			if (!prepared.ok && prepared.reason === "blank")
@@ -2976,22 +3046,19 @@ function readBlock(
 			}
 			if (property === "owner_id") {
 				const relevant = bind.attribs.relevant;
-				// An owner row whose text is blank on every submission: a device
-				// clears the case's owner and HQ's server gives the case to the
-				// submitting worker
-				// (`update_strategy.py::SqlCaseUpdateStrategy._apply_case_update`).
-				// Nova holds an owner only as text that is never blank
-				// (`caseScalarText.ts`), so this owner is outside its owner
-				// vocabulary.
-				const blankOwner = literalOf(untrimmed(text).text);
+				// A saved owner update can clear the device owner and assign
+				// the submitter at HQ. A text guard explicitly requiring a
+				// nonblank owner still forbids a literal blank here.
+				const value = untrimmed(text);
+				const guarded = laterOwnerGuardIsHeld(xform, block, relevant);
+				const fixed = literalOf(value.text);
 				if (
-					blankOwner !== undefined &&
-					normalizeCaseScalarTextValue(blankOwner) === ""
+					guarded &&
+					fixed !== undefined &&
+					normalizeCaseScalarTextValue(fixed) === ""
 				)
 					return fail(OUTSIDE_VOCABULARY, undefined, row);
 				if (creates) {
-					const value = untrimmed(text);
-					const guardedOwner = laterOwnerGuardIsHeld(xform, block, relevant);
 					const sharedName = name?.readsField;
 					// The existing create-name guard checks the same answer after the
 					// device's trim. Keep the text submitted by HQ and the row order.
@@ -3007,11 +3074,11 @@ function readBlock(
 						text === `/${root}/${fieldIdsOf(sharedName)[0]}` &&
 						calc("case/create/case_name") !== undefined &&
 						untrimmed(calc("case/create/case_name") as string).trimmed &&
-						!guardedOwner;
+						!guarded;
 					const nativeUpdate = {
 						position: index,
 						...(!value.trimmed && { raw: true as const }),
-						...(guardedOwner && { guarded: true as const }),
+						...(guarded && { guarded: true as const }),
 					};
 					ownerAfterCreate = {
 						nativeUpdate,
@@ -3031,7 +3098,6 @@ function readBlock(
 					};
 					continue;
 				}
-				const value = untrimmed(text);
 				const ownerRelevant = rowCondition(
 					relevant,
 					value.text,
@@ -3044,7 +3110,6 @@ function readBlock(
 						site: { element: bind, attribute: "relevant" },
 					};
 				}
-				const guarded = laterOwnerGuardIsHeld(xform, block, relevant);
 				nativeOwnerUpdate = {
 					position: index,
 					...(!value.trimmed && { raw: true as const }),
@@ -3266,12 +3331,8 @@ function readBlock(
 			const key = `case/index/${identifier}`;
 			const text = calc(key);
 			const empty = text !== undefined && literalOf(text) === "";
-			// The form builder's Parent / Host Case Type dropdown is optional.
-			// HQ needs the attribute even for an unlink, but removes the named
-			// connection independently of its saved type. A live connection
-			// with no label is valid in HQ and has no typed Nova spelling.
-			if (targetType === "" && text !== undefined && !empty)
-				return { ok: false };
+			// Vellum writes an empty label when its optional Parent / Host
+			// Case Type is unset. The ID still controls the connection.
 			if (
 				targetType !== "" &&
 				caseOperationCaseTypeNameProblem(targetType) !== undefined
@@ -3306,7 +3367,17 @@ function readBlock(
 					site(key, "calculate"),
 				);
 				if (read.kind === "new") return { ok: false };
-				if (read.kind === "worker-record") keepTargetId = true;
+				if (
+					read.kind === "expression" &&
+					read.caseType !== undefined &&
+					caseOperationCaseTypeNameProblem(read.caseType) !== undefined
+				)
+					return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);
+				if (
+					read.kind === "worker-record" ||
+					(targetType === "" && read.kind !== "expression")
+				)
+					keepTargetId = true;
 				const selection =
 					read.kind === "session" ? selectionForId(text) : undefined;
 				// HQ uses the form's own Advanced load, even when it aligns
@@ -4143,87 +4214,6 @@ function heldRetypeGuardType(
 	return { kind: tree === type ? "fixed" : "skipped", caseType: type.value };
 }
 
-/** Compare a check with the expression it repeats on the operation's type
- * or index. A read from the guard can take a longer route to the same
- * value. Only fold paths inside those generated blocks. Above their common
- * ancestor every climb matters, including an exit from a repeat. */
-function sameAtGeneratedBinds(
-	check: FormSyntax,
-	guard: readonly string[],
-	expression: FormSyntax | undefined,
-	operation: readonly string[],
-): boolean {
-	if (!expression) return false;
-	let common = 0;
-	while (common < guard.length && guard[common] === operation[common]) common++;
-	let invalid = false;
-	const project = (tree: FormSyntax, bind: readonly string[]) => {
-		const visit = (
-			node: FormSyntax,
-			predicate = false,
-			step = false,
-		): FormSyntax => {
-			// Only the head of a path starts at the bind. Within a predicate
-			// bare paths start at its candidate while current() keeps the bind.
-			const steps = !step && relativeContextPathSteps(node);
-			if (steps) {
-				const current = resolveContextPath(node, bind, "data") !== undefined;
-				if (predicate && !current) return node;
-				let up = 0;
-				while (steps[up] === "..") up++;
-				if (up > bind.length || steps.includes("..", up)) {
-					invalid = true;
-					return node;
-				}
-				const shared = Math.min(common, bind.length - up);
-				const down = bind.slice(shared, bind.length - up);
-				// A key for comparison only. The brackets cannot be part of
-				// an authored variable name.
-				return {
-					kind: "variable",
-					name: JSON.stringify([current, shared, ...down, ...steps.slice(up)]),
-					from: node.from,
-					to: node.to,
-				};
-			}
-			switch (node.kind) {
-				case "group":
-				case "negative":
-					return { ...node, value: visit(node.value, predicate, step) };
-				case "binary":
-					return {
-						...node,
-						left: visit(node.left, predicate),
-						right: visit(node.right, predicate),
-					};
-				case "filter":
-					return {
-						...node,
-						base: visit(node.base, predicate, step),
-						where: visit(node.where, true),
-					};
-				case "call":
-					return {
-						...node,
-						args: node.args.map((arg) => visit(arg, predicate)),
-					};
-				case "child":
-					return {
-						...node,
-						...(node.left && { left: visit(node.left, predicate, step) }),
-						step: visit(node.step, predicate, true),
-					};
-				default:
-					return node;
-			}
-		};
-		return visit(tree);
-	};
-	const atGuard = project(check, guard);
-	const atOperation = project(expression, operation);
-	return !invalid && sameSyntax(atGuard, atOperation, { ruleSet: "form" });
-}
-
 /** The case_type leaf a generated guard reads instead of a literal
  * (xform/caseOps.ts::computedGuardTypePath). */
 function guardTypeSource(
@@ -4788,11 +4778,20 @@ function markIndexLookups(
 ): NonNullable<BlockRead["proposal"]> {
 	return {
 		...proposal,
-		links: proposal.links.map((link) =>
-			isIndexLookup(link) && !guarded.has(link.identifier)
-				? { ...link, nativeIndex: "lookup" as const }
-				: link,
-		),
+		links: proposal.links.map((link): ProposedLink => {
+			if (!isIndexLookup(link) || guarded.has(link.identifier)) return link;
+			const { target } = link;
+			// An unguarded lookup can select a household and label the
+			// resulting ID as a clinic, or leave its label blank. The
+			// lookup still tests the same type at form opening.
+			if (
+				target?.kind === "expression" &&
+				target.caseType !== undefined &&
+				target.caseType !== link.targetType
+			)
+				return { ...link, nativeIndex: { lookupType: target.caseType } };
+			return { ...link, nativeIndex: "lookup" };
+		}),
 	};
 }
 
@@ -4901,28 +4900,43 @@ function retainMixedIndexLookups(
 	}
 	if (checks.length === 0 || checks.length >= lookups.length) return proposal;
 	const binds = bindsUnder(xform, proposal.block.path);
-	const candidates = lookups.map(
-		({ identifier, target, targetType }): IndexGuardCandidate => {
+	const candidatesFor = (contextualize: boolean) =>
+		lookups.map(({ identifier, target, targetType }): IndexGuardCandidate => {
 			const selector = parse(
 				binds.get(`case/index/${identifier}`)?.attribs.calculate,
 			);
 			const path = [...proposal.block.path, "case", "index", identifier];
 			return {
 				identifier,
-				// An unguarded lookup prints its label as the selector type. Only
-				// a checked link can name the type an earlier change gave the case.
+				// Prefer a checked link when a prior change could have given
+				// the case its new type. This keeps a guarded retype intact.
 				needsGuard:
 					target?.kind === "expression" && target.caseType !== targetType,
 				held: held?.has(identifier) ?? false,
 				matches: (check) =>
-					sameAtGeneratedBinds(check, guardBind, selector, path),
+					sameAtGeneratedBinds(check, guardBind, selector, path) ||
+					(contextualize &&
+						sameAtGeneratedBinds(check, guardBind, selector, path, true)),
 			};
-		},
-	);
-	const guarded = new Set<string>();
-	return matchIndexChecks(candidates, checks, guarded)
-		? markIndexLookups(proposal, guarded)
-		: proposal;
+		});
+	// Preserve an exact route match first, even when a second connection
+	// reaches the same answer by returning through a repeat.
+	for (const contextualize of [false, true]) {
+		const candidates = candidatesFor(contextualize);
+		const guarded = new Set<string>();
+		if (matchIndexChecks(candidates, checks, guarded))
+			return markIndexLookups(proposal, guarded);
+		// A label may also be independent of its lookup. In that case a
+		// different link can own the check, in the same saved order.
+		guarded.clear();
+		const independent = candidates.map((link) => ({
+			...link,
+			needsGuard: false,
+		}));
+		if (matchIndexChecks(independent, checks, guarded))
+			return markIndexLookups(proposal, guarded);
+	}
+	return proposal;
 }
 
 function retainUntypedSelectedLinks(
@@ -5078,7 +5092,7 @@ export function readSaveToCaseBlocks(
 		questionPlace(form.place as Extract<HqPlace, { kind: "form" }>, block.path);
 	const earlierCreates = new Map<string, SelectedReach>();
 	const openingEffects: TypeEffect[] = [];
-	const proposed: { read: NonNullable<BlockRead["proposal"]> }[] = [];
+	let proposed: { read: NonNullable<BlockRead["proposal"]> }[] = [];
 	const namedGuards = xform.saveToCaseBlocks.filter((block) => {
 		const role = xform.roles.get(
 			xform.nodes.get(block.path.join("/")) as DataNode,
@@ -5146,7 +5160,10 @@ export function readSaveToCaseBlocks(
 			// The group a published placement keeps a child's block in holds no
 			// author's block: one it holds that Nova does not write today is of
 			// an earlier shape of Nova's own.
-			const kept = keptInSubcases(xform, block);
+			const kept =
+				read.claim !== SAVE_TO_CASE_CLAIMS.childLostOnSave &&
+				read.claim !== SAVE_TO_CASE_CLAIMS.leafRequired &&
+				keptInSubcases(xform, block);
 			reading.failed.push({
 				block,
 				place,
@@ -5476,6 +5493,54 @@ export function readSaveToCaseBlocks(
 			};
 	}
 
+	// A UUID generated at form opening is readable immediately. Its case
+	// does not exist until Core processes the create in submission order.
+	// An earlier create with an authored ID could have reused that same ID.
+	const futureCreates = new Set(
+		proposed.flatMap(({ read }) =>
+			read.target.kind === "new" &&
+			read.target.idFrom === undefined &&
+			read.target.authoredId === undefined
+				? [[...read.block.path, "case", "@case_id"].join("/")]
+				: [],
+		),
+	);
+	proposed = proposed.filter(({ read }) => {
+		const { block, target } = read;
+		if (target.kind === "new") {
+			if (target.authoredId !== undefined) futureCreates.clear();
+			else futureCreates.delete([...block.path, "case", "@case_id"].join("/"));
+			return true;
+		}
+		if (
+			futureCreates.size === 0 ||
+			target.kind !== "expression" ||
+			!target.keepTargetId ||
+			!children(block.element).some(
+				(child) =>
+					localName(child) === "case" &&
+					children(child).some((part) =>
+						["update", "close"].includes(localName(part)),
+					),
+			)
+		)
+			return true;
+		const id = parse(target.text);
+		const path =
+			id === undefined
+				? undefined
+				: resolveContextPath(id, [...block.path, "case", "@case_id"], root, {
+						leadingParentsOnly: true,
+						allowRelative: true,
+					});
+		if (path === undefined || !futureCreates.has(path.join("/"))) return true;
+		reading.failed.push({
+			block,
+			place: read.place,
+			claim: SAVE_TO_CASE_CLAIMS.deviceRefuses,
+		});
+		return false;
+	});
 	for (const proposal of [...proposed]) {
 		const { read } = proposal;
 		if (!keyedRetypeWithoutGuardTarget(xform, read, guards, proposed)) continue;
@@ -7952,13 +8017,21 @@ function earlierSpelling(
 		if (earlier !== undefined && proposed.has(earlier.blockName))
 			blockNames.add(earlier.blockName);
 	}
-	if (blockNames.size === 0 && createIds.size === 0) return undefined;
+	if (reading.proposals.length === 0 && blockNames.size === 0) return undefined;
 	return {
 		calculate: (stored, emitted, emittedForm, path) => {
+			const source = parse(stored.attribs.calculate);
+			const output = parse(emitted);
+			if (
+				source &&
+				output &&
+				((path.at(-2) === "case" && path.at(-1) === "@case_id") ||
+					(path.at(-3) === "case" && path.at(-2) === "index")) &&
+				sameAtGeneratedBinds(source, path, output, path, true)
+			)
+				return true;
 			if (createIds.size > 0) {
 				const root = xform.parsed.dataRoot.name;
-				const source = parse(stored.attribs.calculate);
-				const output = parse(emitted);
 				const resolve = (node: FormSyntax) =>
 					resolveContextPath(node, path, root, {
 						leadingParentsOnly: true,

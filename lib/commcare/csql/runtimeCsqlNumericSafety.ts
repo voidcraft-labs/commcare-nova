@@ -6,7 +6,7 @@ import {
 	searchIndexedNumericValue,
 	searchServerDoubleText,
 } from "@/lib/domain/expression/searchIndexedComparison";
-import type { Expression } from "@/lib/domain/expression/types";
+import type { Expression, SearchInputRef } from "@/lib/domain/expression/types";
 import { w } from "../xpath/wire/builders";
 import type { SearchInputInstanceId } from "../xpath/wire/fromExpression";
 import {
@@ -24,6 +24,7 @@ export type CsqlNumericValueClassification =
 	| {
 			readonly kind: "runtime-input";
 			readonly inputName: string;
+			readonly earlierSearch?: true;
 			readonly inputUuid: Uuid;
 			readonly inputXPath: WireExpr;
 	  }
@@ -38,19 +39,27 @@ export function classifyCalendarDateAddQuantity(
 	expression: Expression,
 	knownInputs: readonly SearchInputDecl[] = [],
 	searchInputInstanceId?: SearchInputInstanceId,
+	suppliers?: ReadonlyMap<Uuid, string>,
 ): CsqlCalendarQuantity {
 	const known = staticallyKnownDateAddQuantity(expression);
 	if (known !== undefined && Number.isInteger(known)) {
 		return { kind: "static-valid", value: known };
 	}
-	const inputUuid = numericInputUuid(expression, false);
+	const input = numericInput(expression, false);
+	const inputUuid = input?.searchInputUuid;
 	const inputName = knownInputs.find((input) => input.uuid === inputUuid)?.name;
-	if (inputUuid !== undefined && inputName !== undefined) {
+	if (input && inputUuid !== undefined && inputName !== undefined) {
 		return {
 			kind: "runtime-input",
 			inputUuid,
 			inputName,
-			inputXPath: searchInputXPath(inputName, searchInputInstanceId),
+			...(input.supplier !== undefined && { earlierSearch: true }),
+			inputXPath: searchInputXPath(
+				input,
+				inputName,
+				searchInputInstanceId,
+				suppliers,
+			),
 		};
 	}
 	return isServerCalculatedDateAddQuantity(expression)
@@ -65,7 +74,7 @@ export function isRepresentableCalendarDateAddQuantity(
 	const known = staticallyKnownDateAddQuantity(expression);
 	return (
 		(known !== undefined && Number.isInteger(known)) ||
-		numericInputUuid(expression, true) !== undefined ||
+		numericInput(expression, true) !== undefined ||
 		isServerCalculatedDateAddQuantity(expression)
 	);
 }
@@ -75,19 +84,27 @@ export function classifySubcaseCountBound(
 	expression: Expression,
 	knownInputs: readonly SearchInputDecl[] = [],
 	searchInputInstanceId?: SearchInputInstanceId,
+	suppliers?: ReadonlyMap<Uuid, string>,
 ): CsqlNumericValueClassification {
 	const known = staticallyKnownNumber(expression);
 	if (known !== undefined && Number.isInteger(known) && known >= 0) {
 		return { kind: "static-valid", value: known };
 	}
-	const inputUuid = numericInputUuid(expression, true);
+	const input = numericInput(expression, true);
+	const inputUuid = input?.searchInputUuid;
 	const inputName = knownInputs.find((input) => input.uuid === inputUuid)?.name;
-	if (inputUuid !== undefined && inputName !== undefined) {
+	if (input && inputUuid !== undefined && inputName !== undefined) {
 		return {
 			kind: "runtime-input",
 			inputUuid,
 			inputName,
-			inputXPath: searchInputXPath(inputName, searchInputInstanceId),
+			...(input.supplier !== undefined && { earlierSearch: true }),
+			inputXPath: searchInputXPath(
+				input,
+				inputName,
+				searchInputInstanceId,
+				suppliers,
+			),
 		};
 	}
 	return { kind: "unsupported" };
@@ -100,7 +117,7 @@ export function isRepresentableSubcaseCountBound(
 	const known = staticallyKnownNumber(expression);
 	return (
 		(known !== undefined && Number.isInteger(known) && known >= 0) ||
-		numericInputUuid(expression, true) !== undefined
+		numericInput(expression, true) !== undefined
 	);
 }
 
@@ -116,23 +133,23 @@ export function invalidNonnegativeWholeNumberXPath(xpath: WireExpr): WireExpr {
 	);
 }
 
-function numericInputUuid(
+function numericInput(
 	expression: Expression,
 	allowDirectInput: boolean,
-): Uuid | undefined {
+): SearchInputRef | undefined {
 	if (
 		expression.kind === "double" &&
 		expression.value.kind === "term" &&
 		expression.value.term.kind === "input"
 	) {
-		return expression.value.term.searchInputUuid;
+		return expression.value.term;
 	}
 	if (
 		allowDirectInput &&
 		expression.kind === "term" &&
 		expression.term.kind === "input"
 	) {
-		return expression.term.searchInputUuid;
+		return expression.term;
 	}
 	return undefined;
 }
@@ -209,13 +226,27 @@ function finiteNumber(value: unknown): number | undefined {
 	return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function searchInputXPath(
+/** Answer read by a CSQL value or its numeric guard. An earlier menu can
+ * have a field with exactly the name used by the current Search. */
+export function searchInputXPath(
+	input: SearchInputRef,
 	name: string,
 	searchInputInstanceId: SearchInputInstanceId | undefined,
+	suppliers: ReadonlyMap<Uuid, string> | undefined,
 ): WireExpr {
+	const supplier =
+		input.supplier === undefined ? undefined : suppliers?.get(input.supplier);
+	if (input.supplier !== undefined && supplier === undefined)
+		throw new Error(
+			"A Search filter needs answers from a menu outside this entry.",
+		);
 	return w.instance(
 		searchInputInstance(
-			searchInputInstanceId ?? STANDALONE_SEARCH_INPUT_INSTANCE_ID,
+			input.legacySearchInstance
+				? "search-input"
+				: supplier !== undefined
+					? `search-input:results:${supplier}`
+					: (searchInputInstanceId ?? STANDALONE_SEARCH_INPUT_INSTANCE_ID),
 		),
 		[
 			w.step("input"),

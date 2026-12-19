@@ -58,6 +58,10 @@ substitutes. In the complete calculation for a Text property, `numeric(value)`
 retains Core's native conversion of an answer. Its result can be blank even
 when the operation runs. This uses the existing operation and field model.
 
+The record dialect reads a wildcard as the sole operand of `count(*)`.
+The checker admits this child count on an ordinary case list. It does
+not authorize an unnamed scalar property or a case selection by wildcard.
+
 Write results report completed operations with `ok: true`, created identities,
 and any consequential side effects. Confirmation and rejection remain explicit.
 `ok` does not distinguish a canonical save from private staging, or a change from

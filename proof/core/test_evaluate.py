@@ -458,7 +458,7 @@ def test_values_are_cores_comparisons(core_runner, basic_app):
 
 
 FORM_COMPARISONS = Path(__file__).parent / "form-comparisons.json"
-XSD_TYPES = {"date": "xsd:date", "datetime": "xsd:dateTime", "int": "xsd:int", "text": "xsd:string"}
+XSD_TYPES = {"date": "xsd:date", "datetime": "xsd:dateTime", "time": "xsd:time", "int": "xsd:int", "text": "xsd:string"}
 
 
 def test_form_comparisons_are_cores_own(core_runner):
@@ -469,8 +469,9 @@ def test_form_comparisons_are_cores_own(core_runner):
     ``FunctionUtils.toNumeric``). Nova reads each of these as the comparison Core runs and Preview is held to the
     same values (``coreComparison.readBack.test.ts``). The plausible failure is a value that follows Nova's typed
     comparison of moments instead: ``/data/dob + 1 >= /data/seen`` is true here only by day numbers, and false if the
-    date and time were ordered by its instant. The refused vectors compare a date and time held as text, which Core
-    answers alike for every answer (never a day; NaN as a number), and which Nova keeps refusing."""
+    date and time were ordered by its instant. Clocks and timestamps held as text compare as NaN, and a quoted
+    timestamp never equals a day, even if it spells midnight on that same date. The refused controls put a clock
+    on one side of an ordering, including a conditional branch that gives a clock."""
     spec = json.loads(FORM_COMPARISONS.read_text())
     answers = spec["answers"]
     nodes = "".join(f"<{name}/>" for name in answers)
@@ -502,9 +503,9 @@ def test_form_comparisons_are_cores_own(core_runner):
     seeded = core_runner.evaluate(
         restoreBase64=restore64(),
         formBase64=base64.b64encode(form).decode(),
-        expressions=["string(/data/dob)", "string(/data/seen)", "string(/data/age + 1)"],
+        expressions=["string(/data/dob)", "string(/data/seen)", "string(/data/age + 1)", "string(/data/hour)"],
     )
-    assert [value["value"] for value in seeded["values"]] == ["2024-01-01", "2024-01-02", "6"]
+    assert [value["value"] for value in seeded["values"]] == ["2024-01-01", "2024-01-02", "6", "14:30:00.000"]
 
 
 def test_selected_looks_for_the_trimmed_key_between_single_spaces(core_runner, basic_app):

@@ -162,6 +162,7 @@ import {
 	columnWordingRole,
 	imageDescriptionWordingId,
 } from "@/lib/domain/generatedWording";
+import { readsSearchInstance } from "@/lib/domain/searchResultDetail";
 import {
 	type AssetManifest,
 	requireAssetRef,
@@ -1908,15 +1909,15 @@ function buildCalculatedField(args: {
 	const resultCalculation = column.searchResultCalculation;
 	const menu = ctx.searchResultModule;
 	let resultCalculationWire: WireExpr | undefined;
-	// A search-only calculation prints on the results detail: the Search
-	// target's, or the case list itself of a menu whose forms read its Search,
-	// whose rows are the results (`caseSource`).
+	// Keep a direct formula on a local list too when it cannot reach a
+	// Search read. HQ prints the same formula there and on Results.
 	if (
 		menu &&
 		resultCalculation &&
 		(!resultCalculation.searchOnly ||
 			ctx.target === "search" ||
-			ctx.caseSource?.startsWith("results:") === true)
+			ctx.caseSource?.startsWith("results:") === true ||
+			!readsSearchInstance(resultCalculation.expression))
 	) {
 		const options = {
 			columnUuid: column.uuid,

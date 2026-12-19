@@ -8,6 +8,7 @@ import {
 	projectSearchOf,
 } from "@/lib/domain";
 import { effectiveDataType } from "@/lib/domain/casePropertyTypes";
+import { casePropertyIn } from "@/lib/domain/caseTypes";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	caseListSessionDatums,
@@ -23,15 +24,18 @@ import {
 	ownInlineResultProperty,
 } from "./inlineResultProperty";
 
-export function inlineResultPropertyColumnSupported(
+/** A bare property can stand in for the qualified read only for text.
+ * Other types need the Results projection to retain the node's spelling. */
+export function inlineResultPropertyReading(
 	doc: BlueprintDoc,
 	module: Module,
 	column: Extract<Column, { kind: "calculated" }>,
-): boolean {
+): "text" | "projection" | undefined {
 	const config = module.caseListConfig;
 	const property = ownInlineResultProperty(column, module.caseType);
 	if (
 		config === undefined ||
+		module.caseType === undefined ||
 		property === undefined ||
 		!moduleFormsReadSearch(module) ||
 		moduleSearchWorkflow(module) !== "searchFirst" ||
@@ -44,7 +48,6 @@ export function inlineResultPropertyColumnSupported(
 		column.notOnList ||
 		column.visibleInList === false ||
 		column.visibleInDetail !== false ||
-		column.sort !== undefined ||
 		column.texts !== undefined ||
 		column.showAs !== undefined ||
 		column.rowField !== undefined ||
@@ -52,17 +55,15 @@ export function inlineResultPropertyColumnSupported(
 		column.searchResultDetail !== undefined ||
 		column.searchResultCalculation !== undefined
 	)
-		return false;
+		return;
 
-	return (
-		effectiveCaseTypes(doc)
-			.find((kind) => kind.name === module.caseType)
-			?.properties.some(
-				(candidate) =>
-					candidate.name === property &&
-					effectiveDataType(candidate) === "text",
-			) ?? false
+	const declaration = casePropertyIn(
+		effectiveCaseTypes(doc),
+		module.caseType,
+		property,
 	);
+	if (declaration)
+		return effectiveDataType(declaration) === "text" ? "text" : "projection";
 }
 
 /** A detail can belong to an entry in another menu. Use the actual projected

@@ -119,6 +119,7 @@ describe("a property read by its restored case name", () => {
 		"aΩprobe",
 		"ⅣΩ",
 		"__Proto__",
+		"__proto__",
 		"__proto__x",
 		"constructor",
 		"toString",
@@ -175,20 +176,13 @@ describe("a property read by its restored case name", () => {
 			{ entity: "module", uuid: doc.moduleOrder[0], slot: "case_list_filter" },
 			"__proto__ = 'own'",
 		],
-	] as const)(
-		"holds the exact property lost in Preview snapshots at %s",
-		(ref, text) => {
-			const reading = read(ref, text);
-			expect(reading.bound[0]).toBeUndefined();
-			expect(reading.declaredProperties).toEqual([]);
-			expect(reading.claims).toContainEqual(
-				expect.objectContaining({
-					entryId: NAME_ROW,
-					detail: expect.objectContaining({ reason: "name:case-property" }),
-				}),
-			);
-		},
-	);
+	] as const)("binds the exact case property in %s", (ref, text) => {
+		const reading = read(ref, text);
+		expect(reading.bound[0]).toBeDefined();
+		expect(reading.declaredProperties).toEqual([
+			{ caseType: "patient", property: "__proto__" },
+		]);
+	});
 
 	it.each([
 		"record-property('first.name', 'patient')",

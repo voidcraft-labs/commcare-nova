@@ -1379,10 +1379,17 @@ describe("this form's own case on the case change tools", () => {
 		expect(authored).not.toHaveProperty("placements");
 	});
 
-	it.each(["lookup", "direct ID", "legacy shared lookup"] as const)(
-		"renames a saved connection through the tools without losing its %s",
+	it.each([
+		"lookup",
+		"direct ID",
+		"legacy shared lookup",
+		"unlabelled ID",
+		"unlabelled lookup",
+	] as const)(
+		"edits a saved connection through the tools without losing its %s",
 		async (mode) => {
 			const shared = mode === "legacy shared lookup";
+			const blank = mode === "unlabelled ID" || mode === "unlabelled lookup";
 			const built = buildDoc({
 				caseTypes: ["patient", "household"].map((name) => ({
 					name,
@@ -1423,13 +1430,15 @@ describe("this form's own case on the case change tools", () => {
 			const link = {
 				identifier: "home",
 				relationship: "child",
-				targetType: "household",
+				targetType: blank ? "" : "household",
 				target: { kind: "expression", expr: fieldValue },
 			} as const;
 			const saved =
-				mode === "direct ID"
+				mode === "direct ID" || mode === "unlabelled ID"
 					? { keepTargetId: true as const }
-					: { nativeIndex: "lookup" as const };
+					: mode === "unlabelled lookup"
+						? { nativeIndex: { lookupType: "household" } }
+						: { nativeIndex: "lookup" as const };
 			// Older multiple-selection forms used a lookup before Nova
 			// recorded that fact on each connection.
 			const doc = editDoc(built, (doc) => {
@@ -1456,23 +1465,29 @@ describe("this form's own case on the case change tools", () => {
 			} = read.operation;
 			expect(operationUuid).toBe(own.uuid);
 			expect(readOnly).toMatchObject(
-				mode === "direct ID"
+				"keepTargetId" in saved
 					? { "links.0.keepTargetId": true }
-					: { "links.0.nativeIndex": "lookup" },
+					: { "links.0.nativeIndex": saved.nativeIndex },
 			);
 			const [home] = z.array(z.record(z.string(), z.unknown())).parse(links);
-			expect(home).toMatchObject({ identifier: "home" });
+			expect(home).toMatchObject({
+				identifier: "home",
+				targetType: link.targetType,
+			});
+			const edit = blank
+				? { relationship: "extension" }
+				: { identifier: "guardian" };
 			const result = await h.call("updateCaseOperation", {
 				...address,
 				operationUuid,
 				operation: {
 					...operation,
-					links: [{ ...home, identifier: "guardian" }],
+					links: [{ ...home, ...edit }],
 				},
 			});
 			expect(result).toMatchObject({ ok: true, operationUuid });
 			expect(h.currentDoc().forms[formUuid].caseOperations?.[0].links).toEqual([
-				{ ...link, ...saved, identifier: "guardian" },
+				{ ...link, ...saved, ...edit },
 			]);
 		},
 	);

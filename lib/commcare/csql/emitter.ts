@@ -84,10 +84,6 @@ import { searchIndexStepKey } from "../xpath/searchIndexStep";
 import { w } from "../xpath/wire/builders";
 import { toWire, type WireBuildContext } from "../xpath/wire/fromExpression";
 import { normalizeGeopoint, validGeopointCenter } from "../xpath/wire/geopoint";
-import {
-	STANDALONE_SEARCH_INPUT_INSTANCE_ID,
-	searchInputInstance,
-} from "../xpath/wire/instances";
 import type { WireExpr } from "../xpath/wire/tree";
 import { materializeCsqlChoices } from "./choices";
 import { type CsqlEmissionResult, csqlClauseWrapper } from "./print";
@@ -101,6 +97,7 @@ import {
 	classifySubcaseCountBound,
 	invalidNonnegativeWholeNumberXPath,
 	invalidWholeNumberXPath,
+	searchInputXPath,
 } from "./runtimeCsqlNumericSafety";
 import { collectRuntimeCsqlStringExpressionInputNames } from "./runtimeCsqlQuoteSafety";
 import { CSQL_LIST_ITEM_UNSAFE_PATTERN } from "./segment";
@@ -274,25 +271,14 @@ function childEmission(
 
 function runtimeWire(expression: Expression, emission: Emission): WireExpr {
 	if (expression.kind === "term" && expression.term.kind === "input")
-		return searchInputRead(expression.term.searchInputUuid, emission);
+		return searchInputXPath(
+			expression.term,
+			inputName(expression.term.searchInputUuid, emission),
+			emission.bindings?.searchInputInstanceId,
+			emission.types.searchChoiceSuppliers,
+		);
 	const { positions: _positions, ...context } = emission;
 	return toWire(expression, { ...context, target: "csql-runtime" });
-}
-
-/** A search answer as Core reads it while building the request. */
-function searchInputRead(uuid: Uuid, emission: Emission): WireExpr {
-	return w.instance(
-		searchInputInstance(
-			emission.bindings?.searchInputInstanceId ??
-				STANDALONE_SEARCH_INPUT_INSTANCE_ID,
-		),
-		[
-			w.step("input"),
-			w.step("field", [
-				w.eq(w.context([w.attr("name")]), w.str(inputName(uuid, emission))),
-			]),
-		],
-	);
 }
 
 function searchInputs(emission: Emission) {
@@ -1314,6 +1300,7 @@ function subcaseCountBound(
 		expression,
 		searchInputs(emission),
 		emission.bindings?.searchInputInstanceId,
+		emission.types.searchChoiceSuppliers,
 	);
 	if (classification.kind === "static-valid")
 		return c.number(classification.value);
@@ -1334,7 +1321,9 @@ function subcaseCountBound(
 					classification.inputXPath,
 				),
 				kind: "nonnegative-whole-number",
-				inputNames: [classification.inputName],
+				...(!classification.earlierSearch && {
+					inputNames: [classification.inputName],
+				}),
 			},
 		});
 	throw new Error(
@@ -1475,6 +1464,7 @@ function dateAdd(
 			expression.quantity,
 			searchInputs(emission),
 			emission.bindings?.searchInputInstanceId,
+			emission.types.searchChoiceSuppliers,
 		);
 		if (classification.kind === "unsupported")
 			throw new Error(
@@ -1484,7 +1474,9 @@ function dateAdd(
 			quantity = c.guarded(quantity, {
 				condition: invalidWholeNumberXPath(classification.inputXPath),
 				kind: "whole-number",
-				inputNames: [classification.inputName],
+				...(!classification.earlierSearch && {
+					inputNames: [classification.inputName],
+				}),
 			});
 	}
 	quantity = groupedValueFunction(
@@ -1630,7 +1622,8 @@ function holeInputNames(
 	emission: Emission,
 ): readonly string[] | undefined {
 	if (expression.kind === "term")
-		return expression.term.kind === "input"
+		return expression.term.kind === "input" &&
+			expression.term.supplier === undefined
 			? [inputName(expression.term.searchInputUuid, emission)]
 			: undefined;
 	return blamedInputs(expression, emission);
@@ -1682,7 +1675,8 @@ export function collectGeopointCenterInputNames(
 	const visit = (node: Expression): void => {
 		switch (node.kind) {
 			case "term":
-				if (node.term.kind === "input") names.add(node.term.searchInputUuid);
+				if (node.term.kind === "input" && node.term.supplier === undefined)
+					names.add(node.term.searchInputUuid);
 				return;
 			case "date-coerce":
 			case "datetime-coerce":

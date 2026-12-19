@@ -1,5 +1,5 @@
 {
-	"about": "Form comparisons CommCare Core answers by its own coercion (XPathEqExpr.testEquality, XPathCmpExpr.evalRaw through FunctionUtils.toNumeric, ::toBoolean and ::toString). proof/core/test_evaluate.py::test_form_comparisons_are_cores_own holds Core to each value; lib/commcare/reader/expressions/__tests__/coreComparison.readBack.test.ts holds Nova's reading, print and Preview to the same values. A date and time held as text is never a day, and FunctionUtils.toNumeric reads it as NaN: an ordering of one read from CommCare HQ is held as Core's own ordering, so the worker's answer is kept, while the refused vector, an equality of one with a date, is one Nova keeps refusing. The answers are midday instants, so each one's day is the same in every device zone.",
+	"about": "Core gives these answers through XPathEqExpr.testEquality and XPathCmpExpr.evalRaw. proof/core/test_evaluate.py::test_form_comparisons_are_cores_own holds Core to each value. lib/commcare/reader/expressions/__tests__/coreComparison.readBack.test.ts holds Nova's reading, print and Preview to the same values. Core reads clocks and quoted timestamps as NaN in an ordering. In an equality, a date held as a Date names only its day and timestamp text keeps its entire spelling.",
 	"answers": {
 		"dob": {
 			"type": "date",
@@ -11,6 +11,10 @@
 		},
 		"blank_seen": {
 			"type": "datetime"
+		},
+		"hour": {
+			"type": "time",
+			"value": "14:30:00"
 		},
 		"age": {
 			"type": "int",
@@ -119,13 +123,77 @@
 			"source": "'2024-01-02T12:00:00.000Z' < /data/dob",
 			"core": "false",
 			"numericOrdering": true
+		},
+		{
+			"source": "/data/dob = '2024-01-01T10:00:00'",
+			"core": "false",
+			"numericOrdering": false
+		},
+		{
+			"source": "'2024-01-01T00:00:00Z' != /data/dob",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "/data/seen > '2020-01-01T10:00:00.1234'",
+			"core": "false",
+			"numericOrdering": false
+		},
+		{
+			"source": "'2020-01-01T10:00:00.123456Z' < /data/seen",
+			"core": "false",
+			"numericOrdering": false
+		},
+		{
+			"source": "/data/code != '2020-01-01T10:00:00.123456Z'",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "date('2020-01-01T10:00:00.123456Z') < /data/dob",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "/data/seen > if(/data/age = 5, /data/dob, /data/age)",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "if(/data/age = 0, /data/dob, /data/age) < /data/seen",
+			"core": "true",
+			"numericOrdering": false
+		},
+		{
+			"source": "/data/hour = '14:30:00.000'",
+			"core": "true",
+			"numericOrdering": false
 		}
 	],
 	"refused": [
 		{
-			"source": "/data/dob = '2024-01-01T10:00:00'",
-			"core": "false",
-			"reason": "incompatible-values:date-datetime"
+			"source": "/data/hour < '15:00'",
+			"core": "false"
+		},
+		{
+			"source": "'15:00' >= /data/hour",
+			"core": "false"
+		},
+		{
+			"source": "/data/age < '15:00'",
+			"core": "false"
+		},
+		{
+			"source": "/data/seen > /data/hour",
+			"core": "false"
+		},
+		{
+			"source": "/data/seen > if(/data/age = 5, /data/hour, /data/dob)",
+			"core": "false"
+		},
+		{
+			"source": "if(/data/age = 5, '15:00', /data/seen) < '2025-01-01T10:00:00.1234Z'",
+			"core": "false"
 		}
 	]
 }

@@ -41,9 +41,11 @@ GEORGIAN = "aაprobe"
 GEORGIAN_VALUE = "Georgian value"
 STAMP = "2025-12-01T08:00:00.000Z"
 NOTE = "Reviewed"
+LITERAL_CHILDREN = ("name", "owner_id", "status", "userid")
 VALUES = {
     ORIGINAL: "original value", OTHER: "other value", "aOprobe": "Latin O",
     "Ωprobe": "x", "_probe": "underscored", "first.name": "dotted", "first_name": "plain",
+    "__proto__": "exact value", "__Proto__": "mixed value", "constructor": "own value",
 }
 DATABASE = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
     casedata.CaseRecord(
@@ -63,6 +65,8 @@ def _source(title, web_only):
     form.new_question("note", "Review note")
     form.new_question("loaded", "On record")
     form.new_question("absent", "Missing value")
+    for child in LITERAL_CHILDREN:
+        form.new_question(f"literal_{child}", None, None)
     if web_only:
         form.new_question("web_loaded", "Other recorded value")
     selected = "instance('commcaresession')/session/data/case_id"
@@ -70,6 +74,7 @@ def _source(title, web_only):
     for field, key in (
         ("calculated", ORIGINAL), ("unchanged", ORIGINAL), ("alternative", OTHER), ("missing", MISSING),
         ("greek", "Ωprobe"), ("underscore", "_probe"), ("dotted", "first.name"),
+        ("exact", "__proto__"), ("mixed", "__Proto__"), ("own_value", "constructor"),
     ):
         form.new_question(field, None, None, calculate=f"{row}/{key}")
     if web_only:
@@ -97,6 +102,10 @@ def _author(author, *, web_only=False):
     # The Basic tab keeps an existing preload but offers no Add control (hq_case_management.py).
     def preload(app):
         loads = {"/data/loaded": ORIGINAL, "/data/absent": MISSING}
+        # Python's end-of-string anchor admits one final newline. HQ keeps
+        # the original spelling in JSON but its name and owner aliases no
+        # longer match, so the generated XPath reads those actual children.
+        loads.update({f"/data/literal_{child}": child + "\n" for child in LITERAL_CHILDREN})
         if web_only:
             loads["/data/web_loaded"] = GEORGIAN
         app.get_module(0).get_form(0).actions.case_preload = PreloadAction(preload=loads)
@@ -125,7 +134,7 @@ def test_hq_checks_the_same_case_child_differently_in_a_preload_and_a_form_condi
             assert [error["type"] for error in errors] == ([] if key == "probe" else ["form filter has xpath error"])
 
         ops.set_json(author, app_id, "/modules/0/forms/0/form_filter", None)
-        for key in (ORIGINAL, "Ωprobe", "_probe", "first.name"):
+        for key in (ORIGINAL, "Ωprobe", "_probe", "first.name", "__proto__"):
             ops.set_json(author, app_id, "/modules/0/forms/0/actions/case_preload/preload/~1data~1loaded", key)
             errors = compare.build(state, app_id, record).errors
             assert [(error["type"], error.get("word")) for error in errors] == (
@@ -147,9 +156,17 @@ def _check_reads(doc, key, base):
     assert {doc["fields"][row["field"]]["id"]: row["property"] for row in form["openingAssignments"]} == loads
     for row in form["openingAssignments"]:
         assert row["source"] == {"kind": "own"} and not row.get("via")
+    for child in LITERAL_CHILDREN:
+        default = fields[f"literal_{child}"]["default_value"]
+        assert default["kind"] == "project"
+        assert default["value"] == {"kind": "restored-property", "name": child}
+        [equal] = default["of"]["where"]
+        assert equal["left"]["term"] == {"kind": "prop", "caseType": "member", "property": "case_id"}
+        assert equal["right"]["term"] == {"kind": "form-case", "caseType": "member", "property": "case_id"}
     for field, prop in (
         ("calculated", key), ("unchanged", ORIGINAL), ("alternative", OTHER), ("missing", MISSING),
         ("greek", "Ωprobe"), ("underscore", "_probe"), ("dotted", "first.name"),
+        ("exact", "__proto__"), ("mixed", "__Proto__"), ("own_value", "constructor"),
     ):
         assert fields[field]["calculate"]["term"] == {"kind": "form-case", "caseType": "member", "property": prop}
 
@@ -181,6 +198,7 @@ def _check_platform_claims(read, key, web_only):
     # steps separately, including when every step works on both platforms.
     loads = {key, MISSING}
     expressions = {key, ORIGINAL, OTHER, MISSING, "Ωprobe", "_probe", "first.name"}
+    expressions.update(("__proto__", "__Proto__", "constructor"))
     if web_only:
         loads.add(GEORGIAN)
         expressions.add(GEORGIAN)
@@ -283,6 +301,8 @@ def _journey(author, worker, observe, *, base=BASE):
         [held] = menu.forms
         assert (menu.unique_id, held.unique_id, held.xmlns) == (module.unique_id, form.unique_id, form.xmlns)
         loads = {"/data/loaded": key, "/data/absent": MISSING}
+        if phase == "hq":
+            loads.update({f"/data/literal_{child}": child + "\n" for child in LITERAL_CHILDREN})
         if web_only:
             loads["/data/web_loaded"] = GEORGIAN
         assert held.actions.case_preload.preload == loads
@@ -297,6 +317,8 @@ def _journey(author, worker, observe, *, base=BASE):
         expected = {
             "loaded": VALUES[key], "calculated": VALUES[key], "unchanged": "original value", "alternative": "other value",
             "absent": "", "missing": "", "greek": "x", "underscore": "underscored", "dotted": "dotted", "note": NOTE,
+            "exact": "exact value", "mixed": "mixed value", "own_value": "own value",
+            "literal_name": "", "literal_owner_id": "", "literal_status": "", "literal_userid": DATABASE.user_id,
         }
         if web_only:
             expected.update(web_loaded=GEORGIAN_VALUE, web_calculated=GEORGIAN_VALUE)

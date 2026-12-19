@@ -477,7 +477,7 @@ export function caseOperationChangesForUpdate(
 			(linkPatch.target !== undefined && link.keepTargetId === true)
 		)
 			linkPatch.keepTargetId = link.keepTargetId ?? null;
-		if (prior.nativeIndex !== link.nativeIndex)
+		if (!deepEqual(prior.nativeIndex, link.nativeIndex))
 			linkPatch.nativeIndex = link.nativeIndex ?? null;
 		if (Object.keys(linkPatch).length > 0) {
 			mutations.push(
@@ -724,6 +724,11 @@ function rebaseCaseOperationEdit(
 			delete currentLink.keepTargetId;
 		if (!linkKeepsNativeIndex(currentLink.nativeIndex, currentLink.target))
 			delete currentLink.nativeIndex;
+		else if (
+			typeof currentLink.nativeIndex === "object" &&
+			currentLink.nativeIndex.lookupType === currentLink.targetType
+		)
+			currentLink.nativeIndex = "lookup";
 	}
 	applyDesiredOrder(
 		rebasedLinks,
@@ -854,21 +859,21 @@ export function planCaseOperationUpdate(
 			}
 		}
 	}
-	for (const link of links) {
-		if (
-			link.targetType === "" &&
-			(link.target !== null ||
-				!current.links?.some(
-					(saved) =>
-						saved.identifier === link.identifier &&
-						saved.targetType === "" &&
-						saved.target === null,
-				))
-		)
-			return {
-				ok: false,
-				reason: "You can choose a case type for this connection.",
-			};
+	// Preserve an empty label only for the same saved connection. Picking
+	// a new destination still needs a case type.
+	if (links.some((link) => link.targetType === "")) {
+		const saved = new Map(
+			current.links?.map((link) => [link.identifier, link]),
+		);
+		for (const link of links) {
+			if (link.targetType !== "") continue;
+			const prior = saved.get(link.identifier);
+			if (prior?.targetType !== "" || !deepEqual(prior.target, link.target))
+				return {
+					ok: false,
+					reason: "You can choose a case type for this connection.",
+				};
+		}
 	}
 	return {
 		ok: true,

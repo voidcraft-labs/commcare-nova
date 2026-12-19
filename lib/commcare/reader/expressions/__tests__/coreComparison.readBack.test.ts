@@ -32,10 +32,7 @@ interface Vectors {
 		readonly core: "true" | "false";
 		readonly numericOrdering: boolean;
 	}[];
-	readonly refused: readonly {
-		readonly source: string;
-		readonly reason: string;
-	}[];
+	readonly refused: readonly { readonly source: string }[];
 }
 
 const VECTORS = JSON.parse(
@@ -46,6 +43,7 @@ const label = (text: string) => ({ parts: [{ kind: "text" as const, text }] });
 const KIND = {
 	date: "date",
 	datetime: "datetime",
+	time: "time",
 	int: "int",
 	text: "text",
 } as const;
@@ -54,7 +52,7 @@ const KIND = {
  * the vector's source as an HQ author would write it. */
 const placeholder = (index: number) => 4_242_000 + index;
 
-function sourceDoc(): BlueprintDoc {
+function sourceDoc(results = VECTORS.vectors.length): BlueprintDoc {
 	return buildDoc({
 		modules: [
 			{
@@ -71,7 +69,7 @@ function sourceDoc(): BlueprintDoc {
 									label: label(id),
 								}),
 							),
-							...VECTORS.vectors.map((_, index) =>
+							...Array.from({ length: results }, (_, index) =>
 								f({
 									kind: "hidden",
 									id: `result_${index}`,
@@ -198,24 +196,34 @@ describe("a form comparison Core answers by its own coercion", () => {
 		).toEqual(VECTORS.vectors.map(({ core }) => core));
 	});
 
-	// Core answers each of these alike for every answer: a date and time held
-	// as text is never a day, and `FunctionUtils.toNumeric` reads it as NaN.
 	it.each(VECTORS.refused)(
-		"keeps refusing $source, a date and time Core holds as text",
-		async ({ source, reason }) => {
-			const answer = readHqApp(await inputFor(body(sourceDoc(), [source])), {
+		"still refuses a clock in the ordering $source",
+		async ({ source }) => {
+			const answer = readHqApp(await inputFor(body(sourceDoc(1), [source])), {
 				claims: "full",
 			});
 			expect(answer.kind).toBe("account");
 			if (answer.kind === "read") return;
-			expect(
-				answer.findings.map(({ code, detail }) => [code, detail?.reason]),
-			).toEqual([
-				[
-					"expressions-and-data/a-form-expression-outside-what-nova-types",
-					reason,
-				],
+			expect(answer.findings.map(({ code }) => code)).toEqual([
+				"expressions-and-data/or-with-a-time-on-either-side-a-time-answer-property-or-string",
 			]);
 		},
 	);
+
+	it("keeps a missing answer visible beside a quoted timestamp", async () => {
+		const source = "/data/absent > '2020-01-01T10:00:00.1234'";
+		const answer = readHqApp(await inputFor(body(sourceDoc(1), [source])), {
+			claims: "full",
+		});
+		expect(answer.kind).toBe("account");
+		if (answer.kind === "read") return;
+		expect(
+			answer.findings.map(({ code, detail }) => [code, detail?.reason]),
+		).toEqual([
+			[
+				"expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant",
+				"parse:unknown-field",
+			],
+		]);
+	});
 });

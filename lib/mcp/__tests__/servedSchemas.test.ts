@@ -189,7 +189,7 @@ function takes(name: string, input: Json) {
 	return validate(input) || validate.errors;
 }
 
-it("accepts an empty type only when editing a connection removal", () => {
+it("offers a blank type only when editing a saved connection or removal", () => {
 	const form = {
 		work_id: "00000000-0000-4000-8000-000000000001",
 		request_id: "keep-removal",
@@ -216,8 +216,12 @@ it("accepts an empty type only when editing a connection removal", () => {
 			operation: { ...operation, links: [link] },
 		});
 	expect(edit(unlink)).toBe(true);
-	expect(edit({ ...unlink, target: { kind: "session" } })).not.toBe(true);
+	const active = { ...unlink, target: { kind: "session" } };
+	expect(edit(active)).toBe(true);
 	expect(edit({ ...unlink, nativeIndex: "empty" })).not.toBe(true);
+	expect(edit({ ...active, nativeIndex: { lookupType: "clinic" } })).not.toBe(
+		true,
+	);
 	const add = (link: Json) =>
 		takes("add_case_operations", {
 			...form,
@@ -225,6 +229,7 @@ it("accepts an empty type only when editing a connection removal", () => {
 		});
 	expect(add({ ...unlink, targetType: "clinic" })).toBe(true);
 	expect(add(unlink)).not.toBe(true);
+	expect(add(active)).not.toBe(true);
 });
 
 it("serves a named address picker and an ordered Search receiver", () => {

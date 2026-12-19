@@ -402,7 +402,9 @@ an author. Whether an ordering is Core's is worked out from its operands'
 types wherever it is checked, printed or read, never stored, so retyping an
 operand changes it in the same batch on every editor. A reading of CommCare
 HQ's source sets `heldCoreOrdering` on a form ordering where an author's
-same text would use a typed comparison. It counts only
+same text would use a typed comparison. An ordering that can receive a
+clock still stops, even through a branch of a retained comparison. Core
+reads wall-clock text as NaN. The flag counts only
 while Core's ordering still applies to the operands' types, and a record
 slot refuses it (`held-core-ordering`). The form rule
 set then refuses only, one finding per comparison: a time ordered before or
@@ -492,8 +494,11 @@ position that needs one value (`many-values`, reason `repeat` or
 `selected-cases`). Positions that take a node-set (`expressionFunctions.ts`'
 `manyArguments`, a node-set profile or expectation) admit it; pass-through
 positions (`if` branches, `coalesce`'s last, `switch` results) carry the mark
-to their consumer. A date-and-time literal finer than a millisecond is
-`datetime-literal-precision` in every profile; a `format-date` pattern that is
+to their consumer. Nova's form comparisons of moments enforce millisecond
+precision (`datetime-literal-precision`). A bare form comparison brought in
+from HQ keeps the whole timestamp as quoted text, including any longer
+fraction. Core reads that text as NaN in an ordering and preserves its
+spelling in a text equality. A `format-date` pattern that is
 not one fixed CommCare pattern is `format-date-pattern-not-fixed` where the
 profile targets the case store. `here()` is admitted where its cell holds
 (`vocabulary/cells.ts::hereCell`): where Core installs the handler, a case
@@ -513,8 +518,10 @@ An incoming bare comparison can have the same two operands as a Nova
 comparison of moments and give a different answer. The comparison itself
 keeps `heldCoreComparison` where `instantOperand.ts::readingHoldsCoreComparison`
 recognizes that distinction, including a record's date against a date and
-time. A device orders a Date by its whole day and date-and-time text as
-NaN. Equality compares two Dates by ISO day and two strings by exact text.
+time, a form's day against timestamp text and an ordering where a branch
+can supply either a day or a number. A device orders a Date by its whole
+day and date-and-time text as NaN. Equality compares two Dates by ISO
+day and two strings by exact text.
 The checker still checks both operands and their slot. It refuses the flag
 outside these comparisons. An edit around the test keeps the flag, and a
 new comparison uses Nova's rules.
@@ -859,6 +866,13 @@ Python or Postgres.
 
 ## Record rules worth knowing
 
+The row wildcard in `count(*)` is the existing `choice-row-node` with
+`detail: "children"`. An ordinary case list can count it in its filter,
+columns, sort and mappings. This gives no scalar meaning to a wildcard.
+A Search result can have different children from the restored record.
+An ordered comparison of a date and time with a number in a suite case
+expression uses `heldCoreComparison` to keep Core's day comparison.
+
 - When a calculation reads a submitted case change, derive the answer from
   its placement. A worker name or fixed text property can read the original
   answer directly. If another change creates a trimmed answer for the same
@@ -898,7 +912,7 @@ Python or Postgres.
   since Core reads text as true wherever it is not empty, a stored `0`
   included. The Postgres compiler decides such a read's truth from its bound
   answer and what CommCare holds it as (`compilePredicate.ts::compileBareRead`).
-- Two comparisons of types `typesCompatible` keeps apart are admitted under
+- Two comparisons of types `typesCompatible` keeps apart can be authored under
   `=`, `!=` and `in`, because every runtime answers them as their author means
   (`ruleSets.ts::coercedEquality`, over `XPathEqExpr.testEquality`): a whole
   number against a text literal spelling a whole number as CommCare writes one
@@ -911,9 +925,20 @@ Python or Postgres.
   `compilePredicate.ts::compileEquality`, held to Core by
   `proof/native/core/NumericCoercionRuntimeTest.java` over one checked-in
   control.
+- In a Save to Case expression read from HQ, a number tested against Text,
+  choices or a date also keeps Core's own equality or ordering
+  (`submissionKeepsCoreComparison`). The original operator carries
+  `heldCoreComparison` wherever ordinary record equality would refuse it.
+  For example, a Whole Number answer of 1 matches both `'1'` and `'01'`.
+  A Text answer of 01 matches the number but differs from the text `'1'`.
+  Multiple choices form a single space-separated string, so 01 alone equals
+  the number 1 and 01 2 does not. A Date contributes its local day number.
+  Folding to a switch, membership or range would lose those individual
+  comparisons. Time-of-day and blank orderings stay refused.
 - Strings are excluded from `ORDERED_TYPES`: locale-dependent string ordering is
   rarely meaningful for a case-list filter, so `gt`/`lt` refuse text, except in
-  a worker search slot (`ruleSets.ts::ordersSearchText`) and in a condition
+  the imported comparisons above, a worker search slot
+  (`ruleSets.ts::ordersSearchText`) and in a condition
   CommCare HQ's search orders by its index (`searchIndexedComparison.ts`). An
   operand of an ordering every value of which is `null` (the literal, or a
   `coalesce` of it) is `ordered-values` reason `blank`: a device reads it

@@ -706,19 +706,15 @@ function term(input: Term, ctx: Context): WireExpr {
 		case "case-type":
 			return w.str(input.caseType);
 		case "search-field-nodes": {
-			const instance = searchInputInstance(
-				suppliedSearchChoiceInstance(input.supplier, ctx.types) ??
+			const id: SearchInputInstanceId = input.unavailable
+				? input.unavailable === "standalone"
+					? "search-input:results"
+					: `search-input:results:${input.unavailable.inline}`
+				: (suppliedSearchChoiceInstance(input.supplier, ctx.types) ??
 					bindings.searchInputInstanceId ??
-					"search-input:results",
-			);
+					"search-input:results");
 			return w.instance(
-				input.legacySearchInstance
-					? {
-							...instance,
-							id: "search-input",
-							src: "jr://instance/search-input",
-						}
-					: instance,
+				searchInputInstance(input.legacySearchInstance ? "search-input" : id),
 				[w.step("input"), input.anyChild ? w.wildcard() : w.step("field")],
 			);
 		}
@@ -871,15 +867,8 @@ function term(input: Term, ctx: Context): WireExpr {
 				suppliedSearchChoiceInstance(input.supplier, ctx.types) ??
 				bindings.searchInputInstanceId ??
 				"search-input:results";
-			const instance = searchInputInstance(id);
 			const path = w.instance(
-				input.legacySearchInstance
-					? {
-							...instance,
-							id: "search-input",
-							src: "jr://instance/search-input",
-						}
-					: instance,
+				searchInputInstance(input.legacySearchInstance ? "search-input" : id),
 				[
 					w.step("input"),
 					w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
@@ -1461,7 +1450,7 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				return w.instance(GROUPS_INSTANCE, [w.step("groups", filters)]);
 			return w.instance(GROUPS_INSTANCE, [
 				w.step("groups"),
-				w.step("group", filters),
+				expr.anyChildRow ? w.wildcard(filters) : w.step("group", filters),
 			]);
 		}
 		case "locations": {

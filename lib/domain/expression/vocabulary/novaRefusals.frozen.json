@@ -1451,55 +1451,8 @@
 	"callout-extra|any|here-site-unverified": [
 		"arm:here"
 	],
-	"search-prompt-check|value, device|record-call:search-prompt-check": [
-		"call:checklist",
-		"call:checksum",
-		"call:closest-point-on-polygon",
-		"call:cond",
-		"call:decrypt-string",
-		"call:depend",
-		"call:distance",
-		"call:distinct-values",
-		"call:encrypt-string",
-		"call:format-date-for-calendar",
-		"call:id-compress",
-		"call:index-of",
-		"call:is-point-inside-polygon",
-		"call:join",
-		"call:join-chunked",
-		"call:json-property",
-		"call:random",
-		"call:replace",
-		"call:sleep",
-		"call:sort",
-		"call:sort-by",
-		"call:sum",
-		"call:uuid",
-		"call:weighted-checklist",
-		"shape:search-result-sequence"
-	],
 	"search-prompt-check|value, device|device-datetime-default": [
 		"call:device-datetime-default"
-	],
-	"search-prompt-check|case row test, device|record-call:search-prompt-check": [
-		"call:closest-point-on-polygon",
-		"call:decrypt-string",
-		"call:depend",
-		"call:distance",
-		"call:distinct-values",
-		"call:encrypt-string",
-		"call:format-date-for-calendar",
-		"call:index-of",
-		"call:is-point-inside-polygon",
-		"call:join",
-		"call:join-chunked",
-		"call:random",
-		"call:replace",
-		"call:sleep",
-		"call:sort",
-		"call:sort-by",
-		"call:sum",
-		"call:uuid"
 	],
 	"search-prompt-check|case row test, device|device-datetime-default": [
 		"call:device-datetime-default"

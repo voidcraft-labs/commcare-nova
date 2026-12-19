@@ -114,6 +114,8 @@ export function searchResultPlacementCheck(doc: BlueprintDoc) {
 			return true;
 		screens ??= restoredScreens(doc);
 		if (!opensOnRestore(screens, module, column, named, screen)) return true;
+		// The qualified own-property spelling also reads the Results instance.
+		if (column.inlineResultProperty) return false;
 		// Inline lists print the Results arm even for a search-only formula.
 		// On a local row Core counts the root, so the guard takes that arm
 		// too. Ordinary formulas can name the very same answer instance.

@@ -14,7 +14,8 @@ import {
  * Inline Search prints a direct Results formula on the case list itself.
  * Advanced entries can draw that same list over restored cases. A sorted
  * answer formula lives in the ordinary slot but needs the same lazy read.
- * A separate Search has its own detail and leaves the case formula alone. */
+ * A direct standalone formula may also run on a local list when a fixed
+ * guard excludes every read of the missing query. */
 export function searchResultCaseValue(
 	column: Extract<Column, { kind: "calculated" }>,
 	inlineSearch = false,
@@ -22,8 +23,7 @@ export function searchResultCaseValue(
 	const text = column.searchResultDetail;
 	if (text && "text" in text) return term(literal(text.text));
 	const result = column.searchResultCalculation;
-	if (result && (inlineSearch || !result.searchOnly))
-		return calculationForLocalCase(result.expression);
-	if (inlineSearch && !result && readsOnlySearchAnswers(column.expression))
+	if (result) return calculationForLocalCase(result.expression);
+	if (inlineSearch && readsOnlySearchAnswers(column.expression))
 		return calculationForLocalCase(column.expression);
 }

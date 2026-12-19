@@ -45,7 +45,10 @@ function collectOnDeviceOutputTaint(
 ): void {
 	switch (expression.kind) {
 		case "term":
-			if (expression.term.kind === "input") {
+			if (
+				expression.term.kind === "input" &&
+				expression.term.supplier === undefined
+			) {
 				names.add(expression.term.searchInputUuid);
 			}
 			return;

@@ -4207,14 +4207,15 @@ describe("engine → builder → executor acceptance", () => {
 	);
 
 	it.each([
-		["int", "1", "yes", "no"],
-		["decimal", "1.0000000000005", "yes", "no"],
-		["decimal", "1.000000000002", "no", "yes"],
+		["int", "1", "yes", "no", "01", "yes"],
+		["decimal", "1.0000000000005", "yes", "no", "01 2", "no"],
+		["decimal", "1.000000000002", "no", "yes", "2", "no"],
 	] as const)(
 		"submits an imported %s comparison with quoted numbers for %s",
-		async (kind, answer, equal, different) => {
+		async (kind, answer, equal, different, choices, oneCode) => {
 			const amount = term({ ...formField(U("amount")), spelling: "relative" });
 			const code = term({ ...formField(U("code")), spelling: "relative" });
+			const codes = term({ ...formField(U("codes")), spelling: "relative" });
 			const flag = (test: ReturnType<typeof eq | typeof neq | typeof gt>) =>
 				ifExpr(
 					{ ...test, heldCoreComparison: true },
@@ -4222,8 +4223,27 @@ describe("engine → builder → executor acceptance", () => {
 					term(literal("no")),
 				);
 			const saved = await submitRelativeComparisons({
-				fields: [f({ kind, id: "amount" }), f({ kind: "text", id: "code" })],
-				answers: { "/data/amount": answer, "/data/code": "01" },
+				fields: [
+					f({ kind, id: "amount" }),
+					f({ kind: "text", id: "code" }),
+					f({
+						id: "codes",
+						kind: "multi_select",
+						optionsSource: {
+							kind: "inline",
+							options: ["01", "2"].map((value) => ({
+								uuid: OPT(value),
+								value,
+								label: value,
+							})),
+						},
+					}),
+				],
+				answers: {
+					"/data/amount": answer,
+					"/data/code": "01",
+					"/data/codes": choices,
+				},
 				history: "absent",
 				values: {
 					leading_zero: flag(eq(amount, literal("01"))),
@@ -4231,6 +4251,8 @@ describe("engine → builder → executor acceptance", () => {
 					other_answer: flag(eq(code, amount)),
 					ordered: flag(gt(literal("10"), amount)),
 					invalid_number: flag(gt(amount, literal("unknown"))),
+					joined_codes: flag(eq(codes, literal(1))),
+					before_day: flag(gt(literal(200000), now())),
 				},
 			});
 			expect(saved).toEqual({
@@ -4239,6 +4261,8 @@ describe("engine → builder → executor acceptance", () => {
 				other_answer: equal,
 				ordered: "yes",
 				invalid_number: "no",
+				joined_codes: oneCode,
+				before_day: "yes",
 			});
 		},
 	);

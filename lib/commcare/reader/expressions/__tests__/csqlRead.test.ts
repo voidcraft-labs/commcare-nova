@@ -316,7 +316,7 @@ it.each([
 );
 
 describe("a search filter row's CSQL", () => {
-	it("refuses the exact restored property lost in Preview when the device supplies a Search value", () => {
+	it("keeps the exact restored property when the device supplies a Search value", () => {
 		const read = (name: string) =>
 			readSearchFilterRow(
 				`concat("village = '", instance('casedb')/casedb/case[1]/${name}, "'")`,
@@ -330,11 +330,9 @@ describe("a search filter row's CSQL", () => {
 			},
 		});
 		expect(read("__proto__")).toMatchObject({
-			ok: false,
-			claim: {
-				entryId:
-					"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
-				detail: { reason: "name:case-property" },
+			ok: true,
+			predicate: {
+				right: { value: { kind: "restored-property", name: "__proto__" } },
 			},
 		});
 	});
@@ -355,26 +353,61 @@ describe("a search filter row's CSQL", () => {
 		});
 	});
 
-	it("keeps a choice of clauses made on the device by a worker or answer pattern", () => {
-		const username = "instance('commcaresession')/session/context/username";
-		for (const [slot, subject, left] of [
-			[filter, username, sessionContext("username")],
-			[condition, ANSWER, input(REGION)],
-		] as const) {
-			const source = `if(regex(${subject}, '^a'), "village = 'north'", "village = 'south'")`;
-			const predicate = ifExpr(
-				matchesPattern(left, "^a"),
-				eq(village, literal("north")),
-				eq(village, literal("south")),
-			);
-			expect(readSearchFilterRow(source, slot, env)).toMatchObject({
-				ok: true,
-				predicate,
-			});
-			expect(
-				readSearchFilterRow(novaRow(predicate, slot), slot, env),
-			).toMatchObject({ ok: true, predicate });
-		}
+	it.each(["^a", "", "a".repeat(1001)])(
+		"keeps a device pattern (%#) over the worker or a Search answer",
+		(pattern) => {
+			const username = "instance('commcaresession')/session/context/username";
+			for (const [slot, subject, left] of [
+				[filter, username, sessionContext("username")],
+				[condition, ANSWER, input(REGION)],
+			] as const) {
+				const source = `if(regex(${subject}, '${pattern}'), "village = 'north'", "village = 'south'")`;
+				const predicate = ifExpr(
+					matchesPattern(left, pattern),
+					eq(village, literal("north")),
+					eq(village, literal("south")),
+				);
+				expect(readSearchFilterRow(source, slot, env)).toMatchObject({
+					ok: true,
+					predicate,
+				});
+				expect(
+					readSearchFilterRow(novaRow(predicate, slot), slot, env),
+				).toMatchObject({ ok: true, predicate });
+			}
+		},
+	);
+
+	it.each([
+		[
+			"instance('search-input')/input/field",
+			{ kind: "search-field-nodes", legacySearchInstance: true },
+		],
+		[
+			"instance('search-input:results')/input/*",
+			{ kind: "search-field-nodes", anyChild: true },
+		],
+		[
+			ANSWER.replace(":results", ""),
+			{ kind: "input", searchInputUuid: REGION, legacySearchInstance: true },
+		],
+	] as const)("reads a filter decided by the answers in %s", (rows, term) => {
+		const source = `if(count(${rows}) > 0, "village = 'north'", "village = 'south'")`;
+		const read = readSearchFilterRow(source, condition, env);
+		if (!read.ok) throw new Error(JSON.stringify(read));
+		expect(read.predicate).toMatchObject({
+			kind: "if",
+			cond: {
+				kind: "gt",
+				left: { kind: "count", via: { kind: "term", term } },
+			},
+		});
+		expect(
+			readSearchFilterRow(novaRow(read.predicate, condition), condition, env),
+		).toMatchObject({
+			ok: true,
+			predicate: read.predicate,
+		});
 	});
 
 	it("holds HQ's documented quoted answer at the guards level, in either quote mark", () => {

@@ -21,6 +21,7 @@ from proof.matrix import ops, registry, retain
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
 from proof.observe.hqside import _patched
+from proof.observe.manifest import expression_tree
 from proof.observe.sessions import admitted, unmarked_submission
 
 CASE_ID = "/data/make_case/case/@case_id"
@@ -195,6 +196,92 @@ def test_relative_worker_update_keeps_answer_presence(hq, core_runner, editor_dr
             [write] = operation["writes"]
             assert write["property"] == "visits" and write["value"] == answer
             assert write["condition"]["kind"] == "neq"
+
+
+def _number_formulas(name):
+    return {
+        "by_number": "if(/data/amount = '01', 'first', if(/data/amount = '02', 'second', 'other'))",
+        "by_answer": f"if(../../../../{name} = /data/amount, 'yes', 'no')",
+        "in_range": "if(/data/amount >= '01' and /data/amount < '02', 'yes', 'no')",
+        "by_text": f"if(../../../../{name} = '1', 'yes', 'no')",
+        "by_choices": "if(/data/codes = 1, 'yes', 'no')",
+        "by_day": "if(now() < 200000, 'yes', 'no')",
+    }
+
+
+def _saved_numbers_source(xmlns):
+    root = etree.fromstring(_source(xmlns, "'visit'").encode())
+    model = root.find(f".//{{{XFORMS}}}model")
+    make_case = model.find(f"{{{XFORMS}}}instance")[0].find("{*}make_case")
+    make_case.addprevious(etree.Element(f"{{{xmlns}}}amount"))
+    control = etree.SubElement(root.find("{*}body"), f"{{{XFORMS}}}input", ref="/data/amount")
+    etree.SubElement(control, f"{{{XFORMS}}}label").text = "Amount"
+    etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/amount", type="xsd:int")
+    make_case.addprevious(etree.Element(f"{{{xmlns}}}codes"))
+    choices = etree.SubElement(root.find("{*}body"), f"{{{XFORMS}}}select", ref="/data/codes")
+    etree.SubElement(choices, f"{{{XFORMS}}}label").text = "Codes"
+    for code, label in (("01", "One"), ("2", "Two")):
+        item = etree.SubElement(choices, f"{{{XFORMS}}}item")
+        etree.SubElement(item, f"{{{XFORMS}}}label").text = label
+        etree.SubElement(item, f"{{{XFORMS}}}value").text = code
+    etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/codes", type="xsd:string")
+    update = etree.SubElement(make_case.find(f"{{{CASE}}}case"), f"{{{CASE}}}update")
+    for key, formula in _number_formulas("selection").items():
+        etree.SubElement(update, f"{{{CASE}}}{key}")
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/make_case/case/update/{key}", calculate=formula)
+    return etree.tostring(root, encoding="unicode")
+
+
+def _check_saved_numbers(sent, expected, *, name="selection", amount="1", codes="01"):
+    assert sent.findtext(f"{{*}}{name}") == "01" and sent.findtext("{*}amount") == amount
+    assert sent.findtext("{*}codes") == codes
+    [case] = sent.findall(f"{{*}}make_case/{{{CASE}}}case")
+    for key, value in expected.items():
+        assert case.findtext(f"{{{CASE}}}update/{{{CASE}}}{key}") == value, key
+    return case.attrib["case_id"]
+
+
+def test_saved_numbers_keep_quoted_operands(hq, core_runner, editor_driver, tmp_path):
+    """XPathEqExpr interprets 01 numerically only beside the Integer, and XPathCmpExpr orders by number."""
+    def observe(stored, app, form, name):
+        for key, formula in _number_formulas(name).items():
+            path = f"/data/make_case/case/update/{key}"
+            [bind] = stored.findall(f".//{{{XFORMS}}}bind[@nodeset='{path}']")
+            assert expression_tree(bind.attrib["calculate"]) == expression_tree(formula), key
+        for amount, choices, codes, expected in (
+            ("1", "1", "01", {"by_number": "first", "by_answer": "yes", "in_range": "yes", "by_text": "no",
+                              "by_choices": "yes", "by_day": "yes"}),
+            ("2", "1 2", "01 2", {"by_number": "second", "by_answer": "no", "in_range": "no", "by_text": "no",
+                                  "by_choices": "no", "by_day": "yes"}),
+        ):
+            run = _survey_run(core_runner, app, form, {
+                f"/data/{name}": "01", "/data/amount": amount, "/data/codes": choices,
+            })
+            assert run["end"] == "submitted", run
+            step = form_step(run)
+            sent = etree.fromstring(step["submission"].encode())
+            case_id = _check_saved_numbers(sent, expected, name=name, amount=amount, codes=codes)
+            [device] = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_id=$id]", id=case_id)
+            submission, generated = unmarked_submission(run)
+            applied = operations.process_case_blocks(state, submission)
+            assert applied.refusal is None, applied
+            server = applied.touched[generated.get(case_id, case_id)].case
+            for key, value in expected.items():
+                assert device.findtext(key) == server.case_json[key] == value, key
+
+    with hq_check(CONFIGURATION) as (state, record), hq_redis.shared(None):
+        readings = _round_trip(state, record, editor_driver, core_runner, tmp_path,
+                               registry.base("hq-case-management"), _saved_numbers_source, observe)
+        for operation, answer in readings:
+            writes = {write["property"]: write["value"] for write in operation["writes"]}
+            assert writes["by_answer"]["cond"]["left"] == answer
+            assert writes["by_answer"]["cond"]["heldCoreComparison"]
+            assert writes["by_number"]["cond"]["heldCoreComparison"]
+            assert writes["by_number"]["else"]["cond"]["heldCoreComparison"]
+            assert writes["by_choices"]["cond"]["heldCoreComparison"]
+            assert writes["by_day"]["cond"]["heldCoreComparison"]
+            assert [item["heldCoreComparison"] for item in writes["in_range"]["cond"]["clauses"]] == [True, True]
+            assert not writes["by_text"]["cond"].get("heldCoreComparison")
 
 
 @pytest.mark.parametrize(("amount", "expected"), [("1", "yes"), ("2", "no")])

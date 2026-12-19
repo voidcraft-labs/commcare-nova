@@ -156,7 +156,7 @@ function carrierCaseRelations(
 			// A later read sees the type left by the last guard. A write
 			// through an index still runs at the main block's own position.
 			for (const link of operation.links ?? []) {
-				if (link.target === null) continue;
+				if (link.target === null || link.targetType === "") continue;
 				for (const origin of types)
 					edges.push({
 						origin,
@@ -273,7 +273,7 @@ function declarationsForReadBack(
 			declared ??= new Set(doc.caseTypes?.map((type) => type.name));
 			if (!added.every((name) => declared?.has(name))) continue;
 			for (const link of operation.links) {
-				if (link.target === null) continue;
+				if (link.target === null || link.targetType === "") continue;
 				const copied = (name: string) =>
 					stored
 						.edges(name, link.identifier)

@@ -15,6 +15,7 @@ import {
 } from "@/lib/domain/expression/context";
 import {
 	isSearchPromptDeviceExpression,
+	readsCurrentSearchAnswers,
 	serverOnlySearchSlot,
 } from "@/lib/domain/expression/profiles";
 import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
@@ -273,7 +274,12 @@ function rowValue(
 		steps.length === 1 &&
 		first.where.length === 0 &&
 		anyChild(first.node) &&
-		isQueriedChoiceSlot(context.slot.slot)
+		(isQueriedChoiceSlot(context.slot.slot) ||
+			(row.kind === "case" &&
+				(context.slot.slot === "case_list_filter" ||
+					context.slot.slot === "case_list_column_expression" ||
+					context.slot.slot === "case_list_sort_expression" ||
+					context.slot.slot === "case_list_mapping_condition")))
 	)
 		return { kind: "choice-row-node", detail: "children" };
 	if (row.kind === "worker-group") {
@@ -554,6 +560,14 @@ function rowValue(
 				const matches = context.facts.caseTypes.filter((type) =>
 					type.properties.some((value) => value.name === property),
 				);
+				// A name on an unqualified restore row can refer to different
+				// case types. Keep the worker's literal child name in that case.
+				if (
+					matches.length !== 1 &&
+					row.root === "casedb" &&
+					context.ruleSet === "form"
+				)
+					return { kind: "restored-property", name: named.name };
 				if (matches.length !== 1)
 					refuse(
 						"case-query-untyped",
@@ -937,18 +951,20 @@ function instancePath(
 		);
 	}
 	const searchChoice = isSearchChoiceSlot(context.slot.slot);
+	const currentAnswers = readsCurrentSearchAnswers(context.slot.slot);
+	const answerRows = searchChoice || currentAnswers;
 	if (
 		id === "search-input:results" ||
 		id.startsWith("search-input:results:") ||
-		(searchChoice && id === "search-input")
+		(answerRows && id === "search-input")
 	) {
-		const earlierSearch = searchChoice
+		const earlierSearch = answerRows
 			? [...(context.searchChoiceSuppliers ?? [])].find(
 					([, name]) => id === `search-input:results:${name}`,
 				)?.[0]
 			: undefined;
-		if (
-			searchChoice &&
+		const unavailable =
+			answerRows &&
 			earlierSearch === undefined &&
 			id !== "search-input" &&
 			context.slot.entity === "module" &&
@@ -956,18 +972,21 @@ function instancePath(
 				searchInputInstanceForModule(
 					binder.scope.doc.modules[context.slot.uuid],
 				)
-		)
+				? id === "search-input:results"
+					? ("standalone" as const)
+					: { inline: id.slice("search-input:results:".length) }
+				: undefined;
+		if (unavailable && searchChoice)
 			refuse(
 				"search-answer-unloaded",
 				whole,
-				"This choice needs answers from a Search that hasn't run on every route to this screen.",
+				"This expression needs answers from a Search that hasn't run on every route to this screen.",
 			);
 		// Core builds this instance as <input><field name="…">answer</field>
 		// …</input> (`VirtualInstances.java::buildSearchInputInstance`), so an
 		// answer is read as /input/field[@name = '<name>'] with the name quoted.
 		const field = steps[1];
-		const anyField =
-			field !== undefined && searchChoice && anyChild(field.node);
+		const anyField = field !== undefined && answerRows && anyChild(field.node);
 		const named =
 			field === undefined || anyField ? undefined : name(field.node);
 		const predicate = field?.where.length === 1 ? field.where[0] : undefined;
@@ -978,16 +997,20 @@ function instancePath(
 				? { key: name(predicate.left), value: predicate.right.value }
 				: undefined;
 		if (
-			searchChoice &&
+			answerRows &&
 			field &&
 			steps.length === 2 &&
 			plain(steps[0], "input") &&
 			(anyField || (named?.name === "field" && !named.attribute)) &&
-			(anyField || keyed?.key?.name !== "name" || !keyed.key.attribute)
+			(unavailable ||
+				anyField ||
+				keyed?.key?.name !== "name" ||
+				!keyed.key.attribute)
 		) {
 			const rows = binder.term(
 				{
 					kind: "search-field-nodes",
+					...(unavailable && { unavailable }),
 					...(earlierSearch !== undefined && { supplier: earlierSearch }),
 					...(anyField && { anyChild: true as const }),
 					...(id === "search-input" && { legacySearchInstance: true as const }),
@@ -1243,18 +1266,28 @@ function instancePath(
 			whole,
 		);
 	} else if (id === "groups") {
+		// HQ's UserGroupsFixtureProvider creates one group element per
+		// membership and no other children. Keep the Search field's own
+		// spelling so that a save preserves the editor's path exactly.
+		const anyChildRow =
+			searchChoice && rowsStep !== undefined && anyChild(rowsStep.node);
 		if (
 			!plain(steps[0], "groups") ||
 			!rowsStep ||
-			name(rowsStep.node)?.name !== "group" ||
-			name(rowsStep.node)?.attribute
+			(!anyChildRow &&
+				(name(rowsStep.node)?.name !== "group" ||
+					name(rowsStep.node)?.attribute))
 		)
 			refuse(
 				"instance-unknown",
 				whole,
 				"The worker’s groups are at instance('groups')/groups/group.",
 			);
-		base = { kind: "worker-groups", where: [] };
+		base = {
+			kind: "worker-groups",
+			...(anyChildRow && { anyChildRow: true as const }),
+			where: [],
+		};
 		row = { kind: "worker-group", root: "worker-groups" };
 		predicates = rowsStep.where;
 	} else if (id === "locations") {
@@ -1402,15 +1435,27 @@ function instancePath(
 				whole,
 			);
 	}
+	const formDefault =
+		context.ruleSet === "form" && context.slot.slot === "default_value";
 	if (
 		(context.profile.scope === "submission" ||
-			context.slot.slot === "calculate") &&
-		restoredCaseKey(base) &&
+			context.slot.slot === "calculate" ||
+			formDefault) &&
 		projected.length === 1 &&
 		projected[0].where.length === 0
 	) {
 		const leaf = name(projected[0].node);
-		if (leaf && restoredLeafType(leaf.name, !!leaf.attribute))
+		const typedId =
+			leaf?.attribute &&
+			leaf.name === "case_id" &&
+			(context.slot.slot === "case_operation_target_expression" ||
+				context.slot.slot === "case_operation_link_target_expression");
+		if (
+			leaf &&
+			!(formDefault && leaf.attribute) &&
+			restoredLeafType(leaf.name, !!leaf.attribute) &&
+			restoredCaseKey(base, formDefault, typedId)
+		)
 			return binder.remember(
 				{
 					kind: "project",

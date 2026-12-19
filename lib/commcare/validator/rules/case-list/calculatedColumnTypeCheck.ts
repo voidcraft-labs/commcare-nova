@@ -22,8 +22,8 @@ import {
 } from "@/lib/domain/searchResultDetail";
 import { searchResultPlacementCheck } from "@/lib/domain/searchResultPlacements";
 import {
-	inlineResultPropertyColumnSupported,
 	inlineResultPropertyPlacementsSupported,
+	inlineResultPropertyReading,
 } from "../../../suite/case-list/inlineResultPropertyPlacements";
 import { type ValidationError, validationError } from "../../errors";
 import {
@@ -126,7 +126,7 @@ export function calculatedColumnTypeCheck(
 			);
 			if (
 				!inlineResultPlacements ||
-				!inlineResultPropertyColumnSupported(doc, mod, column)
+				inlineResultPropertyReading(doc, mod, column) !== "text"
 			)
 				errors.push(
 					validationError(
@@ -170,7 +170,7 @@ export function calculatedColumnTypeCheck(
 					validationError(
 						"CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
 						"module",
-						"This calculation needs Search to open first. You can show it on the results list or the selected case’s Details without using it to sort cases or fill a tile.",
+						"This calculation needs Search to open first. You can show it on the results list or the selected case’s Details. If workers can skip Search, you can use a property of the case instead.",
 						location,
 						details,
 					),

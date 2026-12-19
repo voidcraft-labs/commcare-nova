@@ -1650,7 +1650,11 @@ or without one. Each removes the named index. A saved selector without a
 matching guard removes that index on a lookup miss. A guarded selector stops
 the submission on a miss. The reader accounts for each selector and its
 guard and compares the entire block, including the distinction between an
-empty type on a removal and a missing type attribute.
+empty label and a missing type attribute. A saved ID can carry a blank
+label. A lookup can test a different type from the label it submits.
+The opening filter, the submitted label and the ID calculation each
+survive a form editor save and a later Nova publish
+(`proof/editors/test_retained_case_links.py`).
 A saved guard can calculate a type independently of the case change it checks.
 Its expression retains the identities of the questions it reads and runs at
 the guard’s position. The guard changes the final type used by later case
@@ -5226,6 +5230,28 @@ bindings before it evaluates their predicates. A parent path in a binding
 fails when the screen opens. A parent read inside a predicate is evaluated
 at runtime. Search does not run the form itemset's descendant check on its
 label, value, or sort.
+
+The Case List editor’s selected table can differ from the choice source.
+For example, the worker’s case-sharing groups can supply the choices and
+their IDs even though the editor keeps a lookup table. HQ builds the paths
+independently of that setting (`remote_requests.py::build_query_prompts`).
+The editor reads the selection’s table when opening the page and requires
+all five settings for both selections and checkboxes on save
+(`case_claim.js::_getAppearance`, `views/modules.py::_get_itemset`).
+The first publish can restore an omitted editor table from the lookup
+root of the rows path, including when the selected nodes lie below the
+items. It records `list-settings-respelled` at the table setting. A read
+inside a predicate or projection does not identify the table. An incomplete
+binding stays a refusal. In particular, Core preserves the original order
+without a sort (`ItemsetBinding.sortChoices`), so adding a label sort could
+reorder choices.
+
+HQ’s `UserGroupsFixtureProvider` restores a `groups` element containing only
+the worker’s case-sharing groups. Both `groups/group` and `groups/*` select
+those rows. Preserve the authored spelling on the typed `worker-groups`
+query. If the worker has no such groups, Core cannot find a template for
+the child step and `ItemSetUtils.populateDynamicChoices` stops Search. A
+valid collection filtered to zero matching rows can still open.
 
 A lookup path names the fixture root. It can then select rows or values
 with a wildcard. A predicate on a selected lookup value can climb to the

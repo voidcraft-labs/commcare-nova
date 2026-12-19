@@ -103,7 +103,7 @@ import { whereText } from "../place";
 import { readProjectionInputs } from "../projectionInputs";
 import { sameSyntax, sameXPathText } from "../syntaxCompare";
 import { readFormSyntax } from "../syntaxRead";
-import { itemsetSource } from "./itemsetSource";
+import { itemsetSource, itemsetTableTag } from "./itemsetSource";
 import type { PromptReading } from "./prompts";
 import { requiredCaseChildAsBlank } from "./requiredCaseChild";
 import { searchPlace } from "./workflow";
@@ -1541,10 +1541,12 @@ function promptDifference(
 		return "schema:CaseSearchProperty.default_value";
 	const itemA = isJsonObject(stored.itemset) ? stored.itemset : NO_ENTRIES;
 	const itemB = isJsonObject(ours.itemset) ? ours.itemset : NO_ENTRIES;
-	// The instance only HQ's Case List page reads: beside a nodeset that reads a table's item list,
-	// the field's table is that one whatever the stored instance names, and the projection names it
-	// (`prompts.ts::readPrompt`).
-	const storedTable = itemsetSource(itemA.nodeset)?.tag;
+	// The editor table may be recovered from a lookup path if absent.
+	// Keep an explicitly named table on richer queries. Only a simple
+	// item list can replace an unavailable table with its own.
+	const storedTable = itemA.instance_id
+		? itemsetSource(itemA.nodeset)?.tag
+		: itemsetTableTag(itemA.nodeset);
 	if (
 		!(
 			storedTable !== undefined &&

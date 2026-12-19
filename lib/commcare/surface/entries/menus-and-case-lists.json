@@ -3258,7 +3258,7 @@
 		"surfaceKeys": ["schema:Detail.filter"],
 		"valueClass": "lifts-into-predicate",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `caseListConfig.filter`. An ordinary device list can calculate with counts of the worker’s restored records across case types, including types from outside the app’s catalog.",
+		"dispositionCell": "**HELD**: `caseListConfig.filter`. An ordinary device list can count the current case’s child nodes or the worker’s restored records across case types, including types from outside the app’s catalog.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3308,26 +3308,25 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail screens",
-		"item": "`Detail.filter`, value outside Predicate",
+		"item": "`Detail.filter` requiring a row, value or operation outside the list’s typed case scope",
 		"surfaceKeys": ["schema:Detail.filter"],
 		"valueClass": "outside-predicate",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: typed expression model in `caseListConfig.filter` (row-context `Expression`)",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: the test needs a value the list cannot supply as a typed row predicate. A Search result and a restored case can have different sets of child nodes even for the same case.",
 		"subject": "case-list-filter",
-		"owner": "case-list-and-detail",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
+		"reasons": [
+			{
+				"kind": "untypeable",
+				"named": "a predicate over the fields and instances available on each route to the case list"
 			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "`filter`, printed",
-			"markers": ["printed"]
+			"cell": "—",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -5197,11 +5196,11 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail columns",
-		"item": "A Short calculation reads a text property from its own primary inline Search result",
+		"item": "A Short calculation reads a property's text from its own primary inline Search result",
 		"surfaceKeys": ["schema:DetailColumn.field"],
 		"valueClass": "inline-search-result-own-text-property",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: plain, visible, unsorted Short column reading one declared text property of the current primary result in the actual inline Search route.",
+		"dispositionCell": "**HELD**: a plain, visible Short column reads one declared property of the current primary result. A sort uses that same calculation. Non-text properties retain the projection over the returned rows.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -5217,28 +5216,27 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail columns",
-		"item": "`useXpathExpression` + `field` XPath outside ValueExpression",
+		"item": "A calculated column requiring a value outside its typed row or expression scope",
 		"surfaceKeys": [
 			"schema:DetailColumn.field",
 			"schema:DetailColumn.useXpathExpression"
 		],
 		"valueClass": "calculated-outside-value-expression",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: typed expression model in the `calculated` column",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. A calculation must have a typed value on every route where it runs. Counting the direct children of a Search result depends on the projection returned by the server, which can differ from the case stored on the device.",
 		"subject": "case-list-columns",
-		"owner": "case-list-and-detail",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
+		"reasons": [
+			{
+				"kind": "untypeable",
+				"named": "The expression requires a row shape or operand outside the calculated column's typed scope."
 			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "same",
+			"cell": "—",
 			"markers": []
 		},
 		"gates": []
@@ -6656,6 +6654,27 @@
 			{
 				"kind": "broken-at-runtime",
 				"named": "Android keeps the returned records but does not retain the submitted Search choices for the Results detail to read."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/search-calculation-without-query",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Column formats",
+		"item": "A case column can read Search answers or returned records on a screen that opens without its query",
+		"surfaceKeys": ["schema:DetailColumn.field"],
+		"valueClass": "search-calculation-without-query",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: A worker can reach a calculation without that Search. Core counts the local root in a saved Results test too. An unreachable read within the selected calculation does not count.",
+		"subject": "case-list-columns",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The list or Details can open without the query supplying this field. Web Apps and Android fail when the calculation reaches the unloaded instance."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },

@@ -953,6 +953,13 @@ export const FORM_REFERENCE_SLOTS = [
 	},
 	{
 		entity: "form",
+		slot: "case_operation_link_lookup_type",
+		path: "caseOperations[].links[].nativeIndex.lookupType",
+		kind: "case-type-ref",
+		formTypes: FORM_TYPES,
+	},
+	{
+		entity: "form",
 		slot: "case_operation_link_target_op",
 		path: "caseOperations[].links[].target.opUuid",
 		kind: "entity-uuid",

@@ -230,9 +230,14 @@ export function withinCenterConstraint(): SlotConstraint {
 	return { accepts: new Set<ResolvedType>(["geopoint", "text"]) };
 }
 
-/** An `arith` operand: numeric. */
-export function arithOperandConstraint(): SlotConstraint {
-	return { accepts: NUMERIC_TYPES };
+const NUMBER_OPERAND: SlotConstraint = { accepts: NUMERIC_TYPES };
+const DOUBLE_OPERAND: SlotConstraint = { accepts: TEXT_OR_NUMERIC_TYPES };
+
+/** A calculated column converts its selected scalar to a number on the device. */
+export function arithOperandConstraint(
+	result?: SlotConstraint,
+): SlotConstraint {
+	return result?.columnOutput ? PRINTED_VALUE : NUMBER_OPERAND;
 }
 
 /** A bare-numeric operand (`double` reads text-or-numeric; `date-add`'s
@@ -242,8 +247,10 @@ export function numericConstraint(): SlotConstraint {
 }
 
 /** `double`'s operand — a text-shaped string or an already-numeric value. */
-export function doubleOperandConstraint(): SlotConstraint {
-	return { accepts: TEXT_OR_NUMERIC_TYPES };
+export function doubleOperandConstraint(
+	result?: SlotConstraint,
+): SlotConstraint {
+	return result?.columnOutput ? PRINTED_VALUE : DOUBLE_OPERAND;
 }
 
 const PRINTED_VALUE: SlotConstraint = { accepts: "any", columnOutput: true };

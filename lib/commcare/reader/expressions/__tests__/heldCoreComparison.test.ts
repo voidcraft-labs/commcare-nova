@@ -107,6 +107,14 @@ describe("bare date and time comparisons read from a device expression", () => {
 		[filter, `now() < if(seen = '', ${FIRST}, ${LAST})`, "lt"],
 		[relevant, "/data/start >= now()", "gte"],
 		[relevant, `now() = ${FIRST}`, "eq"],
+		[relevant, "/data/start > '2020-01-01T10:00:00.1234'", "gt"],
+		[relevant, "'2020-01-01T10:00:00.123456Z' < /data/start", "lt"],
+		[relevant, "/data/start = '2020-01-01T10:00:00.123456Z'", "eq"],
+		[
+			relevant,
+			"now() < coalesce(/data/start, '2020-01-01T10:00:00.1234Z')",
+			"lt",
+		],
 	] as const)("keeps the incoming test in %s for %s", (ref, text, kind) => {
 		expect(roundTrip(ref, text)).toMatchObject({
 			kind,

@@ -187,7 +187,7 @@ const HQ_REFUSES =
 	C["a-function-on-the-left-side-a-property-on-the-right-side"].entry;
 const DEVICE_QUERY =
 	C["a-search-value-that-queries-cases-a-table-or-places"].entry;
-const M7 = C["xpath-query-condition-nova-s-checker-refuses"].entry;
+const UNBOUND = C["a-form-expression-outside-what-nova-types"].entry;
 const UNTYPED_RIGHT_SIDE =
 	C["p-whose-right-side-is-not-a-number-date-or-datetime-a-time-of@csql-op:>"]
 		.entry;
@@ -732,7 +732,7 @@ function bindDevice(node: FormSyntax, state: BindState): Expression {
 			const answer = parseIssueEntry(cause.issues[0], state.env.doc, pending);
 			if (answer.entryId === "unrecognized") unrecognizedRow();
 			refuseWith(
-				answer.entryId === "slot-default" ? M7 : answer.entryId,
+				answer.entryId === "slot-default" ? UNBOUND : answer.entryId,
 				answer.reason,
 			);
 		}
@@ -2854,7 +2854,7 @@ function refusalOf(
 	const named = nameGrammarEntry(candidate, context.slot.slot);
 	if (named !== undefined)
 		return {
-			entryId: named.entryId === "slot-default" ? M7 : named.entryId,
+			entryId: named.entryId === "slot-default" ? UNBOUND : named.entryId,
 			detail: { name: "_xpath_query", reason: named.reason },
 		};
 	const errors = checkExpression(candidate, context).errors.filter(
@@ -2873,14 +2873,17 @@ function refusalOf(
 			candidate,
 		);
 		return {
-			entryId: answer.entryId === "slot-default" ? M7 : answer.entryId,
+			entryId: answer.entryId === "slot-default" ? UNBOUND : answer.entryId,
 			detail: { name: "_xpath_query", reason: answer.reason },
 		};
 	}
 	const issue = checkCsqlRepresentability(candidate, context)[0];
 	if (issue !== undefined)
 		return {
-			entryId: M7,
+			entryId:
+				issue.reason === "case-query-in-runtime-value"
+					? DEVICE_QUERY
+					: HQ_REFUSES,
 			detail: { name: "_xpath_query", reason: `csql:${issue.reason}` },
 		};
 	return undefined;

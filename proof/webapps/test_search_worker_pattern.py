@@ -13,8 +13,9 @@ from proof.webapps.session import Session
 pytestmark = pytest.mark.reader("webapps")
 
 
+@pytest.mark.parametrize("empty_pattern", [False, True], ids=["anchored", "empty"])
 def test_web_search_follows_the_workers_name_pattern(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, empty_pattern,
 ):
     def worker(project, stage, database, village):
         label = f"{stage}-{database.username}"
@@ -33,7 +34,70 @@ def test_web_search_follows_the_workers_name_pattern(
             evidence(label, {"request": response, "screen": screen})
             assert [row["id"] for row in screen["list"]["rows"]] == [f"row-{key}" for key in MATCHES[village]]
 
-    exercise_search(webapps_documents["hq-search"], editor_driver, worker)
+    exercise_search(webapps_documents["hq-search"], editor_driver, worker, empty_pattern=empty_pattern)
+
+
+def test_web_search_enforces_a_table_requirement_and_a_join(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    from proof.matrix.search_prompt_functions import MISSING, WRONG, built_assertions, exercise_prompt_functions
+
+    def worker(project, stage, database, expected):
+        with serve(project.unit, None, project.app_id, runner=formplayer_runner, database=database, label=stage) as release:
+            evidence(f"{stage}-suite", built_assertions(release.archive(), expected))
+            for value in ("", "north", "south"):
+                first = len(release.hq.searches)
+                label = f"{stage}-{value or 'blank'}"
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Active clients"), *steps.arrive(any_screen=True),
+                    *(steps.type_prompt(0, value) if value else []), *steps.run_search(),
+                    *(steps.arrive(any_screen=True) if value == expected else []), steps.SCREEN,
+                ], name=label)
+                requests = release.hq.searches[first:]
+                evidence(label, {"screens": run.screens, "requests": [item.params for item in requests]})
+                assert not run.dialogs and not run.page_errors, run.screens
+                [screen] = run.screens
+                if value == expected:
+                    [request] = requests
+                    assert request.values("village") == (value,)
+                    assert [row["id"] for row in screen["list"]["rows"]] == [f"row-{value}"]
+                else:
+                    assert not requests
+                    assert screen["query"]["prompts"][0]["error"] == (WRONG if value else MISSING)
+
+    exercise_prompt_functions(webapps_documents["hq-search"], editor_driver, worker)
+
+
+@pytest.mark.parametrize("slot", ["required", "validation", "filter"])
+def test_web_search_stops_on_missing_inline_answers(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, slot,
+):
+    from proof.formplayer import apps
+    from proof.formplayer.test_search import _query_data
+    from proof.formplayer.walk import screen_kind
+    from proof.formplayer.webapps import FormplayerRefused
+    from proof.matrix.search_prompt_functions import assert_missing_instance, exercise_stale_answer
+
+    def worker(project, database):
+        label = f"stale-{slot}"
+        with serve(project.unit, None, project.app_id, runner=formplayer_runner, database=database, label=label) as release:
+            with release.run(label):
+                web = apps.web(formplayer_runner, release)
+                home = web.navigate()
+                [index] = [str(i) for i, row in enumerate(home["commands"]) if row["displayText"] == "Active clients"]
+                try:
+                    screen = web.navigate([*map(str, home.get("selections", ())), index])
+                    if screen_kind(screen) == "query":
+                        data = _query_data(screen["queryKey"], {"village": "north"})
+                        screen = web.navigate(screen["selections"], query_data=data)
+                except FormplayerRefused as refused:
+                    screen = {"refused": refused.exchange.response.status,
+                              "exception": refused.exchange.response.body.decode("utf-8", "replace")}
+                evidence(label, {"screen": screen, "requests": [row.params for row in release.hq.searches]})
+                assert not release.hq.searches and not screen.get("entities"), screen
+                assert_missing_instance(screen["exception"])
+
+    exercise_stale_answer(webapps_documents["hq-search"], editor_driver, slot, worker)
 
 
 def test_web_child_count_shows_hq_refusal_for_a_date_that_passed_the_prompt_check(

@@ -6,7 +6,6 @@ import type { RecordQueryContext } from "@/lib/domain/expression/context";
 import { DISTANCE_UNITS } from "@/lib/domain/expression/distance";
 import { formatNumeric } from "@/lib/domain/expression/numberLiteral";
 import {
-	countedSearchAnswer,
 	isWorkerRestoredCaseQuery,
 	type RestoredPropertyFilter,
 	restoredPropertyNode,
@@ -248,6 +247,37 @@ export function queryPrinter(
 			...(value.caseType ? [quote(value.caseType)] : []),
 		);
 	}
+	function searchAnswers(
+		rows: Extract<Term, { kind: "search-field-nodes" }>,
+		tests: readonly Expression[] = [],
+	): string {
+		if (rows.unavailable)
+			return call(
+				"search-answers",
+				quote(rows.anyChild ? "unavailable-all" : "unavailable"),
+				quote(rows.unavailable === "standalone" ? "" : rows.unavailable.inline),
+				...tests.map(queryPrinter(context).nodeTest),
+			);
+		if (rows.supplier !== undefined)
+			return call(
+				"search-answers",
+				quote(rows.anyChild ? "earlier-all" : "earlier"),
+				identity("module", rows.supplier),
+				...tests.map(queryPrinter(context).nodeTest),
+			);
+		const mode = rows.legacySearchInstance
+			? rows.anyChild
+				? "legacy-all"
+				: "legacy"
+			: rows.anyChild
+				? "all"
+				: "fields";
+		return call(
+			"search-answers",
+			...(tests.length || mode !== "fields" ? [quote(mode)] : []),
+			...tests.map(queryPrinter(context).nodeTest),
+		);
+	}
 	function term(value: Term): string {
 		// #case would acquire the query's type, or have no type to bind.
 		// Preserve the absence of a type on a standard row property.
@@ -289,6 +319,8 @@ export function queryPrinter(
 			);
 		if (value.kind === "prop" && value.listedCase)
 			return caseRowProperty("listed-case-property", value);
+		if (value.kind === "input" && value.legacySearchInstance)
+			return call("search", quote(value.searchInputUuid), quote("legacy"));
 		if (
 			value.kind === "input" &&
 			(value.relativeToAnswer || value.originalSearchContext)
@@ -351,7 +383,8 @@ export function queryPrinter(
 						),
 					);
 				if (value.detail === "children") return "*";
-				if (value.detail === "search-field-name") return "@name";
+				if (value.detail === "search-field-name")
+					return call("search-answer-name");
 				return value.detail === "record-type"
 					? "@case_type"
 					: value.detail
@@ -360,7 +393,7 @@ export function queryPrinter(
 							: "@relationship"
 						: call("choice-value");
 			case "search-field-nodes":
-				return `instance('${value.legacySearchInstance ? "search-input" : "search-input:results"}')/input/${value.anyChild ? "*" : "field"}`;
+				return searchAnswers(value);
 			case "restored-property":
 				if (
 					propertyFilter === "link" ||
@@ -763,6 +796,11 @@ export function queryPrinter(
 				);
 			case "filtered-nodes":
 				if (
+					value.of.kind === "term" &&
+					value.of.term.kind === "search-field-nodes"
+				)
+					return searchAnswers(value.of.term, value.where);
+				if (
 					value.of.kind === "project" &&
 					isWorkerRestoredCaseQuery(value.of.of)
 				) {
@@ -840,9 +878,9 @@ export function queryPrinter(
 		}
 	}
 	function testOperand(value: Expression): string {
-		return caseNodeTest || countedSearchAnswer(value)
-			? expression(value)
-			: predicate(value);
+		if (value.kind === "if" || value.kind === "switch")
+			return expressionAt(value, testOperand);
+		return nodeTest(value);
 	}
 	function predicate(value: Expression): string {
 		switch (value.kind) {

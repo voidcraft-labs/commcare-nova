@@ -94,6 +94,7 @@ import { rethrowWorkStop } from "../../workMeter";
 import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
 import { declareScannedParent, noteProperty } from "../caseManagement/catalog";
+import { sameAtGeneratedBinds } from "../caseManagement/selectorPaths";
 import { type HandOffKind, sameJson } from "../jsonCursor";
 import {
 	type PendingExpression,
@@ -103,7 +104,6 @@ import { guessKey } from "../search/dateRangeGuesses";
 import { readFormSyntax, sharedFormSyntax } from "../syntaxRead";
 import type { ReaderKnownCaseTypes } from "../types";
 import type { ReadSourceNames } from "../xform";
-import { relativeContextPathSteps, resolveContextPath } from "../xform/model";
 import {
 	agreedComparedTypes,
 	type ComparedEvidence,
@@ -744,11 +744,9 @@ function slotDefault(
 	return refused === "form-default" ? form() : refused;
 }
 
-/** Core can contextualize an unfiltered current() path back to the same
- * repeat row after it climbs out. Vellum keeps the full path, and inside
- * a selector predicate the shorter print is no approved spelling of it.
- * Refuse only where the extra climb accounts for the entire difference. */
-function selectorHasExtraClimb(
+/** A current() path can return to a repeated answer by a longer route.
+ * A bare path in the predicate instead starts at the candidate record. */
+function sameSelectorAtBind(
 	{ ref, place }: PendingExpression,
 	source: FormSyntax,
 	print: FormSyntax,
@@ -760,19 +758,11 @@ function selectorHasExtraClimb(
 			ref.slot !== "case_operation_target_expression")
 	)
 		return false;
-	const before = relativeContextPathSteps(source);
-	const after = relativeContextPathSteps(print);
-	if (!before || !after || before.length <= after.length) return false;
 	const bind = [...place.path.split("/"), "case"];
 	if (ref.slot === "case_operation_link_target_expression")
 		bind.push("index", ref.member.identifier);
 	else bind.push("@case_id");
-	// Neither path is absolute. Require current() on both, since bare
-	// parents start at the candidate case instead of the generated bind.
-	const resolve = (node: FormSyntax) =>
-		resolveContextPath(node, bind, "data", { leadingParentsOnly: true });
-	const path = resolve(source);
-	return path !== undefined && sameJson(path, resolve(print));
+	return sameAtGeneratedBinds(source, bind, print, bind, true);
 }
 
 /** What the slot's form declares beside its expressions. */
@@ -1512,6 +1502,13 @@ export function* readExpressionsSteps(
 			// its own entry, whatever else its print reaches.
 			const slotContextNow = contextOf(current, registration.ref);
 			if (
+				slotContextNow?.inRecordPredicate &&
+				sameSelectorAtBind(registration, judgment.source, judgment.print)
+			) {
+				outcomes.set(index, { kind: "held", tree: judgment.candidate });
+				continue;
+			}
+			if (
 				slotContextNow !== undefined &&
 				ordersNumberAgainstMoment(bound.candidate, slotContextNow)
 			) {
@@ -1597,20 +1594,6 @@ export function* readExpressionsSteps(
 						kind: "entry",
 						entryId: slotDefault(current, registration.ref, () => M3),
 						reason: `rewrites:${[...reached].sort().join(",")}`,
-					},
-				});
-				continue;
-			}
-			if (
-				slotContextNow?.inRecordPredicate &&
-				selectorHasExtraClimb(registration, judgment.source, judgment.print)
-			) {
-				outcomes.set(index, {
-					kind: "refused",
-					resolution: {
-						kind: "entry",
-						entryId: slotDefault(current, registration.ref, () => M3),
-						reason: "case-id-extra-climb",
 					},
 				});
 				continue;
@@ -2824,8 +2807,8 @@ function withSearchAnswersUnanswered(node: FormSyntax): FormSyntax {
  *  of moments reads the same number as microseconds since 1970. A form's
  *  ordering of a moment against a number is read as Core's own numeric
  *  ordering (`typeChecker.ts::coreNumericOrdering`), which prints bare and runs
- *  as Core runs it, so it is not one; the record rule set has no such
- *  ordering, and there every slot is placed under its own entry. */
+ *  as Core runs it. A suite case comparison uses `heldCoreComparison`
+ *  to preserve that same ordering. Other lowered readings still stop. */
 function ordersNumberAgainstMoment(
 	tree: Expression,
 	context: ExpressionContext,

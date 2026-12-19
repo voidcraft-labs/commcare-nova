@@ -294,27 +294,40 @@ describe("the value a calculated column displays", () => {
 		}
 	});
 
-	it("stops the display rule at a test, a typed operand or a collection", () => {
+	it("converts the selected scalar even inside a guard and keeps typed operands and collections distinct", () => {
 		const joined = concat(PLAIN, asText(mixed));
 		const context = slotContext(fixture(ALWAYS, joined, ALWAYS), COLUMN_SLOT);
 		if (!context) throw new Error("Missing calculated column.");
-		// The same subtree is a strict comparison operand and a printed result.
 		const guard = ifExpr(eq(joined, PLAIN), joined, PLAIN);
-		expect(checkExpression(guard, context).errors).toMatchObject([
-			{
-				reason: "branch-comparison",
-				path: ["if", "cond", "left", "parts", 1, "call", "args", 0, "if"],
-			},
-		]);
+		expect(checkExpression(guard, context).errors).toEqual([]);
+		for (const converted of [
+			arith("+", mixed, two),
+			{ kind: "negate", value: mixed },
+			{ kind: "double", value: mixed },
+		] satisfies Expression[]) {
+			expect(checkExpression(asText(converted), context).errors).toEqual([]);
+			expect(checkExpression(eq(converted, two), context).errors).toEqual([]);
+		}
 		const length: Expression = {
 			kind: "call",
 			fn: "string-length",
 			args: [mixed],
 		};
-		for (const typed of [arith("+", mixed, two), length])
-			expect(checkExpression(asText(typed), context).errors).toContainEqual(
-				expect.objectContaining({ reason: "branch-comparison" }),
-			);
+		expect(checkExpression(length, context).errors).toEqual([]);
+		for (const fn of [
+			"number",
+			"int",
+			"abs",
+			"floor",
+			"ceiling",
+			"round",
+		] as const)
+			expect(
+				checkExpression({ kind: "call", fn, args: [mixed] }, context).errors,
+			).toEqual([]);
+		expect(
+			checkExpression(asText(arith("quotient", mixed, two)), context).errors,
+		).toContainEqual(expect.objectContaining({ reason: "branch-comparison" }));
 		const names: Expression = {
 			kind: "project",
 			of: { kind: "cases", source: "casedb", where: [] },
@@ -328,9 +341,7 @@ describe("the value a calculated column displays", () => {
 	});
 
 	it("keeps the rules for operands, tests, missing properties and Search", () => {
-		expect(findings(COLUMN_SLOT, arith("+", mixed, two))).toContain(
-			"branch-values:branch-comparison",
-		);
+		expect(findings(COLUMN_SLOT, arith("+", mixed, two))).toEqual([]);
 		expect(findings(COLUMN_SLOT, ifExpr(PLAIN, two, PLAIN))).toContain(
 			"record-position:condition-expected",
 		);

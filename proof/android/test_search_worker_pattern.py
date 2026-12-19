@@ -50,8 +50,9 @@ def _installed(release, archive, label, monkeypatch, commands, answers):
     return answer, requests
 
 
+@pytest.mark.parametrize("empty_pattern", [False, True], ids=["anchored", "empty"])
 def test_installed_search_follows_the_workers_name_pattern(
-    hq, editor_driver, android_documents, android_walk_evidence, monkeypatch,
+    hq, editor_driver, android_documents, android_walk_evidence, monkeypatch, empty_pattern,
 ):
     observations = {}
 
@@ -74,8 +75,57 @@ def test_installed_search_follows_the_workers_name_pattern(
         assert results["order"] == MATCHES[village], results
         assert results["chose"] == MATCHES[village][0], results
 
-    exercise_search(android_documents["hq-search"], editor_driver, worker)
+    exercise_search(android_documents["hq-search"], editor_driver, worker, empty_pattern=empty_pattern)
     android_walk_evidence(observations)
+
+
+def test_installed_search_loads_a_required_table_and_submits_even_when_a_join_fails(
+    hq, editor_driver, android_documents, android_evidence, monkeypatch,
+):
+    from proof.matrix.search_prompt_functions import built_assertions, exercise_prompt_functions
+
+    def worker(project, stage, database, expected):
+        with serve(project.unit, None, project.app_id, runner=services.formplayer(), database=database, label=stage) as release:
+            archive = observe.release_archive(release)
+            android_evidence(f"{stage}-suite", built_assertions(archive, expected))
+            for value in ("north", "south"):
+                label = f"{stage}-{value}"
+                answer, requests = _installed(release, archive, label, monkeypatch, [COMMAND], {"village": value})
+                walk = answer["walks"][COMMAND]
+                responses = {index: phone_response(*request) for index, *request in requests}
+                android_evidence(label, {"walk": walk, "requests": responses})
+                [query] = [step["query"] for step in walk["steps"] if "query" in step]
+                before, after = query["hqAnsweredBeforePress"], query["hqAnsweredAfterPress"]
+                [response] = [row for index, row in responses.items() if before <= index < after]
+                assert response["status"] == 200 and response["ids"] == [value], response
+                assert query["RemoteQuerySessionManager.getUserQueryValues"] == {"village": value}
+                assert _first_list(walk)["order"] == [value], walk
+
+    exercise_prompt_functions(android_documents["hq-search"], editor_driver, worker)
+
+
+@pytest.mark.parametrize("slot", ["required", "validation", "filter"])
+def test_installed_search_stops_on_missing_inline_answers(
+    hq, editor_driver, android_documents, android_walk_evidence, slot,
+):
+    from proof.matrix.search_prompt_functions import assert_missing_instance, exercise_stale_answer
+
+    def worker(project, database):
+        label = f"stale-{slot}"
+        with serve(project.unit, None, project.app_id, runner=services.formplayer(), database=database, label=label) as release:
+            blobs = Blobs()
+            record = observe.app(
+                release, blobs, label=label, archive=observe.release_archive(release), views=True,
+                commands=[COMMAND], search_answers={"results": {"village": "north"}},
+            )
+            answer = blobs.get_json(record["answer"])
+        assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
+        walk = answer["walks"][COMMAND]
+        android_walk_evidence({"slot": slot, "walk": walk, "completed": answer["completedSearches"]})
+        assert not answer["completedSearches"] and not any("list" in step for step in walk["steps"]), walk
+        assert_missing_instance(str(walk))
+
+    exercise_stale_answer(android_documents["hq-search"], editor_driver, slot, worker)
 
 
 def test_installed_child_count_distinguishes_a_refused_date_from_an_empty_search(

@@ -29,6 +29,7 @@ FORMULA = (
     "if(count(current()/../../results) > 0, "
     "if(case_name = 'Ada', string(instance('search-input:results')/input/field[@name = 'village']), 2), case_name)"
 )
+UNREACHED = "if(1 = 0, string(instance('search-input:results')/input/field[@name = 'village']), case_name)"
 MATCHES = {"north": ("north-ada", "north-bea"), "south": ("south-cora", "south-dan")}
 EDITED = "Visit status"
 ROSTER_VALUE = "R=1,C=1,X=1,remote"
@@ -51,9 +52,14 @@ def roster_control(project, driver, *, automatic, hidden=False):
         case_lists._column(text, "Route", useXpathExpression=True),
     ])
     if hidden:
-        ops.set_json(author, project.app_id, "/modules/0/search_config/search_button_display_condition", "1 = 0")
-        search_config = operations.held_app(project.unit, project.app_id).modules[0].search_config
-        assert search_config.auto_launch and search_config.search_button_display_condition == "1 = 0"
+        hide_search(project, author)
+
+
+def hide_search(project, author):
+    """Change only the Search action's condition. Automatic launch stays on."""
+    ops.set_json(author, project.app_id, "/modules/0/search_config/search_button_display_condition", "1 = 0")
+    search_config = operations.held_app(project.unit, project.app_id).modules[0].search_config
+    assert search_config.auto_launch and search_config.search_button_display_condition == "1 = 0"
 
 
 def database(document):
@@ -70,7 +76,7 @@ def _header(stage):
     return EDITED if stage == "edited" else "Status"
 
 
-def _held(project, stage):
+def _held(project, stage, formula):
     app = operations.held_app(project.unit, project.app_id)
     menu = app.modules[0]
     assert app.cloudcare_enabled and menu.search_config.auto_launch and not menu.search_config.inline_search
@@ -78,16 +84,25 @@ def _held(project, stage):
     assert prompt.name == "village" and not prompt.hidden
     name, status = menu.case_details.short.columns
     assert name.header["en"] == "Name" and status.header["en"] == _header(stage)
-    assert status.useXpathExpression and expression_tree(status.field) == expression_tree(FORMULA), status.field
+    assert status.useXpathExpression and expression_tree(status.field) == expression_tree(formula), status.field
+    if formula == UNREACHED:
+        assert expression_tree(menu.search_config.search_button_display_condition) == expression_tree("1 = 0")
+    [rule] = menu.case_details.short.sort_elements
+    assert (rule.field, rule.type, rule.direction, rule.blanks) == ("_cc_calculated_1", "plain", "ascending", "first")
     return app.get_id, [(item.unique_id, [(form.unique_id, form.xmlns) for form in item.forms]) for item in app.modules]
 
 
-def _claims(found, read):
+def _claims(found, read, formula):
     path = "/modules/0/case_details/short/columns/1/field"
     [use] = parity.search_detail_uses(found, parity.manifest(), [parity.SEARCH_RESULT_CALCULATION])
-    assert use.use.where == path and expression_tree(use.use.at.value) == expression_tree(FORMULA)
+    assert use.use.where == path and expression_tree(use.use.at.value) == expression_tree(formula)
     claims = parity.records_of(read["claims"])
     assert parity.join([use], claims, document=read["id"]) == []
+    assert [
+        (record.entry, record.standing) for record in claims
+        if record.where == "/modules/0/case_details/short/sort_elements/0/field"
+        and record.key == "schema:SortElement.field"
+    ] == [("menus-and-case-lists/field-cc-calculated-n", "held")], read["id"]
     for key, entry in (
         ("schema:DetailColumn.field", parity.SEARCH_RESULT_CALCULATION),
         ("instance-scheme:search-input", "expressions-and-data/scoped-search-input-results-read"),
@@ -109,18 +124,24 @@ def _status(doc, stage):
     [prompt] = config["searchInputs"]
     assert prompt["name"] == "village"
     [column] = [item for item in config["columns"] if item["header"] == _header(stage)]
-    assert column["kind"] == "calculated" and column["expression"]["term"]["property"] == "case_name"
+    assert column["kind"] == "calculated"
+    assert column["sort"]["priority"] == 0 and column["sort"]["direction"] == "asc"
     result = column["searchResultCalculation"]
-    assert "searchOnly" not in result
     choice = result["expression"]
-    assert choice["kind"] == "if" and choice["cond"]["kind"] == "eq"
-    assert choice["cond"]["left"]["term"]["property"] == "case_name"
-    assert choice["cond"]["right"]["term"]["value"] == "Ada"
+    assert choice["kind"] == "if"
+    if result.get("searchOnly"):
+        assert column["expression"]["term"]["value"] == ""
+        assert choice["else"]["term"]["property"] == "case_name"
+    else:
+        assert column["expression"]["term"]["property"] == "case_name"
+        assert choice["cond"]["kind"] == "eq"
+        assert choice["cond"]["left"]["term"]["property"] == "case_name"
+        assert choice["cond"]["right"]["term"]["value"] == "Ada"
+        assert choice["else"]["term"]["value"] == 2
     answer = choice["then"]
     assert answer["kind"] == "call" and answer["fn"] == "string"
     [operand] = answer["args"]
     assert operand["term"] == {"kind": "input", "searchInputUuid": prompt["uuid"]}
-    assert choice["else"]["term"]["value"] == 2
     return prompt, column
 
 
@@ -135,24 +156,29 @@ def _edit(doc):
     }
 
 
-def save_status(project, driver):
+def save_status(project, driver, *, ordered=False, formula=FORMULA):
     author = Authoring(project.unit, {}, project.document.id, driver, project.unit.operation)
     prepare_client_search(author, project.app_id, "mixed-columns", menu_index=0)
     search.save_search(author, project.app_id, 0, fields=[search.field("village", "Village")], auto_launch=True)
-    case_lists.save_list(author, project.app_id, 0, filter="", sort_elements=[], columns=[
+    sorts = [case_lists._sort("_cc_calculated_1", "plain", "ascending", "first")] if ordered else []
+    case_lists.save_list(author, project.app_id, 0, filter="", sort_elements=sorts, columns=[
         case_lists._column("name", "Name"),
-        case_lists._column(FORMULA, "Status", useXpathExpression=True),
+        case_lists._column(formula, "Status", useXpathExpression=True),
     ])
     return author
 
 
-def stages(project, driver, evidence):
-    author = save_status(project, driver)
+def stages(project, driver, evidence, *, formula=FORMULA):
+    author = save_status(project, driver, ordered=True, formula=formula)
+    if formula == UNREACHED:
+        hide_search(project, author)
     for stage, adopted, fresh in mixed_case_columns.published_columns(
         project, author, driver, evidence, sections=[(0, pages.CASE_SEARCH), (0, pages.CASE_LIST)],
-        held=_held, claims=_claims, edit=_edit, web_only=True,
+        held=lambda app, phase: _held(app, phase, formula),
+        claims=lambda uses, read: _claims(uses, read, formula), edit=_edit, web_only=True,
     ):
         prompt, status = _status(adopted, stage)
+        assert status["searchResultCalculation"].get("searchOnly", False) == (formula == UNREACHED)
         evidence(f"{stage}-adopted", {"prompt": prompt, "column": status})
         if stage == "source":
             original_prompt, original_status = prompt, status
@@ -163,7 +189,7 @@ def stages(project, driver, evidence):
         yield stage, _header(stage)
 
 
-def check_suite(archive):
+def check_suite(archive, *, ordered=False, formula=FORMULA):
     """The follow-up form and Search select different lists with the same guarded calculation."""
     with ZipFile(BytesIO(archive)) as files:
         suite = etree.fromstring(files.read("suite.xml"))
@@ -180,7 +206,12 @@ def check_suite(archive):
         assert name.xpath("./template/text/xpath/@function") == ["case_name"]
         assert status.xpath("./template/text/xpath/@function") == ["$calculated_property"]
         [expression] = status.xpath("./template/text/xpath/variable[@name='calculated_property']/xpath/@function")
-        assert expression_tree(expression) == expression_tree(FORMULA), (detail_id, expression)
+        assert expression_tree(expression) == expression_tree(formula), (detail_id, expression)
+        if ordered:
+            [order] = status.findall("sort")
+            assert (order.get("order"), order.get("direction"), order.get("type")) == ("1", "ascending", "string")
+            [value] = order.xpath("./text/xpath/variable[@name='calculated_property']/xpath/@function")
+            assert expression_tree(value) == expression_tree(formula), (detail_id, value)
 
 
 def check_hits(response, village):

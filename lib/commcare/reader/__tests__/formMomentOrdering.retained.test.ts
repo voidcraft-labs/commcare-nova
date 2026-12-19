@@ -8,9 +8,9 @@
  * ordering: Core orders a `Date` against a number by its day count
  * (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`,
  * `DateUtils.daysSinceEpoch`), and the reading keeps that ordering
- * (`heldCoreOrdering`, `typeChecker.ts::coreNumericOrdering`), so the record slots'
- * placement of the same ordering (`moment-against-number`, under each slot's
- * entry) never reaches it. A comparison against date-and-time text keeps
+ * (`heldCoreOrdering`, `typeChecker.ts::coreNumericOrdering`). A suite case
+ * expression preserves the same ordering with `heldCoreComparison`.
+ * A comparison against date-and-time text keeps
  * Core's numeric ordering too. The plausible failure: the
  * record slots' guard placing a form's numeric ordering under an entry, or
  * a form reading that holds another comparison than the one Core runs.

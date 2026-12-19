@@ -621,6 +621,10 @@ it.each([
 	"count(#search/age) > 0",
 	"not(all(count(#search/age), contains(#search/age, 'a'), contains(#search/age, 'b')))",
 	"if(count(#search/age), true(), false())",
+	"if(string-length('a'), true(), false())",
+	"string-length('a') and true()",
+	"join('', '0', '2') + 1 = 3",
+	"-join('', '0', '2') = -2",
 	"contains(substring-before('North-Clinic', '-'), 'or')",
 	"text-starts-with(lower-case('NORTH'), 'no')",
 	"boolean(string-length('North'))",
@@ -859,6 +863,8 @@ it.each([
 		["switch", "cases", 0, "then"],
 	],
 	["coalesce(numeric(#search/age), session('drift'))", ["values", 1]],
+	["cond(#search/age = '17', 1, session('drift'))", ["call", "args", 2]],
+	["cond(#search/age = '17', session('drift'), 1)", ["call", "args", 1]],
 	["coalesce(int(#search/age), session('drift'))", ["values", 1]],
 	["coalesce(session('drift'), numeric(#search/age))", ["values", 0]],
 	[
@@ -929,24 +935,6 @@ it.each([
 		const rule = parseQueryPredicate(`count(${nodes}) > 0`, bindings);
 		expect(checkExpression(rule, context).errors).toEqual([]);
 	}
-});
-
-it.each([
-	"cond(#search/age = '17', 1, session('drift'))",
-	"cond(#search/age = '17', session('drift'), 1)",
-])("keeps the Search function restriction on %s inside a filter", (filter) => {
-	const { context, bindings } = restoredCondition(restoredAge);
-	const rule = parseQueryPredicate(
-		`count(row-value(cases('Client'), #case/age, ${filter})) > 0`,
-		bindings,
-	);
-	expect(checkExpression(rule, context).errors).toMatchObject([
-		{
-			code: "arm-unavailable",
-			reason: "call",
-			path: ["left", "count", "via", "filtered-nodes", "where", 0],
-		},
-	]);
 });
 
 it.each([
@@ -1129,6 +1117,17 @@ it("round-trips positional counts on the worker's session context", () => {
 	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
 });
 
+it.each([
+	"count(search-answers())",
+	"count(search-answers('fields', search-answer-name() != 'district', position() = 1))",
+	"join(' ', search-answers('legacy', choice-value() != ''))",
+	"count(search-answers('all'))",
+	"count(search-answers('legacy-all'))",
+])("keeps the supplied Search answers in %s", (source) => {
+	const calculated = parseQueryValue(source, scope);
+	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
+});
+
 /** A value the device works out in a record rule, outside any search. */
 const deviceRecordValue = {
 	ruleSet: "record",
@@ -1152,15 +1151,15 @@ it("reads Core's math functions as record expressions, which the admission table
 });
 
 it("identifies unsupported record functions without mistaking their arguments for literals", () => {
-	// The dialect refuses `replace` as form-only, as every record rule the
-	// device works out does.
+	// A prompt check runs replace in Core. Other device record rules
+	// remain subject to their own function tables.
 	expect(
 		(Object.keys(SITE_FACTS) as ExpressionSite[]).filter(
 			(site) =>
 				SITE_FACTS[site].ruleSet === "record" &&
 				held(siteCallCell("replace", site, deviceRecordValue)),
 		),
-	).toEqual([]);
+	).toEqual(["search-prompt-check"]);
 	// A stored function is read at the table's arity wherever it is
 	// written; the checker refuses it where its cell does, as on every other
 	// surface (`functionDialect.test.ts`).
@@ -1224,6 +1223,27 @@ it("identifies unsupported record functions without mistaking their arguments fo
 	expect(() =>
 		parseQueryValue("format-date(today(), #form/pattern)", scope),
 	).toThrow(/literal/);
+});
+
+it("reads the current case's children only as a count and keeps multiplication separate", () => {
+	const value = parseQueryValue("2 * count(*)", scope);
+	expect(value).toMatchObject({
+		kind: "arith",
+		op: "*",
+		right: {
+			kind: "count",
+			via: { term: { kind: "choice-row-node", detail: "children" } },
+		},
+	});
+	expect(parseQueryValue(printer.value(value), scope)).toEqual(value);
+	for (const expression of [
+		"*",
+		"count(@*)",
+		"count(*, 1)",
+		"count(foo)",
+		"sum(*)",
+	])
+		expect(() => parseQueryValue(expression, scope)).toThrow();
 });
 
 it("rejects unresolved paths, incomplete syntax, and unsupported calls instead of storing opaque text", () => {

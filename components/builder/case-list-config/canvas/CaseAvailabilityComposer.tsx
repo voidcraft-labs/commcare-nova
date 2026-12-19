@@ -62,7 +62,7 @@ import {
 } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { requestedRecordTypes } from "@/lib/domain/modules";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
-import { loadFilterPreviewAction } from "@/lib/preview/engine/caseDataBinding";
+import { loadFilterPreviewAction } from "@/lib/preview/engine/caseActions";
 import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
 import { useCaseDataRevision } from "@/lib/preview/hooks/caseDataInvalidation";
 import {

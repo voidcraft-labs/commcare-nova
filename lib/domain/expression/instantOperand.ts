@@ -28,12 +28,15 @@ import {
 	TEXT_SHAPED_TYPES,
 } from "./ruleSets";
 import {
+	formComparisonOperandTypes,
 	formLiteralsShaped,
 	inferRecordQuery,
 	type NodeType,
 	type ScalarType,
 	scalarDataType,
+	submissionKeepsCoreComparison,
 	typeOf,
+	usesDeviceNumericOrdering,
 	visitAssignmentOutputs,
 } from "./typeChecker";
 import type { Expression, Literal } from "./types";
@@ -933,12 +936,25 @@ export function comparisonPlan(
 	return "lowered";
 }
 
-/** A bare device test that a typed comparison would turn into an instant
- * comparison. The operator is significant even between two Dates (Core
+/** A quoted timestamp, direct or in a branch, with more digits than a
+ * comparison of moments can hold. A bare operator takes the full text. */
+export function hasFineFormTimestamp(side: InstantOperand): boolean {
+	return instantLeaves(side).some(
+		(leaf) =>
+			leaf.class === "literal-instant" &&
+			leaf.literal.data_type === undefined &&
+			(literalShape(leaf.literal.value)?.fractionDigits ?? 0) > 3,
+	);
+}
+
+/** A bare device test that a typed comparison would change or refuse.
+ * Save to Case can compare a number with Text. For calendar values,
+ * the operator is significant even between two Dates (Core
  * compares their days) or two texts (Core compares their exact spellings).
  * Record comparisons of a day with a moment also need this distinction:
- * only a device's own test can compare them directly. A form's mixed
- * ordering already has its own rule (`coreNumericOrdering`). */
+ * only a device's own test can compare them directly. Form equality keeps
+ * text that a typed comparison would refuse. A form's mixed ordering
+ * already has its own rule (`coreNumericOrdering`). */
 export function readingHoldsCoreComparison(
 	expression: Extract<Expression, { kind: InstantComparisonKind }>,
 	ctx: ExpressionContext,
@@ -950,6 +966,7 @@ export function readingHoldsCoreComparison(
 		readsSearchRow(expression)
 	)
 		return false;
+	if (submissionKeepsCoreComparison(expression, ctx)) return true;
 	// The record reader types the literals of two literal-only sides after
 	// binding (`typedWhereRequired`). An ordering gives them their calendar
 	// types, while equality of two quoted literals stays a text comparison.
@@ -967,11 +984,66 @@ export function readingHoldsCoreComparison(
 	const moment = (side: InstantOperand) =>
 		holdsInstant(side) || holdsUnknown(side);
 	if (plan === "lowered" && moment(left) && moment(right)) return true;
-	if (ctx.ruleSet !== "record") return false;
 	const date = (side: InstantOperand) =>
 		instantLeaves(side).some(
 			(leaf) => leaf.class === "not-instant" && leaf.data === "date",
 		);
+	if (ctx.ruleSet === "form") {
+		if (expression.kind !== "eq" && expression.kind !== "neq") {
+			// A conditional can return a number on one path and a date on
+			// another. No single type tells the numeric ordering rule how
+			// Core will read that side. Keep the source comparison in that
+			// case too, so a moment on the other side stays a day number.
+			return (
+				plan === "lowered" &&
+				!usesDeviceNumericOrdering(
+					{ ...expression, kind: expression.kind },
+					scalarDataType(typeOf(expression.left, ctx)?.data),
+					scalarDataType(typeOf(expression.right, ctx)?.data),
+				)
+			);
+		}
+		// A direct or branch literal stays text even opposite an ordinary
+		// answer. It never needs to become a millisecond instant.
+		if (hasFineFormTimestamp(left) || hasFineFormTimestamp(right)) return true;
+		// Two Dates already compare by day. Only a date against timestamp
+		// text needs a mark to retain an otherwise refused equality.
+		if (!date(left) && !date(right)) return false;
+		const a = typeOf(expression.left, ctx);
+		const b = typeOf(expression.right, ctx);
+		const types = formComparisonOperandTypes(
+			expression,
+			scalarDataType(a?.data),
+			scalarDataType(b?.data),
+		);
+		return (
+			(types.left === "date" &&
+				types.right === "datetime" &&
+				heldOf(b) !== "date") ||
+			(types.left === "datetime" &&
+				types.right === "date" &&
+				heldOf(a) !== "date")
+		);
+	}
+	// In a suite's case predicate or detail, an ordered comparison with
+	// a number reads the day of a Date. Lowering the number as a count of
+	// microseconds would change the selected cases. The bare comparison
+	// also preserves the unordered result for timestamp text.
+	if (
+		plan === "lowered" &&
+		ctx.profile.scope === "case" &&
+		ctx.profile.targets.has("SU") &&
+		expression.kind !== "eq" &&
+		expression.kind !== "neq"
+	) {
+		const numeric = (side: InstantOperand) =>
+			instantLeaves(side).some(
+				(leaf) =>
+					leaf.class === "not-instant" &&
+					(leaf.data === "int" || leaf.data === "decimal"),
+			);
+		if (numeric(left) || numeric(right)) return true;
+	}
 	return (
 		(holdsInstant(left) && date(right)) || (holdsInstant(right) && date(left))
 	);

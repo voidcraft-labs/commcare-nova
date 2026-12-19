@@ -97,8 +97,7 @@ describe("a Search answer read outside an inline search", () => {
 
 	// The fold is decided by cause: the read beside a date-and-time
 	// comparison the filter holds alone (whose print reaches a rewrite of its
-	// own) is still one finding, and the read beside an ordering the filter
-	// does not hold keeps that ordering's finding beside the read's.
+	// own) is still one finding, as is a read beside a day comparison.
 	const MOMENT = "now() > '2020-01-01T00:00:00.000Z'";
 	it("reads the filter's date-and-time comparison alone clean", async () => {
 		const input = laneInputOf(retainedBase("hq-search"));
@@ -120,16 +119,11 @@ describe("a Search answer read outside an inline search", () => {
 		expect(codes).toEqual([BEFORE]);
 	}, 180_000);
 
-	it("keeps an ordering the filter does not hold beside the read", async () => {
+	it("names only the unavailable read beside a numeric ordering of now()", async () => {
 		const codes = await readWith((app) => {
 			app.modules[0].case_details.short.filter = `village = ${READ} and now() > 20000`;
 		});
-		expect([...codes].sort()).toEqual(
-			[
-				BEFORE,
-				"menus-and-case-lists/detail-filter-value-outside-predicate",
-			].sort(),
-		);
+		expect(codes).toEqual([BEFORE]);
 	}, 180_000);
 
 	it.each([

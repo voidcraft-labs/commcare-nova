@@ -315,6 +315,7 @@ const visitCreate = (extra: Readonly<Record<string, unknown>> = {}) =>
 async function readBack(
 	doc: BlueprintDoc,
 	edits: ExportEdits = {},
+	options?: Parameters<typeof readHqApp>[1],
 ): Promise<ReadOutcome> {
 	return readHqApp(
 		await inputFor(
@@ -331,6 +332,7 @@ async function readBack(
 				target: TARGET as never,
 			},
 		),
+		options,
 	);
 }
 
@@ -581,6 +583,31 @@ it.each(["patient", "visit"])(
 );
 
 describe("a Save to Case change the gate refuses, as its one finding", () => {
+	it("locates the ambiguous case name at the calculation that needs one row", async () => {
+		const doc = app([own, visitCreate()]);
+		const outcome = await readBack(
+			doc,
+			{
+				xml: (xml) =>
+					xml.replace(
+						/(nodeset="\/data\/nova_operations\/mk\/case\/create\/case_name" calculate=")[^"]*"/,
+						'$1/data/kids/kid"',
+					),
+			},
+			{ claims: "full" },
+		);
+		expect(account(outcome)).toEqual([
+			`${VOCABULARY} @question:nova_operations/mk`,
+		]);
+		expect([...outcome.claims.records()]).toContainEqual(
+			expect.objectContaining({
+				entry: VOCABULARY,
+				key: "xform:model/bind@calculate",
+				standing: "never",
+			}),
+		);
+	});
+
 	const ABC = "@case_id = &apos;abc&apos;";
 	const cases: readonly (readonly [
 		string,

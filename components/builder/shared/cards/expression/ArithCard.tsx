@@ -36,15 +36,12 @@ import {
 	arithOperandConstraint,
 	type Expression,
 	literal,
+	type SlotConstraint,
 	term,
 } from "@/lib/domain/expression";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { appendSlot, type EditorPath } from "../../path";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
-
-/** Both operands must resolve to a numeric type: module-const for a
- *  stable filter identity across renders. */
-const OPERAND_CONSTRAINT = arithOperandConstraint();
 
 const EDITABLE_ARITH_OPS = ["+", "-", "*", "div", "mod"] as const;
 type EditableArithOp = (typeof EDITABLE_ARITH_OPS)[number];
@@ -67,6 +64,7 @@ export function arithDefault(
 }
 
 interface ArithCardProps {
+	readonly constraint?: SlotConstraint;
 	readonly value: ExpressionOfKind<"arith">;
 	readonly onChange: (next: Expression) => void;
 	readonly path: EditorPath;
@@ -88,6 +86,7 @@ export function ArithCard(props: ArithCardProps) {
 }
 
 function EditableArithCard({
+	constraint,
 	value,
 	onChange,
 	path,
@@ -120,7 +119,7 @@ function EditableArithCard({
 				value={value.left}
 				onChange={setLeft}
 				path={appendSlot(path, "left")}
-				constraint={OPERAND_CONSTRAINT}
+				constraint={arithOperandConstraint(constraint)}
 				variant="nested"
 			/>
 			<div className="pt-1">
@@ -130,7 +129,7 @@ function EditableArithCard({
 				value={value.right}
 				onChange={setRight}
 				path={appendSlot(path, "right")}
-				constraint={OPERAND_CONSTRAINT}
+				constraint={arithOperandConstraint(constraint)}
 				variant="nested"
 			/>
 		</div>

@@ -792,6 +792,80 @@ function replaceOnce(xml: string, from: string, to: string): string {
 }
 
 describe("Save to Case blocks a device refuses, as a person writes them in HQ", () => {
+	it("distinguishes a required many-child comparison from a conditional or a count", async () => {
+		const doc = app("followup", [
+			own,
+			update({
+				target: { kind: "expression", expr: term(literal("abc")) },
+				writes: [{ property: "outcome", value: answer, condition: onYes }],
+			}),
+		]);
+		const original = await readBack(doc);
+		expect(original.kind).toBe("read");
+		for (const key of [
+			"@case_id = /data/note",
+			"/data/note = @case_id",
+			"@case_type = &apos;patient&apos; and @case_id = /data/note",
+			"&apos;patient&apos; = @case_type][/data/note = @case_id",
+			"@case_id = /data/note][@case_type = &apos;patient&apos;",
+		]) {
+			const result = await readBack(doc, {
+				xml: (xml) =>
+					replaceOnce(
+						xml,
+						"@case_id = &apos;abc&apos; and @case_type = &apos;patient&apos;",
+						key,
+					),
+			});
+			expect(result.defects, key).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error(
+					`${key} was refused: ${JSON.stringify(result.findings)}`,
+				);
+			expect(result.draft.doc.forms[FORM].caseOperations).toContainEqual(
+				expect.objectContaining({
+					target: expect.objectContaining({
+						kind: "expression",
+						expr: expect.objectContaining({
+							kind: "project",
+							value: {
+								kind: "restored-property",
+								name: "case_id",
+								attribute: true,
+							},
+						}),
+					}),
+				}),
+			);
+		}
+		const select = (test: string) =>
+			readBack(doc, {
+				xml: (xml) =>
+					replaceOnce(
+						xml,
+						"@case_id = &apos;abc&apos; and @case_type = &apos;patient&apos;",
+						`@case_type = &apos;patient&apos; and (${test})`,
+					),
+			});
+		for (const test of ["* = /data/note", "/data/note != (./*)"]) {
+			const result = await select(test);
+			if (result.kind !== "account")
+				throw new Error("A case selector with no usable ID was admitted.");
+			expect(result.findings.map(({ code }) => code)).toEqual([DEVICE]);
+			expect(result.findings[0].place.kind).toBe("question");
+		}
+		for (const test of [
+			"count(*) = 7",
+			"@case_id = /data/note or * = /data/note",
+			"case_name = /data/note",
+		]) {
+			const result = await select(test);
+			expect(result.defects).toEqual([]);
+			if (result.kind === "account")
+				expect(result.findings.map(({ code }) => code)).not.toContain(DEVICE);
+		}
+	});
+
 	for (const [name, make, xml] of edited)
 		it(`reads ${name} as the device's refusal at the block`, async () => {
 			const doc = make();
@@ -1859,14 +1933,69 @@ describe("a later owner on any Save to Case create", () => {
 			});
 		});
 
-	// Control: the same owner row blank on every submission. A device clears
-	// the case's owner and HQ's server gives the case to the submitting worker;
-	// Nova holds an owner only as text that is never blank.
 	const blank = (xml: string): string =>
 		xml.replace(
 			/(<bind nodeset="[^"]*\/case\/update\/owner_id"[^>]*calculate=")[^"]*"/,
 			'$1&apos; &apos;"',
 		);
+	it("allows a saved blank update only where no guard requires it", () => {
+		const blankOwner = term(literal(""));
+		const change = (guarded: boolean) =>
+			update({
+				owner: blankOwner,
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "again"],
+					nativeOwnerUpdate: {
+						position: 0,
+						raw: true,
+						...(guarded && { guarded: true }),
+					},
+				},
+			});
+		expect(gateCodes(app("followup", [own, change(false)]))).toEqual([]);
+		for (const operation of [change(true), update({ owner: blankOwner })])
+			expect(gateCodes(app("followup", [own, operation]))).toContain(
+				"CASE_OPERATION_EXPRESSION_TYPE",
+			);
+		// The later row's placement gives no permission to omit the initial owner.
+		expect(
+			gateCodes(
+				survey([
+					visitCreate({
+						owner: blankOwner,
+						ownerAfterCreate: {
+							...laterOwner,
+							nativeUpdate: { position: 0, raw: true },
+						},
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "mk"],
+						},
+					}),
+				]),
+			),
+		).toContain("CASE_OPERATION_EXPRESSION_TYPE");
+	});
+	it("keeps a literal blank owner after creation without an owner check", async () => {
+		const doc = survey([visitCreate({ ownerAfterCreate: laterOwner })]);
+		const edits = { xml: (xml: string) => blank(builderOwner(xml)) };
+		const outcome = await readBack(doc, edits);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(outcome.defects).toEqual([]);
+		const created = outcome.draft.doc.forms[FORM].caseOperations?.find(
+			(one) => one.id === "mk",
+		);
+		expect(created?.action === "create" && created.ownerAfterCreate).toEqual({
+			value: term(literal(" ")),
+			condition: onYes,
+			nativeUpdate: { position: 0, raw: true },
+		});
+		expect(exportedBody(outcome.draft.doc)._attachments).toEqual(
+			exportedBody(doc, edits)._attachments,
+		);
+	});
 	for (const [name, make] of [
 		[
 			"a create's later owner",
@@ -1885,10 +2014,10 @@ describe("a later owner on any Save to Case create", () => {
 				]),
 		],
 	] as const)
-		it(`reads ${name} that is blank on every submission as outside Nova's owner values`, async () => {
+		it(`refuses a guarded blank for ${name}`, async () => {
 			const outcome = await readBack(make(), { xml: blank });
 			if (outcome.kind !== "account")
-				throw new Error("A blank owner was read as an owner.");
+				throw new Error("A guarded blank owner was read as an owner.");
 			expect(outcome.findings.map((one) => one.code)).toEqual([
 				EXPRESSION_OUTSIDE,
 			]);

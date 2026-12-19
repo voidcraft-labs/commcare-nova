@@ -237,6 +237,22 @@ case appears. A text result selects no cases. When the list combines the
 formula with an assigned-cases rule, CommCare evaluates both as conditions.
 The **Online search** tab keeps its own conditions.
 
+On a case list without Search, `count(*)` counts the entries that CommCare
+loads for the current case. These include the name, two dates, sections for
+links and attachments, and saved properties, even blank ones. Each section
+counts once, however many links or attachments it holds. To check whether a
+specific answer was filled in, you can test that property directly.
+
+Opening a missing property can add a blank entry to the case in memory.
+Preview starts each list formula with the worker’s current case and includes
+blank entries that the formula has already read. A device can reuse entries
+from another field, so counts can vary with the order in which fields load.
+Nova flags a count that depends on a property read in only one branch or
+on a Search result, which can have different entries from the saved case.
+
+A filter brought in from CommCare HQ such as `now() > 20000` compares
+today’s day number with 20000. Day zero is January 1, 1970.
+
 A **Device list** condition that uses `random()` or `uuid()` draws a new value
 on every check, so each time the list loads it can show different cases. When a worker
 chooses a case, Web Apps checks it against the condition again and may answer
@@ -999,8 +1015,19 @@ the information it searches. Preview uses the settings you confirm for the proje
 when a needed record is absent or the project space matches similar words for
 this field.
 
-A Search field brought in from CommCare HQ can offer names of open records already on the worker’s
-device. Nova keeps the selected editor table and reads the choices from the worker’s available records.
+A Search field brought in from CommCare HQ can offer names of open records on the
+worker’s device or the worker’s case-sharing groups. For example, two workers
+can see different groups in the same field. If the field needs groups and
+the worker has none, CommCare can’t open Search. Preview shows the same stop.
+Nova keeps the lookup table selected in CommCare HQ’s Case List editor even
+when the choices come from somewhere else.
+
+If the editor’s table is missing and the choices come from a specific lookup
+table, Nova restores that selection on the first publish. When the choices
+come from worker groups alone, there’s no way to tell which table to select.
+Nova stops the import if the table can’t be identified or if the field is
+missing its rows, labels, saved values or sort order. You can check those
+settings in CommCare HQ before trying again.
 
 A child menu’s Search can also use answers from a named parent Search after
 the worker runs it and chooses a case from its results. The parent Search must
@@ -1746,8 +1773,16 @@ Search, even if a case changes before the worker opens Details.
 Submitting a blank Search still counts as running Search. If a menu
 can hide the Search button, a worker might reach the list without
 running Search. A formula that needs the missing answers or results
-can stop the list from opening. Nova checks for this when you edit a
-column or bring an app in from CommCare HQ.
+can stop the list or Details from opening, even when the column has a
+saved alternative. Nova names the column when you bring the app in.
+In CommCare HQ, you can use a case property instead or make sure
+workers always run that Search before they reach the column. Check
+other menus that use the same list or Details too.
+
+When you sort by a Search calculation, workers see cases ordered by
+the calculated result. For example, a formula that shows a visit
+priority can put urgent visits first. Nova keeps the saved alternative
+if you later remove the Search calculation.
 
 On Android, a separate Search lets the worker open local cases first.
 If a column needs that Search to run first, Nova offers Web Apps only.

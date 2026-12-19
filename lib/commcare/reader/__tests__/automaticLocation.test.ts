@@ -134,7 +134,7 @@ it.each([
 	{
 		name: "a GPS question alone cannot supply automatic location",
 		edits: { root: { auto_gps_capture: false } },
-		code: "expressions-and-data/a-form-expression-outside-what-nova-types",
+		code: "expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant",
 	},
 	{
 		name: "automatic location cannot supply a missing question",

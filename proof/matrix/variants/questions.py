@@ -5293,11 +5293,26 @@ def save_to_case_keyed_beside_a_close_of_another_type(authoring, app_id):
 
 def save_to_case_case_element_beyond_nova_s_shape(authoring, app_id):
     """The Save to Case create of a ``household`` with an element ``note`` in its ``case`` beside its ``create`` and
-    ``update``: Core's ``CaseXmlParser.parse`` and HQ's server skip an element no case action names, and Nova's
-    emitter writes none, so the block is outside the shape Nova writes."""
+    ``update``. Core and the server skip this child. A save in the form builder removes it."""
     _save_to_case(
         authoring, app_id, "save-to-case-case-element-beyond-nova-s-shape",
         (STC_UPDATE + "</case></make_household>", STC_UPDATE + "<note/></case></make_household>", 1),
+    )
+
+
+def save_to_case_required_name_bind(authoring, app_id):
+    """The raw XML requires the case name on its generated bind. Save to Case has no such setting."""
+    _save_to_case(
+        authoring, app_id, "save-to-case-required-name-bind",
+        (STC_NAME_BIND, STC_NAME_BIND.replace("/>", ' required="true()"/>'), 1),
+    )
+
+
+def save_to_case_name_from_several_repeat_rows(authoring, app_id):
+    """The root create names one case using every member's name. The worker supplies the number of members."""
+    _save_to_case(
+        authoring, app_id, "save-to-case-name-from-several-repeat-rows",
+        (STC_NAME_BIND, f'<bind nodeset="{MAKE}/create/case_name" calculate="/data/members/member_name"/>', 1),
     )
 
 

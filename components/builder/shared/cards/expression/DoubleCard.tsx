@@ -18,15 +18,12 @@ import {
 	doubleOperandConstraint,
 	type Expression,
 	literal,
+	type SlotConstraint,
 	term,
 } from "@/lib/domain/expression";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { appendSlot, type EditorPath } from "../../path";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
-
-/** `double` reads a text-shaped or already-numeric value: module-const
- *  for a stable identity across renders. */
-const OPERAND_CONSTRAINT = doubleOperandConstraint();
 
 /** Default: `double(literal(""))`. The text-shaped seed lands clean
  *  through the type checker; authors who want to force a different
@@ -38,12 +35,18 @@ export function doubleDefault(
 }
 
 interface DoubleCardProps {
+	readonly constraint?: SlotConstraint;
 	readonly value: ExpressionOfKind<"double">;
 	readonly onChange: (next: Expression) => void;
 	readonly path: EditorPath;
 }
 
-export function DoubleCard({ value, onChange, path }: DoubleCardProps) {
+export function DoubleCard({
+	value,
+	onChange,
+	path,
+	constraint,
+}: DoubleCardProps) {
 	// Operand errors render via the `ExpressionPicker` shell's
 	// `CardShell` footer at `[..., "value"]`; no parallel
 	// `<InlineError>` is needed here.
@@ -65,7 +68,7 @@ export function DoubleCard({ value, onChange, path }: DoubleCardProps) {
 					value={value.value}
 					onChange={setOperand}
 					path={appendSlot(path, "value")}
-					constraint={OPERAND_CONSTRAINT}
+					constraint={doubleOperandConstraint(constraint)}
 					variant="nested"
 				/>
 			</div>

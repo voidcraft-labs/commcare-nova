@@ -29,7 +29,6 @@ import {
 	ownCaseOperationId,
 	RESERVED_CASE_OPERATION_TYPES,
 	type TargetedCaseOperation,
-	type Term,
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
@@ -146,9 +145,8 @@ import {
 	holdsDefault,
 	hqBuildRefusesProperty,
 	PRELOAD_CLAIMS,
-	preloadNameRefusal,
+	preloadDefault,
 	preloadReadOf,
-	UNNAMED_PRELOAD,
 	writeDefault,
 } from "./preloads";
 
@@ -3638,25 +3636,22 @@ function readLoadPreloads(
 		r.ok = false;
 		return;
 	}
-	// A name HQ's grammar admits for its trailing newline reads a child element
-	// no property name of Nova's names (`preloads.ts::preloadReadOf`).
-	const unnamed = entries.find(
-		({ property }) =>
-			typeof property === "string" &&
-			preloadNameRefusal(preloadReadOf(property).name) !== undefined,
-	);
-	if (unnamed !== undefined) {
-		L.refuse(
-			"preload",
-			preloadNameRefusal(preloadReadOf(unnamed.property as string).name) ??
-				UNNAMED_PRELOAD,
-			{
-				name: unnamed.property as string,
-				reason: "name:case-property",
-			},
+	const defaults: { question: DraftField; value: Expression }[] = [];
+	for (const { field, property } of entries) {
+		const result = preloadDefault(
+			preloadReadOf(property as string),
+			caseType,
+			ADVANCED_CLAIMS.preloadNoDefault,
 		);
-		r.ok = false;
-		return;
+		if ("refusal" in result) {
+			L.refuse("preload", result.refusal, {
+				name: property as string,
+				reason: "name:case-property",
+			});
+			r.ok = false;
+			return;
+		}
+		defaults.push({ question: field as DraftField, value: result.value });
 	}
 	consume(L.take("preload", ADVANCED_CLAIMS.preload, (value) => value));
 	// Nova writes the load as each question's default, never as a stored
@@ -3667,14 +3662,8 @@ function readLoadPreloads(
 			path: `${L.pointer}/preload`,
 			register: "case-settings-respelled",
 		});
-	for (const { field, property } of entries) {
-		const question = field as DraftField;
-		const read: Term = {
-			kind: "form-case",
-			caseType,
-			property: preloadReadOf(property as string).name as string,
-		};
-		writeDefault(r.ctx, r.form, question, term(read));
+	for (const { question, value } of defaults) {
+		writeDefault(r.ctx, r.form, question, value);
 		addPreloadCandidate(r.form, {
 			field: question,
 			place: question.place,

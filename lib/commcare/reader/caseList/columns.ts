@@ -139,6 +139,10 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}usexpathexpression-field-xpath-outside-valueexpression`,
 		"schema:DetailColumn.field",
 	),
+	missingQuery: refuse(
+		`${A}search-calculation-without-query`,
+		"schema:DetailColumn.field",
+	),
 	searchResultCalculation: take(
 		`${A}standalone-search-result-calculation`,
 		"schema:DetailColumn.field",

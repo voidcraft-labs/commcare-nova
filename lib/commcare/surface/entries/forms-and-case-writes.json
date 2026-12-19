@@ -3918,7 +3918,7 @@
 		],
 		"valueClass": "non-ascii-core-name-key",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime. HQ builds every write key as a case block element and a bind that names it, and every preload as a read that names the property. Web Apps saves a form's instance as ASCII, so it cannot open a form that writes any non-ASCII element, and Android at the supported floor cannot parse a bind or read that holds a letter outside its name table. A read of a name a worker's XPath reads waits for Nova's property names (`expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`), and a write of a name Android reads stays held on Android.",
+		"dispositionCell": "**REFUSED**: broken at runtime. HQ builds every write key as a case block element and a bind that names it, and every preload as a read that names the property. Web Apps saves a form's instance as ASCII, so it cannot open a form that writes any non-ASCII element, and Android at the supported floor cannot parse a bind or read that holds a letter outside its name table. A property read follows the worker's own name table and HQ's checks for its condition. A write of a name Android reads stays held on Android.",
 		"subject": "case-property-names",
 		"reasons": [
 			{

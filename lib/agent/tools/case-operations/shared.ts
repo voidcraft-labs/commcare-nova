@@ -321,18 +321,20 @@ const linkInputSchema = z.strictObject({
 		),
 });
 
-/** Only edits can return an existing Save to Case unlink with no type. */
+/** Only edits can return a saved connection without a type. The planner
+ * checks that its identifier and target still match the saved link. */
 const editedLinks = z
 	.array(
-		z.union([
-			linkInputSchema,
-			linkInputSchema.extend({
-				targetType: z
+		linkInputSchema.extend({
+			targetType: z.union([
+				updateCaseTypeInputSchema,
+				z
 					.literal("")
-					.describe("Keep this empty only when the saved removal has no type."),
-				target: z.null(),
-			}),
-		]),
+					.describe(
+						"Keep this empty only for the same saved connection without a type.",
+					),
+			]),
+		}),
 	)
 	.optional();
 

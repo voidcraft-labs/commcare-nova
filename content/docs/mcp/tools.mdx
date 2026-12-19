@@ -1531,6 +1531,12 @@ distinct ordinary cases. The form uses a single linked update path. Both
 linked records must exist even when the question is irrelevant. A separate
 case change can save attachments.
 
+On a connection brought in from CommCare HQ, `targetType` is the label that
+CommCare saves with the connection. A lookup that uses a different type
+shows its filter as `lookupType` in the connection’s read-only `nativeIndex`.
+`update_case_operation` can keep a blank `targetType` for the same saved
+identifier and target. A new destination needs a case type.
+
 `get_case_operations` gives each change its `placement`, where CommCare HQ keeps it: `case management` (the form's Case Management settings), `case actions` (an advanced menu's case actions) or `save to case` (a Save to Case block in the form), with `placementKept: true` where a published app keeps it there. A form whose own close has a block of its own also carries `ownClose`, in the same shape.
 
 | Tool | What it does |

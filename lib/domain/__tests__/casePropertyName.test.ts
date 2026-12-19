@@ -113,20 +113,13 @@ describe("authored case-property names across domain carriers", () => {
 				"_probe",
 				"first.name",
 				"__Proto__",
+				"__proto__",
 				"__proto__x",
 			])
 				expect(schema.safeParse(input(property)).success, property).toBe(
 					reads.includes(name),
 				);
-			for (const property of [
-				"a名字",
-				"name/path",
-				"1name",
-				"a:b",
-				"a'",
-				".",
-				"__proto__",
-			])
+			for (const property of ["a名字", "name/path", "1name", "a:b", "a'", "."])
 				expect(schema.safeParse(input(property)).success, property).toBe(false);
 		},
 	);

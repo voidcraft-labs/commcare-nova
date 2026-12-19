@@ -39,6 +39,55 @@ def test_web_apps_counts_the_same_root_before_and_after_search(
 
 
 @pytest.mark.reader("webapps")
+def test_web_apps_cannot_read_the_answer_when_automatic_search_is_hidden(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    document = webapps_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        mixed.hide_search(project, mixed.save_status(project, editor_driver))
+        with project.released(formplayer_runner, database=mixed.database(document), label="hidden") as release:
+            mixed.check_suite(release.archive())
+            release.hq.capture_search_fixtures = True
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                steps.SCREEN,
+            ], name="hidden")
+            evidence("hidden", {"screens": run.screens, "dialogs": run.dialogs, "errors": run.page_errors})
+            assert not run.page_errors and not run.dialogs, run.screens
+            assert not release.hq.searches
+            [screen] = run.screens
+            assert not screen.get("list") and not screen.get("query"), screen
+            assert any("instance(search-input:results)" in alert and "has not been loaded" in alert
+                       for alert in screen.get("alerts", [])), screen
+
+
+@pytest.mark.reader("webapps")
+def test_web_apps_skips_an_unreachable_answer_in_a_sorted_local_list(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    document = webapps_documents["hq-search"]
+    database = mixed.database(document)
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        for stage, header in mixed.stages(project, editor_driver, evidence, formula=mixed.UNREACHED):
+            with project.released(formplayer_runner, database=database, label=stage) as release:
+                mixed.check_suite(release.archive(), ordered=True, formula=mixed.UNREACHED)
+                release.hq.capture_search_fixtures = True
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                ], name=f"skipped-{stage}")
+                evidence(f"skipped-{stage}", {"screens": run.screens, "dialogs": run.dialogs, "errors": run.page_errors})
+                assert not run.page_errors and not run.dialogs, run.screens
+                assert not release.hq.searches
+                [screen] = run.screens
+                listing = screen["list"]
+                assert [column["text"] for column in listing["headers"]] == ["Name", header]
+                assert [[cell["text"] for cell in row["cells"]] for row in listing["rows"]] == [
+                    [name, name] for name in ("Ada", "Bea", "Cora", "Dan")
+                ]
+
+
+@pytest.mark.reader("webapps")
 def test_web_apps_displays_the_chosen_answer_or_number_on_the_same_results_list(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence,
 ):
@@ -47,7 +96,7 @@ def test_web_apps_displays_the_chosen_answer_or_number_on_the_same_results_list(
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         for stage, header in mixed.stages(project, editor_driver, evidence):
             with project.released(formplayer_runner, database=database, label=stage) as release:
-                mixed.check_suite(release.archive())
+                mixed.check_suite(release.archive(), ordered=True)
                 release.hq.capture_search_fixtures = True
                 run = Session(release, editor_driver).run([
                     *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
@@ -66,9 +115,10 @@ def test_web_apps_displays_the_chosen_answer_or_number_on_the_same_results_list(
                 assert "query-submit-button" in query["query"]["buttons"], query
                 listing = results["list"]
                 assert [column["text"] for column in listing["headers"]] == ["Name", header]
+                # "2" precedes "north". The saved case name would put Ada first.
                 assert [(row["id"], [cell["text"] for cell in row["cells"]]) for row in listing["rows"]] == [
-                    ("row-north-ada", ["Ada", "north"]),
                     ("row-north-bea", ["Bea", "2"]),
+                    ("row-north-ada", ["Ada", "north"]),
                 ]
 
 
@@ -83,10 +133,12 @@ def test_web_apps_sorted_inline_answer_reverses_the_returned_order(
             with project.released(formplayer_runner, database=database, label=stage) as release:
                 inline.check_suite(release.archive(), stage)
                 release.hq.capture_search_fixtures = True
-                # HQ sends Ada first both times. As text, 10 comes before 2 and 30 comes after it.
+                # HQ always sends Ada first. As text, 10 comes before 2 and 30 comes after it.
+                # When both display 2, the second rule compares the names in descending order.
                 for village, expected in (
                     ("10", [("row-bea-10", ["Bea", "10", "Bea"]), ("row-ada-10", ["Ada", "2", "Ada"])]),
                     ("30", [("row-ada-30", ["Ada", "2", "Ada"]), ("row-bea-30", ["Bea", "30", "Bea"])]),
+                    ("2", [("row-bea-2", ["Bea", "2", "Bea"]), ("row-ada-2", ["Ada", "2", "Ada"])]),
                 ):
                     label = f"inline-{stage}-{village}"
                     start = len(release.hq.searches)
@@ -106,5 +158,7 @@ def test_web_apps_sorted_inline_answer_reverses_the_returned_order(
                     query, results = run.screens
                     assert "query-submit-button" in query["query"]["buttons"], query
                     listing = results["list"]
-                    assert [column["text"] for column in listing["headers"]] == ["Name", header, inline.SAVED]
-                    assert [(row["id"], [cell["text"] for cell in row["cells"]]) for row in listing["rows"]] == expected
+                    assert [column["text"] for column in listing["headers"]] == ["Name", header, inline.SAVED, inline.VILLAGE]
+                    assert [(row["id"], [cell["text"] for cell in row["cells"]]) for row in listing["rows"]] == [
+                        (row, [*values, village]) for row, values in expected
+                    ]

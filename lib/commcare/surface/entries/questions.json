@@ -3456,33 +3456,57 @@
 		"id": "questions/savetocase-block-outside-nova-s-own-block-shape",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase block whose content Nova's emitter does not write: elements, binds or setvalues that differ from `saveToCaseBlockShape`'s, such as an element under its `case` that is no case action, or a block under a node that no group, section or repeat of the form stands for. A block at the form root, in a group or section, or in the repeat it writes for stands where Nova writes one (`reader/caseManagement/saveToCase.ts::scopeOk`)",
-		"surfaceKeys": [
-			"mug:SaveToCase",
-			"vellum-plugin:saveToCase",
-			"jr-action:setvalue",
-			"jr-event:xforms-ready",
-			"jr-type:dateTime",
-			"vellum-markup:model/instance//*@vellum:role",
-			"vellum-markup:model/instance//*@vellum:case_type",
-			"xform:model/bind@calculate",
-			"xform:setvalue",
-			"xform:setvalue@event",
-			"xform:setvalue@ref",
-			"xform:setvalue@value"
-		],
+		"item": "SaveToCase markup outside the structured case change, including a manually required case name bind or conflicting generated blocks",
+		"surfaceKeys": ["mug:SaveToCase", "xform:model/bind@required"],
 		"valueClass": "outside-nova-block-shape",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a Save to Case block whose markup Nova does not write. Core applies a case block's `create`, `update`, `close`, `index` and `attachment` and skips any other element under its `case` (`CaseXmlParser.parse`), and HQ's import keeps the markup as the form holds it, while HQ's form builder reads only `create`, `close`, `update` and `index` under `case` (`Vellum/src/saveToCase.js::parseDataNode`), so its next save of the form drops any other element",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. A manually added XML attribute such as `required` on the calculated case name has no Save to Case setting. Vellum rewrites the bind without it. A generated companion that could belong to different case changes has no single operation identity.",
 		"subject": "save-to-case",
-		"owner": "xform",
+		"reasons": [
+			{
+				"kind": "freeform",
+				"condition": "Handwritten XML outside the structured case operation",
+				"named": "Vellum's saveToCase.js::getBindList reconstructs its own binds and has no setting for a required case name bind."
+			},
+			{
+				"kind": "unrepresentable-identity",
+				"condition": "Conflicting generated companion blocks",
+				"named": "The form does not identify one case change to which the companion belongs."
+			}
+		],
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/savetocase-child-lost-on-editor-save",
+		"area": "questions",
+		"section": "Question types",
+		"item": "An extra child of a SaveToCase case beside its case actions",
+		"surfaceKeys": ["xform:model/instance//*"],
+		"valueClass": "case-child-lost-on-editor-save",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. The form builder drops the extra child on save. The attachment action has its own classification.",
+		"subject": "save-to-case",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "Vellum's saveToCase.js::parseDataNode and dataChildren rebuild only create, update, close and index."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -4570,26 +4594,25 @@
 		"id": "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
 		"area": "questions",
 		"section": "Question types",
-		"item": "SaveToCase expressions outside Nova's typed vocabularies (case id, owner, open/close conditions, property values)",
-		"surfaceKeys": ["mug:SaveToCase"],
+		"item": "A Save to Case calculation that cannot supply a typed case, answer or property value in its row",
+		"surfaceKeys": ["mug:SaveToCase", "xform:model/bind@calculate"],
 		"valueClass": "expressions-outside-typed-vocabularies",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: typed expression model in `caseOperations`",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: A case change needs one typed value in its row. A root case name reading a repeat fails on the second row (`XPathNodeset.unpack`). An update cannot choose a case in an unrelated repeat without a row identity. A captured file link needs a custom property. A fixed blank owner conflicts with a guard requiring that owner.",
 		"subject": "save-to-case",
-		"owner": "xform",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
+		"reasons": [
+			{
+				"kind": "untypeable",
+				"named": "A case change needs one typed value in its row. A root case name reading a repeat fails on the second row (`XPathNodeset.unpack`). An update cannot choose a case in an unrelated repeat without a row identity. A captured file link needs a custom property. A fixed blank owner conflicts with a guard requiring that owner."
 			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "printed",
-			"markers": ["printed"]
+			"cell": "—",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -4824,7 +4847,7 @@
 		"surfaceKeys": ["xform:model/bind@relevant"],
 		"valueClass": "guarded-owner-after-fresh-create",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `ownerAfterCreate` with its `nativeUpdate` place. HQ's form builder keeps an `owner_id` row under a create as a create property beside the create's own owner (`saveToCase.js::parseBindElement`, `getBindList`), and the block applies its create, then its update, in each instance it runs in, on a device (`CaseXmlParser.updateCase`) and on HQ's server alike. The case takes its initial owner and changes it only when the later owner condition holds. Sibling properties save either way. A later owner after the sibling writes can also keep the submitted text when the checked create name uses that same root Text answer. An owner row whose text is blank on every submission is outside Nova's owner values (`savetocase-expressions-outside-nova-s-typed-vocabularies-case-id`).",
+		"dispositionCell": "**HELD**: `ownerAfterCreate` with its `nativeUpdate` place. HQ's form builder keeps an `owner_id` row under a create as a create property beside the create's own owner (`saveToCase.js::parseBindElement`, `getBindList`), and the block applies its create, then its update, in each instance it runs in, on a device (`CaseXmlParser.updateCase`) and on HQ's server alike. The case takes its initial owner and changes it only when the later owner condition holds. Sibling properties save either way. A later owner after the sibling writes can also keep the submitted text when the checked create name uses that same root Text answer. An unguarded blank owner update clears the device owner and assigns the case to the submitter at HQ.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4876,7 +4899,7 @@
 		],
 		"valueClass": "link-and-unlink",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `links[]` (unlink: `target: null`)",
+		"dispositionCell": "**HELD**. Each link keeps the saved type label, including a blank one. An ID lookup keeps the case type it selects even when the label names another type. A missing ID unlinks the case.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",

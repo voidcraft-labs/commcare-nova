@@ -354,7 +354,7 @@ describe("the stored shape of a column over the Search answers follows its menu 
 		expect(columnIn(current(), column.uuid)).toEqual(sorted);
 	});
 
-	it("keeps refusing a sort on a search-only formula over the results, which has no ordinary twin", () => {
+	it("sorts a formula over the returned cases without moving it to the ordinary slot", () => {
 		const { doc, moduleUuid, answer } = fixture();
 		const results: Expression = count({
 			kind: "cases",
@@ -378,14 +378,9 @@ describe("the stored shape of a column over the Search answers follows its menu 
 			},
 		]);
 		expect(columnIn(added, NEW_COLUMN)).toEqual(searchOnly);
-		const refused = commit(added, [
+		const sorted = admitted(added, [
 			{ kind: "updateColumn", moduleUuid, uuid: NEW_COLUMN, sortPatch: SORT },
 		]);
-		expect(refused.ok).toBe(false);
-		expect(
-			refused.ok ? [] : refused.findings.map((one) => one.message),
-		).toEqual([
-			"This calculation needs Search to open first. You can show it on the results list or the selected case’s Details without using it to sort cases or fill a tile.",
-		]);
+		expect(columnIn(sorted, NEW_COLUMN)).toEqual({ ...searchOnly, sort: SORT });
 	});
 });

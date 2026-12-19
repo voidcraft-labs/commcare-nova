@@ -754,16 +754,31 @@ export const caseOperationLinkSchema = z.strictObject({
 	/** A native Save to Case index submits the target ID independently of its type label. */
 	keepTargetId: z.literal(true).optional(),
 	/** A saved calculation on an unlink, or an unguarded lookup whose
-	 * missing result removes the connection. */
-	nativeIndex: z.enum(["empty", "lookup"]).optional(),
+	 * missing result removes the connection. The short form tests the
+	 * index label. A different opening case type is a separate reference. */
+	nativeIndex: z
+		.union([
+			z.enum(["empty", "lookup"]),
+			z.strictObject({ lookupType: z.string().min(1) }),
+		])
+		.optional(),
 });
 export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;
+
+/** The saved type filter, independent of the label submitted to HQ. */
+export function savedLinkLookupType(
+	link: CaseOperationLink,
+): string | undefined {
+	const index = link.nativeIndex;
+	if (typeof index === "object") return index.lookupType;
+	return index === "lookup" ? link.targetType : undefined;
+}
 
 export function linkRequiresTypeGuard(link: CaseOperationLink): boolean {
 	return (
 		link.target?.kind === "expression" &&
 		!link.keepTargetId &&
-		link.nativeIndex !== "lookup"
+		savedLinkLookupType(link) === undefined
 	);
 }
 
@@ -774,7 +789,7 @@ export function linkKeepsNativeIndex(
 ): boolean {
 	return index === "empty"
 		? target === null
-		: index === "lookup" && target?.kind === "expression";
+		: index !== undefined && target?.kind === "expression";
 }
 
 /**
@@ -805,7 +820,7 @@ export function linksCaseIdWithoutTypeAssertion(
 ): boolean {
 	return (
 		link.keepTargetId === true ||
-		link.nativeIndex === "lookup" ||
+		savedLinkLookupType(link) !== undefined ||
 		link.target?.kind === "op"
 	);
 }

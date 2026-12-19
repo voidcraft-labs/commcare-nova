@@ -94,6 +94,7 @@ import {
 import { isPortableName } from "./portableName";
 import { ownRecordSchema } from "./records";
 import { searchResultDetailTextSchema } from "./searchResultDetailShape";
+import { searchResultsNameSchema } from "./searchResultsName";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
@@ -5828,22 +5829,7 @@ const menuFormSourceSchema = z.strictObject({
 		.optional(),
 });
 export type MenuFormSource = z.infer<typeof menuFormSourceSchema>;
-/** HQ's Case List editor accepts an ASCII initial letter followed by Python word
- * characters (letters, numbers and underscore). Its suite loader recognizes
- * certain built-in instances by substring and cannot host them as search names. */
-export const searchResultsNameSchema = z
-	.string()
-	.refine(
-		(name) => /^[A-Za-z][\p{L}\p{N}_]*$/u.test(name),
-		"Choose a name that starts with A to Z or a to z. The rest can use letters, numbers and underscores.",
-	)
-	.refine(
-		(name) =>
-			!["casedb", "ledgerdb", "fixture", "session"].some((word) =>
-				name.includes(word),
-			),
-		"This name overlaps a reserved name. You can use another name, such as FamilySearch.",
-	);
+export { searchResultsNameSchema } from "./searchResultsName";
 
 export const moduleSchema = z.strictObject({
 	/** A second route to the source menu's actual forms. The menu owns its appearance,

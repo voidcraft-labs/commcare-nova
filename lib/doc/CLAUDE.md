@@ -19,8 +19,10 @@ An edit to a Save to Case connection keeps the stored `nativeIndex` while its
 target still has the matching kind. Changing between a removal, a lookup
 and another kind of target drops the saved calculation. The reducer, edit
 planner and retargeting intent share `linkKeepsNativeIndex`. The planner
-accepts an empty target type only to keep an existing removal. Diffs and
-undo restore the exact calculation on each connection.
+accepts an empty label only on the same saved identifier and target.
+If the label changes to match the lookup type, the reducer and planner
+use the short `lookup` form. Diffs and undo restore each connection's
+calculation and label independently.
 
 `hooks/useBlueprintMutations.ts::createBlueprintMutations` owns the imperative
 Builder commands. The hook binds the current store, edit capability, language,
