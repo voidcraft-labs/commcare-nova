@@ -58,10 +58,13 @@ import {
 	switchExpr,
 	term,
 } from "@/lib/domain/expression/builders";
+import { slotContext } from "@/lib/domain/expression/context";
 import {
 	CASEDB_READING,
 	SEARCH_READING,
+	type SearchResultStorage,
 } from "@/lib/domain/expression/temporalType";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import { choiceValueColumns } from "@/proof/targeted/documents/choiceValueColumns";
 import {
@@ -617,7 +620,17 @@ async function memberSearch(
 	names: Record<string, string>,
 	calculation: CalculatedSort | CalculatedSort[],
 	nameSort?: ColumnSort,
-	{ grouped, db }: { grouped?: boolean; db?: Kysely<Database> } = {},
+	{
+		grouped,
+		db,
+		searchResultStorage,
+		datetimes,
+	}: {
+		grouped?: boolean;
+		db?: Kysely<Database>;
+		searchResultStorage?: SearchResultStorage;
+		datetimes?: readonly string[];
+	} = {},
 ) {
 	const name = plainColumn(NAME, "case_name", "Name", {
 		sort: nameSort,
@@ -640,7 +653,16 @@ async function memberSearch(
 	});
 	const doc = buildDoc({
 		appId: APP_ID,
-		caseTypes: [{ name: CASE_TYPE, properties: [] }],
+		caseTypes: [
+			{
+				name: CASE_TYPE,
+				properties: (datetimes ?? []).map((name) => ({
+					name,
+					label: proseText(name),
+					data_type: "datetime" as const,
+				})),
+			},
+		],
 		modules: [
 			{
 				name: "Members",
@@ -675,6 +697,7 @@ async function memberSearch(
 		);
 		const result = await readCases(store, {
 			reading: SEARCH_READING,
+			searchResultStorage,
 			tileGrouping: previewPlatformRules(platform).tileGrouping,
 			appId: APP_ID,
 			caseType: CASE_TYPE,
@@ -1130,6 +1153,236 @@ it.each(["literal", "current", "property"] as const)(
 			code: "22P02",
 			message: expect.stringContaining(LIST_REPLAY_LIMIT),
 		});
+	},
+);
+
+function independentSortErrors(doc: BlueprintDoc, rule: CalculatedSort) {
+	const context = slotContext(doc, {
+		entity: "module",
+		uuid: doc.moduleOrder[0],
+		slot: "case_list_sort_expression",
+		member: { sortUuid: rule.uuid },
+	});
+	if (!context) throw new Error("Missing independent sort");
+	return checkExpression(rule.expression, context).errors;
+}
+
+function nestedFallback(
+	source: CalculatedSort["expression"],
+	fallback: CalculatedSort["expression"],
+	depth = 7,
+) {
+	let value = source;
+	for (let level = 0; level < depth; level++) value = coalesce(value, fallback);
+	return value;
+}
+
+it.each([
+	["xml", "last_modified", true],
+	["indexed", "last_modified", false],
+	["xml", "date_opened", false],
+] as const)(
+	"replays a drawn Search timestamp only where the comparison reads one (%s, %s)",
+	async (storage, property, replays) => {
+		const clock = term(prop(CASE_TYPE, property));
+		const name = term(prop(CASE_TYPE, "case_name"));
+		const draw = lt({ kind: "call", fn: "random", args: [] }, literal(0.5));
+		const choice = ifExpr(
+			eq(name, literal("Ana")),
+			ifExpr(draw, clock, clock),
+			clock,
+		);
+		// Keep the fresh operand on the right. The existing tie test puts it on the left.
+		const comparison = eq(clock, nestedFallback(choice, clock));
+		const rule = {
+			...negativeWait,
+			priority: 1,
+			expression: ifExpr(
+				comparison,
+				term(literal("same")),
+				term(literal("other")),
+			),
+		};
+		const { read, doc } = await datedSearch(rule, storage);
+		expect(independentSortErrors(doc, rule)).toEqual([]);
+		const { rows } = await read(
+			"web-apps",
+			"defer",
+			LIST_ORDER,
+			{ offset: 0, limit: 10 },
+			undefined,
+			true,
+		);
+		expect(rows[0].calculated[rule.uuid]).toBe(replays ? null : "same");
+		expect(rows[0].replayLimits ?? []).toEqual(replays ? [rule.uuid] : []);
+		expect(rows[1].calculated[rule.uuid]).toBe("same");
+		expect(rows[1].replayLimits ?? []).toEqual([]);
+		if (replays)
+			await expect(read("web-apps")).rejects.toMatchObject({
+				code: "22P02",
+				message: expect.stringContaining(LIST_REPLAY_LIMIT),
+			});
+	},
+);
+
+it("keeps Search clock visits through an explicit timestamp conversion", async () => {
+	const modified = term(prop(CASE_TYPE, "last_modified"));
+	const draw = lt({ kind: "call", fn: "random", args: [] }, literal(0.5));
+	const value = nestedFallback(ifExpr(draw, modified, modified), modified);
+	const comparison = eq(modified, datetimeCoerce(value));
+	const rule = {
+		...negativeWait,
+		priority: 1,
+		expression: ifExpr(
+			comparison,
+			term(literal("same")),
+			term(literal("other")),
+		),
+	};
+	const { read, doc } = await datedSearch(rule);
+	expect(independentSortErrors(doc, rule)).toEqual([]);
+	await expect(read("web-apps")).rejects.toMatchObject({
+		code: "22P02",
+		message: expect.stringContaining(LIST_REPLAY_LIMIT),
+	});
+});
+
+it("keeps Search clock visits out of comparisons with a calendar-only operand", async () => {
+	const opened = term(prop(CASE_TYPE, "date_opened"));
+	const modified = term(prop(CASE_TYPE, "last_modified"));
+	const hidden = eq(prop(CASE_TYPE, "case_name"), literal("Hidden"));
+	const draw = lt({ kind: "call", fn: "random", args: [] }, literal(0.5));
+	const day = ifExpr(draw, opened, opened);
+	const rule = { ...negativeWait, priority: 1 };
+	const { read, doc, config } = await datedSearch(rule);
+	for (const [left, right, expected] of [
+		[
+			opened,
+			nestedFallback(ifExpr(draw, modified, modified), modified),
+			"other",
+		],
+		[opened, ifExpr(hidden, modified, nestedFallback(day, opened)), "same"],
+		[modified, nestedFallback(ifExpr(hidden, modified, day), opened), "other"],
+	] as const) {
+		const comparison = eq(left, right);
+		const order = {
+			...rule,
+			expression: ifExpr(
+				comparison,
+				term(literal("same")),
+				term(literal("other")),
+			),
+		};
+		expect(independentSortErrors(doc, order)).toEqual([]);
+		config.calculatedSorts = [order];
+		const { rows } = await read("web-apps");
+		expect(rows.map((row) => row.calculated[rule.uuid])).toEqual([
+			expected,
+			expected,
+		]);
+	}
+});
+
+it("does not charge an unselected case date to a draw of ordinary text", async () => {
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const clock = term(prop(CASE_TYPE, "last_modified"));
+	const draw = lt({ kind: "call", fn: "random", args: [] }, literal(0.5));
+	const chosenDay = ifExpr(draw, clock, clock);
+	const chosenName = ifExpr(draw, name, name);
+	const hidden = eq(name, literal("Hidden"));
+	const rule = { ...negativeWait, priority: 1 };
+	const { read, config, doc } = await datedSearch(rule);
+	// Both arms draw, but the day comparison belongs only to a case
+	// the list never contains. A nested fallback must not leak it either.
+	const nested = coalesce(chosenDay, clock);
+	for (const day of [chosenDay, nested]) {
+		const text = ifExpr(hidden, ifExpr(eq(day, clock), name, name), chosenName);
+		const order = { ...rule, expression: nestedFallback(text, name) };
+		expect(independentSortErrors(doc, order)).toEqual([]);
+		config.calculatedSorts = [order];
+		const result = await read("web-apps");
+		expect(result.rows.map((row) => row.calculated[rule.uuid])).toEqual([
+			"Ana",
+			"Ben",
+		]);
+	}
+});
+
+async function datedSearch(
+	rule: CalculatedSort,
+	searchResultStorage: SearchResultStorage = "xml",
+) {
+	const search = await memberSearch({}, rule, columnSort("asc", 0), {
+		searchResultStorage,
+		datetimes: ["scheduled"],
+	});
+	for (const [case_id, case_name] of [
+		["a", "Ana"],
+		["b", "Ben"],
+	]) {
+		await search.store.insert({
+			appId: APP_ID,
+			row: {
+				case_id,
+				case_type: CASE_TYPE,
+				case_name,
+				status: "open",
+				opened_on: new Date("2026-02-05T23:00:00-03:00"),
+				modified_on: new Date("2026-09-30T06:57:00.123Z"),
+				properties: { scheduled: "2026-10-01T08:00:00.000Z" },
+			},
+		});
+	}
+	return search;
+}
+
+it("keeps a direct sort value out of the comparison replay budget", async () => {
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const clock = term(prop(CASE_TYPE, "last_modified"));
+	const scheduled = term(prop(CASE_TYPE, "scheduled"));
+	const draw = lt({ kind: "call", fn: "random", args: [] }, literal(0.5));
+	// An ordinary sort can show either stored value. It has no clock
+	// comparison, date conversion or wait that would require a replay.
+	const optional = ifExpr(draw, term(literal(null)), scheduled);
+	const value = ifExpr(eq(name, literal("Ana")), optional, term(literal(null)));
+	const rule = {
+		...negativeWait,
+		priority: 1,
+		expression: nestedFallback(value, clock),
+	};
+	const { read, doc } = await datedSearch(rule);
+	expect(independentSortErrors(doc, rule)).toEqual([]);
+	const { rows } = await read("web-apps");
+	expect(rows[0].calculated[rule.uuid]).toMatch(
+		/^(2026-09-30T06:57:00|2026-10-01T08:00:00)/,
+	);
+	expect(rows[1].calculated[rule.uuid]).toBe("2026-09-30T06:57:00.123000Z");
+});
+
+it.each(["first", "middle"] as const)(
+	"keeps an eager-only date fallback behind a populated %s field out of the replay limit",
+	async (position) => {
+		const clock = term(prop(CASE_TYPE, "last_modified"));
+		const scheduled = term(prop(CASE_TYPE, "scheduled"));
+		const draw = lt({ kind: "call", fn: "random", args: [] }, literal(0.5));
+		const optional = ifExpr(draw, term(literal(null)), scheduled);
+		// The first calculation cannot reach the optional result. In the
+		// second, the schedule always wins before the modification time.
+		const expression =
+			position === "first"
+				? nestedFallback(coalesce(clock, optional), clock)
+				: nestedFallback(coalesce(optional, scheduled, clock), scheduled, 6);
+		const rule = { ...negativeWait, priority: 1, expression };
+		const { read, doc } = await datedSearch(rule);
+		expect(independentSortErrors(doc, rule)).toEqual([]);
+		const { rows } = await read("web-apps");
+		expect(rows.map((row) => row.case_id)).toEqual(["a", "b"]);
+		for (const row of rows) {
+			expect(row.calculated[rule.uuid]).toMatch(
+				position === "first" ? /^2026-09-30T06:57:00/ : /^2026-10-01T08:00:00/,
+			);
+			expect(row.replayLimits ?? []).toEqual([]);
+		}
 	},
 );
 

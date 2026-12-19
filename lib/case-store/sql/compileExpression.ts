@@ -1372,23 +1372,44 @@ export function compileDeviceComparison(
 		if (lhs && rhs)
 			return sql<SqlBool>`coalesce(${lhs}, '') = coalesce(${rhs}, '')`;
 	}
-	if (
-		((mixed || calendar || printedClock) && plan === "bare") ||
-		(printedClock && plan === "day")
-	)
+	if ((mixed || calendar || printedClock) && plan === "bare")
 		return compileHeldComparison(left, operator, right, ctx);
+	if (printedClock && plan === "day") {
+		// The printed comparison still uses the held values. Only a pair
+		// of readable timestamps can require repeated clock visits. A
+		// single day-only leaf on either side rules out instant parsing.
+		let replayClock = false;
+		if (drawsPerCaseRowCheck(left) || drawsPerCaseRowCheck(right)) {
+			const held = recordQueryContextFor(ctx);
+			const lhs = instantOperand(left, held);
+			const rhs = instantOperand(right, held);
+			replayClock = comparesInstants(
+				comparisonPlan(operator === "=" ? "eq" : "lt", lhs, rhs),
+				lhs,
+				rhs,
+			);
+		}
+		return compileHeldComparison(left, operator, right, ctx, replayClock);
+	}
 	// A restored day has no clock on the device. Keep the typed
 	// viewer-midnight comparison when either side has no field spelling.
-	if (
-		plan !== "lowered" ||
-		unlowerableLeaves(a).length ||
-		unlowerableLeaves(b).length
-	)
-		return undefined;
+	if (!comparesInstants(plan, a, b)) return undefined;
 	return compareInstantMicros(
 		compileInstantMicros(a, left, ctx),
 		operator,
 		compileInstantMicros(b, right, ctx),
+	);
+}
+
+function comparesInstants(
+	plan: ReturnType<typeof comparisonPlan>,
+	left: InstantOperand,
+	right: InstantOperand,
+) {
+	return (
+		plan === "lowered" &&
+		!unlowerableLeaves(left).length &&
+		!unlowerableLeaves(right).length
 	);
 }
 
@@ -1912,17 +1933,26 @@ export function compileHeldComparison(
 	operator: ComparisonOperator,
 	right: DomainExpression,
 	ctx: ExpressionCompileContext,
+	replayClock = false,
 ): Expression<SqlBool> {
+	// An ordinary list compares a system date by day. On an XML Search
+	// result that same operand can still choose a fresh timestamp.
+	// Keep its fallback visits even though the comparison never asks the
+	// instant parser for its fields. Only result arms inherit this reading.
+	const reading = (value: DomainExpression): CaseNodeReading =>
+		replayClock && needsPrintedClock(value, ctx)
+			? "clock-comparison"
+			: "comparison";
 	if (operator === "=")
 		return caseScalarEquality(
-			compileCaseNodeTestValue(left, ctx, "comparison"),
-			compileCaseNodeTestValue(right, ctx, "comparison"),
+			compileCaseNodeTestValue(left, ctx, reading(left)),
+			compileCaseNodeTestValue(right, ctx, reading(right)),
 			ctx,
 		);
 	// Postgres orders NaN above all other numbers, including in a calculated
 	// column or a case datum where deviceNumber otherwise keeps it intact.
 	const ordered = (value: DomainExpression) =>
-		sql<number>`nullif(${caseNodeTestNumber(value, ctx, "comparison")}, 'NaN'::float8)`;
+		sql<number>`nullif(${caseNodeTestNumber(value, ctx, reading(value))}, 'NaN'::float8)`;
 	return eb(ordered(left), operator, ordered(right));
 }
 
@@ -1931,7 +1961,9 @@ type CaseNodeReading =
 	| "fractional"
 	| "unpacked-fractional"
 	| "comparison"
+	| "clock-comparison"
 	| "coerced"
+	| "clock-coerced"
 	| "column-units"
 	| "column";
 
@@ -2051,8 +2083,8 @@ function compileCaseNodeTestValue(
 	}
 	// For in and between, share the whole selected value including
 	// its tag. Each comparison then applies its own conversion.
-	const sharing =
-		reading === "comparison" && sharingScope(ctx.sharedOperands, expr);
+	const comparing = reading === "comparison" || reading === "clock-comparison";
+	const sharing = comparing && sharingScope(ctx.sharedOperands, expr);
 	if (sharing)
 		return sharedOperandRead(sharing, expr, operandRow(ctx), (enclosing) =>
 			compileCaseNodeTestValue(
@@ -2069,12 +2101,19 @@ function compileCaseNodeTestValue(
 			columnRefs,
 		);
 	const column = reading === "column" || reading === "column-units";
-	const lexical = reading === "comparison" || column;
-	const comparison = lexical || reading === "coerced";
+	const lexical = comparing || column;
+	const coerced = reading === "coerced" || reading === "clock-coerced";
+	const replayClock =
+		reading === "clock-comparison" || reading === "clock-coerced";
+	const comparison = lexical || coerced;
 	const truth = (value: DomainExpression, inner = ctx) =>
 		compileScalarTest(value, inner, comparison ? "comparison" : undefined);
 	if (comparison && expr.kind === "datetime-coerce")
-		return compileCaseNodeTestValue(expr.value, ctx, "coerced");
+		return compileCaseNodeTestValue(
+			expr.value,
+			ctx,
+			replayClock ? "clock-coerced" : "coerced",
+		);
 	// The same predicate can stand in a plain WHERE or in a positional
 	// bracket. Let compileComparison apply its held reading in both.
 	if (
@@ -2134,14 +2173,13 @@ function compileCaseNodeTestValue(
 	if (expr.kind === "coalesce")
 		return column
 			? compileColumnCoalesce(expr.values, ctx, branch)
-			: compileCoalesce(expr.values, ctx, branch, true);
+			: compileCoalesce(expr.values, ctx, branch, true, replayClock);
 	if (expr.kind === "call" && expr.fn === "index-of")
 		return compileCaseIndexOf(expr.args, ctx);
 	// The printer distributes an explicit conversion over if, switch and
 	// coalesce. It converts the whole result of sleep or cond, so its blank
 	// guard and formatter must each evaluate the call.
-	if (reading === "coerced")
-		return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
+	if (coerced) return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCaseNodeTestValue(
 			conditionalBranches(expr.args),
@@ -5783,6 +5821,7 @@ function compileCoalesce(
 	parent: ExpressionCompileContext,
 	branch: BranchCompiler = compileResultBranchValue,
 	heldValue = false,
+	replayClock = false,
 ): AliasableExpression<unknown> {
 	const cache = parent.rowEffects ?? new Map<ExpressionNode, RowEffects>();
 	const ctx = parent.rowEffects ? parent : { ...parent, rowEffects: cache };
@@ -5811,7 +5850,8 @@ function compileCoalesce(
 	// the selected prefix. Share the list's replay budget with waits.
 	const clock =
 		ctx.reading !== "search" &&
-		(ctx.instantIteration !== undefined ||
+		(replayClock ||
+			ctx.instantIteration !== undefined ||
 			values.some((value) => rowEffects(value, cache).clock));
 	return compileCoalescePass(
 		values,

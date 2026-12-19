@@ -826,6 +826,16 @@ a lazy scalar reference shared by nested fallbacks. Keep the original
 predicate and switch comparison rules. Never lift a test on a filtered
 row into the listed case, or draw a value to decide whether to draw again.
 
+An ordinary list compares system dates using the local case comparison,
+even when Search supplies the rows. An XML result can carry a timestamp
+for the last modification. When the two held operands qualify for an
+instant comparison, a fallback choosing that timestamp keeps its clock
+visits without parsing the timestamp again. A day-only leaf on either
+side rules out those visits. Pass this reading through a date and time
+conversion and down the operand's result branches only. The other
+operand, selectors and independent text or sort values keep their own
+evaluation rules. A stored calendar day alone needs no clock visits.
+
 In Preview and App Tests a selected fallback that can change whether
 a wait fails spends one of six nested doublings. Both visits inherit
 that balance. An eager visit alone spends nothing. For a fresh clock
