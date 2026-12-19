@@ -173,6 +173,7 @@ import { InstanceSink, sessionInstance } from "../../xpath/wire/instances";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
 import { bindCalculationText } from "../caseList/calculationText";
+import { sameAtGeneratedBinds } from "../caseManagement/selectorPaths";
 import {
 	expandHqShortcuts,
 	type HqInterpolationSlot,
@@ -2063,7 +2064,9 @@ export function compareOptionsFor(
 	ruleSet: RuleSet,
 ): CompareOptions {
 	if (pending.ref.slot === "search_input_validation_rule")
-		return { ruleSet, searchAnswerContext: true };
+		return { ruleSet, searchAnswerContext: true, searchAssertion: true };
+	if (pending.ref.slot === "search_input_required_when")
+		return { ruleSet, searchAssertion: true };
 	const form = slotForm(doc, pending.ref);
 	const xform = slotReadMode(doc, pending.ref).target === "xform";
 	if (form === undefined || !xform) return { ruleSet };
@@ -2542,6 +2545,27 @@ function retainDeviceDatetimeDefault(
 		: expression;
 }
 
+/** A current() path can return to a repeated answer by a longer route.
+ * A bare path in the predicate instead starts at the candidate record. */
+function sameSelectorAtBind(
+	{ ref, place }: PendingExpression,
+	source: FormSyntax,
+	print: FormSyntax,
+): boolean {
+	if (
+		place.kind !== "question" ||
+		ref.entity !== "form" ||
+		(ref.slot !== "case_operation_link_target_expression" &&
+			ref.slot !== "case_operation_target_expression")
+	)
+		return false;
+	const bind = [...place.path.split("/"), "case"];
+	if (ref.slot === "case_operation_link_target_expression")
+		bind.push("index", ref.member.identifier);
+	else bind.push("@case_id");
+	return sameAtGeneratedBinds(source, bind, print, bind, true);
+}
+
 /** Print a bound candidate in its slot of `doc` and compare the print with
  *  the source's parsed tree: the judgment that holds or refuses the slot. */
 export function judgeSlot(
@@ -2574,7 +2598,13 @@ export function judgeSlot(
 		print,
 		compare,
 	);
-	if (difference === undefined)
+	// Compare at the bind before withdrawing the field fold. In a selector
+	// it is that fold which gives a row answer its typed field identity.
+	if (
+		difference === undefined ||
+		(context?.inRecordPredicate &&
+			sameSelectorAtBind(pending, bound.comparisonSource ?? source, print))
+	)
 		return { kind: "bound", candidate, source, print, equal: true, foldSites };
 	let withdraw: string | undefined;
 	let width = Number.POSITIVE_INFINITY;

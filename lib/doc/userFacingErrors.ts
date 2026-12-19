@@ -835,6 +835,11 @@ const PLATFORM_BUILDER_COPY = {
 			`${subject} needs Search to open first or uses a submitted answer. Android can open local cases first and doesn't keep answers with the results.`,
 		alternative: "use a property on the selected case instead",
 	},
+	"earlier-search-answers": {
+		lead: (subject) =>
+			`${subject} uses an answer from an earlier Search. Android doesn't keep those answers.`,
+		alternative: "use a field from the current Search instead",
+	},
 	"web-case-property-read": {
 		lead: (subject) =>
 			`${subject} reads a property name that some supported Android devices cannot read.`,

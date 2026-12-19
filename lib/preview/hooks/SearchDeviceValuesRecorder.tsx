@@ -22,6 +22,7 @@ import {
 } from "@/lib/session/hooks";
 import type { SearchAwaitingDeviceValues } from "@/lib/session/previewSearchState";
 import { usePreviewSearchConfiguration } from "../searchConfigurationContext";
+import { useCompletedStandingSearchAnswers } from "./usePreviewStandingSearch";
 import {
 	useCaseListStepSession,
 	useSubmittedSearchDeviceValues,
@@ -34,12 +35,17 @@ export function SearchDeviceValuesRecorder() {
 	useLayoutEffect(() => setRevision(revision), [setRevision, revision]);
 	const awaiting = usePreviewSearchesAwaitingDeviceValues();
 	const { doc } = usePreviewMenuSource();
+	const earlierSearchAnswers = useCompletedStandingSearchAnswers(
+		doc,
+		awaiting.length > 0,
+	);
 	return (
 		<>
 			{awaiting.map((search) => (
 				<SearchDeviceValuesJob
 					key={`${search.moduleUuid}\u0000${search.submission}`}
 					doc={doc}
+					earlierSearchAnswers={earlierSearchAnswers}
 					search={search}
 				/>
 			))}
@@ -49,24 +55,32 @@ export function SearchDeviceValuesRecorder() {
 
 function SearchDeviceValuesJob({
 	doc,
+	earlierSearchAnswers,
 	search,
 }: {
 	readonly doc: BlueprintDoc;
+	readonly earlierSearchAnswers: ReturnType<
+		typeof useCompletedStandingSearchAnswers
+	>;
 	readonly search: SearchAwaitingDeviceValues;
 }) {
 	const record = useRecordPreviewSearchDeviceValues();
 	const moduleUuid = doc.modules[search.moduleUuid]?.uuid;
 	const stepSession = useCaseListStepSession(doc, moduleUuid);
-	/* One job per search (its key), so its answers never change. */
-	const [submission] = useState(() => ({
-		key: search.submission,
-		answers: new Map(Object.entries(search.answers)),
-		openingSearch: search.automatic,
+	/* A navigation change must not swap earlier answers while this
+	 * submission waits for the device's cases or lookup tables. */
+	const [request] = useState(() => ({
+		submission: {
+			key: search.submission,
+			answers: new Map(Object.entries(search.answers)),
+			openingSearch: search.automatic,
+		},
+		earlierSearchAnswers,
 	}));
 	useSubmittedSearchDeviceValues({
 		doc,
 		moduleUuid,
-		submission,
+		...request,
 		onWorkedOut: (key, values) => record(search.moduleUuid, key, values),
 		sessionData: stepSession.data,
 	});

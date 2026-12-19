@@ -942,7 +942,7 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 				later({ retype: "photo", retypeCondition: onMove }),
 			],
 			[
-				"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+				"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
 			],
 		],
 		[
@@ -1206,13 +1206,13 @@ describe("the moved order across two repeats, and beside an Advanced change", ()
 			});
 			expect(outcome.defects).toEqual([]);
 			if (whole !== "whole") {
-				// Nova never writes either order; each reads under the entry its
-				// inner repeat's read of the outer row's create names.
+				// The data tree puts the inner update ahead of its outer create.
 				if (outcome.kind === "read")
 					throw Error("The refused order read whole.");
-				expect([...new Set(outcome.findings.map(({ code }) => code))]).toEqual(
-					whole,
-				);
+				expect(
+					[...new Set(outcome.findings.map(({ code }) => code))],
+					JSON.stringify(outcome.findings),
+				).toEqual(whole);
 				return;
 			}
 			if (outcome.kind !== "read")

@@ -74,6 +74,8 @@ from proof.checks.manifest_value_classes import (
     _basic_multi_select_maximum,
     _basic_secondary_android_property,
     _no_worker_property,
+    _relational,
+    _time_operand_of,
     _written_properties,
     address_in_web_apps_grouped_tile_body,
     invisible_in_web_apps_grouped_tile_body,
@@ -156,7 +158,6 @@ SEARCH_RESULT_CALCULATION = "menus-and-case-lists/standalone-search-result-calcu
 CASE_ROW_ALTERNATIVES = {
     "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
     "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
-    "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
 }
 SEARCH_DETAIL_PROJECTIONS = {
     SEARCH_RESULT_CALCULATION: search_result_calculation,
@@ -596,6 +597,8 @@ ORDERED_LOOKUP_COUNTS = "expressions-and-data/companion-lookup-counts"
 BARE_LOOKUP_COUNT = "expressions-and-data/bare-fingerprint-query-without-a-supplier"
 GUARDED_LOOKUP_FALLBACK = "expressions-and-data/guarded-fingerprint-query-without-a-supplier"
 SUPPLY_POINT = "expressions-and-data/session-data-supply-point-id-in-an-advanced-form-whose-computed"
+FORM_ORDERING = "expressions-and-data/xpath-operators-and-literals"
+CLOCK_ORDERING = "expressions-and-data/or-with-a-time-on-either-side-a-time-answer-property-or-string"
 PARENT_FOLLOW_UP = "menus-and-case-lists/case-list-form-pointing-at-a-follow-up-form-of-the-parent-case"
 CHILD_REGISTRATION = (
     "menus-and-case-lists/case-list-form-pointing-at-a-form-whose-one-registration-of-the-type-is-a-child-case"
@@ -845,6 +848,33 @@ def _supply_point_path(tree, instances, held):
         src = instances.get(instance, manifest_usage.preset_source(held, instance))
         return src is not None and manifest_usage.instance_source(held, src) == "instance-source:session"
     return any(_supply_point_path(node, instances, held) for node in tree)
+
+
+def _form_ordering_uses(found, held):
+    """Apply the manifest's clock test to a retained form using HQ's own XPath parser.
+    No observation of the operand type means no verdict. A quoted timestamp has a
+    date as well as a clock and stays a timestamp at every written precision."""
+    entries = _entries_by_id(held)
+    for expression in found.expressions:
+        at = expression.at
+        if not isinstance(at, manifest_usage.XmlAt) or not isinstance(at.document, manifest_usage.Form):
+            continue
+        tree = expression_tree(expression.text)
+        comparisons = tuple(_relational(tree)) if tree is not None else ()
+        if not comparisons:
+            continue
+        use = manifest_usage.Use("xpath-expr:XPathCmpExpr", expression.artifact, expression.where, at)
+        clock = _time_operand_of(use, held, at.document, comparisons)
+        if clock is None:
+            continue
+        if clock:
+            yield Decided(use, manifest_usage.REFUSED, (entries[CLOCK_ORDERING],))
+        else:
+            yield Decided(use, manifest_usage.HELD, (entries[FORM_ORDERING],))
+            tokens = {"<": "LT", "<=": "LTE", ">": "GT", ">=": "GTE"}
+            for op in sorted({node[1] for node, _, _ in comparisons}):
+                token = manifest_usage.Use(f"xpath-token:{tokens[op]}", expression.artifact, expression.where, at)
+                yield Decided(token, manifest_usage.HELD, (entries[FORM_ORDERING],))
 
 
 def _supplied_point_uses(found, held, entry):
@@ -1452,9 +1482,14 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
     held = manifest()
 
     def decisions(source, entry_suites=(), lookup_fields=()):
+        orderings = {FORM_ORDERING, CLOCK_ORDERING}.intersection(entries)
         found = source_uses(source, held, entry_suites=entry_suites, lookup_fields=lookup_fields,
-                            keep_expressions=bool({SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK}.intersection(entries)))
+                            keep_expressions=bool(orderings or {
+                                SUPPLY_POINT, LOOKUP_COUNT, BARE_LOOKUP_COUNT, GUARDED_LOOKUP_FALLBACK,
+                            }.intersection(entries)))
         decided, _ = decided_uses(found, held)
+        if orderings:
+            decided.extend(_form_ordering_uses(found, held))
         decided.extend(_forms_variant_uses(found, held, entries))
         decided.extend(_shadowed_positive_uses(found, held, entries))
         if SEARCH_CHECK_NO_MESSAGE in entries:
@@ -1561,8 +1596,9 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
                     continue
                 entry = classes.get(case_row_alternatives(use))
                 if entry is not None:
-                    standing = manifest_usage.HELD_NEW if entry.disposition == "HELD-NEW" else manifest_usage.HELD
-                    decided.append(Decided(use, standing, (entry,)))
+                    # Refusals have their own readers in VALUE_CLASSES.
+                    # Only these two affirmative, shared-key uses need projection.
+                    decided.append(Decided(use, manifest_usage.HELD, (entry,)))
 
         if ADDRESS_CLEARS_TEXT in entries:
             entry = _entries_by_id(held)[ADDRESS_CLEARS_TEXT]

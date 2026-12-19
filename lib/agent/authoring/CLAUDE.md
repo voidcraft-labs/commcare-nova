@@ -58,6 +58,10 @@ substitutes. In the complete calculation for a Text property, `numeric(value)`
 retains Core's native conversion of an answer. Its result can be blank even
 when the operation runs. This uses the existing operation and field model.
 
+The record dialect reads a wildcard as the sole operand of `count(*)`.
+The checker admits this child count on an ordinary case list. It does
+not authorize an unnamed scalar property or a case selection by wildcard.
+
 Write results report completed operations with `ok: true`, created identities,
 and any consequential side effects. Confirmation and rejection remain explicit.
 `ok` does not distinguish a canonical save from private staging, or a change from
@@ -145,6 +149,18 @@ The record printer and parser preserve `count(#search/phone)` as a numeric
 operand in a comparison or a test nested under a logical operator or `if`.
 The slot checker decides where it can stand. A Search requirement or check
 needs a boolean result at the root.
+
+`search-answers()` selects the fields of the current Search. A filter
+on those fields can read `search-answer-name()` and `choice-value()`.
+Keep a saved wildcard, legacy alias or earlier query distinct. For example,
+`search-answers('earlier', 'Households')` binds the menu identity, just
+as `#search/households/village` binds an earlier answer. The printer can
+also show an unavailable source retained inside a disabled rule. Its
+second argument is the prior inline name or an empty string for a
+standalone Search. The checker requires a new source before enabling it.
+Android drops earlier answers. A choice, requirement, request or check on
+a field with a starting answer that uses them needs Web Apps. A field that
+always starts blank runs its check only on Web Apps.
 
 `AuthoringScope` holds one call's names and types. Fields and Search answers are
 local to their form or module; lookup columns are local to their table. Data

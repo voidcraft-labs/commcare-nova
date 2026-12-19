@@ -90,11 +90,14 @@ export function resultsInstance(
 export const STANDALONE_SEARCH_INPUT_INSTANCE_ID = "search-input:results";
 
 export function searchInputInstance(
-	id: `search-input:${string}`,
+	id: `search-input:${string}` | "search-input",
 ): InstanceDecl {
 	return {
 		id,
-		src: `jr://instance/search-input/${id.slice("search-input:".length)}`,
+		src:
+			id === "search-input"
+				? "jr://instance/search-input"
+				: `jr://instance/search-input/${id.slice("search-input:".length)}`,
 		rows: SEARCH_INPUT_ROWS,
 	};
 }

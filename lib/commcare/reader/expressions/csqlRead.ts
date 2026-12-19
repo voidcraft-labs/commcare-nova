@@ -62,7 +62,6 @@ import {
 	type PropertyRef,
 	propertyRefSchema,
 	type RelationStep,
-	type SearchInputRef,
 	type Term,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
@@ -81,7 +80,10 @@ import {
 	emitCsqlTree,
 } from "../../csql/emitter";
 import { csqlClauseWrapper, printCsql } from "../../csql/print";
-import { checkCsqlRepresentability } from "../../csql/representability";
+import {
+	type CsqlRepresentabilityIssue,
+	checkCsqlRepresentability,
+} from "../../csql/representability";
 import {
 	rejectedSearchJsonComparison,
 	rejectedSearchJsonFunction,
@@ -168,7 +170,8 @@ export type SearchRowReading =
 			/** `differs:<kind>`, the kind of the source node at which the row's
 			 *  wrapper first differs from Nova's own wrapper of its reading (the
 			 *  wrapper's own node where nothing bound), or `parse:syntax` where
-			 *  the grammar reads no wrapper. */
+			 *  the grammar reads no wrapper. `csql:<reason>` where a bound
+			 *  row fails emission admission without a known source refusal. */
 			readonly reason: string;
 	  };
 
@@ -187,7 +190,7 @@ const HQ_REFUSES =
 	C["a-function-on-the-left-side-a-property-on-the-right-side"].entry;
 const DEVICE_QUERY =
 	C["a-search-value-that-queries-cases-a-table-or-places"].entry;
-const M7 = C["xpath-query-condition-nova-s-checker-refuses"].entry;
+const UNBOUND = C["a-form-expression-outside-what-nova-types"].entry;
 const UNTYPED_RIGHT_SIDE =
 	C["p-whose-right-side-is-not-a-number-date-or-datetime-a-time-of@csql-op:>"]
 		.entry;
@@ -732,7 +735,7 @@ function bindDevice(node: FormSyntax, state: BindState): Expression {
 			const answer = parseIssueEntry(cause.issues[0], state.env.doc, pending);
 			if (answer.entryId === "unrecognized") unrecognizedRow();
 			refuseWith(
-				answer.entryId === "slot-default" ? M7 : answer.entryId,
+				answer.entryId === "slot-default" ? UNBOUND : answer.entryId,
 				answer.reason,
 			);
 		}
@@ -2380,8 +2383,9 @@ function hqDispatchSpelling(node: FormSyntax): FormSyntax {
 	}
 }
 
-/** A run of parts bound under `rowType`: a presence at the root as
- *  `when-input-present`, anything else as the CSQL its text holds. */
+/** A run of parts bound under `rowType`. A count of one named answer
+ *  spells `when-input-present`. Other answer paths keep Core's count
+ *  and the worker's actual decision about whether to send this clause. */
 function bindCsqlParts(
 	parts: readonly SkeletonPart[],
 	state: BindState,
@@ -2391,17 +2395,23 @@ function bindCsqlParts(
 		const [only] = parts;
 		if (parts.length === 1 && only?.kind === "presence") {
 			const input = bindDevice(only.input, state);
-			if (input.kind !== "term" || input.term.kind !== "input")
-				unrecognizedRow();
 			const clause = bindCsqlParts(
 				only.body,
 				{ ...state, rejects: [...state.rejects, ...only.rejects] },
 				rowType,
 			);
 			if (!("kind" in clause)) return clause;
+			if (input.kind !== "term" || input.term.kind !== "input")
+				return {
+					kind: "if",
+					cond: { kind: "count", via: input },
+					// biome-ignore lint/suspicious/noThenProperty: A query branch, never awaited.
+					then: clause,
+					else: { kind: "match-all" },
+				};
 			return {
 				kind: "when-input-present",
-				input: input.term as SearchInputRef,
+				input: input.term,
 				clause,
 			};
 		}
@@ -2843,18 +2853,80 @@ function guards(
 		: undefined;
 }
 
+/** The authoring gate also rejects trees a stored CSQL row cannot spell, or
+ * that a proposed rewrite alone could introduce. Only name a source refusal
+ * where the issue establishes one. In particular the binder already refuses
+ * a property written on the right, or a query function in a value position,
+ * before the device values are bound. */
+function representabilityClaim(
+	issue: CsqlRepresentabilityIssue,
+): Pick<Refusal, "entryId" | "key"> | undefined {
+	// A bad argument belongs to this row. The server refusal entry's
+	// historical quote-error function did not occur in this CSQL.
+	const invalidArgument = { entryId: HQ_REFUSES, key: ROW_KEY };
+	switch (issue.reason) {
+		case "system-datetime-value":
+			return issue.details?.property
+				? {
+						entryId:
+							C[
+								"date-opened-closed-on-or-last-modified-compared-with-any@csql-metadata:date_opened"
+							].entry,
+						key: `csql-metadata:${issue.details.property}`,
+					}
+				: undefined;
+		case "epoch-days-not-whole":
+		case "calendar-date-add-needs-whole-number":
+			// HQ value_functions.py::value_to_date takes integral days and
+			// _get_timedelta refuses fractional calendar quantities.
+			return invalidArgument;
+		case "value-list-placement":
+			// A decoded value refused by its native consumer. Other list
+			// restrictions include Nova's own choice of timestamp equality.
+			return issue.details?.placement === "json" ? invalidArgument : undefined;
+		case "case-query-in-runtime-value":
+		case "related-count-on-value-side":
+		case "form-context-value-not-csql":
+			// A result row or form is absent when the device builds the
+			// request. Queries over the device's own data bind their own rows.
+			return {
+				entryId:
+					C["an-expression-core-cannot-evaluate-as-its-author-meant"].entry,
+			};
+		case "comparison-needs-case-property":
+		case "case-property-on-value-side":
+		case "unsupported-related-count":
+		case "self-relation-not-queryable":
+		case "csql-string-not-quotable":
+		case "subcase-count-needs-nonnegative-whole-number":
+		case "multiple-property-scopes":
+		case "pattern-match-not-csql":
+		case "raw-argument-not-evaluated":
+		case "invalid-search-index-step":
+			return undefined;
+		default: {
+			const exhaustive: never = issue.reason;
+			throw new Error(`No reader decision for CSQL issue ${exhaustive}.`);
+		}
+	}
+}
+
+type BindingFailure =
+	| Refusal
+	| { readonly unrecognized: true; readonly reason: string };
+
 /** The checker's and representability's refusal of a bound row, as its claim. */
 function refusalOf(
 	candidate: Expression,
 	context: ExpressionContext,
 	env: SearchRowEnv,
-): Refusal | undefined {
+): BindingFailure | undefined {
 	// The server reads the index keys. A query across restored case types
 	// supplies a device value, even when a position selects its one row.
 	const named = nameGrammarEntry(candidate, context.slot.slot);
 	if (named !== undefined)
 		return {
-			entryId: named.entryId === "slot-default" ? M7 : named.entryId,
+			entryId: named.entryId === "slot-default" ? UNBOUND : named.entryId,
 			detail: { name: "_xpath_query", reason: named.reason },
 		};
 	const errors = checkExpression(candidate, context).errors.filter(
@@ -2873,17 +2945,17 @@ function refusalOf(
 			candidate,
 		);
 		return {
-			entryId: answer.entryId === "slot-default" ? M7 : answer.entryId,
+			entryId: answer.entryId === "slot-default" ? UNBOUND : answer.entryId,
 			detail: { name: "_xpath_query", reason: answer.reason },
 		};
 	}
 	const issue = checkCsqlRepresentability(candidate, context)[0];
-	if (issue !== undefined)
-		return {
-			entryId: M7,
-			detail: { name: "_xpath_query", reason: `csql:${issue.reason}` },
-		};
-	return undefined;
+	if (issue === undefined) return undefined;
+	const claim = representabilityClaim(issue);
+	const reason = `csql:${issue.reason}`;
+	return claim === undefined
+		? { unrecognized: true, reason }
+		: { ...claim, detail: { name: "_xpath_query", reason } };
 }
 
 /** The rewrites of the device values a row splices in, all withheld when
@@ -3082,7 +3154,7 @@ function readParsedSearchFilterRow(
 	context: ExpressionContext,
 	env: SearchRowEnv,
 ): SearchRowReading {
-	let firstRefusal: Refusal | undefined;
+	let firstRefusal: BindingFailure | undefined;
 	// Where the source's wrapper first differs from Nova's own wrapper of a
 	// reading, for the defect line of a row left unrecognized.
 	let differing: FormSyntax = source;
@@ -3246,7 +3318,9 @@ function readParsedSearchFilterRow(
 	// A binding that passed the checker and printed back unequal leaves the
 	// row Nova's to explain, whatever another binding was refused for.
 	if (firstRefusal !== undefined && !differs)
-		return { ok: false, claim: rowClaim(firstRefusal, source) };
+		return "unrecognized" in firstRefusal
+			? { ok: false, ...firstRefusal }
+			: { ok: false, claim: rowClaim(firstRefusal, source) };
 	// A query of the device's data the row reads in a spelling Nova's print
 	// does not write (HQ's page writes a table row's column as `rows[1]/column`,
 	// which Nova prints under its guard for no rows), the row otherwise

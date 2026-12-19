@@ -18,6 +18,38 @@ function tree(text: string): FormSyntax {
 }
 
 describe("the closed table of spellings Core reads alike", () => {
+	it("matches only the Search writer's ampersand cuts and preserves the literal text", () => {
+		const assertion = { ...RECORD, searchAssertion: true } as const;
+		const before = "'instance(&apos;item-list:t&apos;)'";
+		const after = "concat('instance(&', 'apos;item-list:t&', 'apos;)')";
+		expect(sameXPathText(before, after, assertion)).toBe(true);
+		expect(
+			sameXPathText(
+				`concat(., ${before})`,
+				after.replace("concat(", "concat(., "),
+				assertion,
+			),
+		).toBe(true);
+		expect(
+			sameXPathText(`concat(., ${before})`, `concat(., ${after})`, assertion),
+		).toBe(false);
+		expect(sameXPathText(before, after, RECORD)).toBe(false);
+		expect(sameXPathText(before, after, FORM)).toBe(false);
+		expect(sameXPathText(before, after.replace(":t", ":u"), assertion)).toBe(
+			false,
+		);
+		expect(sameXPathText(before, `"instance('item-list:t')"`, assertion)).toBe(
+			false,
+		);
+		expect(
+			sameXPathText(
+				before,
+				"concat('instance(', '&apos;item-list:t&apos;)')",
+				assertion,
+			),
+		).toBe(false);
+		expect(sameXPathText("'a&b'", "concat('a&', 'b')", assertion)).toBe(false);
+	});
 	it.each([
 		["whitespace", "1+1", "1 + 1"],
 		["whitespace", "a  =\n'x'", "a = 'x'"],

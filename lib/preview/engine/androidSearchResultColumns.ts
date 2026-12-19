@@ -1,8 +1,4 @@
-import {
-	MAX_LIST_REPLAYS,
-	presentSearchResultText,
-	type TermBindings,
-} from "@/lib/case-store";
+import { presentSearchResultText, type TermBindings } from "@/lib/case-store";
 import type {
 	ProjectSearchSort,
 	ReadSearchSortCell,
@@ -48,6 +44,7 @@ import {
 	evaluateRuntime,
 	type XPathTextPart,
 } from "../xpath/evaluator";
+import { fallbackReads } from "../xpath/fallbackReads";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
 import { javaRosaDistance } from "../xpath/javaRosaGeo";
 import {
@@ -513,23 +510,11 @@ export function planAndroidResultColumn(
 			}
 			const rowContext = (id: string): EvalContext => {
 				const row = context(id);
-				let visits: Map<string, number> | undefined;
 				const result = {
 					cache: shared.size ? shared : undefined,
-					observations: 0,
-					caseVersion: 0,
-					// Core reads a fresh clock for now() and today(). Count
-					// only actual observations inside fallbacks, separately
-					// for each occurrence and each predicate candidate.
-					observe(offset: number, path: string) {
-						visits ??= new Map();
-						const key = `${offset}:${path}`;
-						const count = visits.get(key) ?? 0;
-						if (count >= 2 ** MAX_LIST_REPLAYS)
-							throw new PreviewDataRefusal({ kind: "list-replay-limit" });
-						visits.set(key, count + 1);
-						result.observations++;
-					},
+					...fallbackReads(
+						() => new PreviewDataRefusal({ kind: "list-replay-limit" }),
+					),
 				};
 				return { ...row, result };
 			};

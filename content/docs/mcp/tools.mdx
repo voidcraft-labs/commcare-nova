@@ -1110,8 +1110,17 @@ In a calculated case column, `concat` and `string` can display a choice
 between different types of values. For example,
 `concat('Visit ', if((#case/case_name = 'Ada'), 2, 'pending'))` shows
 the selected number or word. Keep the number unquoted to preserve its
-type. A calculation that uses the choice in arithmetic still needs
-numbers in both branches.
+type. In a calculated column, arithmetic converts the selected value
+to a number. Adding 1 to `2` gives `3`. Adding 1 to `'pending'` gives
+`NaN`. To keep the word visible, add 1 inside the numeric branch.
+
+Search requirements and checks can count answers with
+`count(search-answers())` or test whether a table has any rows with
+`count(table-rows('Districts')) > 0`. In Web Apps a child Search can use
+`search-answers('earlier', 'Households')` after the worker searches for
+and selects a household. Android keeps the earlier results without the
+answers. To open or submit the child Search on both platforms, you can
+read a property of the chosen household instead.
 
 A column's `sort` is one order rule; the rule with the lowest `priority` decides
 first, and the next breaks ties. `blanks` says where cases with no value sort,
@@ -1530,6 +1539,12 @@ links must have one declared destination, and all three case types must be
 distinct ordinary cases. The form uses a single linked update path. Both
 linked records must exist even when the question is irrelevant. A separate
 case change can save attachments.
+
+On a connection brought in from CommCare HQ, `targetType` is the label that
+CommCare saves with the connection. A lookup that uses a different type
+shows its filter as `lookupType` in the connection’s read-only `nativeIndex`.
+`update_case_operation` can keep a blank `targetType` for the same saved
+identifier and target. A new destination needs a case type.
 
 `get_case_operations` gives each change its `placement`, where CommCare HQ keeps it: `case management` (the form's Case Management settings), `case actions` (an advanced menu's case actions) or `save to case` (a Save to Case block in the form), with `placementKept: true` where a published app keeps it there. A form whose own close has a block of its own also carries `ownClose`, in the same shape.
 

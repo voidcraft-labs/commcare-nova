@@ -123,6 +123,12 @@ cannot supply the borrowed menu's Search. Looking for the Search that supplied t
 case stops at Home or the previous form. Following a link to another
 form cannot reuse an earlier task's Search for its expanded tile.
 
+Version 30 keeps the worker’s types and evaluation order in calculated
+columns and Search rules. It also preserves cross-type reads of restored
+properties, precise timestamp comparisons and the saved targets of case
+changes. Earlier journeys can have different results, sort keys or case
+effects. Start a new journey before continuing those steps.
+
 Form evaluation receives a captured record snapshot before initialization,
 with the worker's `locations` fixture beside it when some form of the app
 reads places (`engine/expressionCaseReads.ts::appReadsPlaces`, as Preview's
@@ -441,6 +447,11 @@ and independent browser/native acceptance are separate quality evidence.
 
 Recorded evidence returns ISO timestamp strings at the shared read boundary. Server Actions can carry `Date` instances, but model JSON tool results cannot; the real Postgres journey test passes history through the SDK message schema before counting it as readable evidence.
 
+The builder receives each bounded page and inspected fragment as JSON
+text. React Flight discards the own key `__proto__` from a returned
+object, and any level of recorded evidence can hold that case property.
+The builder decodes the text when it receives the result.
+
 Single-record selection follows the browser's shared row-action decision. A
 configured Details screen exposes ordered, formatted values through the same
 cell projector as the browser. Continue reloads the selected identity using the
@@ -494,8 +505,10 @@ overflow. The entry retains a scoped selected-case snapshot and leaves the
 full device restore idle. The store commits its one close receipt atomically.
 
 An expensive list calculation can reach the same `list-replay-limit` as
-Preview. Report the limit on the screen the test reached. A saved form
-stays saved when the next list reaches the limit.
+Preview. A Search check, list action or owner rule that repeats a calculation
+too often reports `search-replay-limit` on the screen that evaluated it.
+Both limits belong to Nova.
+A saved form stays saved when the next screen reaches a limit.
 
 Form observations return only the current page’s questions, available sections,
 the canonical presentation hierarchy and whether Submit is offered. Presentation

@@ -38,7 +38,7 @@ import {
 	withinCenterConstraint,
 } from "@/lib/domain/expression";
 import { expressionChildren } from "@/lib/domain/expression/children";
-import { functionArguments } from "./functionCallModel";
+import { editedCallArguments } from "./functionCallModel";
 import type { EditorPath } from "./path";
 import { resolveRelationDestination } from "./relationDestination";
 import { restoredPropertyCount } from "./restoredPropertyCount";
@@ -434,6 +434,8 @@ function locateExpression(
 
 	// A displayed branch accepts its own type. Avoid rechecking sibling
 	// trees as the workbench descends through nested choices.
+	const converted = () =>
+		outputSlotConstraint(ctx.expressionContext, constraint);
 	const resultConstraint = (siblings: () => readonly Expression[]) =>
 		constraint.columnOutput
 			? constraint
@@ -533,7 +535,7 @@ function locateExpression(
 						value.value,
 						[first],
 						remaining.slice(1),
-						doubleOperandConstraint(),
+						doubleOperandConstraint(converted()),
 						"Source value",
 					)
 				: undefined;
@@ -543,7 +545,7 @@ function locateExpression(
 						value.value,
 						[first, second],
 						remaining.slice(2),
-						numericConstraint(),
+						arithOperandConstraint(converted()),
 						"Source value",
 					)
 				: undefined;
@@ -553,7 +555,9 @@ function locateExpression(
 					value.left,
 					[first],
 					remaining.slice(1),
-					arithOperandConstraint(),
+					arithOperandConstraint(
+						value.op === "quotient" ? undefined : converted(),
+					),
 					"First number",
 				);
 			}
@@ -562,7 +566,9 @@ function locateExpression(
 						value.right,
 						[first],
 						remaining.slice(1),
-						arithOperandConstraint(),
+						arithOperandConstraint(
+							value.op === "quotient" ? undefined : converted(),
+						),
 						"Second number",
 					)
 				: undefined;
@@ -572,7 +578,7 @@ function locateExpression(
 						value.parts[second],
 						[first, second],
 						remaining.slice(2),
-						printedValueConstraint(constraint),
+						printedValueConstraint(converted()),
 						"Text part",
 					)
 				: undefined;
@@ -736,7 +742,11 @@ function locateExpression(
 			// other argument as a value typed by the function's row.
 			if (first !== "call" || second !== "args" || typeof third !== "number")
 				return undefined;
-			const uses = functionArguments(value.fn, value.args.length, constraint);
+			const uses = editedCallArguments(
+				value,
+				ctx.expressionContext,
+				constraint,
+			);
 			const use = uses[third];
 			if (use === undefined) return undefined;
 			return use.kind === "condition"

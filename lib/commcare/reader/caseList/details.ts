@@ -101,7 +101,7 @@ import {
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import { indexTarget } from "../caseManagement/basicActions";
-import { catalogEdit, noteProperty } from "../caseManagement/catalog";
+import { catalogEdit } from "../caseManagement/catalog";
 import {
 	type Claim,
 	defineClaims,
@@ -2496,9 +2496,13 @@ function declaredStandard(
 	return properties.find((one) => one.name === name);
 }
 
-/** The properties each reading's label-showing columns have stated choices for, by case type and
- *  property. */
-const SHOWN_STATED = new WeakMap<ReadContext, Set<string>>();
+type ShownChoices = { owner: string; property: string; choices: SelectChoices };
+
+/** A tab names a type, a field a property, and a label column can
+ * additionally declare the choices for that property. */
+export type CaseListDeclaration =
+	| { owner: string; property?: string }
+	| ShownChoices;
 
 /**
  * The kind and choices of each property a plain column shows by its choices' labels, from the
@@ -2509,8 +2513,9 @@ const SHOWN_STATED = new WeakMap<ReadContext, Set<string>>();
  * property states them; a property of another type keeps its own, and the comparison of each
  * whole menu holds every other column against what was stated.
  */
-function declareShownChoices(
+function collectShownChoices(
 	ctx: ReadContext,
+	declarations: CaseListDeclaration[],
 	caseType: string,
 	short: readonly (ColumnProposal | undefined)[],
 	long: readonly (ColumnProposal | undefined)[],
@@ -2521,28 +2526,48 @@ function declareShownChoices(
 	// Results and ordinary Details print one set of labels from the
 	// primary type, even when other types supply rows. A tab that reads
 	// another type prints that type's labels under the same column UUID.
-	const shown: {
-		owner: string;
-		property: string;
-		choices: SelectChoices;
-	}[] = [];
 	const note = (proposal: ColumnProposal | undefined, origin = caseType) => {
 		if (!proposal) return;
 		const { column, choices } = proposal;
 		if (column.kind !== "plain" || !choices) return;
 		const owner = columnPropertyCaseType(column, origin, catalog);
-		if (owner) shown.push({ owner, property: column.field, choices });
+		if (owner) declarations.push({ owner, property: column.field, choices });
 	};
 	for (const proposal of short) note(proposal);
 	for (const [index, proposal] of long.entries())
 		note(proposal, childTypeAt(index));
-	if (shown.length === 0) return;
-	const stated = SHOWN_STATED.get(ctx) ?? new Set<string>();
-	SHOWN_STATED.set(ctx, stated);
-	const declared: typeof shown = [];
+}
+
+/** The detail readers resolve columns against the existing case links.
+ * None of these declarations changes a link. Keep the menu order, including
+ * the first label column for each property, but index and sort the catalog
+ * only once, before numeric sorts or expressions can consult its types. */
+export function declareCaseListProperties(
+	ctx: ReadContext,
+	declarations: readonly CaseListDeclaration[],
+): void {
+	const catalog = ctx.draft.caseTypes;
+	if (catalog == null || declarations.length === 0) return;
+	const stated = new Set<string>();
+	const declared: ShownChoices[] = [];
 	const next = produce(catalog, (draft) => {
 		const edit = catalogEdit(draft);
-		for (const { owner, property, choices } of shown) {
+		for (const declaration of declarations) {
+			const { owner } = declaration;
+			if (!("choices" in declaration)) {
+				if (!edit.types.has(owner)) {
+					const type = { name: owner, properties: [] };
+					draft.push(type);
+					edit.types.set(owner, type);
+				}
+				const { property } = declaration;
+				if (property === undefined || edit.property(owner, property)) continue;
+				const row = edit.property(owner, property, true);
+				const held = ctx.input.held?.caseTypes.declaredTypeOf(owner, property);
+				if (row && held !== undefined) row.data_type = held;
+				continue;
+			}
+			const { property, choices } = declaration;
 			const key = `${owner}\u0000${property}`;
 			if (stated.has(key)) continue;
 			const type = edit.types.get(owner);
@@ -2564,13 +2589,14 @@ function declareShownChoices(
 				value: option.value,
 				label: proseText(sourceText(ctx, option.labels)),
 			}));
-			declared.push({ owner, property, choices });
+			declared.push(declaration);
 		}
+		edit.order();
 	});
-	if (declared.length === 0) return;
-	ctx.writeDraft(() => {
-		ctx.draft.caseTypes = next;
-	});
+	if (next !== catalog)
+		ctx.writeDraft(() => {
+			ctx.draft.caseTypes = next;
+		});
 	for (const { owner, property, choices } of declared)
 		for (const option of choices.options)
 			ctx.translations.set(
@@ -2596,6 +2622,7 @@ function declareShownChoices(
 export function readCaseDetails(
 	ctx: ReadContext,
 	module: DraftModule,
+	declarations: CaseListDeclaration[],
 	selectProperty: SelectProperty,
 ): void {
 	const pair = module.json.object(
@@ -2882,39 +2909,44 @@ export function readCaseDetails(
 		return listed.has(childType) ? listTypes : [...listTypes, childType];
 	};
 	const catalog = ctx.draft.caseTypes ?? [];
-	const properties = joined.columns.flatMap((column) => {
+	for (const column of joined.columns) {
 		const body = column.proposal.column;
-		if (body.kind === "calculated" || typeof body.field !== "string") return [];
+		if (body.kind === "calculated") {
+			// The exact own-result calculation is already bound. Unlike a
+			// pending expression, it won't register its read later. Search
+			// need not ask for the property the result column displays.
+			const value = body.expression;
+			if (
+				body.inlineResultProperty &&
+				value.kind === "term" &&
+				value.term.kind === "prop" &&
+				value.term.caseType !== undefined
+			)
+				declarations.push({
+					owner: value.term.caseType,
+					property: value.term.property,
+				});
+			continue;
+		}
+		if (typeof body.field !== "string") continue;
 		// The worker's own record is no case type of the catalog.
-		if (body.readFrom === "worker-record") return [];
-		return typesOf(column).flatMap((type) =>
-			columnPropertyScope(body, type, catalog).types.map(
-				(owner) => [owner, body.field] as const,
-			),
-		);
-	});
+		if (body.readFrom === "worker-record") continue;
+		for (const type of typesOf(column))
+			for (const owner of columnPropertyScope(body, type, catalog).types)
+				declarations.push({ owner, property: body.field });
+	}
 	if (
 		caseType !== undefined &&
 		wording.deviceLookup?.resultProperty !== undefined
 	)
-		properties.push([caseType, wording.deviceLookup.resultProperty]);
-	if (
-		caseType !== undefined &&
-		properties.length > 0 &&
-		ctx.draft.caseTypes != null
-	)
-		ctx.writeDraft(() => {
-			ctx.draft.caseTypes = produce(ctx.draft.caseTypes ?? [], (draft) => {
-				for (const [owner, property] of properties) {
-					if (!draft.some((type) => type.name === owner))
-						draft.push({ name: owner, properties: [] });
-					noteProperty(draft, owner, property, ctx.input.held?.caseTypes);
-				}
-			});
+		declarations.push({
+			owner: caseType,
+			property: wording.deviceLookup.resultProperty,
 		});
 	if (caseType !== undefined)
-		declareShownChoices(
+		collectShownChoices(
 			ctx,
+			declarations,
 			caseType,
 			shortProposals,
 			longProposals,
@@ -3270,16 +3302,7 @@ export function readCaseDetails(
 					).value;
 					// The type a tab names, its rows' or a search's related
 					// children, is a type of the catalog.
-					if (
-						ctx.draft.caseTypes &&
-						!ctx.draft.caseTypes.some((type) => type.name === relatedType)
-					)
-						ctx.writeDraft(() => {
-							ctx.draft.caseTypes = [
-								...(ctx.draft.caseTypes ?? []),
-								{ name: relatedType, properties: [] },
-							];
-						});
+					declarations.push({ owner: relatedType });
 				} else if (custom && child && shared.offersSearch) {
 					tab.refuse("nodeset_case_type", D.tabTypeInvalid);
 					whole = false;

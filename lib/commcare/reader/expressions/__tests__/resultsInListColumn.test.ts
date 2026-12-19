@@ -52,9 +52,12 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
+import { searchResultCaseValue } from "@/lib/domain/searchResultCaseValue";
 import type { Uuid } from "@/lib/domain/uuid";
+import { findingLine } from "@/lib/publish/hqFindingCopy";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { AppJson } from "../../caseList/__tests__/listReading";
+import { heldAppOf } from "../../held";
 import { readHqApp } from "../../index";
 import { sameXPathText } from "../../syntaxCompare";
 
@@ -67,6 +70,7 @@ const INLINE_OWN_PROPERTY =
 	"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/village";
 const COLUMN =
 	"menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression";
+const MISSING_QUERY = "menus-and-case-lists/search-calculation-without-query";
 
 /** A menu of clients that searches by village, its forms reading the search where `inline`. */
 function app(
@@ -209,7 +213,7 @@ describe("expanded Details above a form", () => {
 			const stopped = await read(tiled(layout, field, inline));
 			expect(stopped.findings).toMatchObject([
 				{
-					code: COLUMN,
+					code: MISSING_QUERY,
 					place: { kind: "case-detail", menu: layout === "borrowed" ? 1 : 0 },
 					detail: { reason: "search-result-calculation-placement" },
 				},
@@ -336,18 +340,22 @@ describe("expanded Details above a form", () => {
 	);
 });
 
-it.each(["short", "long"] as const)(
-	"stops an inline %s answer when an Advanced form chooses local cases",
-	async (screen) => {
+it.each([
+	["short", `string(${village})`],
+	["long", `string(${village})`],
+	["short", INLINE_OWN_PROPERTY],
+] as const)(
+	"stops an inline %s calculation %s when an Advanced form chooses local cases",
+	async (screen, field) => {
 		const written = editDoc(app(true), (draft) => {
 			draft.modules[draft.moduleOrder[0]].heldKind = "advanced";
 		});
-		const body = withColumn(written, `string(${village})`, screen) as AppJson;
+		const body = withColumn(written, field, screen) as AppJson;
 		body.cloudcare_enabled = true;
 		const stopped = await read(body);
 		expect(stopped.findings).toMatchObject([
 			{
-				code: COLUMN,
+				code: MISSING_QUERY,
 				detail: { reason: "search-result-calculation-placement" },
 			},
 		]);
@@ -367,10 +375,18 @@ it.each(["short", "long"] as const)(
 		const stopped = await read(body);
 		expect(stopped.findings).toMatchObject([
 			{
-				code: COLUMN,
-				detail: { reason: "search-result-calculation-placement" },
+				code: MISSING_QUERY,
+				standing: "fix-in-hq",
+				detail: {
+					name: "Found in",
+					reason: "search-result-calculation-placement",
+				},
 			},
 		]);
+		expect(findingLine(stopped.findings[0])).toMatchObject({
+			named: "Found in",
+			sentence: expect.stringContaining("without running the Search"),
+		});
 		menu.search_config.search_button_display_condition = "1 = 1";
 		const accepted = readHqApp(
 			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
@@ -413,7 +429,7 @@ it.each([
 		const stopped = await read(body);
 		expect(stopped.findings).toMatchObject([
 			{
-				code: COLUMN,
+				code: MISSING_QUERY,
 				detail: { reason: "search-result-calculation-placement" },
 			},
 		]);
@@ -448,12 +464,20 @@ it("keeps fixed Details text when the forms appear in the menu above", async () 
 	});
 });
 
-it.each(["short", "long"] as const)(
-	"keeps a guarded %s formula when the hidden Search answer cannot run",
-	async (screen) => {
+it.each([
+	["short", true],
+	["short", false],
+	["long", true],
+	["long", false],
+] as const)(
+	"keeps a %s formula when the hidden Search answer cannot run (saved alternative %s)",
+	async (screen, guarded) => {
 		const answer =
 			"string(instance('search-input:results')/input/field[@name = 'village'])";
-		const field = `if(count(current()/../../results) > 0, if(1 = 0, ${answer}, case_name), 'Other')`;
+		const expression = `if(1 = 0, ${answer}, case_name)`;
+		const field = guarded
+			? `if(count(current()/../../results) > 0, ${expression}, 'Other')`
+			: expression;
 		const body = withColumn(app(false), field, screen) as AppJson;
 		body.cloudcare_enabled = true;
 		body.modules[0].search_config.search_button_display_condition = "1 = 0";
@@ -462,17 +486,57 @@ it.each(["short", "long"] as const)(
 		);
 		if (accepted.kind !== "read")
 			throw new Error(JSON.stringify(accepted.findings));
-		const doc = accepted.draft.doc;
-		expect(
-			doc.modules[doc.moduleOrder[0]].caseListConfig?.columns,
-		).toContainEqual(
-			expect.objectContaining({
-				header: "Found in",
-				searchResultCalculation: expect.objectContaining({
-					expression: expect.objectContaining({ kind: "if" }),
-				}),
-			}),
+		const doc = produce(accepted.draft.doc, (draft) => {
+			draft.appSettings.runsOnlyOn = "web-apps";
+		});
+		assertAdmittedDoc(doc);
+		const column = doc.modules[doc.moduleOrder[0]].caseListConfig?.columns.find(
+			(candidate) => candidate.header === "Found in",
 		);
+		if (column?.kind !== "calculated") throw new Error("Missing calculation");
+		expect(column.searchResultCalculation?.searchOnly === true).toBe(!guarded);
+		const remote = column.searchResultCalculation?.expression;
+		expect(remote?.kind).toBe("if");
+		expect(remote).toHaveProperty(
+			"then",
+			expect.objectContaining({ kind: "call", fn: "string" }),
+		);
+		const localValue = searchResultCaseValue(column);
+		expect(localValue).toHaveProperty("then.term.value", "");
+		expect(localValue).toMatchObject({
+			kind: "if",
+			else: { term: { property: "case_name" } },
+		});
+		const printed = (exportedBody(doc) as AppJson).modules[0].case_details;
+		expect(sameXPathText(field, String(printed[screen].columns[0].field))).toBe(
+			true,
+		);
+		if (guarded || screen !== "short") return;
+		const options = {
+			runtimeTarget: {
+				server: "production",
+				domain: "local-case-test",
+				appId: "local-case-test",
+			},
+		} as const;
+		const archive = new AdmZip(
+			compileCcz(expandDoc(doc, options), doc.appName, doc, options),
+		);
+		const suite = parseDocument(archive.readAsText("suite.xml"), {
+			xmlMode: true,
+		});
+		const local = findAll(
+			(node) => node.name === "detail" && node.attribs.id === "m0_case_short",
+			suite.children,
+		);
+		expect(local).toHaveLength(1);
+		const formulas = findAll(
+			(node) => node.name === "xpath" && !!node.attribs.function,
+			local[0].children,
+		);
+		expect(
+			formulas.some((node) => sameXPathText(field, node.attribs.function)),
+		).toBe(true);
 	},
 );
 
@@ -686,14 +750,14 @@ describe("Search placement by screen", () => {
 			);
 			expect(claims).toHaveLength(2);
 			expect(claims).toContainEqual(
-				expect.objectContaining({ where: paths[0], entry: COLUMN }),
+				expect.objectContaining({ where: paths[0], entry: MISSING_QUERY }),
 			);
 			expect(claims).toContainEqual(
 				expect.objectContaining({
 					where: paths[1],
 					entry: narrow
 						? "menus-and-case-lists/standalone-search-result-calculation"
-						: COLUMN,
+						: MISSING_QUERY,
 				}),
 			);
 		},
@@ -713,7 +777,7 @@ describe("Search placement by screen", () => {
 			expect.arrayContaining(
 				["case-list", "case-detail"].map((kind) =>
 					expect.objectContaining({
-						code: COLUMN,
+						code: MISSING_QUERY,
 						place: expect.objectContaining({ kind }),
 						detail: expect.objectContaining({
 							reason: "search-result-calculation-placement",
@@ -767,7 +831,9 @@ describe("Search placement by screen", () => {
 					)
 					.map((claim) => claim.entry);
 			const held = "menus-and-case-lists/standalone-search-result-calculation";
-			expect(fieldEntries(0)).toEqual([order === "explicit" ? held : COLUMN]);
+			expect(fieldEntries(0)).toEqual([
+				order === "explicit" ? held : MISSING_QUERY,
+			]);
 			if (order === "duplicate") expect(fieldEntries(1)).toEqual([held]);
 			if (order !== "explicit") {
 				expect(errors).toMatchObject([
@@ -815,60 +881,49 @@ describe("a list column that reads a search's results", () => {
 	const alias = saved("cond(case_name = 'Ada', 'A', 'B')");
 
 	// Results uses the source comparison and Details the print comparison.
-	// Only a joined Details field inherits the refusal of the sorted column.
+	// A saved alternative belongs to its column, even when sorted.
 	it.each([
-		["same", ordinary, ordinary, COLUMN, ""],
-		["space", ordinary, saved(" case_name"), COLUMN, ""],
-		["self", ordinary, saved("./case_name"), COLUMN, ""],
+		["same", ordinary, ordinary, ""],
+		["space", ordinary, saved(" case_name"), ""],
+		["self", ordinary, saved("./case_name"), ""],
 		[
 			"guard",
 			saved(resultLabel, "'local'"),
 			saved(resultLabel.replace(guard(village), village), "'local'"),
-			COLUMN,
 			"",
 		],
 		[
 			"nonzero",
 			`if(${roster} != 0, case_name, ${guard(village)})`,
 			ordinary,
-			COLUMN,
 			"",
 		],
 		[
 			"swapped",
 			`if(${roster} = 0, ${guard(village)}, case_name)`,
 			ordinary,
-			COLUMN,
 			"",
 		],
 		[
 			"negated",
 			`if(not(1 <= ${roster}), ${guard(village)}, case_name)`,
 			ordinary,
-			COLUMN,
 			"",
 		],
-		["sort calculation", savedLabel, savedLabel, COLUMN, savedLabel],
-		["if then cond", conditional, alias, heldAnswer, ""],
-		["cond then if", alias, conditional, COLUMN, ""],
-		["exact cond", alias, alias, COLUMN, ""],
+		["sort calculation", savedLabel, savedLabel, savedLabel],
+		["if then cond", conditional, alias, ""],
+		["cond then if", alias, conditional, ""],
+		["exact cond", alias, alias, ""],
 		[
 			"different cond source",
 			alias,
 			alias.replace("case_name", "./case_name"),
-			heldAnswer,
 			"",
 		],
-		[
-			"different cond spacing",
-			alias,
-			alias.replace("cond(", "cond( "),
-			heldAnswer,
-			"",
-		],
+		["different cond spacing", alias, alias.replace("cond(", "cond( "), ""],
 	] as const)(
-		"refuses sorting an inline Search calculation with a saved alternative (%s)",
-		async (_spelling, field, detail, detailEntry, calculation) => {
+		"keeps a sorted inline Search calculation and its saved alternative (%s)",
+		async (_spelling, field, detail, calculation) => {
 			const fields = (formula: string) =>
 				[
 					["Answer", guard(village)],
@@ -885,24 +940,43 @@ describe("a list column that reads a search's results", () => {
 				{ claims: "full" },
 			);
 			expect(result.defects).toEqual([]);
-			expect(result.kind).toBe("account");
-			if (calculation)
+			if (calculation) {
+				expect(result.kind).toBe("account");
 				expect([...result.claims.records()]).toContainEqual(
 					expect.objectContaining({ ...sortSite, entry: differentSort }),
 				);
+			} else {
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				const { doc } = result.draft;
+				const list = doc.modules[doc.moduleOrder[0]].caseListConfig;
+				expect(list?.columns).toContainEqual(
+					expect.objectContaining({
+						header: "Selected case",
+						sort: expect.objectContaining({ direction: "desc", priority: 0 }),
+						searchResultCalculation: expect.objectContaining({
+							expression: expect.anything(),
+						}),
+					}),
+				);
+				const published = servedExport(doc, {
+					root: { cloudcare_enabled: true },
+				});
+				const printed = (published.body as AppJson).modules[0].case_details;
+				expect(printed.short.sort_elements).toMatchObject([
+					{ field: "_cc_calculated_2", direction: "descending" },
+				]);
+			}
 			const claims = [...result.claims.records()].filter(
 				(claim) => claim.key === "schema:DetailColumn.field",
 			);
-			for (const [base, entry] of [
-				[shortPath, COLUMN],
-				[longPath, detailEntry],
-			]) {
+			for (const base of [shortPath, longPath]) {
 				const entries = (index: number) =>
 					claims
 						.filter((claim) => claim.where === `${base}/${index}/field`)
 						.map((claim) => claim.entry);
 				expect(entries(1)).toEqual([heldAnswer]);
-				expect(entries(2)).toEqual([entry]);
+				expect(entries(2)).toEqual([heldAnswer]);
 			}
 		},
 	);
@@ -1357,26 +1431,21 @@ describe("a list column that reads a search's results", () => {
 				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
 			);
 			expect(result.defects).toEqual([]);
-			if (position === 2) {
-				expect(result).toMatchObject({
-					kind: "account",
-					findings: [
-						{
-							code: COLUMN,
-							place: { kind: "case-list" },
-							detail: { reason: "calculated-sort-placement" },
-						},
-					],
-				});
-				return;
-			}
 			if (result.kind !== "read")
 				throw new Error(JSON.stringify(result.findings));
 			const published = (exportedBody(result.draft.doc) as AppJson).modules[0]
 				.case_details.short;
-			expect(published.columns[1].field).toEqual(published.columns[2].field);
+			expect(published.columns[1].field === published.columns[2].field).toBe(
+				position === 1,
+			);
+			expect(
+				sameXPathText(
+					String(published.columns[1].field),
+					String(published.columns[2].field),
+				),
+			).toBe(true);
 			expect(published.sort_elements).toMatchObject([
-				{ field: "_cc_calculated_1" },
+				{ field: `_cc_calculated_${position}` },
 			]);
 		},
 	);
@@ -1721,6 +1790,72 @@ describe("a list column that reads a search's results", () => {
 		},
 	);
 
+	it.each(["village", "dob"])(
+		"sorts on the qualified inline result's %s",
+		async (property) => {
+			const source = app(true, property === "dob" ? "date" : "text");
+			const field = INLINE_OWN_PROPERTY.replace("/village", `/${property}`);
+			const body = withColumn(source, field) as AppJson;
+			body.cloudcare_enabled = true;
+			body.modules[0].case_details.short.sort_elements = [
+				{
+					field: "_cc_calculated_0",
+					type: "plain",
+					direction: "descending",
+					blanks: "first",
+					display: { en: "" },
+					sort_calculation: "",
+					doc_type: "SortElement",
+				},
+			];
+			const outcome = readHqApp(
+				await inputFor(body, {
+					held: heldAppOf(source),
+					recordDialect: recordDialectRoundTrip,
+				}),
+			);
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const doc = produce(outcome.draft.doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			});
+			assertAdmittedDoc(doc);
+			const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+			expect(config?.columns[0]).toMatchObject({
+				kind: "calculated",
+				sort: { priority: 0, direction: "desc" },
+				...(property === "village"
+					? { inlineResultProperty: true }
+					: {
+							searchResultCalculation: {
+								searchOnly: true,
+								expression: {
+									kind: "project",
+									of: { source: "search-results" },
+									value: { property },
+								},
+							},
+						}),
+			});
+			const published = servedExport(doc, {
+				root: { cloudcare_enabled: true },
+			});
+			const short = (published.body as AppJson).modules[0].case_details.short;
+			expect(short.columns[0].field).toBe(field);
+			expect(short.sort_elements[0]).toMatchObject({
+				field: "_cc_calculated_0",
+				direction: "descending",
+			});
+			const again = readHqApp(await readBackInput(doc, published));
+			if (again.kind !== "read")
+				throw new Error(JSON.stringify(again.findings));
+			expect(
+				again.draft.doc.modules[doc.moduleOrder[0]].caseListConfig,
+			).toEqual(config);
+		},
+	);
+
 	it("keeps the inline case identity and status filter in the same calculation", async () => {
 		const formula =
 			"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id][@status = 'open']/village";
@@ -1784,6 +1919,50 @@ describe("a list column that reads a search's results", () => {
 					place: { kind: "case-list", menu: 0, name: "Clients" },
 				},
 			]);
+		},
+	);
+
+	it.each([
+		[
+			"answer",
+			"string(instance('search-input:results')/input/field[@name = 'village'])",
+		],
+		["returned cases", "count(instance('results')/results/case)"],
+	] as const)(
+		"preserves the standalone %s sort when publishing back to HQ",
+		async (source, field) => {
+			const body = sortedBody(app(false), [["Priority", field]], []);
+			const { short } = body.modules[0].case_details;
+			short.sort_elements[0].direction = "descending";
+			const result = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const doc = produce(result.draft.doc, (draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+			});
+			assertAdmittedDoc(doc);
+			const menu = doc.moduleOrder[0];
+			const list = doc.modules[menu].caseListConfig;
+			expect(list?.columns[1]).toMatchObject({
+				sort: { direction: "desc", priority: 0 },
+				...(source === "answer"
+					? { searchResultDetail: { onList: true } }
+					: { searchResultCalculation: { searchOnly: true } }),
+			});
+			const published = servedExport(doc, {
+				root: { cloudcare_enabled: true },
+			});
+			const printed = (published.body as AppJson).modules[0].case_details.short;
+			expect(printed.columns[1].field).toBe(field);
+			expect(printed.sort_elements).toMatchObject([
+				{ field: "_cc_calculated_1", direction: "descending" },
+			]);
+			const again = readHqApp(await readBackInput(doc, published));
+			if (again.kind !== "read")
+				throw new Error(JSON.stringify(again.findings));
+			expect(again.draft.doc.modules[menu].caseListConfig).toEqual(list);
 		},
 	);
 
@@ -1911,12 +2090,20 @@ describe("a list column that reads a search's results", () => {
 	it.each([
 		"concat('Total: ', if(case_name = 'Ada', 2, 'pending') + 1)",
 		"if(string(if(case_name = 'Ada', 2, 'pending')) = '2', 'yes', 'no')",
-	])("keeps a typed refusal outside mixed column text in %s", async (field) => {
-		const result = await read(withColumn(app(false), field));
-		expect(result.findings).toMatchObject([
-			{ code: COLUMN, detail: { reason: "branch-values:branch-comparison" } },
-		]);
-	});
+	])(
+		"keeps a converted selection in a calculation or guard in %s",
+		async (field) => {
+			const result = readHqApp(await inputFor(withColumn(app(false), field)));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const wire = exportedBody(result.draft.doc).modules as Array<{
+				case_details: { short: { columns: Array<{ field: string }> } };
+			}>;
+			expect(
+				sameXPathText(field, wire[0].case_details.short.columns[0].field),
+			).toBe(true);
+		},
+	);
 
 	it("keeps an explicit text conversion of the listed case property", async () => {
 		const outcome = readHqApp(

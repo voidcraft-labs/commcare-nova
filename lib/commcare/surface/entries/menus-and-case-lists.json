@@ -3258,7 +3258,7 @@
 		"surfaceKeys": ["schema:Detail.filter"],
 		"valueClass": "lifts-into-predicate",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `caseListConfig.filter`. An ordinary device list can calculate with counts of the worker’s restored records across case types, including types from outside the app’s catalog.",
+		"dispositionCell": "**HELD**: `caseListConfig.filter`. An ordinary device list can count the current case’s child nodes or the worker’s restored records across case types, including types from outside the app’s catalog.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -3308,26 +3308,25 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail screens",
-		"item": "`Detail.filter`, value outside Predicate",
+		"item": "`Detail.filter` requiring a child set, reference or operand the case list cannot guarantee",
 		"surfaceKeys": ["schema:Detail.filter"],
 		"valueClass": "outside-predicate",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: typed expression model in `caseListConfig.filter` (row-context `Expression`)",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. HQ's Search XML can omit children that Core adds on restore. In a device predicate Core supplies the row ordinal to `position()`. Calling `position(phone)` needs a phone node even when the case has no phone. Core's `XPathPositionFunc` fails on the missing reference.",
 		"subject": "case-list-filter",
-		"owner": "case-list-and-detail",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
+		"reasons": [
+			{
+				"kind": "untypeable",
+				"named": "A predicate needs a row value or reference the case list cannot supply on every route."
 			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "`filter`, printed",
-			"markers": ["printed"]
+			"cell": "—",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -5197,11 +5196,11 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail columns",
-		"item": "A Short calculation reads a text property from its own primary inline Search result",
+		"item": "A Short calculation reads a property's text from its own primary inline Search result",
 		"surfaceKeys": ["schema:DetailColumn.field"],
 		"valueClass": "inline-search-result-own-text-property",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: plain, visible, unsorted Short column reading one declared text property of the current primary result in the actual inline Search route.",
+		"dispositionCell": "**HELD**: a plain, visible Short column reads one declared property of the current primary result. A sort uses that same calculation. Non-text properties retain the projection over the returned rows.",
 		"platforms": {
 			"kind": "each",
 			"cell": "RUNS / RUNS",
@@ -5217,28 +5216,27 @@
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
 		"subsection": "Detail columns",
-		"item": "`useXpathExpression` + `field` XPath outside ValueExpression",
+		"item": "A calculated column requiring an unavailable row shape, operand, sort target or debug delay",
 		"surfaceKeys": [
 			"schema:DetailColumn.field",
 			"schema:DetailColumn.useXpathExpression"
 		],
 		"valueClass": "calculated-outside-value-expression",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: typed expression model in the `calculated` column",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. HQ matches the first column with a given field. Nova refuses an order when distinct calculations would collapse onto the same sort target. Search can return a different set of children for the same case. A cell also needs a defined conversion for each possible operand. Core's `XPathSleepFunc` pauses on each evaluation, an effect a calculated cell cannot represent by its returned value. Device filters and independent sort calculations have their own wait semantics.",
 		"subject": "case-list-columns",
-		"owner": "case-list-and-detail",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
+		"reasons": [
+			{
+				"kind": "untypeable",
+				"named": "The cell requires a row shape, operand, sort target or evaluation effect its calculation cannot represent."
 			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "same",
+			"cell": "—",
 			"markers": []
 		},
 		"gates": []
@@ -6409,6 +6407,34 @@
 		"gates": []
 	},
 	{
+		"id": "menus-and-case-lists/translatable-text-on-owner-name",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Column formats",
+		"item": "Translatable Text on a non-calculated owner name outside a Search relation",
+		"surfaceKeys": [
+			"format:translatable-enum",
+			"schema:DetailColumn.enum",
+			"schema:DetailColumn.format",
+			"schema:MappingItem",
+			"schema:MappingItem.key",
+			"schema:MappingItem.value"
+		],
+		"valueClass": "translatable-text-on-owner-name",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. The Case List editor offers Translatable Text only for calculated properties. An existing selection can survive a save. A plain owner name would lose the phrases, and an owner ID would lose the group or worker name.",
+		"subject": "case-list-columns",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "column.js filterFormats removes Translatable Text from a property column. Select.val can retain a saved format. PropertyXpathGenerator.owner_name reads groups and the current worker."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
 		"id": "menus-and-case-lists/translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-does",
 		"area": "menus-and-case-lists",
 		"section": "Case list and case detail",
@@ -6656,6 +6682,27 @@
 			{
 				"kind": "broken-at-runtime",
 				"named": "Android keeps the returned records but does not retain the submitted Search choices for the Results detail to read."
+			}
+		],
+		"platforms": { "kind": "none", "cell": "—" },
+		"emission": { "cell": "—", "markers": [] },
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/search-calculation-without-query",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Column formats",
+		"item": "A case column can read Search answers or returned records on a screen that opens without its query",
+		"surfaceKeys": ["schema:DetailColumn.field"],
+		"valueClass": "search-calculation-without-query",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: A worker can reach a calculation without that Search. Core counts the local root in a saved Results test too. An unreachable read within the selected calculation does not count.",
+		"subject": "case-list-columns",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "The list or Details can open without the query supplying this field. Web Apps and Android fail when the calculation reaches the unloaded instance."
 			}
 		],
 		"platforms": { "kind": "none", "cell": "—" },
@@ -9260,6 +9307,33 @@
 			{
 				"kind": "broken-at-runtime",
 				"named": "HQ builds Distance’s position expression from the empty property of its temporary invisible column. The worker cannot evaluate that expression."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "not written",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "menus-and-case-lists/distance-on-a-calculation-without-coordinates",
+		"area": "menus-and-case-lists",
+		"section": "Case list and case detail",
+		"subsection": "Sorting",
+		"item": "A calculated column sorted by distance that can return a value other than coordinates or a blank",
+		"surfaceKeys": ["schema:DetailColumn.field"],
+		"valueClass": "distance-on-a-calculation-without-coordinates",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. HQ passes the calculated value to distance(). Core cannot read a nonblank value such as a status label as a location.",
+		"subject": "case-list-sorting",
+		"reasons": [
+			{
+				"kind": "broken-at-runtime",
+				"named": "HQ passes the calculated value to distance(). Core cannot read a nonblank value such as a status label as a location."
 			}
 		],
 		"platforms": {

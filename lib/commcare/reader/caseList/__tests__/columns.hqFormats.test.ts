@@ -455,13 +455,20 @@ describe("CommCare HQ's column formats", () => {
 		]);
 		expect(column.texts?.map(({ label }) => label)).toEqual(["North"]);
 	});
-	it("refuses the parent owner-name calculation at each detail as an unsupported value expression", async () => {
-		const reading = await readTranslatedProperty("parent/#owner_name");
-		expect(closedCodes(reading)).toEqual([
-			`${M}usexpathexpression-field-xpath-outside-valueexpression`,
-			`${M}usexpathexpression-field-xpath-outside-valueexpression`,
-		]);
-	});
+	it.each(["#owner_name", "parent/#owner_name", "user/#owner_name"])(
+		"names the legacy Translatable Text format on %s at each detail",
+		async (source) => {
+			const reading = await readTranslatedProperty(source);
+			expect(closedCodes(reading)).toEqual([
+				`${M}translatable-text-on-owner-name`,
+				`${M}translatable-text-on-owner-name`,
+			]);
+			expect(reading.findings).toMatchObject([
+				{ standing: "fix-in-hq", detail: { name: "Notes" } },
+				{ standing: "fix-in-hq", detail: { name: "Notes" } },
+			]);
+		},
+	);
 	it("keeps a distance order on a translated saved property bound to the real row", async () => {
 		const read = await readDetails((short, long) => {
 			for (const detail of [short, long])

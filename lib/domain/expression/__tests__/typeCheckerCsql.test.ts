@@ -235,10 +235,8 @@ describe("a pattern the worker tests before Search", () => {
 		] as const) {
 			const both = choose(matchesPattern(restored("village"), "^N"));
 			expect(codes(slot, both), said(slot, both)).toEqual([]);
-			const lost = choose(matchesPattern(restored("__proto__"), "^N"));
-			expect(codes(slot, lost), said(slot, lost)).toEqual([
-				"operation-context-value",
-			]);
+			const own = choose(matchesPattern(restored("__proto__"), "^N"));
+			expect(codes(slot, own), said(slot, own)).toEqual([]);
 			for (const rule of [
 				choose(matchesPattern(restored("Აprobe"), "^N")),
 				choose(matchesPattern(username, restored("Აprobe"))),
@@ -364,9 +362,7 @@ describe("property names read by Search", () => {
 			const web = searchDoc("web-apps");
 			expect(findings(slot, condition("__proto__x"), android)).toEqual([]);
 			for (const target of [android, web])
-				expect(findings(slot, condition("__proto__"), target)).toMatchObject([
-					{ code: "operation-context-value" },
-				]);
+				expect(findings(slot, condition("__proto__"), target)).toEqual([]);
 			expect(findings(slot, condition(name), android)).toMatchObject([
 				{
 					reason: "platform-unavailable",

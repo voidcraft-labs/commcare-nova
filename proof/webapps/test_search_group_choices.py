@@ -145,17 +145,26 @@ def _android_choices(release, expected, stage, evidence):
     assert results["order"] == [f"client-{key}"], results
 
 
+@pytest.mark.parametrize("wildcard", [False, True], ids=["named", "wildcard"])
 @pytest.mark.parametrize("reader", [
     pytest.param("webapps", marks=pytest.mark.reader("webapps")),
     pytest.param("android", marks=pytest.mark.reader("android")),
 ])
 def test_search_uses_the_signed_workers_groups_after_a_filter_edit(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, reader,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, reader, wildcard,
 ):
     document = webapps_documents["hq-search"]
     variants = {row.id: row for row in load_variants() if row.base == document.id}
     itemset = variants["hq-search/worker-group-choices-with-an-editor-table"].change["value"]
     missing_source = variants["hq-search/choices-from-the-worker-groups"].change["value"]["itemset"]
+    if wildcard:
+        # The restore's <groups> element contains only case-sharing groups.
+        # Preserve the editor's wildcard spelling through both publishes.
+        itemset = {**itemset, "nodeset": "instance('groups')/groups/*"}
+        missing_source = {**missing_source, "nodeset": itemset["nodeset"]}
+    source_rows = {"kind": "worker-groups", "where": []}
+    if wildcard:
+        source_rows["anyChildRow"] = True
     filtered = dict(itemset, nodeset=itemset["nodeset"] + "[@id != 'zedkey']")
     group_id = {"kind": "term", "term": {"kind": "worker-group-field", "field": "id"}}
     where = [{
@@ -227,7 +236,7 @@ def test_search_uses_the_signed_workers_groups_after_a_filter_edit(
             **imported, "uuid": prompt["uuid"], "options": {**imported["options"], "tableId": options["tableId"]},
         }
         assert prompts[stage] == prompt, stage
-        assert options["rows"] == {"kind": "worker-groups", "where": where if stage == "edited" else []}
+        assert options["rows"] == {**source_rows, "where": where if stage == "edited" else []}
         assert options["rowLabel"] == options["rowSort"] == {
             "kind": "term", "term": {"kind": "worker-group-field", "field": "name"},
         }
@@ -247,5 +256,5 @@ def test_search_uses_the_signed_workers_groups_after_a_filter_edit(
     before = prompts["source"]
     assert prompts["published"] == before
     assert prompts["edited"] == {
-        **before, "options": {**before["options"], "rows": {"kind": "worker-groups", "where": where}},
+        **before, "options": {**before["options"], "rows": {**source_rows, "where": where}},
     }

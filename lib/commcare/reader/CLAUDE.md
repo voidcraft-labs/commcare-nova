@@ -252,9 +252,13 @@ Four rules hold everywhere here:
   For a table read only in a calculated choice’s label, code or sort, check the declarations of the
   working suite entries carrying that Search’s prompts. HQ’s suite scanner reads the choice nodeset
   but skips those three projections. The check covers inline and standalone Search and every build profile.
-  A single Search choice can read names from the worker’s open records of the menu’s type.
-  Keep the separate lookup table identity when the Case List editor names it. The suite’s case
-  database supplies the choices and their name ordering, while the editor keeps its selected table.
+  Search choices can read the worker’s case-sharing groups, restored cases or Search answers.
+  Keep the Case List editor’s lookup table identity separate from the four worker paths. Recover a
+  missing table only from the named lookup root of the rows path, including paths to wildcard rows
+  and columns. Record the repair at `itemset/instance_id` under `list-settings-respelled`. A lookup
+  read in a predicate, label, value or sort cannot identify that table. If no source can be recovered
+  or a worker path is missing, place the editor refusal at the Search field. The editor requires a
+  sort even when Core would keep the restored order. Never supply an arbitrary table or label sort.
   A calculated case column can read a table supplied by another field on the same physical
   Results or Details screen. A generated search-results copy of either screen also participates. For a source that depends on a different screen or another part of the
   command, the reader checks the authenticated working suite and each retained build profile.
@@ -582,6 +586,14 @@ resolves the member positions on its settled collections. A Results
 calculation and the ordinary calculation in the same column share that
 column position and keep separate paths. Binding replaces expressions
 in place and rechecks the identity before writing into the draft.
+
+For a calculated column sorted by distance, HQ supplies the calculated
+value to `distance()` whenever it isn't blank. A reachable result that
+cannot hold coordinates gets its own order finding at the formula
+(`distanceColumnResult`). The same expression can still be a valid
+display value. A translated calculation missing its sort variable and
+an independent order calculation missing its location field are separate
+findings on the sort element (`caseList/order.ts`).
 
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
@@ -937,6 +949,19 @@ up to U+0020 at both ends unless it is only spaces, and for a role whose transla
 (`translationRoleRequiresNonblank`) a blank-looking language beside a source that holds text takes
 the source's text.
 
+Search requirements and checks run in Core's query context. Bind the current
+answers and their legacy alias there. A named earlier Search must have run
+on every route to this menu. An earlier answer needed by a request or
+when the screen opens limits the app to Web Apps. Android drops the
+answers as it keeps the results, and ignores a check on a field that
+always starts blank. An unavailable answer source can be retained
+only behind a guard Core can never take. The same availability check applies
+to a device decision that selects the filter sent to HQ. Keep a raw string
+inside an assertion intact when HQ's scanner finds an instance after one
+HTML decode. The writer cuts the ampersands to prevent a false discovery.
+The assertion alone compares those exact cuts as one literal. Each real
+table read must still have its source in the same request.
+
 When Search contains a date calculation on a lookup, reviewing its prompt
 checks can precede loading the table definitions. `inspectXPathQueryChecks`
 can supply those checks only if both date interpretations give the same
@@ -1164,9 +1189,21 @@ The places that look as if they could and do not:
 
 ## Known conservative refusals
 
+In a Save to Case update or close, a required direct comparison of `*` on
+a case in the target selector cannot yield a usable ID. Core unpacks a
+scalar for the comparison and every case has several children. An empty
+selection leaves the required ID blank. `unusableCaseSelector` distinguishes
+that device refusal from a named child comparison and a collection count.
+
 Shapes CommCare HQ can give that the reader refuses rather than holds, each with a true finding.
 A change that holds one removes its line.
 
+- **A case name read from every row of a repeat** has no stable single
+  source. Core's `XPathLazyNodeset.unpack` tries direct resolution first.
+  `DataInstance.resolveReference` can reuse the answer it saw when just one
+  row existed. Without that cache a multi-row expansion can fail, and
+  deleting a repeat clears the cache (`FormDef.deleteRepeat`). Never
+  replace this reference with a fixed first or last row.
 - **A Save to Case block's case ID read from an unrelated repeat** still has no
   proven row binding. A direct path to an earlier create at the root or in the
   same or enclosing repeat is preserved by operation identity. Core binds an
@@ -1195,9 +1232,13 @@ A change that holds one removes its line.
   condition (`xpath.py::dot_interpolate`). The reader prints the filter
   under `slotReadMode`'s `no-case` interpolation so literal `#user` and
   `#case` stay split when compared with the source. A custom tab's rows
-  keep `none`. The exact key `__proto__`
-  disappears when React decodes Preview's case snapshots. This key and those slot-specific limits
-  keep the `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`
+  keep `none`. Preview carries the exact property name `__proto__` across
+  React Flight by encoding just that key at the action boundary. A legacy
+  preload ending in one newline can bypass HQ's `name` or `owner_id` alias.
+  When an opening default has the same timing it reads the literal child
+  on the selected record, preserving the distinction from an attribute.
+  The HQ slot-specific restrictions above keep the
+  `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`
   finding, reason `name:case-property` (`expressions/findings.ts::nameGrammarEntry`).
   A non-ASCII name outside both pinned worker lexers is still
   `forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character`.
@@ -1521,24 +1562,53 @@ A change that holds one removes its line.
   a keyed create of another type that declares a property the own change writes as another kind.
   The gate holds each as the 2026-12-08 retype ruling asks (`caseManagement/__tests__/
   typeChangeMet.test.ts`).
+- **A Save to Case formula must supply one typed value in the row where it runs.**
+  A name at the root cannot read a whole repeat of answers. A change cannot
+  choose which case from a different repeat it will update without a row
+  identity. Reading an enclosing row is distinct from reading every row.
+  A link to a captured file needs a custom property, since a system column
+  cannot hold that link. A direct update or close ahead of the new case it
+  names fails in Core even though the form already holds its fresh UUID.
+  A lookup in the restored cases by that UUID, alone or kept whole in
+  a longer ID, gives a blank target even after the create. The restore
+  is the set of cases available at opening. Reading the earlier ID
+  directly lets a later block address that create.
+  Keep that order failure separate from untyped expressions. A create
+  using an authored ID could target an existing case
+  (`proof/editors/test_save_to_case_scalar.py`).
+- **Save to Case selectors.** A comparison that requires every candidate's
+  `*` as a single value fails in Core because every restored case has
+  multiple children. An optional comparison can be skipped. A direct
+  ID test can pick one row. Keep its exact operands and any fixed type
+  check as a typed projection when its order differs from the usual
+  selector. A type mismatch leaves the ID empty.
+- **Save to Case markup.** Vellum regenerates four actions from the saved
+  block. A child like `note` beside those actions disappears on save.
+  Keep the specific attachment refusal and identify any other lost child
+  at the child itself. A manually added `required` on the case name bind
+  has no Save to Case setting. Record that refusal at the bind. The
+  question that supplies a case name can still be required
+  (`proof/editors/test_save_to_case_children.py`).
 - **A Save to Case connection removal** keeps the difference between no calculation and
   an explicit empty string. Both forms require the `case_type` attribute and a supported
-  relationship. Only a removal may keep an empty type. A typed case ID selector with no
+  relationship. A typed case ID selector with no
   matching check in the sibling guard keeps the selector and removes the connection on
   a miss. `saveToCase.ts::retainMixedIndexLookups` matches each check to the entire
   selector at the original bind, including the type at form opening and repeated
   answers inside a formula. `sameAtGeneratedBinds` compares selectors and
   retype conditions from their respective binds. A bare path in a predicate
-  starts at the candidate. A `current()` path starts at the bind. Keep every
-  climb above the generated blocks so a return to the repeat stays distinct
-  from a read of the current row. After an earlier type change, only a guarded link
-  can check the opening type and write the new type. The reader reserves that
-  check even if a preceding lookup has the same selector. It keeps previous
-  guarded names when they still fit the ordered checks, including when an
-  update beside a bare own arm reads as the own arm at the same block path.
-  After an edit in HQ, keep as many previous guarded names as the
-  ordered checks allow. Always reserve checks required by a type
-  change. Break ties in index order.
+  starts at the candidate. A `current()` path starts at the bind. Prefer
+  the exact route when matching a guard. When an unfiltered `current()`
+  path returns through a repeat, Core copies the original row's position
+  over the shared prefix, so a shorter route to the same answer also
+  qualifies. This comparison never substitutes a bare or absolute path
+  for `current()`. A check can belong only to a link that names a type
+  the selected ID can have at that point. A different label needs an
+  earlier type change on the same ID. The checked operation inherits
+  that change's condition. An empty label never owns the check.
+  Among eligible names, keep as many previous guarded names as the
+  ordered checks allow, including when an update beside a bare own arm
+  reads as the own arm at the same block path. Break ties in index order.
   An independent type assignment on a check keeps that update separate.
   A later connection to the selected ID keeps its saved label even when
   only an earlier check changed the selected case's type.
@@ -1551,16 +1621,22 @@ A change that holds one removes its line.
   explicit `nativeIndex: "lookup"` the reader returns. It leaves the saved
   document untouched. A separate update of each selected case can still
   require a match.
-  An unguarded selector and the type on its index must agree. A lookup for
-  a household labeled as a clinic would still write the clinic label in HQ.
-  The full block comparison stops it. An active ID with a blank label
-  also stops as an unsupported block. Both shapes survive an editor
-  save (`proof/editors/test_retained_case_links.py`). The grammar
+  An unguarded selector can test a household ID and write a clinic label.
+  In this case `nativeIndex.lookupType` keeps the opening filter and
+  `targetType` keeps the submitted label. The label can also be empty on
+  a removal, a direct ID or a lookup with a separate opening filter.
+  Both case processors preserve the label on a match, including a blank
+  one (`proof/editors/test_retained_case_links.py`). The grammar
   refusal is for a nonempty type with invalid characters or length.
   Attach each relationship to the type the record holds after the last
   change to that same ID. This includes a later block that changes the
   type without writing the index again. Keep the opening type filter on
   a lookup distinct from the record's final type.
+  Index the form's binds once by parsed path. Each block reads only
+  its own branch in source order, including later binds on the same
+  node. Preserve exact spellings for refused index names. Matching
+  guarded and unguarded links reuses the case ID selector of each
+  earlier type change and charges the comparisons to the work meter.
   The first read, `catalogAsRead` and the read of later HQ
   changes must agree, including when only that guard names the type.
   Compare a fixed type on a guard with the type Nova would emit after
@@ -1650,10 +1726,10 @@ A change that holds one removes its line.
   block, on any create: at the root or in each row of a repeat, under a fresh, keyed or
   expression case id, beside other changes, guarded or a bare answer as HQ's form builder
   writes it. The reader keeps the initial owner on creation and reads the later owner and
-  its condition as `ownerAfterCreate` with its `nativeUpdate` place. An owner row whose
-  text is blank on every submission (a device clears the owner, HQ's server gives the
-  case to the submitter) is outside Nova's owner values and is claimed under the
-  vocabulary entry, on a create's later owner and an update's owner alike.
+  its condition as `ownerAfterCreate` with its `nativeUpdate` place. A blank update
+  clears the owner on a device and assigns the case to the submitter on HQ. A
+  guard requiring that update to be nonblank precludes a fixed blank owner, on
+  a create's later owner and an update's owner alike.
 - **An owner update on an existing case** keeps its own condition and its place among
   the other Save to Case leaves, including an explicit raw calculation and an absent
   text guard. A Save to Case condition can run independently for each selected case.
@@ -1790,13 +1866,24 @@ inline query remains available. Check the menu that owns the expanded
 fields, including a fallback to the selecting menu’s own Details. A
 borrowed layout cannot read another menu’s answers even if the prompt
 names match. Locate a missing query on the original calculated field.
-Fixed text and branches that never read the query still work.
+Use `search-calculation-without-query` only for a reachable read on a
+route without that query. Name the column in the finding. Fixed text
+and branches that never read the query still work.
+
+HQ's Case List editor can keep a legacy Translatable Text selection that
+it no longer offers on a property. A non-calculated owner name reads
+groups and the worker. A property calculation would read the ID instead.
+Keep the specific format finding for own, worker and reached owner names.
+The existing Search relation finding still takes precedence.
+
 An inline owner's ordinary calculation can hold a prompt when the author
 adds a Results calculation. Bind both parts of the saved roster choice
 against that owner. Core uses only the Results arm above a form, so the
 borrowing menu need not supply the prompt in the saved alternative. Check
 its availability again if an edit makes the alternative active. A separate
 Search still supplies no answer to an ordinary calculation.
+An explicit positional sort on the calculated column keeps the Results
+formula and its saved alternative. Check the sort on the selected value.
 Keep a nonempty sort override distinct from both calculations. HQ's
 `FormattedDetailColumn.sort_node` evaluates it directly. The normal
 column sort binds `$calculated_property` first, and Core's
@@ -1850,7 +1937,20 @@ Two spellings that differ by guards around Search answers can share a
 column only when both bind to the same tree and reproduce their own
 source. Check the actual exported
 fields too. HQ assigns a positional sort to the first matching field text.
-A rewrite that moves the sort to another header or loses it stops the read.
+When a rewrite would move a sort to another header, keep the distinct
+fields grouped with `separateSortGroup` and verify the final landing again.
+Resolve comparisons, implicit rules, Search fields and sort groupings
+in that order. Each pass plans its changes against one settled document
+and applies them to all menus together. The entry datums that supply
+inline Results are indexed once for that document, including entries
+in other menus. Judge every final list against the grouped document.
+Assign ranks in physical field order, reusing one rank for copies of
+the same source. A normalized formula has its ungrouped spelling and
+up to 64 additional sorted aliases. Core's `Parser.parseBalanced`
+recursively rescans each nested group, so this bounds added work
+per field and keeps total projection linear in list width.
+An original shared field must still land on its first matching header.
+A remaining change of ownership stops the read.
 This includes guards on session values. On a menu listing another menu's
 forms the same rules apply, using the source menu's case type and the
 listing menu's own Results fields and Search. Compare the source rule's

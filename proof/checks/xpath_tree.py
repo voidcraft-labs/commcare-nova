@@ -334,6 +334,41 @@ def case_itemset_projection_spelling(before, after, nodesets, instances):
     return True
 
 
+def same_case_selector(before, after, bind, *, instances=({}, {})):
+    """Compare current() routes from an ID or link bind. Even in a case
+    filter Core uses its original context, then applies row multiplicities
+    to the shared prefix of the anchored path (TreeReference.contextualize).
+    Keep this distinct from a bare path, an absolute path and a filtered step.
+    """
+    if not (bind[-2:] == ("case", "@case_id") or bind[-3:-1] == ("case", "index")):
+        return False
+
+    def resolve(node):
+        if not isinstance(node, tuple):
+            return node
+        if node[:3] != ("path", "SLASH", ("call", "current", ())):
+            return tuple(resolve(part) for part in node)
+        path = list(bind)
+        down = False
+        for step in node[3]:
+            match step:
+                case ("step", "parent", "node()", ()) if not down and len(path) > 1:
+                    path.pop()
+                case ("step", "self", "node()", ()):
+                    continue
+                case ("step", ("attribute" | "child") as axis, name, ()) if "*" not in name and "(" not in name:
+                    path.append("@" + name if axis == "attribute" else name)
+                    down = True
+                case _:
+                    return node
+        return ("original-context", tuple(path))
+
+    left, right = tree(before), tree(after)
+    if left is None or right is None:
+        return False
+    return resolve(_resolved(left, instances[0], None)) == resolve(_resolved(right, instances[1], None))
+
+
 def same(before, after, *, instances=({}, {}), context=None) -> bool:
     """Whether two texts of one expression slot are one expression (the module's docstring): ``instances`` is each
     form's sources by instance id, ``context`` the steps of the node the slot is about."""

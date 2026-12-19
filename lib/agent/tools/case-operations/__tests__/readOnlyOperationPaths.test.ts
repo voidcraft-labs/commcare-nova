@@ -88,6 +88,13 @@ const create: CaseOperation = {
 			relationship: "child",
 			nativeIndex: "lookup",
 		},
+		{
+			identifier: "source",
+			targetType: "",
+			target: { kind: "expression", expr: term(literal("source-id")) },
+			relationship: "child",
+			nativeIndex: { lookupType: "patient" },
+		},
 	],
 };
 
@@ -114,6 +121,7 @@ describe("readOnlyOperationPaths", () => {
 				["links", 0, "keepTargetId"],
 				["links", 1, "nativeIndex"],
 				["links", 2, "nativeIndex"],
+				["links", 3, "nativeIndex"],
 			]),
 		);
 		expect(readOnlyOperationPaths(create)).not.toContainEqual([

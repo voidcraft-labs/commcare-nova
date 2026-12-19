@@ -3456,33 +3456,57 @@
 		"id": "questions/savetocase-block-outside-nova-s-own-block-shape",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase block whose content Nova's emitter does not write: elements, binds or setvalues that differ from `saveToCaseBlockShape`'s, such as an element under its `case` that is no case action, or a block under a node that no group, section or repeat of the form stands for. A block at the form root, in a group or section, or in the repeat it writes for stands where Nova writes one (`reader/caseManagement/saveToCase.ts::scopeOk`)",
-		"surfaceKeys": [
-			"mug:SaveToCase",
-			"vellum-plugin:saveToCase",
-			"jr-action:setvalue",
-			"jr-event:xforms-ready",
-			"jr-type:dateTime",
-			"vellum-markup:model/instance//*@vellum:role",
-			"vellum-markup:model/instance//*@vellum:case_type",
-			"xform:model/bind@calculate",
-			"xform:setvalue",
-			"xform:setvalue@event",
-			"xform:setvalue@ref",
-			"xform:setvalue@value"
-		],
+		"item": "SaveToCase markup outside the structured case change, including a manually required case name bind or conflicting generated blocks",
+		"surfaceKeys": ["mug:SaveToCase", "xform:model/bind@required"],
 		"valueClass": "outside-nova-block-shape",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: a Save to Case block whose markup Nova does not write. Core applies a case block's `create`, `update`, `close`, `index` and `attachment` and skips any other element under its `case` (`CaseXmlParser.parse`), and HQ's import keeps the markup as the form holds it, while HQ's form builder reads only `create`, `close`, `update` and `index` under `case` (`Vellum/src/saveToCase.js::parseDataNode`), so its next save of the form drops any other element",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. A manually added XML attribute such as `required` on the calculated case name has no Save to Case setting. Vellum rewrites the bind without it. A generated companion that could belong to different case changes has no single operation identity.",
 		"subject": "save-to-case",
-		"owner": "xform",
+		"reasons": [
+			{
+				"kind": "freeform",
+				"condition": "Handwritten XML outside the structured case operation",
+				"named": "Vellum's saveToCase.js::getBindList reconstructs its own binds and has no setting for a required case name bind."
+			},
+			{
+				"kind": "unrepresentable-identity",
+				"condition": "Conflicting generated companion blocks",
+				"named": "The form does not identify one case change to which the companion belongs."
+			}
+		],
 		"platforms": {
-			"kind": "not-applicable",
-			"cell": "n/a"
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "omit",
-			"markers": ["omit"]
+			"cell": "—",
+			"markers": []
+		},
+		"gates": []
+	},
+	{
+		"id": "questions/savetocase-child-lost-on-editor-save",
+		"area": "questions",
+		"section": "Question types",
+		"item": "An extra child of a SaveToCase case beside its case actions",
+		"surfaceKeys": ["xform:model/instance//*"],
+		"valueClass": "case-child-lost-on-editor-save",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**. The form builder drops the extra child on save. The attachment action has its own classification.",
+		"subject": "save-to-case",
+		"reasons": [
+			{
+				"kind": "not-hq-editable",
+				"named": "Vellum's saveToCase.js::parseDataNode and dataChildren rebuild only create, update, close and index."
+			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
+		},
+		"emission": {
+			"cell": "—",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -4085,16 +4109,16 @@
 		"id": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
 		"area": "questions",
 		"section": "Question types",
-		"item": "a SaveToCase block a device refuses on every submission: a case id that reads the case a menu chooses on a form that chooses none (a survey or a registration, whose entry holds no `case_id`), an update's, a close's, a link's or an actionless block's case id that is always blank, including the retype guard of a namespaced keyed create and the Case ID HQ's form builder saves left empty, a Date Modified that is always blank, a create with an element other than `case_type`, `case_name` and `owner_id`, or with an owner that is always blank (an `owner_id` with no value, or none beside an always blank User ID), or a link of the block's case to itself",
+		"item": "a SaveToCase block the worker cannot apply. This includes an update or close ahead of a fresh case creation, a selector requiring a fresh ID in the opening case list, a selector comparing every child of a case as one value, a case id that reads the case a menu chooses on a form that chooses none (a survey or a registration, whose entry holds no `case_id`), an update's, a close's, a link's or an actionless block's case id that is always blank, including the retype guard of a namespaced keyed create and the Case ID HQ's form builder saves left empty, a Date Modified that is always blank, a create with an element other than `case_type`, `case_name` and `owner_id`, or with an owner that is always blank (an `owner_id` with no value, or none beside an always blank User ID), or a link of the block's case to itself",
 		"surfaceKeys": ["mug:SaveToCase"],
 		"valueClass": "savetocase-change-a-device-refuses",
 		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**: broken at runtime: a device refuses the whole submission: a case id that is blank on every submission names no case, which Core refuses for an update or a close (`CaseXmlParser.loadCase`, \"Unable to update or close case\"), an empty `case_id` or `date_modified` attribute for any block (`CaseXmlParserUtil.validateMandatoryProperty`, \"wasn't set\"), and HQ's server refuses for any block (`form_processor/casedb_base.py::get`, `IllegalCaseId`); Core refuses a create holding another element than its type, name and owner, or with no owner (`CaseXmlParser.createCase`: \"Expected one of [case_type, owner_id, case_name]\", \"One of [user_id, owner_id] is missing\"; a create missing its type or name has an entry of its own, `questions/a-savetocase-create-with-no-case-type-or-no-case-name`), and a case's link to itself (`CaseXmlParser.indexCase`, \"cannot index itself\"), on Android and in Web Apps (`FormplayerCaseXmlParser`); the gate refuses a blank case id, the case a menu chooses on a form that chooses none and a link to itself (`validator/rules/caseOperations.ts`: `CASE_OPERATION_SESSION_UNAVAILABLE`, `CASE_OPERATION_TARGET_INVALID`, `CASE_OPERATION_LINK_INVALID`); Nova's export writes none of the other structures but one, a create with no `owner_id` beside an always blank User ID (`placement.createScalars.omitOwner` with `placement.blankModifier`), which a document brought in before Nova refused it can hold and the gate does not refuse",
+		"dispositionCell": "**REFUSED**: broken at runtime: Core cannot update or close a case before processing its create, even if the form already knows its UUID (`CaseXmlParser.loadCase`). The opening case list cannot contain a UUID the form just assigned. Comparing all child properties as one value fails for a case with multiple properties (`XPathNodeset.unpack`). A blank case id names no case, which Core refuses for an update or a close (`CaseXmlParser.loadCase`, \"Unable to update or close case\"), an empty `case_id` or `date_modified` attribute for any block (`CaseXmlParserUtil.validateMandatoryProperty`, \"wasn't set\"), and HQ's server refuses for any block (`form_processor/casedb_base.py::get`, `IllegalCaseId`); Core refuses a create holding another element than its type, name and owner, or with no owner (`CaseXmlParser.createCase`: \"Expected one of [case_type, owner_id, case_name]\", \"One of [user_id, owner_id] is missing\"; a create missing its type or name has an entry of its own, `questions/a-savetocase-create-with-no-case-type-or-no-case-name`), and a case's link to itself (`CaseXmlParser.indexCase`, \"cannot index itself\"), on Android and in Web Apps (`FormplayerCaseXmlParser`); the gate refuses a blank case id, the case a menu chooses on a form that chooses none and a link to itself (`validator/rules/caseOperations.ts`: `CASE_OPERATION_SESSION_UNAVAILABLE`, `CASE_OPERATION_TARGET_INVALID`, `CASE_OPERATION_LINK_INVALID`); Nova's export writes none of the other structures but one, a create with no `owner_id` beside an always blank User ID (`placement.createScalars.omitOwner` with `placement.blankModifier`), which a document brought in before Nova refused it can hold and the gate does not refuse",
 		"subject": "save-to-case",
 		"reasons": [
 			{
 				"kind": "broken-at-runtime",
-				"named": "a device refuses the whole submission: a case id that is blank on every submission names no case, which Core refuses for an update or a close (`CaseXmlParser.loadCase`, \"Unable to update or close case\"), an empty `case_id` or `date_modified` attribute for any block (`CaseXmlParserUtil.validateMandatoryProperty`, \"wasn't set\"), and HQ's server refuses for any block (`form_processor/casedb_base.py::get`, `IllegalCaseId`); Core refuses a create holding another element than its type, name and owner, or with no owner (`CaseXmlParser.createCase`: \"Expected one of [case_type, owner_id, case_name]\", \"One of [user_id, owner_id] is missing\"; a create missing its type or name has an entry of its own, `questions/a-savetocase-create-with-no-case-type-or-no-case-name`), and a case's link to itself (`CaseXmlParser.indexCase`, \"cannot index itself\"), on Android and in Web Apps (`FormplayerCaseXmlParser`); the gate refuses a blank case id, the case a menu chooses on a form that chooses none and a link to itself (`validator/rules/caseOperations.ts`: `CASE_OPERATION_SESSION_UNAVAILABLE`, `CASE_OPERATION_TARGET_INVALID`, `CASE_OPERATION_LINK_INVALID`); Nova's export writes none of the other structures but one, a create with no `owner_id` beside an always blank User ID (`placement.createScalars.omitOwner` with `placement.blankModifier`), which a document brought in before Nova refused it can hold and the gate does not refuse"
+				"named": "Core cannot update or close a case before processing its create, even if the form already knows its UUID (`CaseXmlParser.loadCase`). The opening case list cannot contain a UUID the form just assigned. Comparing all child properties as one value fails for a case with multiple properties (`XPathNodeset.unpack`). A blank case id names no case, which Core refuses for an update or a close (`CaseXmlParser.loadCase`, \"Unable to update or close case\"), an empty `case_id` or `date_modified` attribute for any block (`CaseXmlParserUtil.validateMandatoryProperty`, \"wasn't set\"), and HQ's server refuses for any block (`form_processor/casedb_base.py::get`, `IllegalCaseId`); Core refuses a create holding another element than its type, name and owner, or with no owner (`CaseXmlParser.createCase`: \"Expected one of [case_type, owner_id, case_name]\", \"One of [user_id, owner_id] is missing\"; a create missing its type or name has an entry of its own, `questions/a-savetocase-create-with-no-case-type-or-no-case-name`), and a case's link to itself (`CaseXmlParser.indexCase`, \"cannot index itself\"), on Android and in Web Apps (`FormplayerCaseXmlParser`); the gate refuses a blank case id, the case a menu chooses on a form that chooses none and a link to itself (`validator/rules/caseOperations.ts`: `CASE_OPERATION_SESSION_UNAVAILABLE`, `CASE_OPERATION_TARGET_INVALID`, `CASE_OPERATION_LINK_INVALID`); Nova's export writes none of the other structures but one, a create with no `owner_id` beside an always blank User ID (`placement.createScalars.omitOwner` with `placement.blankModifier`), which a document brought in before Nova refused it can hold and the gate does not refuse"
 			}
 		],
 		"platforms": {
@@ -4570,26 +4594,25 @@
 		"id": "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
 		"area": "questions",
 		"section": "Question types",
-		"item": "SaveToCase expressions outside Nova's typed vocabularies (case id, owner, open/close conditions, property values)",
-		"surfaceKeys": ["mug:SaveToCase"],
+		"item": "A Save to Case calculation that cannot supply a typed case, answer or property value in its row",
+		"surfaceKeys": ["mug:SaveToCase", "xform:model/bind@calculate"],
 		"valueClass": "expressions-outside-typed-vocabularies",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: typed expression model in `caseOperations`",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: A case change needs one typed value in its row. A name taken from an entire repeat can have several answers and identifies no particular row. Core can submit a name in that situation even though the formula never chooses a member. An update cannot choose a case in an unrelated repeat without a row identity. A captured file link needs a custom property. A fixed blank owner conflicts with a guard requiring that owner.",
 		"subject": "save-to-case",
-		"owner": "xform",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
+		"reasons": [
+			{
+				"kind": "untypeable",
+				"named": "A case change needs one typed value in its row. A name taken from an entire repeat can have several answers and identifies no particular row. Core can submit a name in that situation even though the formula never chooses a member. An update cannot choose a case in an unrelated repeat without a row identity. A captured file link needs a custom property. A fixed blank owner conflicts with a guard requiring that owner."
 			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
-			"cell": "printed",
-			"markers": ["printed"]
+			"cell": "—",
+			"markers": []
 		},
 		"gates": []
 	},
@@ -4824,7 +4847,7 @@
 		"surfaceKeys": ["xform:model/bind@relevant"],
 		"valueClass": "guarded-owner-after-fresh-create",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `ownerAfterCreate` with its `nativeUpdate` place. HQ's form builder keeps an `owner_id` row under a create as a create property beside the create's own owner (`saveToCase.js::parseBindElement`, `getBindList`), and the block applies its create, then its update, in each instance it runs in, on a device (`CaseXmlParser.updateCase`) and on HQ's server alike. The case takes its initial owner and changes it only when the later owner condition holds. Sibling properties save either way. A later owner after the sibling writes can also keep the submitted text when the checked create name uses that same root Text answer. An owner row whose text is blank on every submission is outside Nova's owner values (`savetocase-expressions-outside-nova-s-typed-vocabularies-case-id`).",
+		"dispositionCell": "**HELD**: `ownerAfterCreate` with its `nativeUpdate` place. HQ's form builder keeps an `owner_id` row under a create as a create property beside the create's own owner (`saveToCase.js::parseBindElement`, `getBindList`), and the block applies its create, then its update, in each instance it runs in, on a device (`CaseXmlParser.updateCase`) and on HQ's server alike. The case takes its initial owner and changes it only when the later owner condition holds. Sibling properties save either way. A later owner after the sibling writes can also keep the submitted text when the checked create name uses that same root Text answer. An unguarded blank owner update clears the device owner and assigns the case to the submitter at HQ.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -4876,7 +4899,7 @@
 		],
 		"valueClass": "link-and-unlink",
 		"disposition": "HELD",
-		"dispositionCell": "**HELD**: `links[]` (unlink: `target: null`)",
+		"dispositionCell": "**HELD**. Each link keeps the saved type label, including a blank one. An ID lookup keeps the case type it selects even when the label names another type. A missing ID unlinks the case.",
 		"slotChanges": [],
 		"platforms": {
 			"kind": "each",
@@ -5098,6 +5121,7 @@
 		"section": "Question types",
 		"item": "`type` on a SaveToCase property leaf (a create, update or index child; Vellum writes its own `xsd:dateTime` on `…/case/@date_modified`)",
 		"surfaceKeys": [
+			"xform:model/bind@type",
 			"jr-type:anyURI",
 			"jr-type:barcode",
 			"jr-type:base64Binary",

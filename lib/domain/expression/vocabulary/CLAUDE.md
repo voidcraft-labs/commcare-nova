@@ -55,6 +55,12 @@ list of its own.
   returns that value without waiting. If Search also sends the list filter
   to HQ, the filter cannot use any of these three calls. This restriction
   leaves the device's calculated sort unchanged.
+  Search prompts also use record rules, but Core runs their required
+  conditions and validation before sending the search
+  (`RemoteQuerySessionManager.validateUserAnswers`). Preview evaluates the
+  same printed XPath, even for reads of restored cases. A prompt check can
+  therefore use `sum` and a draw together. The case store cannot
+  (`caseRowDraws.ts`, `__tests__/caseRowDraws.test.ts`).
 - `admission.ts` / `admission.generated.json` — every cell in one record,
   site by site with the slots each site holds.
 - `vectors.ts` — the function vectors: every Core function's base calls,

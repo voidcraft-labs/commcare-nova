@@ -3,9 +3,7 @@
  *
  * Contract: an app holding a mirror menu, an appearance Nova can't hold yet,
  * two load-time values in an order a save in HQ's form builder changes, and an
- * expression that parses and the checker refuses (a date compared with a date
- * and time Core holds as text, which Core answers false for every day) reads
- * to one account that names all four,
+ * expression that reads a missing answer reads to one account naming all four,
  * each at its own place: no stage stops the reading early, and a finding of one
  * stage hides none of another's.
  *
@@ -78,14 +76,11 @@ it("names every finding of an app in one account", async () => {
 			'<select1 ref="/data/choice"',
 			'<select1 appearance="minimal foo" ref="/data/choice"',
 		);
-		// It parses, and the checker refuses it: a date and time Core holds as
-		// text is compared whole, so it never equals a day
-		// (`XPathEqExpr.testEquality`), the refused vector of
-		// proof/core/form-comparisons.json. A date ordered against now() is
-		// Core's own ordering by day numbers, which Nova holds.
+		// A mixed date comparison is valid. A missing question in the same
+		// condition must still be reported.
 		const refused = appearance.replaceAll(
 			"early = &apos;x&apos;",
-			"early = &apos;x&apos; and today() = &apos;2024-01-01T10:00:00&apos;",
+			"early = &apos;x&apos; and today() = &apos;2024-01-01T10:00:00&apos; and /data/absent = &apos;x&apos;",
 		);
 		expect(refused).not.toBe(appearance);
 		expect(appearance).not.toBe(xml);
@@ -123,8 +118,8 @@ it("names every finding of an app in one account", async () => {
 			finding.detail?.reason,
 		]),
 	).toContainEqual([
-		"a-form-expression-outside-what-nova-types",
-		"incompatible-values:date-datetime",
+		"an-expression-core-cannot-evaluate-as-its-author-meant",
+		"parse:unknown-field",
 	]);
 	expect(outcome.findings.map((finding) => finding.code)).toContain(
 		"questions/default-setvalues-in-an-order-a-save-in-the-form-builder-changes",

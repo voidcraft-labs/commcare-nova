@@ -15,15 +15,14 @@
 // cases, including across types. It reads the database without a selected row.
 //
 // A predicate is judged by whichever evaluator can run it. The scalar
-// evaluator on the calling thread runs everything except a pattern match:
-// user-authored Java patterns execute only in the XPath worker
-// (`lib/preview/CLAUDE.md`), so a pattern-bearing constraint is judged
+// evaluator on the calling thread handles deterministic, synchronous
+// functions. A check that needs the XPath worker is judged
 // through the caller-supplied `evaluateOnDevice` and, without one, is left
 // unjudged: it neither fires nor clears on that pass.
 //
 // The server action re-runs this gate before opening a case store so a
 // request built by hand cannot skip a required prompt Preview enforced. It
-// holds no Pattern engine, so a pattern-bearing constraint is Preview's to
+// holds no XPath worker, so a worker-only constraint is Preview's to
 // enforce, the same standing a lookup-bearing one has there.
 
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
@@ -40,13 +39,14 @@ import {
 } from "@/lib/domain";
 import {
 	type Expression,
-	expressionUsesPattern,
+	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression";
-import { readsSearchConstraintCaseQuery } from "@/lib/domain/expression/ruleSets";
 import type { LanguageTag } from "@/lib/domain/localization";
 import type { PreviewPlatformRules } from "../platform";
+import { searchCheckNeedsWorker } from "../xpath/asyncFunctions";
 import { PreviewDataRefusal, previewDataRefusalOf } from "./dataRefusal";
+import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { PreviewSearchSessionValues } from "./identity";
 import { predicateLookupsCovered } from "./lookupEvaluation";
 import {
@@ -54,6 +54,7 @@ import {
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
 import {
+	earlierAnswerOnDevice,
 	searchCheckEvaluation,
 	searchPromptGuards,
 } from "./searchCheckEvaluation";
@@ -93,7 +94,7 @@ export interface SearchInputConstraintDeviceOptions
 	/**
 	 * Run one printed Search screen XPath over the instances it reads where a
 	 * Java Pattern engine is available, and answer its boolean. Only a
-	 * pattern-bearing predicate takes this path; everything else stays on the
+	 * worker-only predicate takes this path; everything else stays on the
 	 * calling thread's evaluator, over the same text and instances, so the two
 	 * paths cannot disagree on plain rules.
 	 */
@@ -253,8 +254,8 @@ export function searchInputRequiredMarks(
 }
 
 /**
- * The marks {@link searchInputRequiredMarks} leaves unjudged for want of a
- * Pattern engine, judged on the device: one request per pattern-bearing
+ * The marks {@link searchInputRequiredMarks} leaves unjudged for want of an
+ * XPath worker, judged on the device: one request per worker-only
  * condition. Conditions left unjudged for another reason (uncovered lookup
  * rows) stay absent.
  */
@@ -277,7 +278,7 @@ export async function searchInputRequiredMarksOnDevice(
 	for (const input of searchInputs) {
 		if (input.kind === "hidden") continue;
 		const when = input.required?.when;
-		if (when === undefined || !expressionUsesPattern(when)) continue;
+		if (when === undefined || !needsWorker(when)) continue;
 		if (!judgeable(when, environment, options)) continue;
 		marks.set(
 			input.name,
@@ -528,21 +529,38 @@ function constraintJudge(
 	return (predicate, inputUuid, slot) => {
 		if (predicate === undefined) return undefined;
 		if (!judgeable(predicate, environment, options)) return undefined;
-		const pattern = expressionUsesPattern(predicate);
-		if (pattern && mode === "synchronous") return undefined;
-		const evaluate = pattern
+		const worker = needsWorker(predicate);
+		if (worker && mode === "synchronous") return undefined;
+		const evaluate = worker
 			? emitPreviewSearchPredicate
 			: evaluatePreviewSearchPredicate;
-		return evaluate(
-			predicate,
-			contexts({ slot, member: { searchInputUuid: inputUuid } }),
-			environment,
-			searchInputs,
-			session,
-			values,
-			instancesFor,
-		);
+		try {
+			return evaluate(
+				predicate,
+				contexts({ slot, member: { searchInputUuid: inputUuid } }),
+				environment,
+				searchInputs,
+				session,
+				values,
+				instancesFor,
+			);
+		} catch (error) {
+			if (earlierAnswerOnDevice(error, environment)) return undefined;
+			throw error;
+		}
 	};
+}
+
+function needsWorker(expression: Expression): boolean {
+	let found = false;
+	walkExpressionNodes(expression, (node) => {
+		if (
+			node.kind === "matches-pattern" ||
+			(node.kind === "call" && searchCheckNeedsWorker(node.fn))
+		)
+			found = true;
+	});
+	return found;
 }
 
 export function judgeable(
@@ -558,7 +576,7 @@ export function judgeable(
 	}
 	return (
 		(environment.caseDatabase != null ||
-			!readsSearchConstraintCaseQuery(predicate)) &&
+			!expressionReadsCaseDatabase(predicate)) &&
 		predicateLookupsCovered(predicate, environment.lookup)
 	);
 }

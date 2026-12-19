@@ -2065,20 +2065,40 @@ describe("ordered selected-case batches", () => {
 	);
 
 	it.each([
-		{ flag: "transfer", position: 0, deviceOwner: "answered-user" },
-		{ flag: "transfer", position: 1, deviceOwner: "assigned-owner" },
-		{ flag: "keep", position: 1, deviceOwner: "answered-user" },
+		{
+			flag: "transfer",
+			position: 0,
+			rawOwner: "  assigned-owner  ",
+			deviceOwner: "answered-user",
+		},
+		{
+			flag: "transfer",
+			position: 1,
+			rawOwner: "  assigned-owner  ",
+			deviceOwner: "assigned-owner",
+		},
+		{
+			flag: "keep",
+			position: 1,
+			rawOwner: "  assigned-owner  ",
+			deviceOwner: "answered-user",
+		},
+		{ flag: "transfer", position: 1, rawOwner: "", deviceOwner: "" },
+		{ flag: "keep", position: 1, rawOwner: "", deviceOwner: "answered-user" },
 	])(
-		"preserves native owner spelling and row order with flag $flag and position $position",
-		async ({ flag, position, deviceOwner }) => {
+		"preserves native owner '$rawOwner' with flag $flag and position $position",
+		async ({ flag, position, rawOwner, deviceOwner }) => {
 			const store = makeStore();
+			// A submitted empty owner clears the device value and falls back to
+			// the submitting worker at HQ. An omitted owner keeps the old team.
+			const prior = "earlier-team";
+			const seed = makeStore(PROJECT_A, ACTOR, prior);
 			const caseIds = [SESSION_CASE_ID, SECOND_SESSION_CASE_ID];
-			for (const id of caseIds) await seedPatient(store, id, id, {});
+			for (const id of caseIds) await seedPatient(seed, id, id, {});
 			const cases = await store.readDeviceCaseDatabase({
 				appId: APP_ID,
-				restoreScope: { ownerIds: [ACTOR] },
+				restoreScope: { ownerIds: [ACTOR, prior] },
 			});
-			const rawOwner = "  assigned-owner  ";
 			const update = envOp(
 				operation({
 					action: "update",
@@ -2107,7 +2127,7 @@ describe("ordered selected-case batches", () => {
 				operations: {
 					...rootProgram([update], { formFields: [[FLAG_FIELD, flag]] }),
 					sessionCaseIds: caseIds,
-					openingReads: { cases, currentOwnerIds: [ACTOR] },
+					openingReads: { cases, currentOwnerIds: [ACTOR, prior] },
 				},
 			});
 			expect(result.caseDatabasePatch?.rows).toHaveLength(2);
@@ -2115,7 +2135,7 @@ describe("ordered selected-case batches", () => {
 				expect(row.owner_id).toBe(deviceOwner);
 				expect(row.properties.userid).toBe(deviceOwner);
 				expect(await patientRow(store, row.case_id)).toMatchObject({
-					owner_id: flag === "transfer" ? rawOwner : ACTOR,
+					owner_id: flag === "transfer" ? rawOwner || ACTOR : prior,
 					properties: { userid: "answered-user" },
 				});
 			}

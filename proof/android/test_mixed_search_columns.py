@@ -83,6 +83,21 @@ def _missing_prompt(walk, step):
 
 
 @pytest.mark.reader("android")
+def test_android_cannot_read_the_answer_when_automatic_search_is_hidden(
+    android_documents, hq, editor_driver, android_evidence,
+):
+    document = android_documents["hq-search"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        mixed.hide_search(project, mixed.save_status(project, editor_driver))
+        with project.released(services.formplayer(), database=mixed.database(document), label="hidden") as release:
+            archive = observe.release_archive(release)
+            mixed.check_suite(archive)
+            walk, local = _visit(release, archive, "hidden", android_evidence)
+            assert local["session"]["command"] == mixed.LOCAL_COMMAND
+            _missing_prompt(walk, local)
+
+
+@pytest.mark.reader("android")
 def test_android_loads_numeric_results_and_stops_only_when_a_row_reads_the_answer(
     android_documents, hq, editor_driver, android_evidence,
 ):

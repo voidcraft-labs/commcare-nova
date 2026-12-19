@@ -795,6 +795,37 @@ def _retained_variant_sources(root, row, monkeypatch):
     return base, variant
 
 
+@pytest.mark.parametrize("name, entry, standing, keys", [
+    ("finished-after-a-time-finer-than-a-millisecond", parity.FORM_ORDERING, HELD,
+     ["xpath-expr:XPathCmpExpr", "xpath-token:GT"]),
+    ("time-ordered-comparison", parity.CLOCK_ORDERING, REFUSED, ["xpath-expr:XPathCmpExpr"]),
+])
+def test_ordering_parity_keeps_timestamp_text_and_refuses_a_clock(monkeypatch, name, entry, standing, keys):
+    """A colon inside a timestamp must not turn the timestamp into a time-of-day refusal."""
+    root = Path(__file__).resolve().parents[1]
+    row = next(row for row in json.loads((root / "matrix/variants.json").read_text())
+               if row["id"] == f"hq-expressions/{name}")
+    assert row["entry"] == entry
+    base, variant = _retained_variant_sources(root, row, monkeypatch)
+    uses, differences = parity.variant_differences(base, variant, [], [entry])
+    assert [point.use.key for point in uses] == keys
+    assert _whats(differences) == ["unclaimed"] * len(keys)
+    assert all(point.use.at.element.get("nodeset") == "/data/language" and point.standing == standing
+               for point in uses)
+    claims = [parity.Record(point.use.artifact, point.use.where, point.use.key, entry,
+                            "held" if standing == HELD else "fix-in-hq") for point in uses]
+    assert parity.variant_differences(base, variant, claims, [entry])[1] == []
+    assert parity.added_uses(variant, copy.deepcopy(variant), entries=[entry]) == []
+
+    # A path with no bind or instance node gives the independent check no evidence.
+    filename = variant["modules"][0]["forms"][0]["unique_id"] + ".xml"
+    xml = etree.fromstring(variant["_attachments"][filename].encode())
+    [bind] = xml.xpath("//*[local-name()='bind'][@nodeset='/data/language']")
+    bind.set("calculate", "if(/data/absent > '2020-01-01T10:00:00.1234', 'later', 'not later')")
+    variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
+    assert parity.variant_differences(base, variant, [], [entry])[0] == []
+
+
 def _opening_date_variant(monkeypatch):
     root = Path(__file__).resolve().parents[1]
     variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"

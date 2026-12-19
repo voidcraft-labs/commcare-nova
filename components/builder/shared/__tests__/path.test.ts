@@ -11,10 +11,12 @@ import type { CaseType, LookupColumnId, LookupTableId } from "@/lib/domain";
 import {
 	ANY_TYPE,
 	arith,
+	checkExpression,
 	coalesce,
 	concat,
 	dateAdd,
 	double,
+	type Expression,
 	eq,
 	ifExpr,
 	literal,
@@ -404,7 +406,7 @@ describe("focused expression constraints mirror inline branch rules", () => {
 		expect(at("if", "cond")?.node.family).toBe("predicate");
 	});
 
-	it("keeps printed choices editable through joined text and string conversions only on the output path", () => {
+	it("keeps printed choices editable through text conversions, including inside a column's test", () => {
 		const score = term(prop("patient", "score"));
 		const comparison = eq(score, literal(1));
 		const text = term(literal("Found"));
@@ -425,16 +427,117 @@ describe("focused expression constraints mirror inline branch rules", () => {
 			locateRuleNode(printed, [...path, "cond", "right"], column)?.constraint
 				.accepts,
 		).toEqual(new Set(["int", "decimal", ANY_TYPE]));
-		const tested = concat(text, {
-			kind: "call",
-			fn: "string",
-			args: [ifExpr(comparison, term(literal(1)), term(literal(0)))],
+		const guard = ifExpr(eq(printed, text), printed, text);
+		expect(
+			locateRuleNode(guard, ["if", "cond", "left", ...path, "then"], column)
+				?.node,
+		).toEqual({
+			family: "predicate",
+			value: comparison,
 		});
-		const guard = ifExpr(eq(tested, text), printed, text);
 		expect(
 			locateRuleNode(guard, ["if", "cond", "left", ...path, "else"], column)
-				?.constraint.accepts,
+				?.constraint,
+		).toEqual({ accepts: "any", columnOutput: true });
+		expect(
+			locateRuleNode(guard, ["if", "cond", "right"], column)?.constraint
+				.columnOutput,
+		).toBeUndefined();
+	});
+
+	it("opens numeric conversions in a column test without widening the comparison or whole-number division", () => {
+		const score = term(prop("patient", "score"));
+		const test = eq(score, literal(1));
+		const mixed = ifExpr(test, term(literal("02")), term(literal(2)));
+		const calculation = arith(
+			"+",
+			{ kind: "negate", value: double(mixed) },
+			{
+				kind: "call",
+				fn: "round",
+				args: [mixed],
+			},
+		);
+		const root = ifExpr(eq(calculation, literal(1)), mixed, score);
+		expect(checkExpression(root, column.expressionContext).errors).toEqual([]);
+		const at = (...path: (string | number)[]) =>
+			locateRuleNode(root, ["if", "cond", ...path], column);
+		for (const side of [
+			["left", "left"],
+			["left", "left", "negate", "value"],
+			["left", "right"],
+			["left", "right", "call", "args", 0],
+			["left", "right", "call", "args", 0, "if", "then"],
+		])
+			expect(at(...side)?.constraint).toEqual({
+				accepts: "any",
+				columnOutput: true,
+				numericSeed: true,
+			});
+		// The source of an explicit text-to-number conversion still starts
+		// as text, even when the result is negated.
+		expect(at("left", "left", "negate", "value", "value")?.constraint).toEqual({
+			accepts: "any",
+			columnOutput: true,
+		});
+		expect(at("right")?.constraint.accepts).not.toBe("any");
+		expect(
+			at("left", "right", "call", "args", 0, "if", "cond", "right")?.constraint
+				.accepts,
 		).toEqual(new Set(["int", "decimal", ANY_TYPE]));
+		const quotient = arith("quotient", term(literal(4)), term(literal(2)));
+		expect(
+			locateRuleNode(quotient, ["left"], column)?.constraint.accepts,
+		).toEqual(new Set(["int", "decimal"]));
+		const filter = eq(calculation, literal(1));
+		expect(
+			locateRuleNode(
+				filter,
+				["left", "right", "call", "args", 0],
+				NAVIGATION_CONTEXT,
+			)?.constraint.columnOutput,
+		).toBeUndefined();
+	});
+
+	it("passes a column result through cond answers but keeps a Search collection whole", () => {
+		const score = term(prop("patient", "score"));
+		const test = eq(score, literal(1));
+		const call: Expression = {
+			kind: "call",
+			fn: "cond",
+			args: [test, test, score],
+		};
+		expect(locateRuleNode(call, ["call", "args", 0], column)?.node.family).toBe(
+			"predicate",
+		);
+		expect(locateRuleNode(call, ["call", "args", 1], column)?.node.family).toBe(
+			"predicate",
+		);
+		expect(
+			locateRuleNode(call, ["call", "args", 2], column)?.constraint
+				.columnOutput,
+		).toBe(true);
+		const tested = ifExpr(eq(call, score), score, score);
+		expect(
+			locateRuleNode(tested, ["if", "cond", "left", "call", "args", 2], column)
+				?.constraint.columnOutput,
+		).toBeUndefined();
+		const sequence: Expression = {
+			kind: "project",
+			of: { kind: "cases", source: "search-results", where: [] },
+			value: prop("patient", "score"),
+		};
+		for (const fn of ["min", "max"] as const) {
+			const argument = (arg: Expression) =>
+				locateRuleNode(
+					{ kind: "call", fn, args: [arg] },
+					["call", "args", 0],
+					column,
+				);
+			expect(argument(sequence)?.node.value).toBe(sequence);
+			expect(argument(sequence)?.constraint.columnOutput).toBeUndefined();
+			expect(argument(score)?.constraint.columnOutput).toBe(true);
+		}
 	});
 
 	it("narrows date-add's starting value to the parent's exact temporal type", () => {

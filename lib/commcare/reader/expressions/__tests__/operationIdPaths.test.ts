@@ -12,7 +12,7 @@
  * Nova's print reads (the relocation `default-reads-current`,
  * `readExpression.ts::relocatedOperationIds`), and where Nova cannot hold
  * the read, refused under the same entry the `current()` spelling is: a
- * runtime target that reads a create's id, a change at the root that reads
+ * lookup for an ID unavailable in the restore, a change at the root that reads
  * the case a repeat's create makes, and one in another repeat. Each of those
  * is one finding, and a slot the checker refuses is left out of the document
  * the block's other slots are printed over (`index.ts::readExpressions`), so
@@ -855,14 +855,44 @@ describe("a create's id read by the create block's absolute path", () => {
 			).toEqual(idPlus);
 		});
 
+	it("refuses a case lookup by a fresh UUID even after the create", async () => {
+		const doc = docOf("targetExpr");
+		expect(gateCodes(doc)).toContain("CASE_OPERATION_TARGET_INVALID");
+		const id = "current()/../../../mk/case/@case_id";
+		for (const result of [
+			await readBack(doc),
+			await readBack(doc, absolute(id, ROOT_CREATE)),
+			await readBack(doc, {
+				xml: (xml) =>
+					replaceOnce(xml, `concat(${id}, &apos;x&apos;)`, ROOT_CREATE),
+			}),
+		]) {
+			expect(result.defects).toEqual([]);
+			expect(result.kind).toBe("account");
+			if (result.kind === "account")
+				expect(result.findings.map(({ code }) => code)).toEqual([
+					"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+				]);
+		}
+	});
+
+	it("keeps a case lookup with the same suffix on a worker's answer", async () => {
+		const doc = docOf("targetExpr");
+		const result = await readBack(
+			doc,
+			absolute("current()/../../../mk/case/@case_id", "/data/note"),
+		);
+		expect(result.defects).toEqual([]);
+		const update = operationsOf(result).find((one) => one.id === "again");
+		expect(update).toMatchObject({
+			target: {
+				kind: "expression",
+				expr: { kind: "concat", parts: [answer, term(literal("x"))] },
+			},
+		});
+	});
+
 	const refused = [
-		[
-			"a runtime target that reads a create's id",
-			"targetExpr",
-			"CASE_OPERATION_TARGET_INVALID",
-			"current()/../../../mk/case/@case_id",
-			ROOT_CREATE,
-		],
 		[
 			"a change at the root that reads the case a repeat's create makes",
 			"rootFromRepeat",

@@ -980,11 +980,13 @@ export function compileRestoredCaseLeaf(
 	leaf: Extract<Term, { kind: "restored-property" }>,
 	id: AliasableExpression<unknown>,
 	ctx: TermCompileContext,
+	caseType?: string,
 ) {
 	return restoredCaseValue(
 		ctx,
 		eb.cast<string>(id, "text"),
 		compileCaseInstanceLeaf(leaf, ctx, CHOSEN_CASE_ALIAS, "casedb"),
+		caseType,
 	);
 }
 

@@ -23,6 +23,7 @@ import { literalInstantMicros } from "@/lib/domain/expression/instantOperand";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
+import { androidNeedsEarlierSearchAnswers } from "@/lib/domain/expression/searchAnswerReads";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import {
@@ -150,9 +151,9 @@ const PRESENCE_CLAIMS = defineClaims("search.rows.presence", {
 	presence: take(`${S}clause-chosen-at-runtime-by-input-presence`, ROW_VALUE),
 });
 
-/** The surface use a row's presence test makes (`surfaceUses.ts::csqlUses`), which the row's
- *  value holds, not its key. */
-const PRESENCE_USE = "csql-key:_xpath_query";
+/** The request key is stored at `property`. An input presence test
+ * (`surfaceUses.ts::csqlUses`) is a separate use inside `defaultValue`. */
+const QUERY_KEY = "csql-key:_xpath_query";
 
 /** A held row's comparison HQ's search runs by its own conversion of the value, which Nova's own
  *  rules would type otherwise (`csqlRead.ts::holdsHqConvertedComparison`): a part of the row's
@@ -721,7 +722,9 @@ export function filterConditionsOfAFieldAreItsOwn(
 						(one) => one.uuid === first.uuid,
 					);
 					if (input?.kind !== "advanced") return;
-					const own = topLevel(effectiveFilterForEmission(input.predicate));
+					const own = topLevel(
+						effectiveFilterForEmission(input.predicate, "case-search"),
+					);
 					const [lead, ...others] = [
 						...own.slice(0, at),
 						clause,
@@ -780,7 +783,7 @@ export function fieldConditionsOfAnotherFieldAreItsOwn(
 		for (const field of config.searchInputs) {
 			if (field.kind !== "advanced") continue;
 			for (const clause of topLevel(
-				effectiveFilterForEmission(field.predicate),
+				effectiveFilterForEmission(field.predicate, "case-search"),
 			)) {
 				const reads = inputReads(clause);
 				const first = config.searchInputs.find((input) =>
@@ -843,7 +846,7 @@ export function fieldConditionsOverOtherFieldsAreTheFilters(
 		for (const field of config.searchInputs) {
 			if (field.kind !== "advanced") continue;
 			for (const clause of topLevel(
-				effectiveFilterForEmission(field.predicate),
+				effectiveFilterForEmission(field.predicate, "case-search"),
 			)) {
 				const reads = inputReads(clause);
 				const first = config.searchInputs.find((input) =>
@@ -901,7 +904,7 @@ export function fieldConditionsReadingNoFieldAreTheFilters(
 		for (const field of config.searchInputs) {
 			if (field.kind !== "advanced") continue;
 			for (const clause of topLevel(
-				effectiveFilterForEmission(field.predicate),
+				effectiveFilterForEmission(field.predicate, "case-search"),
 			)) {
 				if (
 					inputReads(clause).length > 0 ||
@@ -959,7 +962,9 @@ export function fieldConditionsReadingNoFieldAreTheSearchs(
 			let search = searchConditionOf(list);
 			for (const input of list.searchInputs) {
 				if (input.kind !== "advanced") continue;
-				const own = topLevel(effectiveFilterForEmission(input.predicate));
+				const own = topLevel(
+					effectiveFilterForEmission(input.predicate, "case-search"),
+				);
 				const wide = own.filter((clause) => !readsSearchField(clause));
 				if (wide.length === 0) continue;
 				for (const clause of wide) search = joinedFilter(search, clause);
@@ -1814,7 +1819,7 @@ function claimRowUses(
 	const detail = { name: "_xpath_query" };
 	const first = new Set<string>();
 	for (const use of uses) {
-		if (use.key === PRESENCE_USE) {
+		if (use.key === QUERY_KEY) {
 			row.takePart("defaultValue", "presence", PRESENCE_CLAIMS.presence);
 			continue;
 		}
@@ -2025,18 +2030,21 @@ export function classifySearchRows(
 			// under where that is another of its own (an operator, a function).
 			if ("claim" in read) {
 				claimed.add(read.claim.key);
-				for (const key of new Set([
-					"schema:DefaultCaseSearchProperty.defaultValue",
-					read.claim.key,
-				]))
-					claimRowKey(
-						ctx,
-						site,
-						read.claim.entryId,
+				const { entryId, key, detail } = read.claim;
+				claimRowKey(ctx, site, entryId, ROW_VALUE, place, detail);
+				// The request key already holds the row's structural claim.
+				// Record a refusal of that key beside it, on the exact row
+				// whose condition cannot supply the request.
+				if (key === QUERY_KEY)
+					ctx.accounting.claimEntryClass(
+						{ json: row.cursor, key: "property" },
+						entryId,
 						key,
 						place,
-						read.claim.detail,
+						detail,
 					);
+				else if (key !== ROW_VALUE)
+					claimRowKey(ctx, site, entryId, key, place, detail);
 			} else
 				ctx.accounting.circumstance("unrecognized", place, {
 					name: "schema:DefaultCaseSearchProperty.defaultValue",
@@ -2058,6 +2066,17 @@ export function classifySearchRows(
 			if (classes.has(part as SearchRowRuntimeClass))
 				row.cursor.takePart("defaultValue", part, claim);
 		const rowContext = contexts({ slot: "case_search_filter" });
+		if (
+			read.conjuncts.some((one) =>
+				androidNeedsEarlierSearchAnswers(one, rowContext),
+			)
+		)
+			ctx.accounting.claimEntry(
+				site,
+				EXPRESSION_CLAIMS.earlierSearchAnswers.entry,
+				ROW_VALUE,
+				place,
+			);
 		if (read.conjuncts.some((one) => readsWebOnlyCaseProperty(one, rowContext)))
 			ctx.accounting.claimEntry(
 				site,

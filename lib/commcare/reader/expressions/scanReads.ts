@@ -897,10 +897,10 @@ function readsScanner(
 					? undefined
 					: reachable.find(([, hops]) => sameJson(hops, ownWalk))?.[0]);
 			if (caseType === undefined) {
-				// A query of every case, which Nova writes for a property one
-				// case type alone declares: the slot's own case type, where
-				// no read types the property. A case read by its id is one
-				// case of any type, which this names nothing of.
+				// A question can read a literal child across the entire
+				// restore. The menu's case type proves nothing about that
+				// child. Keep the slot fallback for record expressions.
+				if (formQuery) continue;
 				const fallback = rowType ?? moduleType;
 				if (
 					read === undefined ||

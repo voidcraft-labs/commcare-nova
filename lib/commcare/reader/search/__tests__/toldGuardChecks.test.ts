@@ -43,13 +43,14 @@ import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import { closedCodes, readLists } from "../../caseList/__tests__/listReading";
 import * as expressions from "../../expressions";
 import { readHqApp } from "../../index";
+import { sameXPathText } from "../../syntaxCompare";
 import type { ReadRewrite } from "../../types";
 
 type JsonObject = Record<string, unknown>;
 
 const PROMPTS = localizationWireFixture("prompts");
-const OUTSIDE =
-	"case-search/required-or-validation-test-outside-what-nova-types";
+const BAD_ARITY =
+	"expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant";
 const GUARD = {
 	en: "This search can't use both single and double quotation marks. Remove one kind and try again",
 	es: "Quite las comillas.",
@@ -246,12 +247,21 @@ describe.each([
 			]);
 		});
 
-		it("still identifies an unsupported call in the field's own rule", async () => {
-			expect(
-				await findingsOf(
-					checked(body(project), at, "join(' ', 'a', 'b') = 'a b'", OWN),
-				),
-			).toEqual([[OUTSIDE, name, "call:join"]]);
+		it("keeps Core's join and its message in the field's own rule", async () => {
+			const test = "join(' ', 'a', 'b') = 'a b'";
+			const { doc } = await readsBack(
+				checked(body(project), at, test, OWN),
+				name,
+			);
+			expect(inputNamed(doc, name)).toMatchObject({
+				validation: {
+					rule: { kind: "eq", left: { kind: "call", fn: "join" } },
+					message: OWN.en,
+				},
+			});
+			expect(promptsOf(published(doc))[at]?.validations).toEqual([
+				{ test, text: OWN },
+			]);
 		});
 
 		it("holds a check Nova types whole, with its whole message, and publishes it as stored", async () => {
@@ -344,9 +354,9 @@ it("reports a lost query row once the complete Search check binds", async () => 
 		],
 	]);
 	// A refusal that still stands at this Search already accounts for it.
-	expect(
-		await findingsOf(stored("join(' ', 'a', 'b') = 'a b'", [none, village])),
-	).toEqual([[OUTSIDE, "phone", "call:join"]]);
+	expect(await findingsOf(stored("join() = ''", [none, village]))).toEqual([
+		[BAD_ARITY, "phone", "parse:arity"],
+	]);
 });
 
 it("visits provisional rewrites once and keeps replacements at the same pointers", async () => {
@@ -498,10 +508,10 @@ it("keeps each custom Search check while binding their prefixes in a bounded num
 				// with an unsupported one. Its finding belongs to that field
 				// alone, even when its neighbors bind on different passes.
 				const bad = fields[2];
-				const test = `join(' ', 'a', 'b') = 'a b' and ${quoteGuard(bad.name)}`;
+				const test = `join() = '' and ${quoteGuard(bad.name)}`;
 				expect(
 					await findingsOf(checked(stored, 3, test, { en: bad.message })),
-				).toEqual([[OUTSIDE, bad.name, "call:join"]]);
+				).toEqual([[BAD_ARITY, bad.name, "parse:arity"]]);
 			}
 			return passes;
 		} finally {
@@ -559,10 +569,27 @@ describe("a check naming a guard sentence on a field Nova guards", () => {
 		},
 	);
 
-	it("reports one refusal if both readings fail", async () => {
+	it("keeps a join under its own message and publishes the guard once", async () => {
 		const test = `join(' ', 'a', 'b') = 'a b' and ${quoteGuard(name)}`;
+		const { doc } = await readsBack(
+			checked(body(false), at, test, joined),
+			name,
+		);
+		expect(inputNamed(doc, name)).toMatchObject({
+			validation: {
+				rule: { kind: "eq", left: { kind: "call", fn: "join" } },
+				message: OWN.en,
+			},
+		});
+		expect(promptsOf(published(doc))[at]?.validations).toEqual([
+			{ test, text: joined },
+		]);
+	});
+
+	it("reports one refusal if both readings fail", async () => {
+		const test = `join() = '' and ${quoteGuard(name)}`;
 		expect(await findingsOf(checked(body(false), at, test, joined))).toEqual([
-			[OUTSIDE, name, "call:join"],
+			[BAD_ARITY, name, "parse:arity"],
 		]);
 	});
 
@@ -699,6 +726,177 @@ it("drops each generated check when Search no longer quotes or converts the answ
 				: { test: digits(name), text: { en: message } },
 		]);
 	}
+});
+
+it.each([
+	"string-length('a') and true()",
+	"if(string-length('a'), true(), false())",
+	"join('', '0', '2') + 1 = 3",
+	"-join('', '0', '2') = -2",
+])(
+	"uses Core's scalar conversions within a Search assertion in %s",
+	async (test) => {
+		const { doc } = await readsBack(
+			checked(body(false), 1, test, OWN),
+			"phone",
+		);
+		expect(inputNamed(doc, "phone")).toMatchObject({
+			validation: { message: OWN.en },
+		});
+	},
+);
+
+it("keeps an inactive inline answer in the request after placing the row and publishing", async () => {
+	const source = exportedBody(
+		patients([plainColumn(uuid(1), "case_name", "Name")], {
+			searchInputs: [
+				simpleSearchInputDef(uuid(2), "village", "Village", "text", "village"),
+			],
+			search: {},
+		}),
+	);
+	const config = (app: JsonObject) =>
+		(app.modules as JsonObject[])[0].search_config as JsonObject;
+	const value = `if(false() and count(instance('search-input:results:inline')/input/field) > 0, "village = 'missing'", "village != 'missing'")`;
+	const row = { property: "_xpath_query", defaultValue: value };
+	config(source).default_properties = [row];
+	const { doc } = await readsBack(source, "village");
+	const condition =
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchCondition;
+	expect(condition).toMatchObject({
+		kind: "if",
+		cond: {
+			kind: "and",
+			clauses: [
+				{ kind: "match-none" },
+				{
+					left: {
+						via: {
+							term: {
+								kind: "search-field-nodes",
+								unavailable: { inline: "inline" },
+							},
+						},
+					},
+				},
+			],
+		},
+	});
+	const rows = config(published(doc)).default_properties as JsonObject[];
+	expect(rows).toHaveLength(1);
+	expect(rows[0].property).toBe("_xpath_query");
+	expect(sameXPathText(String(rows[0].defaultValue), value)).toBe(true);
+	// Only the second row tries to read an answer that this route lacks.
+	config(source).default_properties = [
+		row,
+		{ ...row, defaultValue: value.replace("false()", "true()") },
+	];
+	const stopped = readHqApp(await inputFor(source), { claims: "full" });
+	const code = "case-search/xpath-query-condition-nova-s-checker-refuses";
+	expect(stopped.defects).toEqual([]);
+	if (stopped.kind !== "account")
+		throw new Error("The active query must stop.");
+	expect(stopped.findings).toMatchObject([
+		{ code, standing: "fix-in-hq", detail: { name: "_xpath_query" } },
+	]);
+	expect(
+		[...stopped.claims.records()].filter(
+			(record) => record.entry === code && record.key !== null,
+		),
+	).toEqual([
+		{
+			artifact: "app.json",
+			where: "/modules/0/search_config/default_properties/1/property",
+			key: "csql-key:_xpath_query",
+			entry: code,
+			standing: "fix-in-hq",
+		},
+	]);
+});
+
+it("retains a disabled check on an old inline Search but stops if it becomes reachable", async () => {
+	const stale =
+		"count(instance('search-input:results:inline')/input/field) > 0";
+	const test = `if(false(), ${stale}, true())`;
+	const { doc } = await readsBack(checked(body(false), 1, test, OWN), "phone");
+	const phone = inputNamed(doc, "phone");
+	const rule =
+		phone && "validation" in phone ? phone.validation?.rule : undefined;
+	if (rule?.kind !== "if")
+		throw new Error("Missing condition on the phone check");
+	expect(rule.then).toMatchObject({
+		kind: "gt",
+		left: {
+			kind: "count",
+			via: {
+				kind: "term",
+				term: {
+					kind: "search-field-nodes",
+					unavailable: { inline: "inline" },
+				},
+			},
+		},
+	});
+	const source = published(doc);
+	expect(promptsOf(source)[1].validations).toEqual([{ test, text: OWN }]);
+	for (const guard of ["true()", `count(${field("phone")}) > 0`]) {
+		expect(
+			await findingsOf(
+				checked(body(false), 1, test.replace("false()", guard), OWN),
+			),
+		).toEqual([
+			[
+				"case-search/required-or-validation-test-outside-what-nova-types",
+				"phone",
+				"search-answer-unavailable:unavailable-search-instance",
+			],
+		]);
+	}
+});
+
+it.each(["'yes'", "join('', '0', '2')", `count(${field("phone")})`])(
+	"keeps a stop when the entire Search test %s cannot return a Boolean",
+	async (test) => {
+		expect(await findingsOf(checked(body(false), 1, test, OWN))).toEqual([
+			[BAD_ARITY, "phone", expect.stringContaining("record-position")],
+		]);
+	},
+);
+
+it.each([
+	["search-input", "field", { legacySearchInstance: true }],
+	["search-input:results", "*", { anyChild: true }],
+	["search-input:results", "field", {}],
+] as const)("checks answers through %s / %s", async (instance, step, flags) => {
+	const path = `instance('${instance}')/input/${step}[@name != 'district']`;
+	const test = `join(' ', ., 'district') = 'north district' and count(${path}) = 1`;
+	const { doc } = await readsBack(checked(body(false), 1, test, OWN), "phone");
+	expect(inputNamed(doc, "phone")).toMatchObject({
+		validation: {
+			rule: {
+				kind: "and",
+				clauses: [
+					{ kind: "eq", left: { kind: "call", fn: "join" } },
+					{
+						kind: "eq",
+						left: {
+							kind: "count",
+							via: {
+								kind: "filtered-nodes",
+								of: { term: { kind: "search-field-nodes", ...flags } },
+								where: [
+									{
+										kind: "neq",
+										left: { term: { detail: "search-field-name" } },
+									},
+								],
+							},
+						},
+					},
+				],
+			},
+		},
+	});
 });
 
 it("binds sibling counts in both checks by identity and follows a renamed Search field", async () => {

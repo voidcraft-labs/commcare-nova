@@ -121,6 +121,7 @@ from proof.rules import (  # noqa: E402
     repeat_row_count_without_a_repeat,
     required_condition,
     runtime_url_app_id,
+    search_assertion_literal,
     search_check_grouping,
     search_check_true_before_guard,
     select_string_type,
@@ -171,6 +172,7 @@ RULES: tuple[SpellingRule, ...] = (
     form_filter_blank.RULE,
     # A Search field's check, in HQ's app document and in the suite it builds: its grouping first, so a true()
     # ahead of a grouped guard is read once the group is.
+    search_assertion_literal.RULE,
     search_check_grouping.RULE,
     search_check_true_before_guard.RULE,
     # A suite's expressions: a three-argument cond read as its if, then each written as Core's lexer reads it.

@@ -6,14 +6,16 @@ import {
 	moduleHasCaseListMenuItem,
 	moduleSearchWorkflow,
 	projectSearchOf,
+	type Uuid,
 } from "@/lib/domain";
+import { documentAnswer } from "@/lib/domain/answers";
 import { effectiveDataType } from "@/lib/domain/casePropertyTypes";
+import { casePropertyIn } from "@/lib/domain/caseTypes";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	caseListSessionDatums,
 	entrySessionDatums,
 	formLinkProjectionContext,
-	moduleIndexOf,
 } from "../../formLinkProjection";
 import { emittedModuleKind } from "../../moduleKind";
 import type { SessionDatum } from "../../session";
@@ -23,15 +25,18 @@ import {
 	ownInlineResultProperty,
 } from "./inlineResultProperty";
 
-export function inlineResultPropertyColumnSupported(
+/** A bare property can stand in for the qualified read only for text.
+ * Other types need the Results projection to retain the node's spelling. */
+export function inlineResultPropertyReading(
 	doc: BlueprintDoc,
 	module: Module,
 	column: Extract<Column, { kind: "calculated" }>,
-): boolean {
+): "text" | "projection" | undefined {
 	const config = module.caseListConfig;
 	const property = ownInlineResultProperty(column, module.caseType);
 	if (
 		config === undefined ||
+		module.caseType === undefined ||
 		property === undefined ||
 		!moduleFormsReadSearch(module) ||
 		moduleSearchWorkflow(module) !== "searchFirst" ||
@@ -44,7 +49,6 @@ export function inlineResultPropertyColumnSupported(
 		column.notOnList ||
 		column.visibleInList === false ||
 		column.visibleInDetail !== false ||
-		column.sort !== undefined ||
 		column.texts !== undefined ||
 		column.showAs !== undefined ||
 		column.rowField !== undefined ||
@@ -52,17 +56,15 @@ export function inlineResultPropertyColumnSupported(
 		column.searchResultDetail !== undefined ||
 		column.searchResultCalculation !== undefined
 	)
-		return false;
+		return;
 
-	return (
-		effectiveCaseTypes(doc)
-			.find((kind) => kind.name === module.caseType)
-			?.properties.some(
-				(candidate) =>
-					candidate.name === property &&
-					effectiveDataType(candidate) === "text",
-			) ?? false
+	const declaration = casePropertyIn(
+		effectiveCaseTypes(doc),
+		module.caseType,
+		property,
 	);
+	if (declaration)
+		return effectiveDataType(declaration) === "text" ? "text" : "projection";
 }
 
 /** A detail can belong to an entry in another menu. Use the actual projected
@@ -74,39 +76,59 @@ export function inlineResultPropertyPlacementsSupported(
 	module: Module,
 ): boolean {
 	if (emittedModuleKind(doc, module.uuid) !== "basic") return false;
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-	const index = moduleIndexOf(ctx, module.uuid);
-	const detail = `m${index}_case_short`;
-	let seen = false;
-	const valid = (datums: readonly SessionDatum[]) =>
-		datums.every((datum, at) => {
-			const referenced = [
-				datum.detailSelect,
-				datum.detailConfirm,
-				datum.detailPersistent,
-				datum.detailInline,
-			];
-			if (!referenced.includes(detail)) return true;
-			seen = true;
-			const previous = datums[at - 1];
-			return (
-				datum.caseType === module.caseType &&
-				ctx.selectionSourceModules.get(datum) === module.uuid &&
-				previous?.query?.storageInstance === DEFAULT_INLINE_RESULT_INSTANCE &&
-				ctx.queryNextDatums.get(previous) === datum
-			);
-		});
-	for (const moduleUuid of ctx.moduleOrder) {
-		const entry = doc.modules[moduleUuid];
-		if (entry === undefined) continue;
-		if (
-			moduleHasCaseListMenuItem(entry) &&
-			!valid(caseListSessionDatums(doc, ctx, moduleUuid))
-		)
-			return false;
-		for (const formUuid of ctx.formOrder[moduleUuid] ?? [])
-			if (!valid(entrySessionDatums(doc, ctx, moduleUuid, formUuid)))
-				return false;
-	}
-	return seen;
+	const placement = inlineDetailSources(doc).get(module.uuid);
+	return (
+		placement !== undefined &&
+		placement !== null &&
+		placement === module.caseType
+	);
 }
+
+/** Visit each physical entry once. A missing detail has no evidence,
+ * null means at least one entry opened it without its own query, or
+ * different entries supplied it with different case types. */
+const inlineDetailSources = documentAnswer(
+	"Case types supplied by all entries to each inline Search list",
+	(doc) => {
+		const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+		const owners = new Map<string, Uuid>();
+		for (const [uuid, position] of ctx.modulePositions)
+			owners.set(`m${position}_case_short`, uuid);
+		const sources = new Map<Uuid, string | null>();
+		function visit(datums: readonly SessionDatum[]) {
+			for (const [at, datum] of datums.entries()) {
+				const previous = datums[at - 1];
+				for (const detail of [
+					datum.detailSelect,
+					datum.detailConfirm,
+					datum.detailPersistent,
+					datum.detailInline,
+				]) {
+					const owner = detail && owners.get(detail);
+					if (!owner) continue;
+					const seen = sources.get(owner);
+					sources.set(
+						owner,
+						datum.caseType !== undefined &&
+							(seen === undefined || seen === datum.caseType) &&
+							ctx.selectionSourceModules.get(datum) === owner &&
+							previous?.query?.storageInstance ===
+								DEFAULT_INLINE_RESULT_INSTANCE &&
+							ctx.queryNextDatums.get(previous) === datum
+							? datum.caseType
+							: null,
+					);
+				}
+			}
+		}
+		for (const moduleUuid of ctx.moduleOrder) {
+			const entry = doc.modules[moduleUuid];
+			if (entry === undefined) continue;
+			if (moduleHasCaseListMenuItem(entry))
+				visit(caseListSessionDatums(doc, ctx, moduleUuid));
+			for (const formUuid of ctx.formOrder[moduleUuid] ?? [])
+				visit(entrySessionDatums(doc, ctx, moduleUuid, formUuid));
+		}
+		return sources;
+	},
+);

@@ -25,6 +25,7 @@ import {
 	type CaseOperation,
 	type CaseOperationLink,
 	linkRequiresTypeGuard,
+	savedLinkLookupType,
 } from "./forms";
 import { formRouteUuids, menuFormUuidsOf } from "./listedForms";
 import { moduleIsCaseFirst } from "./menuForms";
@@ -45,7 +46,7 @@ export function caseLinkUsesLookup(
 	link: CaseOperationLink,
 ): boolean {
 	return (
-		link.nativeIndex === "lookup" ||
+		savedLinkLookupType(link) !== undefined ||
 		(operation.action === "own" &&
 			linkRequiresTypeGuard(link) &&
 			formSelectsSeveralCases(doc, formUuid))
@@ -254,10 +255,10 @@ function sharedBindInput(value: ExpressionNode): boolean {
 	);
 }
 
-/** One required match protects every copy of that selector in the block,
- * whichever name the reader assigned the check to. A saved lookup always
- * tests its label. A guarded link can test an earlier type after a retype. */
-function lookupHasGuard(
+/** One required match protects every copy of that selector from a miss.
+ * For a stable ancestor route the check must also assert the type named
+ * by this link. A retype can make it differ from the opening selector. */
+function lookupHasMatchingGuard(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operation: CaseOperation,
@@ -270,6 +271,7 @@ function lookupHasGuard(
 	for (const [index, other] of (operation.links ?? []).entries()) {
 		if (
 			!linkRequiresTypeGuard(other) ||
+			other.targetType !== link.targetType ||
 			caseLinkUsesLookup(doc, formUuid, operation, other) ||
 			other.target?.kind !== "expression" ||
 			!sameCaseOperationTargetIdentity(target, other.target)
@@ -278,15 +280,18 @@ function lookupHasGuard(
 		opening ??= caseOperationExpressionSnapshotTypes(doc, formUuid).get(
 			operation.uuid,
 		)?.links;
-		if ((opening?.get(index) ?? other.targetType) === link.targetType)
+		if (
+			(opening?.get(index) ?? other.targetType) ===
+			(savedLinkLookupType(link) ?? link.targetType)
+		)
 			return true;
 	}
 	return false;
 }
 
-/** A guarded ID must resolve or the whole submission fails. A direct
- * formula or a worker lookup without a restored row can submit an empty ID. */
-export function caseLinkCanClear(
+/** A direct formula or a worker lookup can submit an empty ID. Even a
+ * lookup that cannot miss may deliver a case of a different type. */
+export function caseLinkCanMissTarget(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	operation: CaseOperation,
@@ -294,7 +299,7 @@ export function caseLinkCanClear(
 ): boolean {
 	if (link.target === null || link.target.kind === "worker-record") return true;
 	if (caseLinkUsesLookup(doc, formUuid, operation, link))
-		return !lookupHasGuard(doc, formUuid, operation, link);
+		return !lookupHasMatchingGuard(doc, formUuid, operation, link);
 	if (link.target.kind !== "expression" || !link.keepTargetId) return false;
 
 	function supply(output: Expression): IdSupply {

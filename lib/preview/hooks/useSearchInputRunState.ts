@@ -10,16 +10,14 @@ import {
 } from "react";
 import {
 	type Module,
-	ownRecordValue,
 	SEARCH_ADDRESS_PARTS,
 	type SearchInputDef,
 	searchAddressReceiverSources,
-	searchChoiceExpressions,
 	searchPromptStartingExpression,
 	type Uuid,
 } from "@/lib/domain";
-import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { PLATFORMS } from "@/lib/domain/platforms";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { PreviewDataRefusal, readPreviewScreen } from "../engine/dataRefusal";
 import {
 	awaitsPreviewIdentity,
@@ -52,6 +50,7 @@ import {
 	previewPlatformRules,
 } from "../platform";
 
+import { useEarlierSearchAnswers } from "./useEarlierSearchAnswers";
 import { useSearchOpeningCheck } from "./useSearchOpeningCheck";
 import {
 	type SearchRangeTarget,
@@ -129,71 +128,24 @@ const DEFAULT_RULES = previewPlatformRules(
 	effectivePreviewPlatform(PLATFORMS, undefined),
 );
 
-/** A Search press, Clear and the arrival of Results all rebuild the route's
- * answer map and form command. Only a queried choice reads earlier answers.
- * A named field reads its own value, while a collection reads the entire
- * record in order, including explicitly blank answers. */
 function useOpeningEnvironment(
 	scopeKey: string,
 	environment: PreviewSearchEnvironment,
 	inputs: readonly SearchInputDef[],
 	keepsAnswers: boolean,
+	config: Module["caseListConfig"],
 ) {
-	const { doc, earlierSearchAnswers, searchFormCommand } = environment;
-	const suppliers = useMemo(() => {
-		if (!keepsAnswers) return [];
-		const reads = new Map<Uuid, Set<Uuid> | "all">();
-		for (const field of inputs) {
-			if (!("options" in field) || field.options.kind !== "query") continue;
-			for (const expression of searchChoiceExpressions(field.options)) {
-				walkExpressionTerms(expression, (ref) => {
-					if (
-						(ref.kind !== "input" && ref.kind !== "search-field-nodes") ||
-						ref.supplier === undefined
-					)
-						return;
-					const fields = reads.get(ref.supplier);
-					if (fields === "all") return;
-					if (ref.kind === "search-field-nodes") {
-						// The whole collection already includes every named read.
-						reads.set(ref.supplier, "all");
-						return;
-					}
-					if (fields) fields.add(ref.searchInputUuid);
-					else reads.set(ref.supplier, new Set([ref.searchInputUuid]));
-				});
-			}
-		}
-		return Array.from(reads, ([supplier, fields]) => {
-			if (fields === "all") return { supplier, fields: undefined };
-			const source = doc.modules[supplier]?.caseListConfig;
-			const names = new Map(
-				source?.searchInputs.map((input) => [input.uuid, input.name] as const),
-			);
-			return { supplier, fields: Array.from(fields, (id) => names.get(id)) };
-		});
-	}, [doc, inputs, keepsAnswers]);
-	const choiceAnswers = useMemo(
-		() =>
-			JSON.stringify(
-				suppliers.map(({ supplier, fields }) => {
-					const answers = earlierSearchAnswers?.get(supplier);
-					if (!fields || !answers) return answers;
-					// A missing response has no instance. An empty response has
-					// no field path. A sibling alone can supply that path.
-					return [
-						Object.keys(answers).length > 0,
-						...fields.map((name) =>
-							name === undefined ? undefined : ownRecordValue(answers, name),
-						),
-					];
-				}),
-			),
-		[earlierSearchAnswers, suppliers],
+	const { doc, searchFormCommand } = environment;
+	const earlierSearchAnswers = useEarlierSearchAnswers(
+		environment,
+		inputs,
+		keepsAnswers,
+		searchConditionOf(config),
+		true,
 	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the route contributes the values above and the form's two identities.
 	return useMemo(
-		() => environment,
+		() => ({ ...environment, earlierSearchAnswers }),
 		[
 			scopeKey,
 			doc,
@@ -206,7 +158,7 @@ function useOpeningEnvironment(
 			environment.installationProfileUuid,
 			searchFormCommand?.module,
 			searchFormCommand?.form,
-			choiceAnswers,
+			earlierSearchAnswers,
 		],
 	);
 }
@@ -244,14 +196,17 @@ export function useSearchInputRunState(args: {
 	 * session still waiting for its worker, or for the lookup data those
 	 * reads read, is read not at all. */
 	const waitingForWorker = awaitsPreviewIdentity(args.session);
+	const menu =
+		args.projectedModule ??
+		args.environment.doc.modules[args.environment.moduleUuid];
 	const environment = useOpeningEnvironment(
 		args.scopeKey,
 		args.environment,
 		args.searchInputs,
 		args.session.keepsSearchAnswersAfterQuery !== false,
+		menu?.caseListConfig,
 	);
 	const { doc, moduleUuid } = environment;
-	const menu = args.projectedModule ?? doc.modules[moduleUuid];
 	const rules = args.rules ?? DEFAULT_RULES;
 	const drawnInputs = useMemo(
 		() => drawnSearchInputs(args.searchInputs, rules),

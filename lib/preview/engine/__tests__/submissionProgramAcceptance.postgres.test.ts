@@ -1837,6 +1837,34 @@ describe("engine → builder → executor acceptance", () => {
 						nativeIndex: "lookup",
 					},
 					{
+						identifier: "direct",
+						relationship: "child",
+						targetType: "",
+						target: { kind: "expression", expr: term(formField(note)) },
+						keepTargetId: true,
+					},
+					{
+						identifier: "labeled",
+						relationship: "child",
+						targetType: "clinic",
+						target: { kind: "expression", expr: term(formField(note)) },
+						nativeIndex: { lookupType: "patient" },
+					},
+					{
+						identifier: "wrong",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(note)) },
+						nativeIndex: { lookupType: "clinic" },
+					},
+					{
+						identifier: "unlabeled",
+						relationship: "child",
+						targetType: "",
+						target: { kind: "expression", expr: term(formField(note)) },
+						nativeIndex: { lookupType: "patient" },
+					},
+					{
 						identifier: "former",
 						relationship: "extension",
 						targetType: "",
@@ -1899,7 +1927,14 @@ describe("engine → builder → executor acceptance", () => {
 			.set({ case_type: " patient " })
 			.where("case_id", "=", SECOND_SESSION_CASE)
 			.execute();
-		const before = ["alternate", "clinic", "former", "prior", "untouched"];
+		const before = [
+			"alternate",
+			"clinic",
+			"former",
+			"prior",
+			"untouched",
+			"wrong",
+		];
 		await db
 			.insertInto("case_indices")
 			.values(
@@ -1935,10 +1970,16 @@ describe("engine → builder → executor acceptance", () => {
 			undefined,
 			opening,
 		);
-		const expected = ["contact", "untouched"].map((identifier) => ({
+		const expected = [
+			["contact", "patient"],
+			["direct", ""],
+			["labeled", "clinic"],
+			["unlabeled", ""],
+			["untouched", "patient"],
+		].map(([identifier, target_case_type]) => ({
 			identifier,
 			ancestor_id: SECOND_SESSION_CASE,
-			target_case_type: "patient",
+			target_case_type,
 		}));
 		expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
 			op_status: "checked",
@@ -4162,6 +4203,67 @@ describe("engine → builder → executor acceptance", () => {
 				},
 			});
 			expect(saved).toEqual({ branch, equals_one });
+		},
+	);
+
+	it.each([
+		["int", "1", "yes", "no", "01", "yes"],
+		["decimal", "1.0000000000005", "yes", "no", "01 2", "no"],
+		["decimal", "1.000000000002", "no", "yes", "2", "no"],
+	] as const)(
+		"submits an imported %s comparison with quoted numbers for %s",
+		async (kind, answer, equal, different, choices, oneCode) => {
+			const amount = term({ ...formField(U("amount")), spelling: "relative" });
+			const code = term({ ...formField(U("code")), spelling: "relative" });
+			const codes = term({ ...formField(U("codes")), spelling: "relative" });
+			const flag = (test: ReturnType<typeof eq | typeof neq | typeof gt>) =>
+				ifExpr(
+					{ ...test, heldCoreComparison: true },
+					term(literal("yes")),
+					term(literal("no")),
+				);
+			const saved = await submitRelativeComparisons({
+				fields: [
+					f({ kind, id: "amount" }),
+					f({ kind: "text", id: "code" }),
+					f({
+						id: "codes",
+						kind: "multi_select",
+						optionsSource: {
+							kind: "inline",
+							options: ["01", "2"].map((value) => ({
+								uuid: OPT(value),
+								value,
+								label: value,
+							})),
+						},
+					}),
+				],
+				answers: {
+					"/data/amount": answer,
+					"/data/code": "01",
+					"/data/codes": choices,
+				},
+				history: "absent",
+				values: {
+					leading_zero: flag(eq(amount, literal("01"))),
+					decimal_text: flag(neq(literal("1.0"), amount)),
+					other_answer: flag(eq(code, amount)),
+					ordered: flag(gt(literal("10"), amount)),
+					invalid_number: flag(gt(amount, literal("unknown"))),
+					joined_codes: flag(eq(codes, literal(1))),
+					before_day: flag(gt(literal(200000), now())),
+				},
+			});
+			expect(saved).toEqual({
+				leading_zero: equal,
+				decimal_text: different,
+				other_answer: equal,
+				ordered: "yes",
+				invalid_number: "no",
+				joined_codes: oneCode,
+				before_day: "yes",
+			});
 		},
 	);
 

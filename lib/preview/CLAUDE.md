@@ -543,6 +543,11 @@ checks the current answer-only guards even when a browser sent an older
 request without those guards. An authored check that needs the worker
 can still leave an independent generated condition for the server to
 check. On the device the first failed check ends that field's checks.
+The Results read receives only this menu’s answers. When rechecking a
+submission, it defers a check only if evaluation reaches a missing answer
+instance that an earlier Search supplies on this route. A condition that
+fails before reading the earlier answer still fails, as does an independent
+generated guard. On the device a reached missing instance remains an error.
 Each Search press takes a fresh snapshot of the submitted answers, even
 when the draft is unchanged. Android stays on Search only for the specific
 submission that found nothing. Ordinary rerenders retain that snapshot.
@@ -739,9 +744,10 @@ properties. Index lookups can be satisfied by Core's storage index without
 reading a child. A blank property never changes a stored row or creates a case.
 Web Apps starts with a fresh case tree on each Formplayer request, including
 submission. Android retains the tree while the form stays open. Worker
-protocol 15 keeps the blanks introduced in version 14, identified by
-restore position and property name, and distinguishes missing session
-choices from missing worker information.
+protocol 16 reports a Search calculation that passed the replay limit.
+It keeps the blanks introduced in version 14, identified by restore
+position and property name, and version 15's distinction between missing
+session choices and missing worker information.
 The engine supplies them again when a worker revision or a repeat rebuilds
 the world. Even when a warning falls back after an evaluation error, replay
 needs the case reads and random draws consumed before the error.
@@ -2159,6 +2165,18 @@ clock again on every visit. Preview and App Tests count actual readings
 inside a reached fallback, separately for each occurrence and predicate
 candidate in a cell. A 65th visit stops the list even if it uses optimized
 loading. Other cells and rows start with their own allowance.
+Search screen checks report `search-replay-limit` at that same threshold
+for clock reads, random draws, encryption and waits. Button conditions
+and the owner exclusion share this evaluator. On a list, direct the
+builder to those rules, even if there is no Search screen. The calling thread
+and the XPath worker share the rule. Core evaluates every `coalesce`
+argument before selecting one
+(`XPathFuncExpr.evaluateArguments`, `XpathCoalesceFunc.evalBody`). Reuse
+only stable arguments from that pass. A later failure still wins, a
+deferred path stays deferred and a new blank on a restored case invalidates
+an earlier read. Keep the scope inside one check, including its predicates.
+Both platforms evaluate required conditions and checks on starting answers
+when Search opens. Android skips field checks on submission.
 
 Web Apps keeps the filter on a sort pick (`CloudcareUrl.setSort`).
 The next read takes `filterBeforeSort` without the text. When the entire
@@ -2625,6 +2643,16 @@ own. At action dispatch, `toRscSerializableDoc` makes the plain-object copy
 React Flight accepts, including records the store holds with a null prototype.
 Raw identity reads need no candidate.
 
+React Flight omits an object member named `__proto__`. Preview encodes that
+exact case property only at the action response boundary
+(`engine/casePropertyTransport.ts`). NUL is unavailable to XML names and
+Postgres jsonb. The client restores the name before any display, formula or
+form opening reads the value. This includes the property type, related
+records, completed searches and submission patches. Signed openings and stored
+cases keep their original names. App Tests validate scenario records with
+the same escape around Zod's record parser and an exact Ajv pattern for a
+declared property of that name. A read alone grants no write.
+
 Running Results reads at most 50 cases per page. The action clamps every caller to a bounded window, appends a stable case-id sort tie-breaker, and returns the full matching total plus the effective offset (which may move backward after concurrent deletion). The client resets to page one whenever module, case type, authored configuration, submitted Search, assigned-case exclusion, or destructive replacement changes; an ordinary data update may retain the page, and the server's effective offset keeps a shrunken population from producing a false no-data state. Quick Filter is explicitly page-local whenever more matching cases exist. A canonical Details URL loads its case directly by identity when the row is off-page or excluded, but still sends the live display configuration and case-type catalog so that one row receives the same calculated-column projection as Results; the identity read never inherits Results filtering, sorting, or pagination. Empty worker searches carry an authored-only match count, so Preview says Search caused zero matches only when Cases available would otherwise reveal a row. Deterministic input/config failures use `invalid-search`, not a retryable transport error.
 
 ### Case order on one Preview device
@@ -2934,6 +2962,13 @@ A form's destinations and its otherwise run in the running app the way they run 
 - **The submit row stays running until the next screen is pushed**, because the write has landed and a second press must not land it again. A failure after the write (the read-back did not answer a row, the target is not in the document, the evaluation threw) settles an inline error that says the answers were saved and logs through `log.error`; it never throws and never silently goes back.
 
 ## The completed-search context and the case list registration form
+
+Search requirements, validations and the device side of a request can read
+the whole answer collection. Use the query's actual answer nodes in worker
+order, including multiple values, named inputs and blanks. A named parent
+query uses the earlier menu's answers. A disabled reference to an unavailable
+source relies on Core’s lazy operators. Never evaluate the skipped arm or
+substitute answers from the active menu for that source.
 
 A Web Apps Details-only calculated column can show an optional text prompt
 from the same non-inline, search-first menu. The row-selected Detail entry
@@ -3747,9 +3782,14 @@ uncreated repeat on the current page also inserts it, under the controller’s
 atomic topology barrier. Later input cannot interrupt a partially created row.
 
 The `preview` print reads record metadata (`case_id`, `case_type`, `owner_id`,
-`status`) through the attribute steps form export writes. The casedb projection includes external ID as both its
-attribute and copied child, as Core does. Its opening/modification DateData values
-remain calendar dates in expressions, even though Postgres stores timestamps.
+`status`) through the attribute steps form export writes. The casedb
+projection includes external ID as both its attribute and copied child,
+as Core does. It reads `@state` from `state`, falling back to
+`current_status`, and `@category` from `category`, falling back to
+`patient_type`. The child paths use only their literal names. When a
+case supplies none of these values, the optional attributes are absent.
+Its opening/modification DateData values remain calendar dates in
+expressions, even though Postgres stores timestamps.
 
 A case-loading form opened in Edit also defers its first engine activation until
 the selected record and ancestors are ready. The authoring canvas remains

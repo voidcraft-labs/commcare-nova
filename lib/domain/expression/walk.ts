@@ -116,8 +116,9 @@ export function expressionReferencesAnySearchInput(
 	expression: Expression,
 ): boolean {
 	let found = false;
-	walkInputRefs(expression, () => {
-		found = true;
+	walkExpressionTerms(expression, (term) => {
+		if (term.kind === "input" || term.kind === "search-field-nodes")
+			found = true;
 	});
 	return found;
 }

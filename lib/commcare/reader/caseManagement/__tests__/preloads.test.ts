@@ -1070,8 +1070,8 @@ describe("a case preload on a form that requires no case", () => {
  * without the newline (`name`, `owner_id`) read as the mapped value.
  */
 describe("a preloaded property HQ's grammar takes for its one trailing newline", () => {
-	const UNNAMED =
-		"expressions-and-data/a-form-expression-outside-what-nova-types";
+	const SOURCE_ONLY =
+		"forms-and-case-writes/a-source-only-record-load-with-no-equivalent-editable-initial-value";
 	const ILLEGAL =
 		"forms-and-case-writes/update-key-failing-hq-s-grammar-or-in-case-reserved-words-json";
 
@@ -1166,23 +1166,61 @@ describe("a preloaded property HQ's grammar takes for its one trailing newline",
 		}
 	});
 
-	it("refuses a name whose element no property name of Nova's names, as Nova's limit", async () => {
-		// HQ's build maps none of these with the newline, so CommCare reads the child element
-		// `name`, `owner_id`, `status` or `type`, where Nova reads `case_name`, `@owner_id` and
-		// `@status`, and holds no property `type`.
-		for (const property of ["name\n", "owner_id\n", "status\n", "type\n"]) {
-			const reading = await wholeReading(property);
-			expect(reading.outcome.defects, property).toEqual([]);
-			const codes = reading.findings.map((one) => one.code);
-			expect(codes, property).not.toContain(ILLEGAL);
-			const found = reading.findings.find((one) => one.code === UNNAMED);
-			expect(found, property).toBeDefined();
-			expect(found?.detail?.name).toBe(property);
-			expect(found?.detail?.reason).toBe("name:case-property");
-			expect(found && "standing" in found ? found.standing : undefined).toBe(
-				"not-yet",
-			);
-		}
+	it.each([
+		"name",
+		"owner_id",
+		"case_id",
+		"case_type",
+		"status",
+		"type",
+		"date-opened",
+		"external-id",
+	])(
+		"keeps the literal child %s through a fresh read of its editable default",
+		async (name) => {
+			const reading = await wholeReading(`${name}\n`);
+			expect(reading.findings).toEqual([]);
+			if (!reading.doc) throw new Error("Expected a document");
+			const value = defaultOf(reading);
+			expect(value).toMatchObject({
+				kind: "project",
+				of: {
+					where: [
+						{
+							right: {
+								term: {
+									kind: "form-case",
+									caseType: "patient",
+									property: "case_id",
+								},
+							},
+						},
+					],
+				},
+				value: { kind: "restored-property", name },
+			});
+			const fresh = await readMenusOf(reading.doc, undefined, true, "first");
+			expect(fresh.findings).toEqual([]);
+			expect(defaultOf(fresh)).toEqual(value);
+		},
+	);
+
+	it("keeps the source-only refusal for a container or an observable change in initialization order", async () => {
+		const container = await wholeReading("index\n");
+		expect(container.findings.map((one) => one.code)).toContain(SOURCE_ONLY);
+		const moved = await preloaded(
+			[
+				f({ kind: "text", id: "q", uuid: Q }),
+				f({ kind: "text", id: "r", default_value: read(Q) }),
+			],
+			{ "/data/q": "status\n" },
+		);
+		expect(moved.whole).toMatchObject({
+			kind: "account",
+			findings: expect.arrayContaining([
+				expect.objectContaining({ code: SOURCE_ONLY }),
+			]),
+		});
 	});
 
 	it("still refuses two newlines, which HQ's grammar does not take", async () => {

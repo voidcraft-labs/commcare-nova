@@ -151,18 +151,55 @@ function formSuppliesCaseKey(expression: Expression): boolean {
 	return supplied;
 }
 
+/** A saved ID can have a type check in the same predicate or in a separate
+ * one, on either side of the key. Retain the tree, including the order of
+ * the tests. Only a literal type test can narrow this read in SQL. */
+function caseKeyTest(where: readonly Expression[], typedId: boolean) {
+	const conjunction =
+		where.length === 1 && where[0].kind === "and" ? where[0] : undefined;
+	const tests = conjunction?.clauses ?? where;
+	if (!conjunction && tests.length === 1) return { test: tests[0], path: [0] };
+	if (!typedId || tests.length !== 2) return;
+	for (const i of [0, 1]) {
+		const guard = tests[i];
+		if (guard.kind !== "eq") continue;
+		for (const [left, right] of [
+			[guard.left, guard.right],
+			[guard.right, guard.left],
+		]) {
+			if (
+				left.kind === "term" &&
+				left.term.kind === "case-row-type" &&
+				right.kind === "term" &&
+				right.term.kind === "case-type"
+			)
+				return {
+					test: tests[1 - i],
+					path: conjunction ? [0, "and", 1 - i] : [1 - i],
+					caseType: right.term.caseType,
+				};
+		}
+	}
+}
+
 /** The worker reads a single restored case by its exact id. With no case-type
- * predicate the leaf is the actual stored key on whichever case the id names. */
-export function restoredCaseKey(of: Expression) {
+ * predicate the leaf is the actual stored key on whichever case the id names.
+ * For a default value this projection is specifically of a form record,
+ * with its normal selection and ancestor checks. */
+export function restoredCaseKey(
+	of: Expression,
+	formDefault = false,
+	typedId = false,
+) {
 	if (
 		of.kind !== "cases" ||
 		of.source !== "casedb" ||
-		of.where.length !== 1 ||
 		(of.restoredPosition !== undefined && of.restoredPosition !== 1)
 	)
 		return;
-	const [test] = of.where;
-	if (test.kind !== "eq") return;
+	const selected = caseKeyTest(of.where, typedId && !formDefault);
+	if (selected?.test.kind !== "eq") return;
+	const { test } = selected;
 	for (const [key, value, side] of [
 		[test.left, test.right, "right"],
 		[test.right, test.left, "left"],
@@ -171,10 +208,25 @@ export function restoredCaseKey(of: Expression) {
 			key.kind !== "term" ||
 			key.term.kind !== "prop" ||
 			key.term.property !== "case_id" ||
+			(selected.caseType !== undefined &&
+				key.term.caseType !== undefined &&
+				key.term.caseType !== selected.caseType) ||
 			key.term.via
 		)
 			continue;
-		if (formSuppliesCaseKey(value)) return { value, side };
+		if (
+			formDefault
+				? value.kind === "term" &&
+					value.term.kind === "form-case" &&
+					key.term.caseType === value.term.caseType &&
+					value.term.property === "case_id"
+				: formSuppliesCaseKey(value)
+		)
+			return {
+				value,
+				path: [...selected.path, side],
+				caseType: selected.caseType,
+			};
 	}
 }
 
@@ -194,15 +246,23 @@ export function restoredLeafType(
 	return isCalendarCaseProperty(name) ? "date" : "text";
 }
 
-export function restoredPropertyById(expression: Expression) {
+export function restoredPropertyById(
+	expression: Expression,
+	formDefault = false,
+) {
 	if (
 		expression.kind !== "project" ||
 		expression.value.kind !== "restored-property"
 	)
 		return;
 	const leaf = expression.value;
+	if (formDefault && (leaf.attribute || leaf.parentRow)) return;
 	const data = restoredLeafType(leaf.name, !!leaf.attribute);
-	const key = restoredCaseKey(expression.of);
+	const key = restoredCaseKey(
+		expression.of,
+		formDefault,
+		!!leaf.attribute && leaf.name === "case_id" && !leaf.parentRow,
+	);
 	return key && data ? { ...key, leaf, data } : undefined;
 }
 

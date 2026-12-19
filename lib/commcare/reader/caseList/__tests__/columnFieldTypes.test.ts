@@ -63,6 +63,40 @@ describe("a property column's field type", () => {
 		]);
 	});
 
+	it("accounts for a related property even when Search cannot keep its translation format", async () => {
+		const reading = await readLists(
+			patients([plainColumn(uuid(1), "notes", "Notes")], { search: {} }),
+			{
+				edit: (app) => {
+					const [menu] = app.modules;
+					Object.assign(menu.case_details.short.columns[0], {
+						field: "host/district",
+						format: "translatable-enum",
+						enum: [{ key: "north", value: { en: "North" } }],
+					});
+				},
+			},
+		);
+		expect(closedCodes(reading)).toContain(
+			`${M}/translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-offers`,
+		);
+		expect(
+			records(reading).filter(
+				(record) =>
+					record.where === "/modules/0/case_details/short/columns/0/field",
+			),
+		).toMatchObject([
+			{
+				key: "detail-field-type:property",
+				entry: `${M}/idx-prop-in-a-menu-that-offers-search-or-through-an-index`,
+			},
+			{
+				key: "schema:DetailColumn.field",
+				entry: `${M}/field-property-paths-in-column-field-paths`,
+			},
+		]);
+	});
+
 	it("counts a long detail stored with no column at its default", async () => {
 		const reading = await readLists(
 			patients([plainColumn(uuid(1), "notes", "Notes")]),

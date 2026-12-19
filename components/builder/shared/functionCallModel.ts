@@ -13,14 +13,15 @@ import {
 	arithOperandConstraint,
 	CALL_ROWS,
 	type CallFunction,
+	convertsColumnOperands,
 	type Expression,
 	type ExpressionContext,
 	type ExpressionOfKind,
 	type FunctionOffer,
 	functionCallSeed,
 	leastAuthoredArity,
-	literal,
 	offeredCalls,
+	outputSlotConstraint,
 	printedValueConstraint,
 	type ScalarType,
 	type SlotConstraint,
@@ -34,6 +35,7 @@ import type {
 	FunctionFamily,
 	FunctionRow,
 } from "@/lib/domain/expression/vocabulary/functions";
+import { seedLiteralForSlot } from "./cards/reseed";
 import { argumentName, FUNCTION_COPY } from "./functionCallCopy";
 
 /** How the card edits one argument: a value, typed by the row's parameter
@@ -46,19 +48,33 @@ export type ArgumentUse =
 	  }
 	| { readonly kind: "condition"; readonly name: string };
 
-const NUMBER_ARGUMENT = arithOperandConstraint();
-
 export function callRow(fn: CallFunction): FunctionRow {
 	const row = CALL_ROWS.find(([name]) => name === fn)?.[1];
 	if (row === undefined) throw new Error(`${fn} is not a stored call.`);
 	return row;
 }
 
+/** A conversion in a column always asks Core to read the selected
+ * scalar, including inside a test. A cond() only passes the caller's
+ * result position on to its answers. Keep a Search sequence intact. */
+export function editedCallArguments(
+	call: ExpressionOfKind<"call">,
+	ctx: ExpressionContext,
+	constraint: SlotConstraint = ANY_CONSTRAINT,
+): readonly ArgumentUse[] {
+	const operands = convertsColumnOperands(call)
+		? outputSlotConstraint(ctx, constraint)
+		: call.fn === "cond"
+			? constraint
+			: ANY_CONSTRAINT;
+	return functionArguments(call.fn, call.args.length, operands);
+}
+
 /** Each argument of a call of `fn` with `count` arguments. */
 export function functionArguments(
 	fn: CallFunction,
 	count: number,
-	result: SlotConstraint = ANY_CONSTRAINT,
+	operands: SlotConstraint = ANY_CONSTRAINT,
 ): readonly ArgumentUse[] {
 	const row = callRow(fn);
 	return Array.from({ length: count }, (_, index): ArgumentUse => {
@@ -67,17 +83,17 @@ export function functionArguments(
 		// the value after the first that holds, or the last.
 		if (fn === "cond" && index % 2 === 0 && index < count - 1)
 			return { kind: "condition", name };
-		if (fn === "string" && count === 1)
-			return {
-				kind: "value",
-				name,
-				constraint: printedValueConstraint(result),
-			};
-		const type = row.paramTypes?.[index];
+		// Only cond returns an argument as-is. A string conversion starts
+		// a fresh text slot even when arithmetic consumes its result.
+		if (fn === "cond" && operands.columnOutput)
+			return { kind: "value", name, constraint: operands };
 		return {
 			kind: "value",
 			name,
-			constraint: type === "number" ? NUMBER_ARGUMENT : ANY_CONSTRAINT,
+			constraint:
+				row.paramTypes?.[index] === "number"
+					? arithOperandConstraint(operands)
+					: printedValueConstraint(operands),
 		};
 	});
 }
@@ -101,13 +117,7 @@ export function argumentBounds(fn: CallFunction): {
 /** A literal for an argument the card adds. */
 function argumentSeed(use: ArgumentUse): Expression {
 	if (use.kind === "condition") return { kind: "match-all" };
-	return term(
-		literal(
-			use.constraint.accepts !== "any" && acceptsType(use.constraint, "int")
-				? 0
-				: "",
-		),
-	);
+	return term(seedLiteralForSlot(use.constraint));
 }
 
 /** Whether the card can add an argument to `call`. */

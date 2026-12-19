@@ -84,6 +84,9 @@ it("keeps a saved status beside the lifecycle and reads the built-in modificatio
 	});
 	const ctx = context(new Map([["casedb", instance]]));
 	const record = "instance('casedb')/casedb/case[@case_id='case-1']";
+	// Name, two dates, index, attachment, userid, district and saved
+	// status. The saved modification date cannot shadow the built-in.
+	expect(evaluate(`count(${record}/*)`, ctx)).toBe(8);
 	expect(evaluate(`string(${record}/*[1])`, ctx)).toBe("Ada");
 	expect(evaluate(`string(${record}/@status)`, ctx)).toBe("closed");
 	expect(evaluate(`string(${record}/status)`, ctx)).toBe("Needs review");
@@ -106,11 +109,18 @@ it("caches a missing case child only after a direct scalar read in that instance
 	const cases = "instance('casedb')/casedb/case";
 	const selected = `${cases}[@case_id='case-1']`;
 	const count = `count(${selected}/flag)`;
+	const children = `count(${selected}/*)`;
+	const enough = `count(${selected}[count(*) > 7])`;
+	expect(evaluate(children, ctx)).toBe(7);
+	expect(evaluate(enough, ctx)).toBe(0);
 	expect(evaluate(`count(${cases}/flag)`, ctx)).toBe(0);
 	expect(evaluate(`${selected}/flag`, ctx)).toBe("");
 	expect(evaluate(count, ctx)).toBe(0);
 	expect(evaluate(`${cases}/flag`, ctx)).toBe("");
 	expect(evaluate(count, ctx)).toBe(1);
+	expect(evaluate(children, ctx)).toBe(8);
+	expect(evaluate(enough, ctx)).toBe(1);
+	expect(evaluate(children, open())).toBe(7);
 	const patients = `${cases}[@case_type = 'patient']`;
 	expect(
 		evaluate(
@@ -472,6 +482,42 @@ describe("Preview structural XPath instances", () => {
 		expect(evaluate("count(instance('casedb')/casedb/case/@state)", ctx)).toBe(
 			0,
 		);
+	});
+
+	it("reads optional restored attributes across types, falling back only when the modern property is absent", () => {
+		const instance = caseDatabaseXPathInstance({
+			rows: [
+				row({
+					case_id: "legacy",
+					external_id: "lookup-1",
+					properties: { current_status: "active", patient_type: "adult" },
+				}),
+				row({
+					case_id: "modern",
+					case_type: "outreach",
+					properties: {
+						state: "active",
+						current_status: "other",
+						category: "adult",
+						patient_type: "other",
+					},
+				}),
+				row({ case_id: "without" }),
+			],
+			indices: [],
+		});
+		const ctx = context(new Map([["casedb", instance]]));
+		const cases = "instance('casedb')/casedb/case";
+		for (const [name, value] of [
+			["state", "active"],
+			["category", "adult"],
+		]) {
+			expect(evaluate(`count(${cases}[@${name} = '${value}'])`, ctx)).toBe(2);
+			expect(evaluate(`count(${cases}[${name} = '${value}'])`, ctx)).toBe(1);
+			expect(evaluate(`count(${cases}/@${name})`, ctx)).toBe(2);
+		}
+		expect(evaluate(`count(${cases}[@external_id = 'lookup-1'])`, ctx)).toBe(1);
+		expect(evaluate(`count(${cases}/@external_id)`, ctx)).toBe(1);
 	});
 
 	it("projects the case's location column as its location_id property where it holds text", () => {

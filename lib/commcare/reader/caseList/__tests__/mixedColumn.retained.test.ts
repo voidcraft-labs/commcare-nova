@@ -45,6 +45,81 @@ function readColumns(
 	});
 }
 
+it("retains the row itself as the source of a calculated, sorted and filtered child count", async () => {
+	const reading = await readColumns(["count(*)"], "count(*) > 5", "int");
+	if (reading.kind !== "read")
+		throw new Error(
+			JSON.stringify("findings" in reading ? reading.findings : reading.kind),
+		);
+	const list = reading.doc.modules[reading.doc.moduleOrder[0]].caseListConfig;
+	const count = {
+		kind: "count",
+		via: {
+			kind: "term",
+			term: { kind: "choice-row-node", detail: "children" },
+		},
+	};
+	expect(list?.filter).toMatchObject({
+		kind: "gt",
+		left: count,
+		right: { term: { kind: "literal", value: 5 } },
+	});
+	expect(
+		list?.columns.find(({ header }) => header === "Result 1"),
+	).toMatchObject({
+		kind: "calculated",
+		sort: { direction: "desc", priority: 4 },
+		expression: count,
+	});
+	const app = expandDoc(reading.doc) as unknown as AppJson;
+	const printed = app.modules[0].case_details.short;
+	expect(sameXPathText(String(printed.filter), "count(*) > 5")).toBe(true);
+	// HQ also stores fields for sorting alone. Bind the order to the
+	// displayed calculation's actual position among the exported fields.
+	const position = printed.columns.findIndex(
+		({ field }) => field === "count(*)",
+	);
+	expect(printed.columns[position]).toMatchObject({
+		header: { en: "Result 1" },
+	});
+	// The count supplies the default integer comparison, so the document
+	// only needs the direction and priority. HQ still needs its type.
+	expect(printed.sort_elements).toContainEqual(
+		expect.objectContaining({
+			field: `_cc_calculated_${position}`,
+			type: "int",
+		}),
+	);
+}, 120_000);
+
+it("counts only after predictable reads of missing children", async () => {
+	const asked = "string(outcome_note)";
+	const field = (other: string) =>
+		`concat(if(case_name = 'Ada', ${asked}, ${other}), '/', string(count(*)))`;
+	const safe = await readColumns([
+		field(asked),
+		`concat(string(if(case_name = 'Ada', ${asked}, outcome_note)), '/', string(count(*)))`,
+	]);
+	if (safe.kind !== "read")
+		throw new Error(
+			JSON.stringify("findings" in safe ? safe.findings : safe.kind),
+		);
+	const conditional = await readColumns([field("'known'")]);
+	if (conditional.kind !== "account") throw new Error(conditional.kind);
+	expect(conditional.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		},
+	]);
+	const deferred = await readColumns([field("outcome_note")]);
+	if (deferred.kind !== "account") throw new Error(deferred.kind);
+	expect(deferred.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		},
+	]);
+}, 120_000);
+
 it("keeps mixed scalar alternatives through bring-in and its publish check", async () => {
 	const choice = "if(case_name = 'Bea', '2', 2)";
 	const reading = await readColumns(
@@ -525,7 +600,8 @@ it.each([
 		if (reading.kind !== "account") throw new Error(reading.kind);
 		expect(reading.findings).toMatchObject([
 			{
-				code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+				code: "menus-and-case-lists/distance-on-a-calculation-without-coordinates",
+				standing: "fix-in-hq",
 				detail: { reason: "validator:CASE_LIST_DISTANCE_NEEDS_LOCATION" },
 			},
 		]);
@@ -533,15 +609,65 @@ it.each([
 	120_000,
 );
 
-it("keeps a typed refusal when arithmetic consumes the selection", async () => {
+it("keeps a distance order when the calculation can give only coordinates or a blank", async () => {
+	const field = "if(case_name = 'Ada', '1 2', '')";
+	const reading = await readColumns([field], undefined, "distance");
+	if (reading.kind !== "read")
+		throw new Error(
+			JSON.stringify("findings" in reading ? reading.findings : reading.kind),
+		);
+	expect(reading.declaration.runsOnlyOn).toBe("android");
+	const list = reading.doc.modules[reading.doc.moduleOrder[0]].caseListConfig;
+	expect(
+		list?.columns.find(({ header }) => header === "Result 1"),
+	).toMatchObject({
+		kind: "calculated",
+		sort: { comparator: "distance" },
+	});
+	const app = expandDoc(reading.doc) as unknown as AppJson;
+	const printed = app.modules[0].case_details.short;
+	const position = printed.columns.findIndex((column) =>
+		sameXPathText(String(column.field), field),
+	);
+	expect(printed.columns[position]).toMatchObject({
+		header: { en: "Result 1" },
+	});
+	expect(printed.sort_elements).toContainEqual(
+		expect.objectContaining({
+			field: `_cc_calculated_${position}`,
+			type: "distance",
+		}),
+	);
+}, 120_000);
+
+it("converts the actual selection to a number in a displayed calculation", async () => {
 	const reading = await readColumns([
 		"if(case_name = 'Ada', 2, 'pending') + 1",
+		"coalesce(outcome_note, 7) * 2",
 	]);
-	if (reading.kind !== "account") throw new Error(reading.kind);
-	expect(reading.findings).toMatchObject([
-		{
-			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
-			detail: { reason: "branch-values:branch-comparison" },
+	if (reading.kind !== "read")
+		throw new Error(
+			JSON.stringify("findings" in reading ? reading.findings : reading.kind),
+		);
+	const menu = reading.doc.modules[reading.doc.moduleOrder[0]];
+	const columns = menu.caseListConfig?.columns;
+	const result = columns?.find((column) => column.header === "Result 1");
+	expect(result).toHaveProperty("expression.left.then.term.value", 2);
+	expect(result).toMatchObject({
+		kind: "calculated",
+		expression: {
+			kind: "arith",
+			op: "+",
+			left: {
+				kind: "if",
+				else: { term: { value: "pending" } },
+			},
+			right: { term: { value: 1 } },
 		},
-	]);
+	});
+	expect(columns?.find((column) => column.header === "Result 2")).toMatchObject(
+		{
+			expression: { kind: "arith", op: "*", left: { kind: "coalesce" } },
+		},
+	);
 }, 120_000);

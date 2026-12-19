@@ -97,11 +97,7 @@ import {
 import { savedAddressDefaultWire } from "../../suite/case-search/savedAddressDefault";
 import { restoredCaseNameSearchNodeset } from "../../suite/case-search/searchPrompts";
 import { xmlTextIssue } from "../../xmlText";
-import {
-	type FormSyntax,
-	literalInstanceId,
-	needsInstanceDeclaration,
-} from "../../xpath/formSyntax";
+import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { serializeWire } from "../../xpath/wire/serialize";
 import { applicationReading } from "../appShell";
@@ -147,6 +143,7 @@ import { sourceFactories } from "../sourceFactories";
 import { sameXPathText } from "../syntaxCompare";
 import { readFormSyntax, readStoredNameSyntax } from "../syntaxRead";
 import { readGuardText } from "./guardSplit";
+import { itemsetSource, itemsetTableTag } from "./itemsetSource";
 import { requiredCaseChildAsBlank } from "./requiredCaseChild";
 import { BLANK_IS_ABSENT, spelledAsShown } from "./settings";
 import { storedPrompts, withoutRuntimeGuard } from "./systemSentences";
@@ -364,9 +361,8 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}itemset-scheme-other-than-item-list-commcare-reports`,
 		"schema:Itemset.instance_id",
 	),
-	/** An itemset whose nodeset reads a table's item list and that names no instance, or another
-	 *  item list: HQ's build writes the nodeset alone and declares the instance from it, and the
-	 *  first publish names the nodeset's (`readPrompt`). */
+	/** An editor table recovered from the rows path. HQ writes the path alone
+	 *  into the suite and discovers the runtime instances from it. */
 	itemsetInstanceElsewhere: drop(
 		`${S}itemset-without-the-item-list-its-instance-id-names`,
 		"schema:Itemset.instance_id",
@@ -426,7 +422,7 @@ export const PROMPT_CLAIMS = defineClaims("search.prompts", {
 		`${S}case-itemset-without-an-editor-source`,
 		"schema:Itemset.nodeset",
 	),
-	itemsetElsewhere: refuse(
+	itemsetMissingEditorBinding: refuse(
 		`${S}itemset-nodeset-other-than-a-table-s-item-list`,
 		"schema:Itemset.nodeset",
 	),
@@ -720,39 +716,6 @@ function parse(text: unknown, storedNames = false): FormSyntax | undefined {
 	if (typeof text !== "string") return undefined;
 	const read = storedNames ? readStoredNameSyntax(text) : readFormSyntax(text);
 	return read.ok ? read.node : undefined;
-}
-
-/** An itemset's nodeset as `instance('item-list:<tag>')/<tag>_list/<tag>[filter]`: the tag and the
- *  filter's text, where it is that shape. */
-function itemsetSource(
-	text: unknown,
-	suiteSources: ReadonlyMap<string, string>,
-): { tag: string; filter?: string; undiscovered?: true } | undefined {
-	if (typeof text !== "string") return undefined;
-	let node = parse(text, true);
-	let filter: string | undefined;
-	if (node?.kind === "filter") {
-		filter = text.slice(node.where.from, node.where.to);
-		node = node.base;
-	}
-	if (node?.kind !== "child" || node.step.kind !== "name") return undefined;
-	const item = node.step.name;
-	const list = node.left;
-	if (
-		list?.kind !== "child" ||
-		list.step.kind !== "name" ||
-		list.step.name !== `${item}_list`
-	)
-		return undefined;
-	const id = literalInstanceId(list.left);
-	if (id?.value !== `item-list:${item}`) return undefined;
-	if (
-		list.left !== undefined &&
-		needsInstanceDeclaration(list.left, text) &&
-		!suiteSources.has(id.value)
-	)
-		return { tag: item, undiscovered: true };
-	return filter === undefined ? { tag: item } : { tag: item, filter };
 }
 
 /** A simple column selection still names its row source when a positional
@@ -2336,8 +2299,8 @@ function readPrompt(
 			// The instance HQ's Case List page shows the field's table by (`case_claim.js::itemsetModel`:
 			// `lookupTableNodeset` reads `instance_id`), which neither runtime reads: HQ's build writes
 			// the nodeset alone (`remote_requests.py::build_query_prompts`) and declares each instance
-			// the nodeset reads (`post_process/instances.py`). Where it names no instance, or another
-			// item list, the field's table is the one its nodeset reads, and the first publish names it.
+			// the nodeset reads (`post_process/instances.py`). The editor can name a different
+			// table from the one a worker reads.
 			const namesSource =
 				source !== undefined && instance === `item-list:${source.tag}`;
 			const caseType = module.module.caseType;
@@ -2424,6 +2387,12 @@ function readPrompt(
 				};
 			} else if (scheme === "commcare-reports")
 				cover(prompt, ["itemset"], refuseWith("input_", P.reports));
+			else if (itemset === undefined)
+				cover(
+					prompt,
+					["input_"],
+					refuseWith("itemset", P.itemsetMissingEditorBinding),
+				);
 			else if (!isJsonObject(itemset))
 				cover(
 					prompt,
@@ -2450,6 +2419,17 @@ function readPrompt(
 					typeof sortText === "string" && sortText !== ""
 						? lookupReadPath(sortText, "stored-xml")
 						: undefined;
+				// Keep an explicitly named editor table even when workers select
+				// rows from another source. If the editor has none, only the root
+				// of the rows path itself can identify the table.
+				const queryTag =
+					editorTag || source?.tag || itemsetTableTag(itemset.nodeset);
+				const needsQuery =
+					source === undefined ||
+					(!namesSource && editorTable !== undefined) ||
+					label === undefined ||
+					value === undefined ||
+					sort === undefined;
 				const table =
 					source === undefined || source.undiscovered
 						? undefined
@@ -2480,6 +2460,15 @@ function readPrompt(
 					selectionTable.column(selectedColumn.column) === undefined
 						? selectedColumn.column
 						: undefined;
+				const bindingSyntax = {
+					nodeset: parse(itemset.nodeset, true),
+					label:
+						parsedLabel?.kind === "call" && translationLabel !== undefined
+							? parsedLabel.args[0]
+							: parsedLabel,
+					value: parse(itemset.value, true),
+					sort: parse(itemset.sort, true),
+				};
 				const parentBindings = [
 					["nodeset", P.itemsetParentPathNodeset],
 					["label", P.itemsetParentPathLabel],
@@ -2487,7 +2476,7 @@ function readPrompt(
 					["sort", P.itemsetParentPathSort],
 				] as const;
 				const parentBinding = parentBindings.find(([key]) =>
-					itemsetBindingClimbs(parse(itemset[key], true)),
+					itemsetBindingClimbs(bindingSyntax[key]),
 				);
 				const choiceBindings = [
 					["nodeset", P.itemsetUnknownAnswersNodeset],
@@ -2496,8 +2485,21 @@ function readPrompt(
 					["sort", P.itemsetUnknownAnswersSort],
 				] as const;
 				const namedResults = sourceFactories(ctx.input).namedResults;
+				// ItemSetParsingUtils binds paths, even when the editor table
+				// itself still needs to be fetched. A calculation standing in
+				// for a path fails independently of the table's columns.
+				const calculation = choiceBindings.find(([key]) => {
+					const syntax = bindingSyntax[key];
+					return (
+						syntax?.kind === "binary" ||
+						syntax?.kind === "negative" ||
+						syntax?.kind === "string" ||
+						syntax?.kind === "number" ||
+						syntax?.kind === "call"
+					);
+				});
 				const unknownAnswers = choiceBindings.find(([key]) => {
-					const syntax = parse(itemset[key], true);
+					const syntax = bindingSyntax[key];
 					return (
 						syntax !== undefined &&
 						[...instanceIdsIn(syntax)].some(
@@ -2576,105 +2578,106 @@ function readPrompt(
 					);
 					cover(cursor, ITEMSET_KEYS, raised);
 					cover(prompt, ["input_"], raised);
+				} else if (calculation !== undefined) {
+					const raised = refuseWith(calculation[0], P.itemsetColumn, cursor, {
+						...named,
+						reason: "parse:invalid-lookup-selector",
+					});
+					cover(cursor, ITEMSET_KEYS, raised);
+					cover(prompt, ["input_"], raised);
 				} else if (
-					(source === undefined ||
-						!namesSource ||
-						label === undefined ||
-						value === undefined ||
-						(typeof sortText === "string" &&
-							sortText !== "" &&
-							sort === undefined)) &&
-					editorTable !== undefined &&
-					typeof itemset.nodeset === "string" &&
-					typeof itemset.label === "string" &&
-					typeof itemset.value === "string" &&
-					typeof itemset.sort === "string"
+					typeof itemset.nodeset !== "string" ||
+					!itemset.nodeset ||
+					typeof itemset.label !== "string" ||
+					!itemset.label ||
+					typeof itemset.value !== "string" ||
+					!itemset.value ||
+					typeof itemset.sort !== "string" ||
+					!itemset.sort ||
+					!queryTag
 				) {
-					const tableId = editorTable.tableId as LookupTableId;
-					cursor.take("instance_id", P.queriedTable, String).value;
-					ctx.accounting.claimEntry(
-						{ json: cursor, key: "instance_id" },
-						"expressions-and-data/item-list-tag-read-through-nova-s-typed-lookup-carriers",
-						"instance-scheme:item-list",
-						place,
-					);
-					prompt.take("input_", widget, String).value;
-					type =
-						input === "select1"
-							? "select"
-							: input === "checkbox"
-								? "checkboxes"
-								: "multi-select";
-					if (translationLabel !== undefined && type !== "multi-select")
-						ctx.searchTranslationLabels.push({ itemset: cursor, place });
-					options = {
-						kind: "query",
-						tableId,
-						...(translationLabel !== undefined && {
-							labelAsTranslationId: true as const,
-						}),
-						rows: { kind: "table-rows", tableId, where: [] },
-						rowLabel: { kind: "term", term: { kind: "choice-row-node" } },
-						rowValue: { kind: "term", term: { kind: "choice-row-node" } },
-						rowSort: { kind: "term", term: { kind: "choice-row-node" } },
-					};
-					queriedChoices.push(
-						{
-							slot: "search_choice_rows",
-							key: "nodeset",
-							text: itemset.nodeset,
-							cursor,
-						},
-						{
-							slot: "search_choice_label",
-							key: "label",
-							text: translationLabel ?? itemset.label,
-							cursor,
-						},
-						{
-							slot: "search_choice_value",
-							key: "value",
-							text: itemset.value,
-							cursor,
-						},
-						{
-							slot: "search_choice_sort",
-							key: "sort",
-							text: itemset.sort,
-							cursor,
-						},
-					);
-				} else if (source === undefined) {
-					// A nodeset that reads elsewhere than a table's item list: HQ builds it, and Nova's
-					// choices are a table's item list.
+					// The editor save requires all five bindings (modules.py::_get_itemset).
+					// In particular Core preserves source order without a sort binding,
+					// so filling in a label sort could change the choices workers see.
 					const raised = refuseWith(
 						"nodeset",
-						isCaseRowsItemsetWithoutEditorSource(itemset)
+						input !== "checkbox" &&
+							isCaseRowsItemsetWithoutEditorSource(itemset)
 							? P.caseItemsetMissingEditorSource
-							: P.itemsetElsewhere,
+							: P.itemsetMissingEditorBinding,
 						cursor,
 					);
 					cover(cursor, ITEMSET_KEYS, raised);
 					cover(prompt, ["input_"], raised);
-				} else if (
-					label === undefined ||
-					value === undefined ||
-					(typeof sortText === "string" &&
-						sortText !== "" &&
-						sort === undefined)
-				) {
-					const raised = refuseWith(
-						label === undefined
-							? "label"
-							: value === undefined
-								? "value"
-								: "sort",
-						P.itemsetColumn,
-						cursor,
-						{ ...named, reason: "parse:invalid-lookup-selector" },
-					);
-					cover(cursor, ITEMSET_KEYS, raised);
-					cover(prompt, ["input_"], raised);
+				} else if (needsQuery) {
+					prompt.take("input_", widget, String).value;
+					const queryTable = editorTag
+						? editorTable
+						: ctx.input.lookup.table(queryTag);
+					if (queryTable === undefined) {
+						// As for column-based choices, project data settles the missing table.
+						for (const key of ITEMSET_KEYS)
+							cursor.handOff(key, "lookup-table-read", queryTag);
+						ctx.facts.unreadTables.push({ tag: queryTag, place });
+						unreadTable = queryTag;
+						refused = true;
+					} else {
+						const tableId = queryTable.tableId as LookupTableId;
+						if (editorTag) {
+							cursor.take("instance_id", P.queriedTable, String).value;
+							ctx.accounting.claimEntry(
+								{ json: cursor, key: "instance_id" },
+								"expressions-and-data/item-list-tag-read-through-nova-s-typed-lookup-carriers",
+								"instance-scheme:item-list",
+								place,
+							);
+						} else readInstanceElsewhere(cursor);
+						type =
+							input === "select1"
+								? "select"
+								: input === "checkbox"
+									? "checkboxes"
+									: "multi-select";
+						if (translationLabel !== undefined && type !== "multi-select")
+							ctx.searchTranslationLabels.push({ itemset: cursor, place });
+						options = {
+							kind: "query",
+							tableId,
+							...(translationLabel !== undefined && {
+								labelAsTranslationId: true as const,
+							}),
+							rows: { kind: "table-rows", tableId, where: [] },
+							rowLabel: { kind: "term", term: { kind: "choice-row-node" } },
+							rowValue: { kind: "term", term: { kind: "choice-row-node" } },
+							rowSort: { kind: "term", term: { kind: "choice-row-node" } },
+						};
+						queriedChoices.push(
+							{
+								slot: "search_choice_rows",
+								key: "nodeset",
+								text: itemset.nodeset,
+								cursor,
+							},
+							{
+								slot: "search_choice_label",
+								key: "label",
+								text: translationLabel ?? itemset.label,
+								cursor,
+							},
+							{
+								slot: "search_choice_value",
+								key: "value",
+								text: itemset.value,
+								cursor,
+							},
+							{
+								slot: "search_choice_sort",
+								key: "sort",
+								text: itemset.sort,
+								cursor,
+							},
+						);
+					}
 				} else if (table === undefined) {
 					// Project data's lookup table rules settle the read (`unreadTables`); the prompt's
 					// other keys are what Nova holds of a field over a table.
@@ -2692,7 +2695,7 @@ function readPrompt(
 				} else if (
 					valueColumn === undefined ||
 					labelColumn === undefined ||
-					(sort !== undefined && sortColumn === undefined)
+					sortColumn === undefined
 				) {
 					// A ref to a column the table lacks reads blank for every choice on a device; the
 					// one finding stands at the first such ref.
@@ -2740,14 +2743,11 @@ function readPrompt(
 							: P.itemsetRichValue,
 						String,
 					).value;
-					if (sortColumn !== undefined)
-						cursor.take(
-							"sort",
-							typeof sortColumn === "string"
-								? P.itemsetSort
-								: P.itemsetRichSort,
-							String,
-						).value;
+					cursor.take(
+						"sort",
+						typeof sortColumn === "string" ? P.itemsetSort : P.itemsetRichSort,
+						String,
+					).value;
 					type =
 						input === "select1"
 							? "select"
@@ -2762,10 +2762,9 @@ function readPrompt(
 						// The label column is the order a field with no sort column of its own prints
 						// (`searchInputLookupSortColumnId`), and a document holds that order as no sort
 						// column (`withCanonicalSearchInputOptions`).
-						...(sortColumn !== undefined &&
-							!sameLookupRead(sortColumn, labelColumn) && {
-								sortColumnId: sortColumn,
-							}),
+						...(!sameLookupRead(sortColumn, labelColumn) && {
+							sortColumnId: sortColumn,
+						}),
 					};
 					optionsFilterText = source.filter;
 					if (optionsFilterText !== undefined)

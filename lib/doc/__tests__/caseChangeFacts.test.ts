@@ -162,6 +162,30 @@ describe("diffDocsToMutations reproduces every fact a case change holds", () => 
 		expectBothWays(base, kept);
 	});
 
+	it("replays a lookup type that changes independently of the saved label", () => {
+		const { doc, formUuid } = holdFixture();
+		const labeled = withUpdate(doc, formUuid, (op) => {
+			op.placement = HELD;
+			op.links = [linkTo(NAMED_TARGET, { nativeIndex: "lookup" })];
+		});
+		const changed = withUpdate(labeled, formUuid, (op) => {
+			op.links = [
+				linkTo(NAMED_TARGET, { nativeIndex: { lookupType: "patient" } }),
+			];
+		});
+		expectBothWays(labeled, changed);
+		const edit = planCaseOperationUpdate(changed, formUuid, {
+			...operationOf(changed, formUuid),
+			links: [linkTo(NAMED_TARGET, { targetType: "patient" })],
+		} as CaseOperation);
+		if (!edit.ok) throw new Error(edit.reason);
+		expect(
+			operationOf(replay(changed, edit.mutations), formUuid).links,
+		).toEqual([
+			linkTo(NAMED_TARGET, { targetType: "patient", nativeIndex: "lookup" }),
+		]);
+	});
+
 	it("a target change that ends keeping the saved ID", () => {
 		const { doc: from, formUuid } = holdFixture();
 		const session = withUpdate(from, formUuid, (op) => {
@@ -334,6 +358,31 @@ describe("diffDocsToMutations reproduces every fact a case change holds", () => 
 });
 
 describe("a case-change edit commits whole or is refused", () => {
+	it("keeps a blank label on an existing ID and requires a label for a new destination", () => {
+		const { doc, formUuid } = holdFixture();
+		const from = withUpdate(doc, formUuid, (op) => {
+			op.placement = HELD;
+			op.links = [linkTo(NAMED_TARGET, { targetType: "", keepTargetId: true })];
+		});
+		const edit = (link: CaseOperationLink) =>
+			planCaseOperationUpdate(from, formUuid, {
+				...operationOf(from, formUuid),
+				links: [link],
+			} as CaseOperation);
+		const changed = linkTo(NAMED_TARGET, {
+			targetType: "",
+			relationship: "extension",
+		});
+		const keep = edit(changed);
+		if (!keep.ok) throw new Error(keep.reason);
+		expect(operationOf(replay(from, keep.mutations), formUuid).links).toEqual([
+			{ ...changed, keepTargetId: true },
+		]);
+		const target = { kind: "expression" as const, expr: term(literal("new")) };
+		expect(edit(linkTo(target, { targetType: "" })).ok).toBe(false);
+		expect(edit(linkTo(target)).ok).toBe(true);
+	});
+
 	it("keeps a saved index across edits and drops it on a new target kind", () => {
 		const { doc, formUuid } = holdFixture();
 		const from = withUpdate(doc, formUuid, (op) => {

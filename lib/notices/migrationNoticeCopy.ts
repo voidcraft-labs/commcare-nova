@@ -345,6 +345,7 @@ export const PLATFORM_CAUSE_WORDS: Readonly<Record<string, string>> = {
 		"Details fields that show submitted Search answers",
 	"case-list-lookup-count": "reads of the companion lookup count",
 	"case-list-search-text": "reads of the case list's search text",
+	"earlier-search-answers": "Searches that use answers from an earlier Search",
 	"list-first": "menus that open on their case list first",
 	"several-cases": "menus that choose several cases",
 	"search-field-single-date": "date search fields",

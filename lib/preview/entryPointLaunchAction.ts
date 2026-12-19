@@ -51,6 +51,7 @@ import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { parentCaseConstraint } from "./caseSelectionNavigation";
 import { readCaseDatabaseSnapshot } from "./engine/caseDataBindingHelpers";
 import { reportUnexpectedActionError } from "./engine/caseDataBindingTelemetry";
+import { encodeCaseReply } from "./engine/casePropertyTransport";
 import { inlineSearchResultCondition } from "./engine/completedSearchRequest";
 import type { PreviewDataRefusalReason } from "./engine/dataRefusal";
 import { SearchInputValuesError } from "./engine/dateRangeInputValidation";
@@ -1127,7 +1128,7 @@ export async function loadEntryPointOtherCasesAction(input: {
 				heldBy: context.restoreScope,
 				onlyOutsideRestore: true,
 			},
-		});
+		}).then(encodeCaseReply);
 	} catch (error) {
 		if (error instanceof AppAccessError)
 			return { kind: "error", message: "App not found." };

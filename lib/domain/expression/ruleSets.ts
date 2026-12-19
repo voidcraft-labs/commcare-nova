@@ -552,6 +552,29 @@ export function readsSearchConstraintCaseQuery(
 	return reads;
 }
 
+/** Record slots with a current list row. Choice sources have their own
+ * node-set rules and Search results have a different physical row. */
+export function listChildCountSlot(slot: ExpressionSlotName): boolean {
+	return (
+		slot === "case_list_filter" ||
+		slot === "case_list_column_expression" ||
+		slot === "case_list_sort_expression" ||
+		slot === "case_list_mapping_condition"
+	);
+}
+
+/** The wildcard denotes this row's children. A count does not unpack
+ * them into a scalar or select the rows of a related case type. */
+export function countsRowChildren(expression: Expression): boolean {
+	return (
+		expression.kind === "count" &&
+		expression.where === undefined &&
+		expression.via.kind === "term" &&
+		expression.via.term.kind === "choice-row-node" &&
+		expression.via.term.detail === "children"
+	);
+}
+
 /** The query manager keeps one node per submitted field. An explicit
  * blank still supplies that node, even though its text reads as empty. */
 export function countedSearchAnswer(

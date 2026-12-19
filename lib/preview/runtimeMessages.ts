@@ -299,6 +299,11 @@ const english = {
 	dataRefusalListTitle: "This case list doesn't open on a phone",
 	dataRefusalFilterTitle: "Web Apps couldn’t filter these results",
 	dataRefusalListWaitTitle: "A calculation stopped this case list",
+	dataRefusalSearchReplayTitle: "A calculation stopped this search",
+	dataRefusalActionReplayLimit:
+		"Nova reached its limit for repeating a case list calculation. You can check for nested coalesce() calls in button conditions or the rule for excluding case owners. This limit applies only in Preview and App Tests.",
+	dataRefusalSearchReplayLimit:
+		"Nova reached its limit for repeating a Search calculation. You can simplify nested coalesce() calls in the Search fields. This limit applies only in Preview and App Tests.",
 	dataRefusalListReplayLimit:
 		"Nova reached its limit for repeating a case list calculation. You can simplify nested coalesce() calls or date and time calculations. This limit applies only in Preview and App Tests.",
 	dataRefusalNegativeListWait:
@@ -754,6 +759,11 @@ const spanish: Record<RuntimeMessage, string> = {
 	dataRefusalListTitle: "Esta lista de casos no se abre en un teléfono",
 	dataRefusalFilterTitle: "Web Apps no pudo filtrar estos resultados",
 	dataRefusalListWaitTitle: "Un cálculo detuvo esta lista de casos",
+	dataRefusalSearchReplayTitle: "Un cálculo detuvo esta búsqueda",
+	dataRefusalActionReplayLimit:
+		"Nova alcanzó el límite de repeticiones de un cálculo de la lista de casos. Puede revisar las llamadas anidadas a coalesce() en las condiciones de los botones o en la regla para excluir propietarios de casos. Este límite solo se aplica en la vista previa y las pruebas de la aplicación.",
+	dataRefusalSearchReplayLimit:
+		"Nova alcanzó el límite de repeticiones de un cálculo de búsqueda. Puede simplificar las llamadas anidadas a coalesce() en los campos de búsqueda. Este límite solo se aplica en la vista previa y las pruebas de la aplicación.",
 	dataRefusalListReplayLimit:
 		"Nova alcanzó el límite de repeticiones de un cálculo de la lista de casos. Puede simplificar las llamadas anidadas a coalesce() o los cálculos de fecha y hora. Este límite solo se aplica en la vista previa y las pruebas de la aplicación.",
 	dataRefusalNegativeListWait:
@@ -1082,6 +1092,18 @@ export function dataRefusalCopy(
 			return { title, body: body("dataRefusalCaseLocation") };
 		case "invalid-distance-center":
 			return { title, body: body("dataRefusalDistanceCenter") };
+		case "search-replay-limit":
+			// Registration, Search visibility and the owner rule all use
+			// the same evaluator, even on a list without a Search screen.
+			if (surface === "list" || surface === "filter")
+				return {
+					title: body("dataRefusalListWaitTitle"),
+					body: body("dataRefusalActionReplayLimit"),
+				};
+			return {
+				title: body("dataRefusalSearchReplayTitle"),
+				body: body("dataRefusalSearchReplayLimit"),
+			};
 		case "list-replay-limit":
 			return {
 				title: body("dataRefusalListWaitTitle"),

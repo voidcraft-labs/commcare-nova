@@ -1598,8 +1598,8 @@ def test_android_sorted_inline_answer_survives_both_publishes(
                     if village == "safe":
                         listing = step["list"]
                         assert listing and not listing["alert"] and listing["order"] == ["ada-safe"], step
-                        assert _texts(listing["header"][0]) == ["Name", header, inline.SAVED]
-                        assert [_texts(row) for row in listing["rows"]] == [["Ada", "2", "Ada"]]
+                        assert _texts(listing["header"][0]) == ["Name", header, inline.SAVED, inline.VILLAGE, inline.BACKUP]
+                        assert [_texts(row) for row in listing["rows"]] == [["Ada", "2", "Ada", "safe", "2"]]
                     else:
                         # The guard counts rows of the same unloaded instance as the original expression.
                         assert step["list"] is None and step["alert"]["title"] == "List failed to load", step

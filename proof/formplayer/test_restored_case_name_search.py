@@ -174,7 +174,7 @@ def test_search_choices_keep_closed_names_in_the_workers_restore(hq, editor_driv
 
 def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_name, *, evidence=None,
                       expected_finding=None, review_prompt=None, detail_tab=None, review_detail_language=False,
-                      review_case_column=None):
+                      review_case_column=None, observe_table_repair=None):
     from corehq import privileges
 
     from proof.hq import redis as hq_redis
@@ -200,6 +200,7 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
         evidence("queried-search-reader-source", reading)
     [held] = retain.run_bundle([{
         "id": "read-search-app", "mode": "first-read", "input": reading,
+        **({"emitApplication": {"appId": app_id, "domain": unit.domain}} if observe_table_repair else {}),
         "holds": [{"key": "app", "pointer": "", "value": None}],
     }])
     if expected_finding is not None:
@@ -211,6 +212,31 @@ def _republish_search(unit, editor_driver, app_id, module, menu_index, changed_n
             evidence("queried-search-missing-fixture", finding)
         return
     assert held["kind"] == "read", held.get("findings")
+    if observe_table_repair is not None:
+        repair = f"/menu/{menu_index}/search_config/properties/5/itemset/instance_id"
+
+        def changes(result):
+            return [entry["id"] for entry in result["firstPublishPlaces"] if repair in entry["places"]]
+
+        assert changes(held) == ["list-settings-respelled"], held["firstPublishPlaces"]
+        application = held["application"]
+        upload = nova_shaped_upload(application, application["name"], app_id=app_id)
+        result = operations.apply_upload(unit, upload)
+        assert result.status == 200 and result.response["success"], result
+        reopened = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+        assert reopened.save and reopened.save.status == 200 and not reopened.refused, reopened.alerts
+        observe_table_repair("first-publish")
+        reading = capture(credential)
+        [fresh] = retain.run_bundle([{
+            "id": "fresh-search-editor-table", "mode": "first-read", "input": reading,
+            "emitApplication": {"appId": app_id, "domain": unit.domain},
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert fresh["kind"] == "read" and changes(fresh) == [], fresh
+        evidence("restored-search-table-changes", {
+            "first": held["firstPublishPlaces"], "fresh": fresh["firstPublishPlaces"],
+        })
+        held = fresh
     doc = held["held"][0]["found"]
     menu_uuid = doc["moduleOrder"][menu_index]
     [publication] = retain.run_bundle([{
@@ -759,6 +785,7 @@ def test_search_itemset_over_lookup_nodes(
     "lookup-row-wildcard", "lookup-value-wildcard", "search-input-collection",
     "search-input-filtered-rows", "search-input-wildcard-rows",
     "no-editor-source-lookup-path", "no-editor-source-answer-path", "no-editor-source-group-path",
+    "worker-without-groups",
     "search-input-named-inline", "search-input-wrong-instance",
     "search-input-first-position", "search-input-tied-sort",
     "nested-translation-label",
@@ -808,6 +835,8 @@ def test_search_choice_paths_share_the_devices_instances(
     if scenario == "no-editor-source-group-path":
         itemset = dict(prompt["itemset"])
         assert "instance_id" not in itemset
+    elif scenario == "worker-without-groups":
+        itemset.update(nodeset="instance('groups')/groups/group", value="@id")
     elif scenario.startswith("no-editor-source-"):
         del itemset["instance_id"]
         if scenario == "no-editor-source-lookup-path":
@@ -911,6 +940,7 @@ def test_search_choice_paths_share_the_devices_instances(
             assert operations.upload_lookup_workbook(unit, fixtures, replace=False).errors == []
             app_id, _ = operations.publish(unit, [nova_shaped_upload(source, "Shared choice instances")])
         module = operations.held_app(unit, app_id).modules[0]
+        recoverable = scenario == "no-editor-source-lookup-path"
         if scenario.startswith("no-editor-source-"):
             from proof.editors.hq import EditorRunFailed
 
@@ -919,20 +949,24 @@ def test_search_choice_paths_share_the_devices_instances(
             evidence("choice-path-without-editor-source", {
                 "failure": str(failure.value), "stored": module.search_config.properties[5].itemset.to_json(),
             })
-            if scenario == "no-editor-source-group-path":
-                stored = operations.held_app(unit, app_id).modules[0].search_config.properties[5].itemset
-                assert stored.to_json() == itemset
-                _republish_search(unit, editor_driver, app_id, module, 0, "Clients by group", evidence=evidence,
-                                  expected_finding=(row.entry, "district"))
-            return
-        saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
-        assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
+            stored = operations.held_app(unit, app_id).modules[0].search_config.properties[5].itemset
+            assert stored.to_json() == itemset
+            if not recoverable:
+                _republish_search(
+                    unit, editor_driver, app_id, module, 0, "Clients by district", evidence=evidence,
+                    expected_finding=("case-search/itemset-nodeset-other-than-a-table-s-item-list", "district"),
+                )
+                return
+        else:
+            saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, module.unique_id)
+            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
 
         bad_binding = scenario == "lookup-missing-column" or scenario.startswith("parent-binding-")
 
         def observe(stage):
             stored = operations.held_app(unit, app_id).modules[0].search_config.properties[5].itemset.to_json()
-            assert stored == itemset, stored
+            expected = {**itemset, "instance_id": "item-list:districts"} if recoverable and stage != "source" else itemset
+            assert stored == expected, stored
             with serve(unit, None, app_id, runner=formplayer_runner, database=database) as served, served.run(stage):
                 web = apps.web(formplayer_runner, served)
                 menu = web.navigate(["0"])
@@ -946,7 +980,7 @@ def test_search_choice_paths_share_the_devices_instances(
                     assert not served.hq.searches
                     evidence(f"search-instances-{stage}", menu)
                     return
-                if scenario == "group-sort-unavailable" and menu.get("status") == "error":
+                if scenario in {"group-sort-unavailable", "worker-without-groups"} and menu.get("status") == "error":
                     assert "groups" in menu["exception"] and not served.hq.searches, menu
                     evidence(f"search-instances-{stage}", menu)
                     return
@@ -971,7 +1005,7 @@ def test_search_choice_paths_share_the_devices_instances(
                     assert search["status"] == "error" and "item-list:districts" in search["exception"], search
                     assert not served.hq.searches
                     return
-                if scenario == "group-sort-unavailable":
+                if scenario in {"group-sort-unavailable", "worker-without-groups"}:
                     assert search["status"] == "error" and "groups" in search["exception"], search
                     assert not served.hq.searches
                     return
@@ -997,7 +1031,7 @@ def test_search_choice_paths_share_the_devices_instances(
                     assert field["itemsetChoices"] == ["seed"]
                     assert field["itemsetChoicesKey"] == ["d2"]
                     selected = "d2"
-                elif scenario in {"lookup-row-wildcard", "conditional-projection-fixture", "conditional-projection-fixture-declared", "search-choice-case-write"}:
+                elif recoverable or scenario in {"lookup-row-wildcard", "conditional-projection-fixture", "conditional-projection-fixture-declared", "search-choice-case-write"}:
                     assert field["itemsetChoices"] == ["Lower valley", "Upper valley"]
                     assert field["itemsetChoicesKey"] == ["d2", "d1"]
                     selected = "d2"
@@ -1073,6 +1107,7 @@ def test_search_choice_paths_share_the_devices_instances(
             expected_finding = ("case-search/choice-binding-climbs-to-a-parent", binding)
         _republish_search(unit, editor_driver, app_id, module, 0, "Clients with device choices", evidence=evidence,
                           expected_finding=expected_finding,
-                          review_prompt="district" if scenario in {"lookup-row-wildcard", "search-choice-case-write"} else None)
+                          observe_table_repair=observe if recoverable else None,
+                          review_prompt="district" if recoverable or scenario in {"lookup-row-wildcard", "search-choice-case-write"} else None)
         if expected_finding is None:
             observe("reopened")

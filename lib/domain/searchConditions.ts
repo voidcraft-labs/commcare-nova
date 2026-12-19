@@ -45,8 +45,8 @@ export function searchContentWithoutInputs(
 		| undefined,
 ): boolean {
 	return (
-		effectiveFilterForEmission(searchConditionOf(config)) !== undefined ||
-		(config?.searchFilters?.length ?? 0) > 0
+		effectiveFilterForEmission(searchConditionOf(config), "case-search") !==
+			undefined || (config?.searchFilters?.length ?? 0) > 0
 	);
 }
 
@@ -81,8 +81,10 @@ export function replaceCaseConditions(
 				: previousSearch;
 	if (list === undefined) delete config.filter;
 	else config.filter = list;
-	const effectiveList = effectiveFilterForEmission(list);
-	const effectiveSearch = effectiveFilterForEmission(search);
+	// Share a condition only when sending the list's rule to Search
+	// would keep every device test in the same request.
+	const effectiveList = effectiveFilterForEmission(list, "case-search");
+	const effectiveSearch = effectiveFilterForEmission(search, "case-search");
 	if (
 		effectiveList === effectiveSearch ||
 		canonicalJsonText(effectiveList ?? null) ===

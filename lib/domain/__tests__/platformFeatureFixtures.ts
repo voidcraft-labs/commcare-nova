@@ -317,6 +317,69 @@ function input(
 	);
 }
 
+function earlierSearchCheck(start?: string) {
+	const parent = testUuid("platform-households");
+	const cohort = testUuid("platform-cohort");
+	return buildDoc(
+		{
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{ name: "patient", parent_type: "household", properties: [] },
+			],
+			modules: [
+				{
+					uuid: parent,
+					name: "Households",
+					caseType: "household",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Household" }]),
+						searchInputs: [
+							simpleSearchInputDef(
+								cohort,
+								"cohort",
+								"Cohort",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [{ name: "Household", type: "followup" }],
+				},
+				{
+					uuid: FIXTURE_MODULE,
+					name: "Patients",
+					caseType: "patient",
+					parentCaseModuleUuid: parent,
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Patient" }]),
+						searchInputs: [
+							input("text", {
+								...(start !== undefined && { default: term(literal(start)) }),
+								validation: {
+									rule: eq(
+										{
+											kind: "input",
+											searchInputUuid: cohort,
+											supplier: parent,
+										},
+										literal("Pilot"),
+									),
+									message: "Choose a pilot household.",
+								},
+							}),
+						],
+					},
+					forms: [{ uuid: FIXTURE_FORM, name: "Patient", type: "followup" }],
+				},
+			],
+		},
+		(doc) => {
+			doc.modules[parent].searchResultsName = "households";
+		},
+	);
+}
+
 function slotUse(
 	feature: PlatformFeatureId,
 	owner: PlatformFeatureUse["owner"],
@@ -2160,6 +2223,24 @@ export const PLATFORM_FEATURE_FIXTURES = {
 					member: { searchInputUuid: FIXTURE_INPUT },
 				},
 				path: ["left"],
+			},
+		},
+	},
+	"earlier-search-answers": {
+		with: () => earlierSearchCheck("Initial"),
+		without: () => earlierSearchCheck(),
+		use: {
+			feature: "earlier-search-answers",
+			owner: INPUT_OWNER,
+			site: {
+				kind: "expression",
+				ref: {
+					entity: "module",
+					uuid: FIXTURE_MODULE,
+					slot: "search_input_validation_rule",
+					member: { searchInputUuid: FIXTURE_INPUT },
+				},
+				path: [],
 			},
 		},
 	},

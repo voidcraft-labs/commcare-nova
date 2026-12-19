@@ -219,29 +219,24 @@ it("reads a typed query's rows by bare name and the form through #form/ or curre
 			"count(instance('casedb')/casedb/case[@case_type = 'visit'][region = current()/../region])",
 		),
 	).toEqual(saved);
-	// A query reading only built-in values needs no type.
-	expect(guide).toContain(
-		"such as @case_id, index/parent or case_name, needs no type",
-	);
+	expect(guide).toContain("index/parent is the identity of the record");
 	expect(
 		await calculate(
 			"open_names",
 			"join(', ', instance('casedb')/casedb/case[@status = 'open'][index/parent != '']/case_name)",
 		),
 	).toEqual(saved);
-	// Two record types declare region, so the untyped query can't tell which
-	// records it reads.
+	// Two record types declare region. Without a type both are in scope.
+	const acrossTypes =
+		"count(instance('casedb')/casedb/case[travel_zone = 'north'])";
+	expect(guide).toContain(acrossTypes);
+	expect(await calculate("travel", acrossTypes)).toEqual(saved);
 	expect(
 		await calculate(
 			"untyped",
 			"count(instance('casedb')/casedb/case[region = #form/region])",
 		),
-	).toEqual({
-		refused: "input",
-		message: expect.stringContaining(
-			"so this query knows which records to read",
-		),
-	});
+	).toEqual(saved);
 	// The guide offers no . inside a query's [ ], because it is refused there.
 	expect(
 		await calculate(

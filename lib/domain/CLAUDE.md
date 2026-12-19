@@ -357,8 +357,8 @@ A native property column reads through `PropertyRef.readReached`: the walk
 prints and compiles with no case-type predicate, and its value is text unless
 every known destination agrees on a type and no hop is open. A catalog or
 formula can name a restored case property a supported worker reads as a
-single path step except for the exact key `__proto__`, which React drops
-from Preview's case snapshots. The slot and platform checks apply at the
+single path step. Preview encodes the exact key `__proto__` across React
+Flight and restores it on receipt. The slot and platform checks apply at the
 read, including a direct reference in wording or a current translation.
 A name only Formplayer's JVM accepts needs Web Apps. A query across restored
 case types can also name a child directly (`restored-property`). Bring-in,
@@ -1023,10 +1023,13 @@ answers are invalid on both carriers. The running preview executes both
 
 An imported Save to Case connection can hold `nativeIndex`. The value `empty`
 preserves an explicit empty calculation on a removal. The value `lookup`
-keeps a type-filtered expression whose missing result removes the connection.
+filters on `targetType` at form opening. Where the lookup filters on a
+different type, `{ lookupType }` keeps that case type reference separately
+from the label submitted on the connection. A miss removes the connection.
 A new expression link requires a successful match. A direct ID with
-`keepTargetId` has no type filter. Only a removal can carry an empty
-`targetType`, which adds no case type or relationship to the catalog.
+`keepTargetId` has no type filter. A saved direct ID, a lookup with its
+own filter or a removal can carry an empty `targetType`. The empty label
+adds no case type or relationship to the catalog.
 A removal, a lookup miss or a direct ID that trims to blank clears the
 identifier on the child, regardless of the parent type or relationship.
 When several connections could lead to a parent, an ancestor read needs
@@ -1035,6 +1038,9 @@ its connection even if the form always writes the index.
 When another connection in the same change requires that very lookup
 to succeed, the change cannot save a missing result. The ID calculation
 must be stable and both connections must look in the same case type.
+To use that name as a common route to a parent, the checked connection
+must also assert the type the name declares. A household ID can carry a
+clinic label without a change that turns that household into a clinic.
 Use the type at the time of a write to check its properties. For a
 connection, follow the same case ID through the rest of the submission.
 Later changes to its type, including a saved guard, preserve its indexes.
@@ -1480,7 +1486,9 @@ Search read. A fixed guard within the Results formula can still exclude
 an unreachable read. Use `searchResultCalculationNeedsWebApps` for an
 edit, a platform change and an app brought in from HQ.
 An imported inline property keeps its qualified lookup when only the
-label changes. Adding a Results calculation replaces that lookup, even
+label or sort changes. A text property uses the row's own value. Other
+properties keep the typed Results projection so the worker sees the
+returned node's spelling. Adding a Results calculation replaces the text lookup, even
 when the saved alternative still names the same property. The builder
 and the shared tool remove `inlineResultProperty` on that edit. The
 validator rejects a column carrying both instructions.
@@ -1490,6 +1498,13 @@ own answers and results.
 An inline calculation that reads the answers alone may use the ordinary
 slot when the builder gives it a sort or a tile. Its platform check and
 Android evaluation follow the same formula in either slot.
+Sorting a calculation over returned cases or one with a saved
+alternative keeps its Results slot. Both display and sort take the
+value selected on that route.
+If adding a guard would combine different sort fields, a calculated
+column can keep its separate order with `separateSortGroup`. The Case List
+editor matches fields by exact spelling. The printed grouping changes
+no calculation. The setting belongs to the imported column identity.
 
 A project-supplied search has a catalog UUID and display name in app settings.
 Each participating menu holds the UUID and ordered named values. The values

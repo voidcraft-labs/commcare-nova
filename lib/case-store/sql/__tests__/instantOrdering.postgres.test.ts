@@ -400,6 +400,10 @@ describe("bare device comparisons brought in from CommCare HQ", () => {
 			await db
 				.selectNoFrom([
 					matches(eq(now(), today())).as("today"),
+					// Core orders 2026-01-02 by its whole day (20455),
+					// even though 02:00 is later than 0.01 of a day.
+					matches(lt(visit, literal(20455.01))).as("byDay"),
+					matches(lt(converted, literal(20455.01))).as("byText"),
 					matches(eq(visit, stamp)).as("dateMatchesText"),
 					matches(eq(converted, stamp)).as("convertedMatchesText"),
 					matches(lt(midnight, converted)).as("ordered"),
@@ -410,6 +414,8 @@ describe("bare device comparisons brought in from CommCare HQ", () => {
 				.executeTakeFirstOrThrow(),
 		).toEqual({
 			today: true,
+			byDay: true,
+			byText: false,
 			dateMatchesText: false,
 			convertedMatchesText: true,
 			ordered: false,

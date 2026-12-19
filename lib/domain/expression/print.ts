@@ -455,10 +455,14 @@ function printWith(
 				break;
 			}
 			case "search-field-nodes": {
-				const instance = term.legacySearchInstance
-					? "search-input"
-					: (ctx.searchChoiceAnswerInstance?.(term.supplier) ??
-						"search-input:results");
+				const instance = term.unavailable
+					? term.unavailable === "standalone"
+						? "search-input:results"
+						: `search-input:results:${term.unavailable.inline}`
+					: term.legacySearchInstance
+						? "search-input"
+						: (ctx.searchChoiceAnswerInstance?.(term.supplier) ??
+							"search-input:results");
 				emit(
 					`instance(${quoteXPathLiteral(instance)})/input/${term.anyChild ? "*" : "field"}`,
 				);
@@ -878,7 +882,9 @@ function printWith(
 				emit(
 					node.rootOnly
 						? "instance('groups')/groups"
-						: "instance('groups')/groups/group",
+						: node.anyChildRow
+							? "instance('groups')/groups/*"
+							: "instance('groups')/groups/group",
 				);
 				predicates(node, path, ctx);
 				break;

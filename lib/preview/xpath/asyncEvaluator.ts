@@ -1,4 +1,5 @@
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
+import { ASYNC_XPATH_FUNCTIONS } from "./asyncFunctions";
 import { type ChoiceProjection, projectChoices } from "./choiceRows";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
 import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
@@ -20,6 +21,7 @@ import {
 	planFixtureComparison,
 	type XPathArgument,
 } from "./evaluator";
+import { fallbackScope, observeFallback } from "./fallbackReads";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
 import { prepareOpenJdk17Pattern } from "./javaPatternNamedCharacters";
 import { javaRosaRegex, javaRosaReplace } from "./javaPatternRuntime";
@@ -41,13 +43,7 @@ import {
 } from "./runtimeValues";
 import { dayNumberEpochOf, type EvalContext, type XPathValue } from "./types";
 
-export const ASYNC_XPATH_FUNCTIONS: ReadonlySet<string> = new Set([
-	"decrypt-string",
-	"encrypt-string",
-	"regex",
-	"replace",
-	"sleep",
-]);
+export { ASYNC_XPATH_FUNCTIONS };
 
 export interface XPathAsyncEvaluationTools {
 	readonly deviceTimeZone?: string;
@@ -66,6 +62,10 @@ export interface XPathAsyncEvaluationTools {
 	) => Promise<string>;
 }
 
+type Evaluation = XPathAsyncEvaluationTools & {
+	requiresAsync(node: SyntaxNode): boolean;
+};
+
 /** Async companion to evaluateRuntime. A subtree that contains no yielding
  * function is evaluated exactly once by the synchronous evaluator. */
 export async function evaluateRuntimeAsync(
@@ -75,12 +75,11 @@ export async function evaluateRuntimeAsync(
 ): Promise<XPathRuntimeValue> {
 	const source = expression.trim();
 	if (source === "") return "";
-	return evaluateAsyncNode(
-		parseAdmittedXPath(source).topNode,
-		source,
-		context,
-		tools,
-	);
+	const tree = parseAdmittedXPath(source);
+	return evaluateAsyncNode(tree.topNode, source, context, {
+		...tools,
+		requiresAsync: asyncSubtrees(tree, source),
+	});
 }
 
 /** Evaluate every itemset reference in the requesting form's case tree.
@@ -120,10 +119,10 @@ async function evaluateAsyncNode(
 	node: SyntaxNode,
 	source: string,
 	context: EvalContext,
-	tools: XPathAsyncEvaluationTools,
+	tools: Evaluation,
 ): Promise<XPathRuntimeValue> {
 	throwIfAborted(tools.signal);
-	if (!containsAsyncFunction(node, source)) {
+	if (!tools.requiresAsync(node)) {
 		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
 			evaluateSyntaxNode(node, source, context),
 		);
@@ -242,10 +241,10 @@ async function evaluateAsyncArgument(
 	node: SyntaxNode,
 	source: string,
 	context: EvalContext,
-	tools: XPathAsyncEvaluationTools,
+	tools: Evaluation,
 ): Promise<XPathArgument> {
 	throwIfAborted(tools.signal);
-	if (!containsAsyncFunction(node, source))
+	if (!tools.requiresAsync(node))
 		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
 			evaluateArgument(node, source, context),
 		);
@@ -259,7 +258,7 @@ function readArgument(
 	value: XPathArgument,
 	source: string,
 	context: EvalContext,
-	tools: XPathAsyncEvaluationTools,
+	tools: Evaluation,
 ) {
 	return value instanceof DeferredCasePath
 		? evaluateAsyncNode(value.path, source, context, tools)
@@ -270,7 +269,7 @@ async function evaluateAsyncInvoke(
 	node: SyntaxNode,
 	source: string,
 	context: EvalContext,
-	tools: XPathAsyncEvaluationTools,
+	tools: Evaluation,
 ): Promise<XPathArgument> {
 	const nameNode = node.getChild("FunctionName");
 	const name = nameNode ? source.slice(nameNode.from, nameNode.to) : "";
@@ -309,14 +308,28 @@ async function evaluateAsyncInvoke(
 			: "";
 	}
 	if (name === "coalesce") {
-		// Core evaluates all arguments once in XPathFuncExpr, then evaluates
-		// candidate arms again inside XpathCoalesceFunc while selecting a result.
-		// The eager pass is observable when a later arm fails or an arm is volatile.
-		for (const arg of args) {
-			await evaluateAsyncArgument(arg, source, context, tools);
+		// As in the synchronous dispatcher, finish the eager pass in order.
+		// Save only stable arguments. A deferred path stays unexpanded until
+		// its turn, even if its predicate waits or draws.
+		const scope = fallbackScope(context);
+		const reads = scope.fallback;
+		const eager: { value: XPathArgument; caseVersion: number }[] = [];
+		for (const [i, arg] of args.entries()) {
+			const observations = reads?.observations;
+			const caseVersion = reads?.caseVersion;
+			const value = await evaluateAsyncArgument(arg, source, scope, tools);
+			if (caseVersion !== undefined && observations === reads?.observations)
+				eager[i] = { value, caseVersion };
 		}
-		for (const arg of args.slice(0, -1)) {
-			const candidate = await evaluateAsyncNode(arg, source, context, tools);
+		const saved = (i: number) => {
+			const arg = eager[i];
+			return arg && arg.caseVersion === reads?.caseVersion ? arg : undefined;
+		};
+		for (let i = 0; i + 1 < args.length; i++) {
+			const stable = saved(i);
+			const candidate = stable
+				? await readArgument(stable.value, source, scope, tools)
+				: await evaluateAsyncNode(args[i], source, scope, tools);
 			// `XpathCoalesceFunc.isNull` skips Java's null as it skips a blank.
 			if (isXPathCoreNull(candidate)) continue;
 			const scalar = unpackXPathRuntimeValue(candidate);
@@ -327,9 +340,11 @@ async function evaluateAsyncInvoke(
 				return scalar;
 			}
 		}
+		const last = saved(args.length - 1);
+		if (last) return last.value;
 		const fallback = args.at(-1);
 		return fallback
-			? evaluateAsyncArgument(fallback, source, context, tools)
+			? evaluateAsyncArgument(fallback, source, scope, tools)
 			: "";
 	}
 
@@ -349,6 +364,7 @@ async function evaluateAsyncInvoke(
 			throw new Error("Sleep duration must be a nonnegative integer.");
 		}
 		throwIfAborted(tools.signal);
+		context.fallback?.observe(node.from, context.contextPath);
 		if (tools.delay) await tools.delay(milliseconds);
 		else await javaRosaSleep(milliseconds, undefined, tools.signal);
 		throwIfAborted(tools.signal);
@@ -364,6 +380,7 @@ async function evaluateAsyncInvoke(
 	if (name === "encrypt-string") {
 		requireArity(name, values, 3);
 		throwIfAborted(tools.signal);
+		context.fallback?.observe(node.from, context.contextPath);
 		const encrypted = await (
 			tools.encryptString ??
 			((message, key, algorithm) =>
@@ -472,7 +489,7 @@ async function evaluateAsyncInvoke(
 		invokeFunction(name, values, {
 			locale: context.locale,
 			dayNumberEpoch: dayNumberEpochOf(context),
-			observeVolatile: context.observeVolatile,
+			observeVolatile: observeFallback(context, node.from),
 		}),
 	);
 	if (invocation.kind === "handled") return invocation.value;
@@ -491,7 +508,7 @@ async function evaluateAsyncFilter(
 	node: SyntaxNode,
 	source: string,
 	context: EvalContext,
-	tools: XPathAsyncEvaluationTools,
+	tools: Evaluation,
 	project?: (row: XPathNodeSet) => XPathNodeSet,
 ): Promise<XPathNodeSet> {
 	const [baseNode, ...predicates] = filterSteps(node, source, context);
@@ -536,19 +553,27 @@ async function evaluateAsyncFilter(
 	return step.value;
 }
 
-function containsAsyncFunction(node: SyntaxNode, source: string): boolean {
-	if (node.type.name === "Invoke") {
-		const name = node.getChild("FunctionName");
-		if (name && ASYNC_XPATH_FUNCTIONS.has(source.slice(name.from, name.to))) {
-			return true;
-		}
-	}
-	let child = node.firstChild;
-	while (child) {
-		if (containsAsyncFunction(child, source)) return true;
-		child = child.nextSibling;
-	}
-	return false;
+// A nested fallback can contain one yielding call at the very bottom.
+// Scanning all descendants again at each level makes even the first pass
+// quadratic. For each start keep the shortest subtree containing a call.
+// A shared start can belong to a synchronous left operand and its async
+// parent, so the end matters too.
+function asyncSubtrees(tree: Tree, source: string) {
+	const ends = new Map<number, number>();
+	let last = -1;
+	tree.iterate({
+		enter(node) {
+			if (
+				node.type.name === "FunctionName" &&
+				ASYNC_XPATH_FUNCTIONS.has(source.slice(node.from, node.to))
+			)
+				last = node.from;
+		},
+		leave({ from, to }) {
+			if (last >= from && !ends.has(from)) ends.set(from, to);
+		},
+	});
+	return (node: SyntaxNode) => (ends.get(node.from) ?? Infinity) <= node.to;
 }
 
 function argumentNodes(argumentList: SyntaxNode): SyntaxNode[] {

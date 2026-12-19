@@ -396,11 +396,14 @@ describe("one cause, one finding, for a read the expressions cannot hold", () =>
 	});
 
 	it.each([["the case block's id", "/data/case/@case_id = &apos;c&apos;"]])(
-		"reads %s into a block HQ's build adds as a form expression outside what Nova types",
+		"detects a missing %s in a survey with no case action",
 		async (_, condition) => {
 			const { closed } = await bound(q2ShownWhen(condition));
 			expect(closed.findings.map((one) => [one.code, one.place])).toEqual([
-				["expressions-and-data/a-form-expression-outside-what-nova-types", Q2],
+				[
+					"expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant",
+					Q2,
+				],
 			]);
 		},
 	);

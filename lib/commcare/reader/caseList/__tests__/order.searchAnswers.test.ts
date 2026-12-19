@@ -1,11 +1,25 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
-import { simpleSearchInputDef } from "@/lib/domain/modules";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
+import {
+	MAX_SEPARATE_SORT_GROUP,
+	simpleSearchInputDef,
+} from "@/lib/domain/modules";
 import { contentRunsOn } from "@/lib/domain/platformUses";
+import * as projections from "../../../formLinkProjection";
+import * as placements from "../../../suite/case-list/inlineResultPropertyPlacements";
+import { moduleCaseListOrderPlan } from "../../../suite/case-list/orderPlanOptions";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import * as candidates from "../../candidate";
+import * as catalogs from "../../caseManagement/catalog";
+import { heldAppOf } from "../../held";
 import { readHqApp } from "../../index";
 import { sameXPathText } from "../../syntaxCompare";
+import * as details from "../details";
 import { uuid } from "./fixtures";
 import type { AppJson, Detail } from "./listReading";
 
@@ -123,27 +137,273 @@ async function readAnswers(
 	return result;
 }
 
+it("settles projected properties and separate sort targets in batches across menus", async () => {
+	async function count(size: number) {
+		const source = buildDoc({
+			caseTypes: [
+				{
+					name: "client",
+					properties: [
+						{ name: "village", label: "Village", data_type: "text" },
+						...Array.from({ length: size }, (_, index) => ({
+							name: `dob_${index}`,
+							label: `Born ${index}`,
+							data_type: "date" as const,
+						})),
+					],
+				},
+			],
+			modules: Array.from({ length: size }, (_, index) => {
+				const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+				list.searchInputs.push(
+					simpleSearchInputDef(
+						uuid(index + 1),
+						"village",
+						"Village",
+						"text",
+						"village",
+					),
+				);
+				return {
+					name: `Clients ${index}`,
+					caseType: "client",
+					caseListConfig: list,
+					caseSearchConfig: { formsReadSearch: true },
+					forms: [
+						{
+							name: "Visit",
+							type: "followup" as const,
+							fields: [{ id: "note", kind: "text" as const }],
+						},
+					],
+				};
+			}),
+		});
+		const body = exportedBody(source, {
+			root: { cloudcare_enabled: true },
+		}) as AppJson;
+		// Each menu adds a new ordinary field and a new held date to
+		// the same type. Only the Results column reads that date.
+		const born =
+			"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/dob";
+		for (const [index, menu] of body.modules.entries()) {
+			const { short } = menu.case_details;
+			for (const [field, label] of [
+				[guarded, "First"],
+				[village, "Second"],
+				[`${born}_${index}`, "Born"],
+			])
+				short.columns.push({
+					...short.columns[0],
+					field,
+					header: { en: label },
+					useXpathExpression: true,
+				});
+			short.columns.push({
+				...short.columns[0],
+				field: `district_${index}`,
+				header: { en: "District" },
+			});
+			short.sort_elements = [1, 2, 3].map(positionalSort);
+		}
+		const input = await inputFor(body, {
+			held: heldAppOf(source),
+			recordDialect: recordDialectRoundTrip,
+		});
+		const proposals = vi.spyOn(candidates, "withCandidate");
+		const menus = vi.spyOn(details, "readCaseDetails");
+		const indexes = vi.spyOn(catalogs, "catalogEdit");
+		const entries = vi.spyOn(projections, "entrySessionDatums");
+		const routes = vi.spyOn(
+			placements,
+			"inlineResultPropertyPlacementsSupported",
+		);
+		let changes = 0;
+		let visits = 0;
+		let catalogBuilds = 0;
+		try {
+			const result = readHqApp(input, {
+				onStage() {
+					// Rebuilding an index per menu revisits every earlier
+					// field and sorts a growing list of declarations.
+					if (menus.mock.calls.length)
+						catalogBuilds += indexes.mock.calls.length;
+					menus.mockClear();
+					indexes.mockClear();
+					// Observe the real stage checking the inline routes, without
+					// depending on a stage number or timing a busy CI worker.
+					if (routes.mock.calls.length) {
+						visits += entries.mock.calls.length;
+						for (const [index, proposal] of proposals.mock.results.entries())
+							if (
+								proposal.type === "return" &&
+								proposal.value.modules !==
+									proposals.mock.calls[index][0].modules
+							)
+								changes++;
+					}
+					proposals.mockClear();
+					entries.mockClear();
+					routes.mockClear();
+				},
+			});
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const { doc } = result.draft;
+			expect(doc.moduleOrder).toHaveLength(size);
+			const properties =
+				doc.caseTypes?.find((type) => type.name === "client")?.properties ?? [];
+			expect(properties.map(({ name }) => name)).toEqual(
+				[
+					"village",
+					...Array.from({ length: size }, (_, index) => [
+						`dob_${index}`,
+						`district_${index}`,
+					]).flat(),
+				].sort(),
+			);
+			expect(
+				properties.filter(({ data_type }) => data_type === "date"),
+			).toHaveLength(size);
+			for (const [index, id] of doc.moduleOrder.entries()) {
+				const menu = doc.modules[id];
+				expect(menu.caseListConfig?.columns.slice(1)).toMatchObject([
+					{ header: "First" },
+					{ header: "Second", separateSortGroup: 1 },
+					{
+						header: "Born",
+						searchResultCalculation: {
+							expression: {
+								kind: "project",
+								value: { property: `dob_${index}` },
+							},
+						},
+					},
+					{ header: "District", field: `district_${index}` },
+				]);
+				expect(
+					moduleCaseListOrderPlan(menu, doc, true).authored.map(
+						({ landsOn }) => landsOn,
+					),
+				).toEqual([1, 2, 3]);
+			}
+			return { changes, visits, catalogBuilds };
+		} finally {
+			indexes.mockRestore();
+			menus.mockRestore();
+			routes.mockRestore();
+			entries.mockRestore();
+			proposals.mockRestore();
+		}
+	}
+	const one = await count(1);
+	expect(one.catalogBuilds).toBe(1);
+	expect(one.changes).toBeGreaterThan(0);
+	expect(one.visits).toBeGreaterThan(0);
+	const many = await count(12);
+	expect(many.catalogBuilds).toBe(one.catalogBuilds);
+	expect(many.changes).toBe(one.changes);
+	expect(many.visits).toBeLessThanOrEqual(one.visits * 12);
+});
+
 it.each([
 	["the sorted answer", guarded, village, [2]],
 	["the earlier answer", village, guarded, [2]],
 	["an answer with a case name", withName(guarded), withName(village), [2]],
 	["one of two sort rules", guarded, village, [2, 1]],
 ] as const)(
-	"stops if guarding %s moves or replaces the sort in Web Apps",
+	"keeps the sort on the original header when guarding %s in Web Apps",
 	async (_, first, second, sorts) => {
 		const result = await readAnswers(first, second, sorts);
-		expect(result).toMatchObject({
-			kind: "account",
-			findings: [
-				{
-					code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
-					place: { kind: "case-list" },
-					detail: { reason: "search-answer-sort-placement" },
-				},
-			],
-		});
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const { doc } = result.draft;
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const plan = moduleCaseListOrderPlan(menu, doc, true);
+		expect(plan.authored.map((rule) => rule.landsOn).sort()).toEqual(
+			[...sorts].sort(),
+		);
+		const published = servedExport(doc, { root: { cloudcare_enabled: true } });
+		const short = (published.body as AppJson).modules[0].case_details.short;
+		const [, earlier, sorted] = short.columns;
+		expect(sorted.field).not.toBe(earlier.field);
+		expect(sameXPathText(String(earlier.field), String(sorted.field))).toBe(
+			true,
+		);
+		expect(short.sort_elements.map(({ field }) => field)).toEqual(
+			sorts.map((i) => `_cc_calculated_${i}`),
+		);
+		const back = readHqApp(await readBackInput(doc, published));
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(back.draft.doc.modules[menu.uuid].caseListConfig).toEqual(
+			menu.caseListConfig,
+		);
+		expect(back.draft.facts.rewrites).toEqual([]);
 	},
 );
+
+it("keeps three independent order rules when Search and two spellings of its guard converge", async () => {
+	const result = await readAnswers(
+		guarded,
+		village,
+		[3, 1, 2],
+		"ordinary",
+		(short) => {
+			short.columns.push({
+				...short.columns[1],
+				field: `(${guarded})`,
+				header: { en: "Alternative" },
+			});
+		},
+	);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const menu = doc.modules[doc.moduleOrder[0]];
+	const plan = moduleCaseListOrderPlan(menu, doc, true);
+	expect(plan.authored.map((rule) => rule.landsOn)).toEqual([3, 1, 2]);
+	const published = servedExport(doc, { root: { cloudcare_enabled: true } });
+	const short = (published.body as AppJson).modules[0].case_details.short;
+	expect(short.columns.slice(1).map(({ field }) => field)).toEqual([
+		guarded,
+		`(${guarded})`,
+		`((${guarded}))`,
+	]);
+	const back = readHqApp(await readBackInput(doc, published));
+	if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+	expect(back.draft.doc.modules[menu.uuid].caseListConfig).toEqual(
+		menu.caseListConfig,
+	);
+	expect(back.draft.facts.rewrites).toEqual([]);
+});
+
+it("refuses to collapse an order rule past the grouping budget for one calculation", async () => {
+	const count = MAX_SEPARATE_SORT_GROUP + 2;
+	const positions = Array.from({ length: count }, (_, index) => index + 1);
+	const result = await readAnswers(
+		guarded,
+		village,
+		positions,
+		"ordinary",
+		(short) => {
+			for (const index of positions.slice(2))
+				short.columns.push({
+					...short.columns[1],
+					field: village.replace(" = ", `${" ".repeat(index)}= `),
+					header: { en: `Village ${index}` },
+				});
+		},
+	);
+	if (result.kind !== "account")
+		throw new Error("The last sort would replace another rule.");
+	expect(result.findings).toContainEqual(
+		expect.objectContaining({
+			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+			detail: expect.objectContaining({
+				reason: "search-answer-sort-placement",
+			}),
+		}),
+	);
+});
 
 it.each([
 	["already share the first header", village, village, 2],
@@ -342,10 +602,10 @@ it("recognizes the implicit Results calculation under its translated piece's new
 
 it.each([
 	["keeps distinct", guarded, village, false],
-	["stops a real collision between", village, guarded, true],
+	["separates", village, guarded, true],
 ] as const)(
 	"%s a hidden calculation and the sorted answer",
-	async (_, hidden, visible, stops) => {
+	async (_, hidden, visible, grouped) => {
 		const result = await readAnswers(
 			`string(${visible})`,
 			"'Local'",
@@ -358,25 +618,21 @@ it.each([
 				});
 			},
 		);
-		if (stops) {
-			expect(result).toMatchObject({
-				kind: "account",
-				findings: [{ detail: { reason: "search-answer-sort-placement" } }],
-			});
-			return;
-		}
 		if (result.kind !== "read")
 			throw new Error(JSON.stringify(result.findings));
 		const { doc, facts } = result.draft;
 		const back = (exportedBody(doc) as AppJson).modules[0].case_details.short;
-		expect(back.columns.slice(0, 2).map(({ field }) => field)).toEqual([
-			`string(${hidden})`,
-			`string(${visible})`,
-		]);
+		const first = back.columns[0].field;
+		const sorted = back.columns[1].field;
+		expect(first).not.toBe(sorted);
+		expect(
+			sameXPathText(String(first), `string(${grouped ? guarded : hidden})`),
+		).toBe(true);
+		expect(sameXPathText(String(sorted), `string(${visible})`)).toBe(true);
 		expect(back.sort_elements).toMatchObject([{ field: "_cc_calculated_1" }]);
 		expect(
 			facts.rewrites.some((entry) => entry.id === "empty-rows-guard"),
-		).toBe(false);
+		).toBe(grouped);
 	},
 );
 
@@ -466,17 +722,19 @@ it("keeps the sort a named tile already shadows and the order of repeated keys",
 	]);
 });
 
-it("stops a sort moving to an earlier Search header on a menu listing another menu's forms", async () => {
+it("keeps the sorted Search header on a menu listing another menu's forms", async () => {
 	const result = await readAnswers(guarded, village, [2], "listed");
-	expect(result).toMatchObject({
-		kind: "account",
-		findings: [
-			{
-				code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
-				place: { kind: "case-list", menu: 0, name: "Clinic" },
-				detail: { reason: "search-answer-sort-placement" },
-			},
-		],
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const { doc } = result.draft;
+	const { short } = (exportedBody(doc) as AppJson).modules[0].case_details;
+	expect(short.columns[1].field).not.toBe(short.columns[2].field);
+	expect(short.sort_elements).toMatchObject([{ field: "_cc_calculated_2" }]);
+	expect(
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.columns[2],
+	).toMatchObject({
+		header: "Selected village",
+		sort: { priority: 0 },
+		separateSortGroup: 1,
 	});
 });
 

@@ -839,6 +839,14 @@ function checkRuntimeNode(
 		case "term":
 			checkRuntimeNode(node.term, path, walk);
 			return;
+		case "search-field-nodes":
+			// The query manager supplies all posted answers, including
+			// explicitly blank ones, before computing hidden parameters.
+			return;
+		case "filtered-nodes":
+			if (node.of.kind === "term" && node.of.term.kind === "search-field-nodes")
+				return;
+			break;
 		case "field":
 		case "form-node":
 		case "repeat-row":
@@ -846,7 +854,6 @@ function checkRuntimeNode(
 		case "form-case":
 		case "restored-links":
 		case "choice-row-node":
-		case "search-field-nodes":
 		case "session-context-nodes":
 		case "restored-property":
 			issues.push({

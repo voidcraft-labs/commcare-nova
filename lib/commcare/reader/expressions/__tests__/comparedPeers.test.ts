@@ -113,10 +113,17 @@ it.each([
 		types: { code: "int", backup: "int", alternate: "text" },
 	},
 	{
-		// The same selection in a guard still needs compatible operands.
+		// concat converts either result to text even when a guard consumes it.
 		filter: "code = 1 and code = backup",
 		column:
 			"if(alternate = 'waiting' and concat(coalesce(backup, alternate), 'x') = 'x', 'yes', 'other')",
+		types: { code: "int", backup: "int", alternate: "text" },
+	},
+	{
+		// Without the conversion the comparison needs compatible operands.
+		filter: "code = 1 and code = backup",
+		column:
+			"if(alternate = 'waiting' and coalesce(backup, alternate) = 'x', 'yes', 'other')",
 		types: { code: "text", backup: "text", alternate: "text" },
 	},
 	{

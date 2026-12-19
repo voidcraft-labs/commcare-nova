@@ -558,6 +558,11 @@ export function applyFormMutation(
 							!linkKeepsNativeIndex(link.nativeIndex, link.target)
 						)
 							delete link.nativeIndex;
+						else if (
+							typeof link.nativeIndex === "object" &&
+							link.nativeIndex.lookupType === link.targetType
+						)
+							link.nativeIndex = "lookup";
 						form.caseOperations = operations;
 						return;
 					}

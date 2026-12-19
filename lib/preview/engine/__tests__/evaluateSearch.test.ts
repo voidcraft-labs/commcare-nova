@@ -9,6 +9,10 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store/store";
 import {
+	actionRoleIds,
+	caseListActionRolesFixture,
+} from "@/lib/commcare/__tests__/caseListActionRolesFixture";
+import {
 	addressChoiceSearch,
 	promptLookupContext,
 	promptLookupRows,
@@ -22,11 +26,14 @@ import {
 	advancedSearchInputDef,
 	hiddenSearchInputDef,
 	lookupTableIdSchema,
+	platformFeatureUses,
 	type SearchInputDef,
 	type SelectSearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	and,
+	coalesce,
 	count,
 	dateLiteral,
 	type Expression,
@@ -38,6 +45,7 @@ import {
 	literal,
 	matchAll,
 	matchesPattern,
+	matchNone,
 	or,
 	prop,
 	sessionContext,
@@ -56,10 +64,15 @@ import {
 	searchClaimMemberships,
 } from "../searchClaimSelection";
 import {
+	evaluateSearchCsqlRuntime,
+	foldSearchCsql,
+} from "../searchCsqlRuntime";
+import {
 	evaluateSearchSnapshot,
 	type SearchEvaluationInput,
 } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
+import { searchInputConstraintErrors } from "../searchInputConstraints";
 import {
 	changeSearchRunDraft,
 	hasNonEmptyValue,
@@ -70,6 +83,42 @@ import {
 } from "../searchRunState";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+it("locates a repeated registration condition on an ordinary list without Search", async () => {
+	const moduleUuid = actionRoleIds.households;
+	const doc = editDoc(caseListActionRolesFixture(), (draft) => {
+		let date: Expression = today();
+		for (let depth = 0; depth < 7; depth++) date = coalesce(date, today());
+		draft.modules[moduleUuid].caseListRegistrationForm = {
+			kind: "always",
+			formUuid: actionRoleIds.register,
+			showWhen: { kind: "condition", condition: eq(date, today()) },
+			afterSubmit: "case-list",
+		};
+	});
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const identity = previewAsMe({ id: "worker", name: "Ada" }, doc);
+	if (!identity) throw new Error("Missing worker.");
+	await expect(
+		evaluateSearch(
+			doc,
+			{ moduleUuid },
+			{
+				identity,
+				device: webAppsDevice(),
+				cases: { rows: [], indices: [] },
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+			},
+		),
+	).rejects.toMatchObject({
+		surface: "list",
+		refusal: { reason: { kind: "search-replay-limit" } },
+	});
+});
 
 it.each([
 	{ device: webAppsDevice(), username: "20", expected: "north" },
@@ -1694,10 +1743,16 @@ it("keeps an authored field separate from a range bound with the same older answ
 	expect(resumed.submitted).toEqual(observed.submitted);
 });
 
-it("evaluates a child Search choice against its completed named parent query", () => {
+it("uses the named parent Search for child choices, validation and filter decisions", async () => {
 	const parent = testUuid("parent-search-choices-parent");
 	const child = testUuid("parent-search-choices-child");
 	const answer = testUuid("parent-search-choices-answer");
+	const previous = term({
+		kind: "input",
+		searchInputUuid: answer,
+		supplier: parent,
+	});
+	const pilot = eq(previous, term(literal("Pilot")));
 	const tableId = lookupTableIdSchema.parse(
 		"0199abcd-deaf-7000-a000-000000000001",
 	);
@@ -1708,10 +1763,11 @@ it("evaluates a child Search choice against its completed named parent query", (
 		name: "parent_cohort",
 		label: "Parent cohort",
 		property: "case_name",
+		validation: { rule: pilot, message: "Choose the pilot cohort." },
 		options: {
 			kind: "query",
 			tableId,
-			rows: term({ kind: "input", searchInputUuid: answer, supplier: parent }),
+			rows: previous,
 			rowLabel: term({ kind: "choice-row-node", detail: "search-field-name" }),
 			rowValue: term({ kind: "choice-row-node" }),
 			rowSort: term({ kind: "choice-row-node" }),
@@ -1751,6 +1807,11 @@ it("evaluates a child Search choice against its completed named parent query", (
 				caseListConfig: {
 					...caseListConfig([{ field: "case_name", header: "Member" }]),
 					searchInputs: [prompt],
+					searchCondition: ifExpr(
+						pilot,
+						eq(term(prop("member", "case_name")), term(literal("North"))),
+						eq(term(prop("member", "case_name")), term(literal("South"))),
+					),
 				},
 				forms: [{ name: "Review member", type: "followup" }],
 			},
@@ -1769,10 +1830,13 @@ it("evaluates a child Search choice against its completed named parent query", (
 	expect(
 		slotContext(doc, slot, new Map())?.searchChoiceSuppliers?.get(parent),
 	).toBe("parent_results");
+	const worker = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	const session = previewSessionValues(worker, webAppsDevice());
+	const android = previewSessionValues(worker, androidDevice());
 	const options = (earlier: Record<string, string>) =>
 		resolveSearchInputChoices(
 			prompt,
-			{ context: {}, user: {}, userPropertySlugs: {} },
+			session,
 			{
 				doc,
 				moduleUuid: child,
@@ -1787,6 +1851,152 @@ it("evaluates a child Search choice against its completed named parent query", (
 		{ label: "cohort", value: "" },
 	]);
 	expect(options({ other: "Answer" })).toEqual([]);
+	const config = doc.modules[child].caseListConfig;
+	if (!config) throw new Error("Missing child list");
+	const validation = slotContext(
+		doc,
+		{ ...slot, slot: "search_input_validation_rule" },
+		new Map(),
+	);
+	if (!validation) throw new Error("Missing child validation");
+	expect(checkExpression(pilot, validation).errors).toEqual([]);
+	const refusal = {
+		code: "arm-unavailable",
+		reason: "platform-unavailable",
+		platform: { feature: "earlier-search-answers", platform: "android" },
+	};
+	const filter = slotContext(
+		doc,
+		{ entity: "module", uuid: child, slot: "case_search_filter" },
+		new Map(),
+	);
+	if (!filter || !config.searchCondition)
+		throw new Error("Missing child filter");
+	expect(
+		checkExpression(config.searchCondition, {
+			...filter,
+			platforms: ["web-apps"],
+		}).errors,
+	).toEqual([]);
+	expect(
+		checkExpression(config.searchCondition, {
+			...filter,
+			platforms: ["android"],
+		}).errors,
+	).toContainEqual(expect.objectContaining(refusal));
+	// Core must assemble every operand of an HQ query. A true first
+	// operand does not prevent the second one reading the earlier answer.
+	const always = eq(literal(1), literal(1));
+	const never = eq(literal(1), literal(2));
+	const named = eq(prop("member", "case_name"), previous);
+	const stale = gt(
+		count(term({ kind: "search-field-nodes", unavailable: "standalone" })),
+		literal(0),
+	);
+	const onAndroid = (expression: Expression) =>
+		checkExpression(expression, { ...filter, platforms: ["android"] }).errors;
+	const allClauses = or(always, named);
+	expect(onAndroid(allClauses)).toContainEqual(
+		expect.objectContaining(refusal),
+	);
+	expect(onAndroid(and(never, named))).toContainEqual(
+		expect.objectContaining(refusal),
+	);
+	expect(onAndroid(or(always, stale))).toContainEqual(
+		expect.objectContaining({
+			code: "search-answer-unavailable",
+			reason: "unavailable-search-instance",
+		}),
+	);
+	const withClauses = editDoc(doc, (draft) => {
+		const list = draft.modules[child].caseListConfig;
+		if (!list) throw new Error("Missing child list");
+		list.searchCondition = allClauses;
+	});
+	expect(
+		platformFeatureUses(withClauses, {
+			features: new Set(["earlier-search-answers"]),
+		}),
+	).toContainEqual(
+		expect.objectContaining({
+			site: expect.objectContaining({
+				kind: "expression",
+				ref: expect.objectContaining({ slot: "case_search_filter" }),
+			}),
+		}),
+	);
+	const clauseValues = await evaluateSearchCsqlRuntime({
+		doc: withClauses,
+		moduleUuid: child,
+		caseListConfig: { ...config, searchCondition: allClauses },
+		answers: new Map(),
+		session,
+		caseDatabase: null,
+		earlierSearchAnswers: new Map([[parent, { cohort: "Pilot" }]]),
+	});
+	expect(Object.values(clauseValues?.segments ?? {})).toContain("Pilot");
+	// A single device condition and the device choice of a clause DO
+	// short-circuit. A server decision has to send both clauses.
+	const ordinary = eq(prop("member", "case_name"), literal("Nadia"));
+	expect(onAndroid(ifExpr(or(always, stale), ordinary, named))).toEqual([]);
+	expect(onAndroid(ifExpr(and(matchNone(), stale), named, ordinary))).toEqual(
+		[],
+	);
+	expect(
+		onAndroid(ifExpr(or(ordinary, always), ordinary, named)),
+	).toContainEqual(expect.objectContaining(refusal));
+	expect(
+		checkExpression(pilot, {
+			...validation,
+			platforms: ["android"],
+			validatesOnSearchOpening: true,
+		}).errors,
+	).toContainEqual(expect.objectContaining(refusal));
+	expect(
+		checkExpression(pilot, { ...validation, platforms: ["android"] }).errors,
+	).toEqual([]);
+	const answers = new Map([["parent_cohort", "Pilot"]]);
+	for (const cohort of ["Pilot", "Regular"]) {
+		const world = {
+			doc,
+			moduleUuid: child,
+			earlierSearchAnswers: new Map([[parent, { cohort }]]),
+		};
+		const errors = searchInputConstraintErrors(
+			{ searchFieldChecks: true },
+			[prompt],
+			answers,
+			session,
+			world,
+		);
+		expect(errors.get(prompt.name)).toBe(
+			cohort === "Pilot" ? undefined : "Choose the pilot cohort.",
+		);
+		expect(
+			searchInputConstraintErrors(
+				{ searchFieldChecks: false },
+				[prompt],
+				answers,
+				android,
+				world,
+			).size,
+		).toBe(0);
+		const wire = await evaluateSearchCsqlRuntime({
+			...world,
+			caseListConfig: config,
+			answers,
+			session,
+			caseDatabase: null,
+		});
+		if (!wire) throw new Error("Missing Search decisions");
+		expect(foldSearchCsql(doc, child, config, wire)).toMatchObject({
+			unfoldedDeviceRead: false,
+			query: eq(
+				term(prop("member", "case_name")),
+				term(literal(cohort === "Pilot" ? "North" : "South")),
+			),
+		});
+	}
 	const withoutInline: typeof doc = editDoc(doc, (draft) => {
 		draft.modules[parent] = {
 			...doc.modules[parent],

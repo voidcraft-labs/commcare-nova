@@ -410,38 +410,6 @@ def expression_tree(text):
     return _parse(text, hashtags=False)
 
 
-def call_argument_spelling(text, index):
-    """Original source of one argument of an already parsed outer XPath call.
-    The lexer keeps punctuation inside literals out of the token stream.
-    Ignore grouping around the call, preserving grouping inside the argument.
-    """
-    _, lexer = _parser(False)
-    lexer.last = None
-    lexer.input(text)
-    depth = start = None
-    current = 0
-    while token := lexer.token():
-        if depth is None:
-            if token.type == "FUNCNAME":
-                depth = 0
-            continue
-        offset = token.lexpos
-        if token.type == "OPEN_PAREN":
-            if depth == 0:
-                start = offset + 1
-            depth += 1
-        elif text[offset] == ")":
-            depth -= 1
-            if depth == 0:
-                return text[start:offset].strip() if current == index else None
-        elif token.type == "COMMA" and depth == 1:
-            if current == index:
-                return text[start:offset].strip()
-            current += 1
-            start = offset + 1
-    return None
-
-
 def hashtag_tree(text):
     """An expression Vellum reads with hashtags (``vellum:requiredCondition``), as ``expression_tree`` gives one,
     each hashtag as ``["hashtag", <the hashtag>]`` (``_parser``'s hashtag production); None where the grammar

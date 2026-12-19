@@ -86,17 +86,24 @@ beforeAll(async () => {
 	);
 });
 
+// Reuse each dialect's meta-schema and the compiled validator for each
+// served input. The tools/list response stays fixed for this whole suite.
+const draft07 = new Ajv({ strict: false, validateFormats: false });
+const draft2020 = new Ajv2020({ strict: false, validateFormats: false });
+function compileInput(schema: Json) {
+	const validator =
+		typeof schema.$schema === "string" && schema.$schema.includes("draft-07")
+			? draft07
+			: draft2020;
+	return validator.compile(schema);
+}
+
 it("publishes input schemas that a validator for their declared dialect can compile", () => {
 	const refused: string[] = [];
 	for (const tool of listed) {
 		const schema = tool.inputSchema as Json;
-		const declared = schema.$schema;
-		const Validator =
-			typeof declared === "string" && declared.includes("draft-07")
-				? Ajv
-				: Ajv2020;
 		try {
-			new Validator({ strict: false, validateFormats: false }).compile(schema);
+			compileInput(schema);
 		} catch (error) {
 			refused.push(
 				`${tool.name}: a JSON Schema validator could not compile the input schema this tool publishes (${reason(error)}). Clients hand this schema to their model provider as it is, so look for a reference that points nowhere or a keyword holding the wrong kind of value.`,
@@ -178,18 +185,11 @@ function served(name: string) {
  *  schema's declared dialect: `true`, or what the validator refused. */
 function takes(name: string, input: Json) {
 	const schema = served(name).inputSchema as Json;
-	const Validator =
-		typeof schema.$schema === "string" && schema.$schema.includes("draft-07")
-			? Ajv
-			: Ajv2020;
-	const validate = new Validator({
-		strict: false,
-		validateFormats: false,
-	}).compile(schema);
+	const validate = compileInput(schema);
 	return validate(input) || validate.errors;
 }
 
-it("accepts an empty type only when editing a connection removal", () => {
+it("offers a blank type only when editing a saved connection or removal", () => {
 	const form = {
 		work_id: "00000000-0000-4000-8000-000000000001",
 		request_id: "keep-removal",
@@ -216,8 +216,12 @@ it("accepts an empty type only when editing a connection removal", () => {
 			operation: { ...operation, links: [link] },
 		});
 	expect(edit(unlink)).toBe(true);
-	expect(edit({ ...unlink, target: { kind: "session" } })).not.toBe(true);
+	const active = { ...unlink, target: { kind: "session" } };
+	expect(edit(active)).toBe(true);
 	expect(edit({ ...unlink, nativeIndex: "empty" })).not.toBe(true);
+	expect(edit({ ...active, nativeIndex: { lookupType: "clinic" } })).not.toBe(
+		true,
+	);
 	const add = (link: Json) =>
 		takes("add_case_operations", {
 			...form,
@@ -225,6 +229,7 @@ it("accepts an empty type only when editing a connection removal", () => {
 		});
 	expect(add({ ...unlink, targetType: "clinic" })).toBe(true);
 	expect(add(unlink)).not.toBe(true);
+	expect(add(active)).not.toBe(true);
 });
 
 it("serves a named address picker and an ordered Search receiver", () => {

@@ -78,6 +78,7 @@ import {
 	orderedCaseOperations,
 	orderHeldCaseChangeSiblings,
 	organizationLevelsOf,
+	savedLinkLookupType,
 	type Uuid,
 	userPropertySlugsByUuid,
 } from "@/lib/domain";
@@ -2093,7 +2094,9 @@ export function buildCaseOperations(
 						},
 					});
 				const linkSnapshotType =
-					operationSnapshotTypes?.links.get(linkIndex) ?? link.targetType;
+					savedLinkLookupType(link) ??
+					operationSnapshotTypes?.links.get(linkIndex) ??
+					link.targetType;
 				blockBinds.push(
 					xel(
 						"bind",
@@ -2606,7 +2609,7 @@ export function buildCaseOperations(
 										},
 										bindings,
 									),
-								link.targetType,
+								savedLinkLookupType(link) ?? link.targetType,
 								selectedRef(linkPath),
 								link.keepTargetId,
 							),

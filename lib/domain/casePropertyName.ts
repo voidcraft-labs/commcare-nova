@@ -42,11 +42,9 @@ export function isWorkerCasePropertyName(value: string): boolean {
 	);
 }
 
-/** React's Server Action decoder drops exactly this own key from Preview
- * snapshots. An absent property would silently change what the form reads. */
-export function isReadableCasePropertyName(value: string): boolean {
-	return value !== "__proto__" && isWorkerCasePropertyName(value);
-}
+/** Preview transports every worker-readable key as data, including a name
+ * reserved by React's Server Action decoder. */
+export const isReadableCasePropertyName = isWorkerCasePropertyName;
 
 /** HQ interpolates a Children tab's filter and a column's mapping conditions.
  * Keep these checks on case properties so the shared path check preserves
@@ -90,7 +88,7 @@ const casePropertyNameSchema = z
 
 export const readCasePropertyNameSchema = casePropertyNameSchema.refine(
 	isReadableCasePropertyName,
-	"Nova can't read that property name in Preview. You can choose another property.",
+	"CommCare can't read that property name. You can choose another property.",
 );
 
 export const caseWritePropertyNameSchema = casePropertyNameSchema

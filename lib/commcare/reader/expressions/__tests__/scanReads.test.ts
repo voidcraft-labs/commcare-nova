@@ -173,6 +173,50 @@ describe("the scan of an app's expressions", () => {
 		});
 	});
 
+	it("keeps the chosen patient's children under count without declaring a wildcard property", async () => {
+		const row = "[instance('picked')/results/value[2] = @case_id]";
+		const reading = await selectedPatientQuery(`${row}[count(*) > 5]/*`);
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const app = reading.draft.doc;
+		const children = { kind: "choice-row-node", detail: "children" };
+		expect(app.fields[fieldNamed(app, "note")]).toMatchObject({
+			relevant: {
+				kind: "gt",
+				left: {
+					kind: "count",
+					via: {
+						kind: "project",
+						of: {
+							kind: "cases",
+							source: "casedb",
+							where: [
+								{ kind: "eq" },
+								{
+									kind: "gt",
+									left: {
+										kind: "count",
+										via: { kind: "term", term: children },
+									},
+								},
+							],
+						},
+						value: children,
+					},
+				},
+			},
+		});
+		expect(
+			app.caseTypes?.flatMap((type) => type.properties.map((p) => p.name)),
+		).not.toContain("*");
+		expect(await selectedPatientQuery(`${row}[* = 'single']`)).toMatchObject({
+			kind: "account",
+			defects: [],
+			findings: [{ detail: { reason: "parse:wildcard" } }],
+		});
+	});
+
 	it("refuses the whole selected patient list as one case ID", async () => {
 		const result = await selectedPatientQuery(
 			"[@case_id = instance('picked')/results/value]",
@@ -374,7 +418,7 @@ describe("the scan of an app's expressions", () => {
 	});
 
 	it.each(["unknown", "ambiguous"])(
-		"leaves an %s parent destination untyped",
+		"reads the actual parent's village without assigning a type to an %s destination",
 		(kind) => {
 			const app = produce(doc(true), (draft) => {
 				draft.caseTypes = [
@@ -414,9 +458,32 @@ describe("the scan of an app's expressions", () => {
 			if (!context || !parsed.ok || !parsed.expression)
 				throw new Error("Missing parent ID");
 			expect(typeOf(parsed.expression, context)?.caseIdOf).toBeUndefined();
-			expect(
-				readExpressions(app, [pending], readEnv()).bound[0],
-			).toBeUndefined();
+			const readsVillage = {
+				kind: "gt",
+				left: {
+					kind: "count",
+					via: {
+						kind: "cases",
+						source: "casedb",
+						where: [
+							{
+								kind: "and",
+								clauses: [
+									{ left: { term: { kind: "prop", property: "case_id" } } },
+									{
+										left: {
+											term: { kind: "restored-property", name: "village" },
+										},
+									},
+								],
+							},
+						],
+					},
+				},
+			};
+			const direct = readExpressions(app, [pending], readEnv());
+			expect(direct.declaredProperties).toEqual([]);
+			expect(direct.bound[0]).toMatchObject(readsVillage);
 			const child: SlotContextRef = {
 				entity: "field",
 				uuid: fieldNamed(app, "address"),
@@ -449,6 +516,9 @@ describe("the scan of an app's expressions", () => {
 				),
 			];
 			expect(scanReads(repeated, app, readEnv()).caseProperties).toEqual([]);
+			const repeat = readExpressions(app, repeated, readEnv());
+			expect(repeat.declaredProperties).toEqual([]);
+			expect(repeat.bound[0]).toMatchObject(readsVillage);
 		},
 	);
 
@@ -997,7 +1067,7 @@ describe("the scan of an app's expressions", () => {
 		]);
 	});
 
-	it("declares a property a query of every case reads on the slot's own type, and a case keyed on the own case's id on that case's", () => {
+	it("declares a property on a case keyed by its ID without assigning other restored rows to the form", () => {
 		const app = doc();
 		const relevant: SlotContextRef = {
 			entity: "field",
@@ -1029,8 +1099,34 @@ describe("the scan of an app's expressions", () => {
 		);
 		expect(scanned.caseProperties).toEqual([
 			{ caseType: "patient", property: "score" },
-			{ caseType: "patient", property: "tag" },
 		]);
+		const reading = readExpressions(
+			app,
+			[
+				registration(
+					app,
+					relevant,
+					`count(${CASES}[travel_zone = 'north']) > 0`,
+				),
+			],
+			readEnv(),
+		);
+		expect(reading.declaredProperties).toEqual([]);
+		expect(reading.bound[0]).toMatchObject({
+			kind: "gt",
+			left: {
+				kind: "count",
+				via: {
+					where: [
+						{
+							left: {
+								term: { kind: "restored-property", name: "travel_zone" },
+							},
+						},
+					],
+				},
+			},
+		});
 	});
 
 	it("declares a property of the case a menu above chose on its type, read in a form's display condition", () => {

@@ -18,6 +18,11 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	FIXTURE_INPUT,
+	FIXTURE_MODULE,
+	PLATFORM_FEATURE_FIXTURES,
+} from "@/lib/domain/__tests__/platformFeatureFixtures";
+import {
 	checkExpression,
 	coalesce,
 	concat,
@@ -621,6 +626,12 @@ it.each([
 	"count(#search/age) > 0",
 	"not(all(count(#search/age), contains(#search/age, 'a'), contains(#search/age, 'b')))",
 	"if(count(#search/age), true(), false())",
+	"if(string-length('a'), true(), false())",
+	"if(false(), count(search-answers('unavailable', 'inline')) > 0, true())",
+	"true() or count(search-answers('unavailable-all', '', search-answer-name() = 'village')) > 0",
+	"string-length('a') and true()",
+	"join('', '0', '2') + 1 = 3",
+	"-join('', '0', '2') = -2",
 	"contains(substring-before('North-Clinic', '-'), 'or')",
 	"text-starts-with(lower-case('NORTH'), 'no')",
 	"boolean(string-length('North'))",
@@ -859,6 +870,8 @@ it.each([
 		["switch", "cases", 0, "then"],
 	],
 	["coalesce(numeric(#search/age), session('drift'))", ["values", 1]],
+	["cond(#search/age = '17', 1, session('drift'))", ["call", "args", 2]],
+	["cond(#search/age = '17', session('drift'), 1)", ["call", "args", 1]],
 	["coalesce(int(#search/age), session('drift'))", ["values", 1]],
 	["coalesce(session('drift'), numeric(#search/age))", ["values", 0]],
 	[
@@ -929,24 +942,6 @@ it.each([
 		const rule = parseQueryPredicate(`count(${nodes}) > 0`, bindings);
 		expect(checkExpression(rule, context).errors).toEqual([]);
 	}
-});
-
-it.each([
-	"cond(#search/age = '17', 1, session('drift'))",
-	"cond(#search/age = '17', session('drift'), 1)",
-])("keeps the Search function restriction on %s inside a filter", (filter) => {
-	const { context, bindings } = restoredCondition(restoredAge);
-	const rule = parseQueryPredicate(
-		`count(row-value(cases('Client'), #case/age, ${filter})) > 0`,
-		bindings,
-	);
-	expect(checkExpression(rule, context).errors).toMatchObject([
-		{
-			code: "arm-unavailable",
-			reason: "call",
-			path: ["left", "count", "via", "filtered-nodes", "where", 0],
-		},
-	]);
 });
 
 it.each([
@@ -1129,6 +1124,52 @@ it("round-trips positional counts on the worker's session context", () => {
 	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
 });
 
+it.each([
+	"count(search-answers())",
+	"count(search-answers('fields', search-answer-name() != 'district', position() = 1))",
+	"join(' ', search-answers('legacy', choice-value() != ''))",
+	"count(search-answers('all'))",
+	"count(search-answers('legacy-all'))",
+])("keeps the supplied Search answers in %s", (source) => {
+	const calculated = parseQueryValue(source, scope);
+	expect(parseQueryValue(printer.value(calculated), scope)).toEqual(calculated);
+});
+
+it("keeps the earlier Search identity through a menu rename and a child check edit", () => {
+	const source = PLATFORM_FEATURE_FIXTURES["earlier-search-answers"].with();
+	const ref = {
+		entity: "module",
+		uuid: FIXTURE_MODULE,
+		slot: "search_input_validation_rule",
+		member: { searchInputUuid: FIXTURE_INPUT },
+	} as const;
+	const initial = recordSlotScope(source, ref, new Map());
+	if (!initial) throw new Error("Missing child Search.");
+	const condition = parseQueryPredicate(
+		"count(search-answers('earlier', 'Households')) > 0 and #search/households/cohort = #search/dob",
+		initial,
+	);
+	const parent = source.modules[FIXTURE_MODULE].parentCaseModuleUuid;
+	if (!parent) throw new Error("Missing household.");
+	const renamed = editDoc(source, (draft) => {
+		draft.modules[parent] = {
+			...draft.modules[parent],
+			name: "Families",
+			id: "families",
+		};
+	});
+	const updated = recordSlotScope(renamed, ref, new Map());
+	if (!updated) throw new Error("Missing renamed Search.");
+	const text = queryPrinter(updated).predicate(condition);
+	expect(text).toContain("search-answers('earlier', 'Families')");
+	expect(text).toContain("#search/families/cohort");
+	expect(text).toContain("#search/dob");
+	expect(parseQueryPredicate(text, updated)).toEqual(condition);
+	expect(
+		recordDialectRoundTrip(renamed, ref, condition, new Map()),
+	).toBeUndefined();
+});
+
 /** A value the device works out in a record rule, outside any search. */
 const deviceRecordValue = {
 	ruleSet: "record",
@@ -1152,15 +1193,15 @@ it("reads Core's math functions as record expressions, which the admission table
 });
 
 it("identifies unsupported record functions without mistaking their arguments for literals", () => {
-	// The dialect refuses `replace` as form-only, as every record rule the
-	// device works out does.
+	// A prompt check runs replace in Core. Other device record rules
+	// remain subject to their own function tables.
 	expect(
 		(Object.keys(SITE_FACTS) as ExpressionSite[]).filter(
 			(site) =>
 				SITE_FACTS[site].ruleSet === "record" &&
 				held(siteCallCell("replace", site, deviceRecordValue)),
 		),
-	).toEqual([]);
+	).toEqual(["search-prompt-check"]);
 	// A stored function is read at the table's arity wherever it is
 	// written; the checker refuses it where its cell does, as on every other
 	// surface (`functionDialect.test.ts`).
@@ -1224,6 +1265,27 @@ it("identifies unsupported record functions without mistaking their arguments fo
 	expect(() =>
 		parseQueryValue("format-date(today(), #form/pattern)", scope),
 	).toThrow(/literal/);
+});
+
+it("reads the current case's children only as a count and keeps multiplication separate", () => {
+	const value = parseQueryValue("2 * count(*)", scope);
+	expect(value).toMatchObject({
+		kind: "arith",
+		op: "*",
+		right: {
+			kind: "count",
+			via: { term: { kind: "choice-row-node", detail: "children" } },
+		},
+	});
+	expect(parseQueryValue(printer.value(value), scope)).toEqual(value);
+	for (const expression of [
+		"*",
+		"count(@*)",
+		"count(*, 1)",
+		"count(foo)",
+		"sum(*)",
+	])
+		expect(() => parseQueryValue(expression, scope)).toThrow();
 });
 
 it("rejects unresolved paths, incomplete syntax, and unsupported calls instead of storing opaque text", () => {

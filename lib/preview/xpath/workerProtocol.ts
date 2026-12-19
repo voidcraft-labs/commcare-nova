@@ -14,7 +14,7 @@ import type { VolatileObservation } from "./volatileValues";
  * travel beside it and must never be attached to diagnostics.
  */
 
-export const XPATH_WORKER_PROTOCOL_VERSION = 15 as const;
+export const XPATH_WORKER_PROTOCOL_VERSION = 16 as const;
 
 /** Build identity shared by the host chunk and the independently bundled
  * public Worker. Production receives Cloud Build's immutable UUID; local and
@@ -231,7 +231,8 @@ export interface XPathRuntimeSuccess extends XPathEvaluationReads {
  * reached nothing in a secondary instance (no places, a table with no rows).
  * It names the instance, which is author data, so it rides beside the
  * diagnostic `error` rather than inside it; the host presents it as a
- * refusal and never reports it.
+ * refusal and never reports it. A simulation limit travels on this same
+ * channel so it stays separate from both diagnostics and Core's failures.
  */
 export type XPathWorkerDataRefusal =
 	| {
@@ -239,7 +240,8 @@ export type XPathWorkerDataRefusal =
 			readonly missingInstance?: true;
 			readonly missingSessionDatum?: true;
 	  }
-	| { readonly kind: "invalid-case-opened-date" };
+	| { readonly kind: "invalid-case-opened-date" }
+	| { readonly kind: "search-replay-limit" };
 
 export interface XPathRuntimeFailure extends XPathEvaluationReads {
 	readonly ok: false;

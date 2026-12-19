@@ -53,7 +53,6 @@ import {
 } from "@/lib/domain/expression/context";
 import { EMPTY_LOOKUP_TYPES } from "@/lib/domain/expression/lookupTypes";
 import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
-import { readsSearchConstraintCaseQuery } from "@/lib/domain/expression/ruleSets";
 import type {
 	Expression,
 	ModuleExpressionSlotRef,
@@ -108,6 +107,9 @@ export interface PreviewSearchEnvironment {
 	readonly moduleUuid: Uuid;
 	/** Core checks initialized answers before Web Apps posts widget values. */
 	readonly openingSearch?: true;
+	/** A Results read has only this Search's posted answers. The device
+	 * already judged any earlier named answers in its own query history. */
+	readonly replayingSubmission?: true;
 	readonly lookup?: PreviewLookupData;
 	/** The session datums chosen before this Search screen, `session/data`:
 	 * the map `entrySessionData.ts::caseListStepSession` builds for the
@@ -377,7 +379,7 @@ export function searchConstraintsReadRestoredCases(
 			input.kind !== "hidden" &&
 			[input.required?.when, input.validation?.rule].some(
 				(predicate) =>
-					predicate !== undefined && readsSearchConstraintCaseQuery(predicate),
+					predicate !== undefined && expressionReadsCaseDatabase(predicate),
 			),
 	);
 }
@@ -414,6 +416,7 @@ function searchScreenEvalContext(
 	session: PreviewSearchSessionValues,
 ): EvalContext {
 	return {
+		searchScreen: true,
 		contextPath: "",
 		position: 1,
 		getValue: () => undefined,
@@ -586,7 +589,7 @@ export function emitPreviewSearchPredicate(
 	const constraintCases =
 		isSearchPromptConstraint(types.slot.slot) &&
 		environment.caseDatabase != null &&
-		readsSearchConstraintCaseQuery(predicate)
+		expressionReadsCaseDatabase(predicate)
 			? environment.caseDatabase
 			: undefined;
 	return {
@@ -605,6 +608,7 @@ export function emitPreviewSearchPredicate(
 			lookupData,
 			caseDatabase: constraintCases,
 			caseTypes: environment.doc.caseTypes ?? [],
+			organization: environment.doc,
 			sessionData: environment.sessionData,
 		}),
 	};

@@ -37,10 +37,22 @@ import {
 	type LookupTypeIndex,
 	slotContext,
 } from "./expression/context";
-import { serverOnlySearchSlot } from "./expression/profiles";
+import {
+	readsCurrentSearchAnswers,
+	serverOnlySearchSlot,
+} from "./expression/profiles";
+import {
+	androidNeedsEarlierSearchAnswers,
+	reachesSearchAnswer,
+} from "./expression/searchAnswerReads";
 import { walkSearchRuntimeValues } from "./expression/searchRuntimeValues";
 import { scalarDataType, typeOf } from "./expression/typeChecker";
-import type { CheckPath, Expression, SlotContextRef } from "./expression/types";
+import {
+	type CheckPath,
+	type Expression,
+	isSearchChoiceSlot,
+	type SlotContextRef,
+} from "./expression/types";
 import { slotSite } from "./expression/vocabulary/sites";
 import { walkExpression } from "./expression/walk";
 import { proseReadSlotRef, proseSurfaceTemplates } from "./expressionSource";
@@ -428,6 +440,28 @@ export function platformFeatureUses(
 			}
 		}
 		for (const value of expressionSlotValues(doc, carrier)) {
+			if (
+				wanted("earlier-search-answers") &&
+				value.ref.entity === "module" &&
+				(isSearchChoiceSlot(value.ref.slot) ||
+					readsCurrentSearchAnswers(value.ref.slot)) &&
+				reachesSearchAnswer(
+					value.expression,
+					"earlier",
+					slotSite(value.ref.slot) === "server-search",
+				)
+			) {
+				const context = slotContext(doc, value.ref, options.lookupTables);
+				if (
+					context &&
+					androidNeedsEarlierSearchAnswers(value.expression, context)
+				)
+					uses.push({
+						feature: "earlier-search-answers",
+						owner: ownerOf(value.ref),
+						site: { kind: "expression", ref: value.ref, path: [] },
+					});
+			}
 			if (
 				wanted("case-list-lookup-count") ||
 				wanted("case-list-lookup-optional-counts")

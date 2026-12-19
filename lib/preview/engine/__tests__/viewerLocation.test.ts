@@ -8,10 +8,18 @@ import {
 	emptyCaseListConfig,
 	NAMED_TILE_SLOTS,
 	plainColumn,
+	simpleSearchInputDef,
 	type Uuid,
 	workerCalculatedListSorts,
 } from "@/lib/domain";
-import { literal, term } from "@/lib/domain/expression";
+import {
+	eq,
+	ifExpr,
+	input,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression";
 import { javaRosaPointDistance } from "@/lib/preview/xpath/javaRosaGeo";
 import {
 	columnsReadHere,
@@ -158,24 +166,39 @@ describe("columnsReadHere", () => {
 		expect(columnsReadHere(results, "detail", undefined, true)).toBe(true);
 	});
 
-	it("prints a Search-only position read on restored inline screens but not a separate Search", () => {
-		const search = config([
-			{
-				...calculatedColumn(uuid(), "Where I am", term(literal(""))),
-				searchResultCalculation: {
-					searchOnly: true,
-					expression: { kind: "here" },
-				},
-			},
-		]);
-		for (const screen of ["list", "detail"] as const) {
-			expect(columnsReadHere(search, screen)).toBe(false);
-			expect(columnsReadHere(search, screen, undefined, false, true)).toBe(
-				true,
+	it.each([true, false])(
+		"watches a restored inline case only when its formula can run without Search (answer reachable %s)",
+		(reachable) => {
+			const prompt = simpleSearchInputDef(
+				uuid(),
+				"name",
+				"Name",
+				"text",
+				"case_name",
 			);
-			expect(columnsReadHere(search, screen, undefined, true)).toBe(true);
-		}
-	});
+			const name = reachable ? prop("person", "case_name") : literal("Ben");
+			const expression = ifExpr(
+				eq(name, literal("Ada")),
+				term(input(prompt.uuid)),
+				{ kind: "here" },
+			);
+			const search = config([
+				{
+					...calculatedColumn(uuid(), "Where I am", term(literal(""))),
+					searchResultCalculation: { searchOnly: true, expression },
+				},
+			]);
+			search.searchInputs = [prompt];
+			for (const screen of ["list", "detail"] as const) {
+				expect(columnsReadHere(search, screen, undefined, false, true)).toBe(
+					!reachable,
+				);
+				expect(columnsReadHere(search, screen, undefined, true, true)).toBe(
+					true,
+				);
+			}
+		},
+	);
 
 	it("checks just the case line for a position above a form", () => {
 		const cells = config([hereColumn()]);

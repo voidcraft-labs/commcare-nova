@@ -498,9 +498,13 @@ describe("Search result calculation platforms", () => {
 			...module,
 			caseSearchConfig: { workflow: "listFirst" as const },
 		};
-		const unreachable = use(ifExpr(selected, two, answer));
-		expect(searchResultCalculationCanRun(hidden, unreachable)).toBe(true);
-		expect(searchResultCalculationCanRun(localFirst, unreachable)).toBe(false);
+		for (const searchOnly of [false, true]) {
+			const unreachable = use(ifExpr(selected, two, answer), searchOnly);
+			expect(searchResultCalculationCanRun(hidden, unreachable)).toBe(true);
+			expect(searchResultCalculationCanRun(localFirst, unreachable)).toBe(
+				false,
+			);
+		}
 		for (const expression of [sometimes, matches]) {
 			for (const searchOnly of [false, true]) {
 				expect(

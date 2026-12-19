@@ -90,6 +90,7 @@ import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelat
 import {
 	caseSequencePropertyRows,
 	countsOwnRestoredType,
+	countsRowChildren,
 	isRestoredCaseCountSource,
 	isWorkerRestoredCaseQuery,
 	restoredColumnCountMatch,
@@ -163,6 +164,11 @@ import {
 	sharedOperandRead,
 	sharingScope,
 } from "./bindOnce";
+import {
+	type ChildCounts,
+	compiledCaseChildCount,
+	withCaseChildren,
+} from "./caseChildCount";
 import {
 	collectionCondition,
 	compileLookupColumnTerm,
@@ -244,6 +250,7 @@ export type CompilePredicateThunk = (
  * throw.
  */
 export interface ExpressionCompileContext extends TermCompileContext {
+	readonly caseChildren?: ChildCounts;
 	compilePredicate?: CompilePredicateThunk;
 	/** Android's per-list independent sort. Each evaluation site receives
 	 * a new salt before Postgres evaluates it for the listed case. */
@@ -321,6 +328,8 @@ export function compileExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(expr, ctx, (row) => compileExpression(expr, row));
 	const sharing = sharingScope(ctx.sharedOperands, expr);
 	if (sharing !== undefined)
 		return sharedOperandRead(sharing, expr, operandRow(ctx), (enclosing) =>
@@ -485,6 +494,8 @@ export function compileExpression(
 		case "switch":
 			return compileSwitch(expr.on, expr.cases, expr.fallback, ctx);
 		case "count": {
+			if (ctx.reading === "casedb" && countsRowChildren(expr))
+				return compiledCaseChildCount(expr, ctx);
 			if (expr.via.kind === "table-rows")
 				return compileLookupRowCount(expr.via, ctx);
 			const caseLeaf = submissionCaseLeafOperand(expr);
@@ -585,6 +596,7 @@ export function compileExpression(
 					read.leaf,
 					compileExpression(read.value, ctx),
 					ctx,
+					read.caseType,
 				);
 			const chosen = readChosenCaseProperty(expr);
 			if (chosen !== undefined) return compileChosenCaseProperty(chosen, ctx);
@@ -739,6 +751,9 @@ export function compileExpression(
 				return sql<boolean>`public.nova_device_utf16_index(${JAVA_SPACE} || ${first} || ${JAVA_SPACE}, ${JAVA_SPACE} || ${trimmed} || ${JAVA_SPACE}) >= 0`;
 			}
 			if (expr.kind === "call" && expr.fn === "string-length") {
+				const selected = printedColumnChoice(expr.args[0], ctx, true);
+				if (selected)
+					return sql<number>`coalesce(octet_length(${selected}) / 2, 0)`;
 				if (carriesCaseUtf16(expr.args[0]))
 					return sql<number>`coalesce(octet_length(${compileCaseUtf16(expr.args[0], ctx)}) / 2, 0)`;
 				const value =
@@ -2349,6 +2364,10 @@ export function compileCaseDatumNodeTest(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext & { caseDatumPosition: Expression<number> },
 ): RawBuilder<SqlBool> {
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(expr, ctx, (row) =>
+			compileCaseDatumNodeTest(expr, row),
+		);
 	// Double.intValue() truncates toward zero, saturates the signed integer
 	// bounds and maps NaN to zero. A SQL cast alone rounds fractions.
 	return sql<SqlBool>`(select case jsonb_typeof(value)
@@ -3320,6 +3339,10 @@ export function compileMixedRecordColumnValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> | undefined {
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(expr, ctx, (row) =>
+			compileMixedRecordColumnValue(expr, row),
+		);
 	if (needsColumnCarrier(expr, ctx))
 		return caseScalarTextValue(
 			compileCaseNodeTestValue(expr, columnContext(ctx), "column"),
@@ -3529,6 +3552,10 @@ export function compileRecordColumnValue(
 	projection: "display" | "text" | "fixture" = "display",
 	retainClock?: () => void,
 ): AliasableExpression<unknown> {
+	if (parent.reading === "casedb" && !parent.caseChildren)
+		return withCaseChildren(expr, parent, (row) =>
+			compileRecordColumnValue(expr, row, projection, retainClock),
+		);
 	const ctx = columnContext(parent);
 	const mixed = compileMixedRecordColumnValue(expr, ctx);
 	if (mixed) return mixed;
@@ -3674,6 +3701,10 @@ export function compileDeviceTextExpression(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	if (ctx.reading === "casedb" && !ctx.caseChildren)
+		return withCaseChildren(expr, ctx, (row) =>
+			compileDeviceTextExpression(expr, row),
+		);
 	// A Date contributes its calendar day to a text field, including a
 	// text order. Project it before a selection promotes another day to
 	// a timestamp or a session-zone cast supplies a clock.
@@ -3913,6 +3944,7 @@ function compileCaseCopyWrite(
 				restored.leaf,
 				compileExpression(restored.value, ctx),
 				ctx,
+				restored.caseType,
 			)
 		: expr.kind === "term" && expr.term.kind === "prop"
 			? compileStoredText(expr.term, ctx)

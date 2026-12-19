@@ -141,6 +141,10 @@ export function siteCallCell(
 			? heldWithin("datetime-starting-value")
 			: nova("device-datetime-default");
 	if (facts.ruleSet === "form") return HELD;
+	// RemoteQuerySessionManager evaluates an assertion with Core's full
+	// XPath dispatcher. Its arguments still need a supplied instance, and
+	// position() still needs a row.
+	if (site === "search-prompt-check" && fn !== "position") return HELD;
 	if (CALL_READINGS[at.calls](row, facts)) return HELD;
 	if (facts.nodeTest && caseRowTest(row)) return HELD;
 	// A device draw or wait per case row (`caseRowDraws.ts`): `random()` and

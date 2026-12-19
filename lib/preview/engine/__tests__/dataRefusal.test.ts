@@ -239,6 +239,31 @@ describe("a read below an instance that holds nothing", () => {
 });
 
 describe("what each refusal says", () => {
+	it("locates a repeated Search calculation in Nova without predicting a phone failure", () => {
+		const subject = previewDataRefusalSubject(
+			{ kind: "search-replay-limit" },
+			null,
+		);
+		expect(dataRefusalCopy("eng", "search", subject)).toMatchObject({
+			title: "A calculation stopped this search",
+			body: expect.stringContaining("only in Preview and App Tests"),
+		});
+		expect(dataRefusalCopy("spa", "search", subject)).toMatchObject({
+			title: "Un cálculo detuvo esta búsqueda",
+			body: expect.stringContaining(
+				"solo se aplica en la vista previa y las pruebas de la aplicación",
+			),
+		});
+		expect(dataRefusalCopy("eng", "list", subject)).toMatchObject({
+			title: "A calculation stopped this case list",
+			body: expect.stringContaining("button conditions"),
+		});
+		expect(dataRefusalCopy("spa", "list", subject)).toMatchObject({
+			title: "Un cálculo detuvo esta lista de casos",
+			body: expect.stringContaining("condiciones de los botones"),
+		});
+	});
+
 	it("says what a phone does and what to change, for each kind of empty data", () => {
 		expect(
 			dataRefusalCopy("eng", "form", { kind: "places" }, { worker: "Asha" }),

@@ -19,8 +19,10 @@ An edit to a Save to Case connection keeps the stored `nativeIndex` while its
 target still has the matching kind. Changing between a removal, a lookup
 and another kind of target drops the saved calculation. The reducer, edit
 planner and retargeting intent share `linkKeepsNativeIndex`. The planner
-accepts an empty target type only to keep an existing removal. Diffs and
-undo restore the exact calculation on each connection.
+accepts an empty label only on the same saved identifier and target.
+If the label changes to match the lookup type, the reducer and planner
+use the short `lookup` form. Diffs and undo restore each connection's
+calculation and label independently.
 
 `hooks/useBlueprintMutations.ts::createBlueprintMutations` owns the imperative
 Builder commands. The hook binds the current store, edit capability, language,
@@ -289,8 +291,10 @@ What else a batch asks of the whole app, and from which state:
   Only a new edit or its inverse checks whether a related read or write
   would change meaning. An untyped restored property or a label, sort
   or match key across all available cases cannot follow a single type.
-  Refuse a rename from or to that key. An attribute with the same name
-  is independent. New commands carry `referenceScope: "all"`
+  Refuse a rename from or to that key. A metadata attribute normally
+  has its own identity. Protect both property names behind `@state`
+  (`state`, `current_status`) and `@category` (`category`, `patient_type`)
+  because either key can supply the value. New commands carry `referenceScope: "all"`
   through history and peer replay. The original command used a menu’s
   own case type, skipped fields with no projection on either screen,
   treated worker fields as list fields and used only declared links in

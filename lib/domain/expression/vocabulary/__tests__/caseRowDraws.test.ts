@@ -11,18 +11,19 @@
 import { describe, expect, it } from "vitest";
 import { callPlaces } from "../admission";
 import { siteCallCell } from "../cells";
-import { type ExpressionSite, SITE_FACTS } from "../sites";
+import { type ExpressionSite, SITE_FACTS, slotSite } from "../sites";
 
-describe("the sites where the case store draws", () => {
-	it("hold no sum, so no coalesce hands one a drawn value", () => {
+describe("draws and sum in record rules", () => {
+	it("keeps sum out of every slot where the case store draws", () => {
 		const drawing: string[] = [];
 		for (const site of Object.keys(SITE_FACTS) as ExpressionSite[])
 			for (const place of callPlaces(site)) {
-				// Form logic runs in Preview's form engine, which evaluates the
-				// printed wire itself; the case store evaluates record slots. A
-				// Search menu's independent sort still runs on the device.
+				// Form logic and Search prompts run the printed XPath in Preview,
+				// even when the prompt reads restored cases. The case store
+				// still computes a Search menu's independent sort.
 				if (
 					place.facts.ruleSet !== "record" ||
+					SITE_FACTS[site].devicePrompt ||
 					(place.facts.serverSearch && site !== "detail-order")
 				)
 					continue;
@@ -45,5 +46,21 @@ describe("the sites where the case store draws", () => {
 			true,
 		);
 		expect(drawing.some((key) => key.startsWith("detail-order"))).toBe(true);
+	});
+
+	it("allows both in Search required conditions and validation", () => {
+		for (const slot of [
+			"search_input_required_when",
+			"search_input_validation_rule",
+		] as const) {
+			const site = slotSite(slot);
+			expect(SITE_FACTS[site].devicePrompt, slot).toBe(true);
+			for (const place of callPlaces(site))
+				for (const fn of ["random", "uuid", "sum"])
+					expect(
+						siteCallCell(fn, site, place.facts).verdict,
+						`${slot} ${place.name} ${fn}`,
+					).toBe("held");
+		}
 	});
 });

@@ -41,18 +41,22 @@ describe("calculated column type admission", () => {
 			).toEqual([]);
 	});
 	it.each(["case_name", "nickname"])(
-		"reports both nonnumeric operands from %s with stable identity and AST paths",
+		"allows addition of %s but identifies both invalid operands of whole-number division",
 		(property) => {
-			const expression = arith(
-				"+",
-				term(prop("patient", property)),
-				term(prop("patient", property)),
-			);
-			const column = calculatedColumn(id, "Bad arithmetic", expression, {
-				visibleInList: false,
-				visibleInDetail: false,
-			});
-			const errors = findings(withColumns(base(), [column]));
+			const doc = base();
+			const column = (op: "+" | "quotient") =>
+				calculatedColumn(
+					id,
+					"Value",
+					arith(
+						op,
+						term(prop("patient", property)),
+						term(prop("patient", property)),
+					),
+					{ visibleInList: false, visibleInDetail: false },
+				);
+			expect(findings(withColumns(doc, [column("+")]))).toEqual([]);
+			const errors = findings(withColumns(doc, [column("quotient")]));
 			expect(errors.map((error) => error.code)).toEqual([
 				"CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
 				"CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",

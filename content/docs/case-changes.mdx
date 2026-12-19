@@ -38,6 +38,10 @@ and the ID is always blank when the form reads it, Nova flags the
 problem before bringing the app in. A create inside a repeat can use
 the answer in its own row.
 
+An update or close that uses a new case’s ID needs to run after the form
+creates that case. Nova flags a change that reaches the new case too soon,
+even if the form already knows its ID.
+
 A form that updates several selected cases can also create a case with a
 calculated ID. If that ID belongs to a selected case, what happens to it
 follows the order of the saved case changes. The shared update still reaches
@@ -82,6 +86,12 @@ save.
 A change brought in from CommCare HQ can create a case and then give it a
 different owner when a condition holds. The case starts with its first owner,
 and the later owner replaces it only when the condition holds.
+
+A Save to Case change brought in from HQ can send an empty owner when it
+updates a case, even just after creating it. If the form sends an empty
+owner, the device clears the local owner and HQ assigns the case to the
+worker who submitted the form. If the change skips that update, the owner
+stays the same.
 
 If a create can reuse a case ID, it must always send its owner. A conditional
 update after opening the existing case can change that owner when the condition
@@ -750,8 +760,17 @@ Some saved connections use **A case lookup**. You can see this on a change
 brought in from CommCare HQ and on an older form that updates several
 selected cases. The lookup checks the cases available when the form opened.
 If no case matches the ID and type, a successful submission removes that
-connection. A form that removes a connection by name can also keep a blank
-case type on that removal.
+connection.
+
+In a repeat, a lookup can use the answer in its own row to find the case
+to update or connect. For example, each visit can use its own household ID.
+Nova keeps each row’s answers together when you bring in the form.
+
+The **Saved case type label** on a connection can be blank. It can also
+differ from the type a lookup checks. For example, a form can look up a
+household and save the connection with a clinic label. Nova keeps both
+choices. The text under **A case lookup** shows which type the form checks.
+When you choose a new destination, you can pick a case type for it.
 
 To calculate a second type within the same create, use **Choose the type after
 creating the case**. For either a create or an update, use **When the type

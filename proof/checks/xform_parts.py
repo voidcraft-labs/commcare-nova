@@ -602,6 +602,9 @@ def compare(before: str | None, after: str | None, languages=None):
             instances = (first.instances, second.instances)
             if first.root_name == second.root_name and _expression(path) and (
                 xpath_tree.same(a[at][1], b[at][1], instances=instances, context=_context(at, first.root_name))
+                or (at.startswith(f"/{DATA}/") and at.endswith("/:bind/@calculate")
+                    and xpath_tree.same_case_selector(a[at][1], b[at][1], tuple(at.split("/")[1:-2]),
+                                                      instances=instances))
                 or (at in first.text_orders and first.text_orders[at] == second.text_orders.get(at))
                 or (path.endswith("/:control/itemset/@nodeset")
                     and xpath_tree.fixture_itemset_ordinal_spelling(a[at][1], b[at][1], instances))

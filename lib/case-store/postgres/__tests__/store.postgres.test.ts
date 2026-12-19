@@ -463,6 +463,7 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			Ωprobe: "Greek",
 			_probe: "underscore",
 			__Proto__: "mixed case",
+			["__proto__"]: "exact",
 			constructor: "own",
 		};
 		const caseTypeSchemas = buildSchemaMap({

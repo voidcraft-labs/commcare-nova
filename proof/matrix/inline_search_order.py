@@ -6,6 +6,11 @@ The first publish adds an empty-rows guard inside string() on this sorted
 column. Both builds must keep the order and the point where Android stops.
 Another column keeps the same prompt as a saved alternative. Even with
 the answer unloaded, Ada's displayed name must still reach the worker.
+On a tie, names in descending order put Bea first. A separate sorted
+lookup must keep the exact primary row and return its own village.
+One final sort uses the priority calculation with the guard already
+present. When the earlier field gains that guard, HQ must still keep
+both keys and both headers in the built list.
 """
 
 from dataclasses import replace
@@ -28,6 +33,11 @@ from proof.observe.manifest import expression_tree
 STORAGE = "results:inline"
 EDITED = "Visit priority"
 SAVED = "Selected case"
+VILLAGE = "Returned village"
+OWN = ("instance('results:inline')/results/case[not(commcare_is_related_case = true())]"
+       "[@case_id = current()/@case_id]/village")
+OWN_ENTRY = "menus-and-case-lists/inline-search-result-own-text-property"
+BACKUP = "Saved priority"
 FIELDS = "instance('search-input:results:inline')/input/field"
 SAVED_NAME = ("if(count(current()/../../results) > 0, case_name, "
               f"if(count({FIELDS}) > 0, {FIELDS}[@name = 'village'], ''))")
@@ -39,7 +49,7 @@ def database(document):
     return replace(seed, cases=tuple(
         replace(template, case_id=f"{name.lower()}-{village}", name=name, indices=(), external_id=None,
                 properties=(("village", village), ("client_code", code)))
-        for village in ("10", "30", "safe")
+        for village in ("10", "30", "2", "safe")
         for name, code in (("Ada", "code02"), ("Bea", "code01"))
         if village != "safe" or name == "Ada"
     ))
@@ -68,13 +78,22 @@ def _held(project, stage):
     assert app.cloudcare_enabled and menu.search_config.auto_launch and menu.search_config.inline_search
     [prompt] = menu.search_config.properties
     assert prompt.name == "village" and not prompt.hidden
-    name, priority, saved = menu.case_details.short.columns
+    name, priority, saved, village, backup = menu.case_details.short.columns
+    assert backup.header["en"] == BACKUP and backup.useXpathExpression
+    assert expression_tree(backup.field) == expression_tree(_formula("first")), backup.field
+    assert backup.field != priority.field
+    assert village.header["en"] == VILLAGE and village.useXpathExpression
+    assert expression_tree(village.field) == expression_tree(OWN), village.field
     assert saved.header["en"] == SAVED and saved.useXpathExpression
     assert expression_tree(saved.field) == expression_tree(SAVED_NAME), saved.field
     assert priority.header["en"] == _header(stage) and name.header["en"] == "Name"
     assert priority.useXpathExpression and expression_tree(priority.field) == expression_tree(_formula(stage)), priority.field
-    [rule] = menu.case_details.short.sort_elements
-    assert (rule.field, rule.type, rule.direction, rule.blanks) == ("_cc_calculated_1", "plain", "ascending", "first")
+    assert [(rule.field, rule.type, rule.direction, rule.blanks) for rule in menu.case_details.short.sort_elements] == [
+        ("_cc_calculated_1", "plain", "ascending", "first"),
+        ("_cc_calculated_2", "plain", "descending", "first"),
+        ("_cc_calculated_3", "plain", "ascending", "first"),
+        ("_cc_calculated_4", "plain", "descending", "last"),
+    ]
     return app.get_id, [(item.unique_id, [(form.unique_id, form.xmlns) for form in item.forms]) for item in app.modules]
 
 
@@ -83,8 +102,10 @@ def _claims(found, read):
     # The physical Search calculation keeps its claim even though sorting
     # makes the document hold it in the ordinary expression slot.
     saved = "/modules/0/case_details/short/columns/2/field"
-    fields = list(parity.search_detail_uses(found, parity.manifest(), [parity.SEARCH_RESULT_CALCULATION]))
-    assert sorted(item.use.where for item in fields) == [path, saved]
+    village = "/modules/0/case_details/short/columns/3/field"
+    backup = "/modules/0/case_details/short/columns/4/field"
+    fields = list(parity.search_detail_uses(found, parity.manifest(), [parity.SEARCH_RESULT_CALCULATION, OWN_ENTRY]))
+    assert sorted(item.use.where for item in fields) == [path, saved, village, backup]
     [field] = [item for item in fields if item.use.where == path]
     original = expression_tree(field.use.at.value) == expression_tree(_formula("source"))
     if "firstPublishPlaces" in read:
@@ -98,9 +119,17 @@ def _claims(found, read):
     for where, key, entry in (
         (path, "schema:DetailColumn.field", parity.SEARCH_RESULT_CALCULATION),
         (saved, "schema:DetailColumn.field", parity.SEARCH_RESULT_CALCULATION),
+        (village, "schema:DetailColumn.field", OWN_ENTRY),
+        (backup, "schema:DetailColumn.field", parity.SEARCH_RESULT_CALCULATION),
         (path, "instance-scheme:search-input",
          "expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search"),
         ("/modules/0/case_details/short/sort_elements/0/field", "schema:SortElement.field",
+         "menus-and-case-lists/field-cc-calculated-n"),
+        ("/modules/0/case_details/short/sort_elements/1/field", "schema:SortElement.field",
+         "menus-and-case-lists/field-cc-calculated-n"),
+        ("/modules/0/case_details/short/sort_elements/2/field", "schema:SortElement.field",
+         "menus-and-case-lists/field-cc-calculated-n"),
+        ("/modules/0/case_details/short/sort_elements/3/field", "schema:SortElement.field",
          "menus-and-case-lists/field-cc-calculated-n"),
     ):
         actual = [(record.entry, record.standing) for record in claims
@@ -116,9 +145,16 @@ def _priority(doc, stage):
     assert saved["expression"]["term"] == {"kind": "input", "searchInputUuid": prompt["uuid"]}
     active = saved["searchResultCalculation"]
     assert not active.get("searchOnly") and active["expression"]["term"]["property"] == "case_name", active
+    assert saved["sort"]["priority"] == 1 and saved["sort"]["direction"] == "desc"
+    [village] = [item for item in config["columns"] if item["header"] == VILLAGE]
+    assert village["inlineResultProperty"] and village["expression"]["term"]["property"] == "village", village
+    assert village["sort"]["priority"] == 2 and village["sort"]["direction"] == "asc"
     [column] = [item for item in config["columns"] if item["header"] == _header(stage)]
     assert column["kind"] == "calculated" and "searchResultCalculation" not in column
     assert column["sort"]["priority"] == 0 and column["sort"]["direction"] == "asc"
+    [backup] = [item for item in config["columns"] if item["header"] == BACKUP]
+    assert backup["separateSortGroup"] == 1 and backup["expression"] == column["expression"], backup
+    assert backup["sort"]["priority"] == 3 and backup["sort"]["direction"] == "desc"
     choice = column["expression"]
     assert choice["kind"] == "if" and choice["cond"]["kind"] == "eq"
     assert choice["cond"]["left"]["term"]["property"] == "case_name"
@@ -148,7 +184,14 @@ def stages(project, driver, evidence):
         case_lists._column("name", "Name"),
         case_lists._column(_formula("source"), "Priority", useXpathExpression=True),
         case_lists._column(SAVED_NAME, SAVED, useXpathExpression=True),
-    ], sort_elements=[case_lists._sort("_cc_calculated_1", "plain", "ascending", "first")])
+        case_lists._column(OWN, VILLAGE, useXpathExpression=True),
+        case_lists._column(_formula("first"), BACKUP, useXpathExpression=True),
+    ], sort_elements=[
+        case_lists._sort("_cc_calculated_1", "plain", "ascending", "first"),
+        case_lists._sort("_cc_calculated_2", "plain", "descending", "first"),
+        case_lists._sort("_cc_calculated_3", "plain", "ascending", "first"),
+        case_lists._sort("_cc_calculated_4", "plain", "descending", "last"),
+    ])
     for stage, adopted, fresh in mixed_case_columns.published_columns(
         project, author, driver, evidence, sections=[(0, pages.CASE_SEARCH), (0, pages.CASE_LIST)],
         held=_held, claims=_claims, edit=_edit,
@@ -170,14 +213,17 @@ def check_suite(archive, stage):
     commands = suite.xpath("./entry[session/query/@storage-instance=$storage]/command/@id", storage=STORAGE)
     command = next(item for item in commands if item.startswith("m0-f"))
     [detail_id] = suite.xpath("./entry[command/@id=$command]/session/datum/@detail-select", command=command)
-    name, priority, saved = suite.xpath("./detail[@id=$key]/field", key=detail_id)
+    name, priority, saved, village, backup = suite.xpath("./detail[@id=$key]/field", key=detail_id)
     assert name.xpath("./template/text/xpath/@function") == ["case_name"] and not name.findall("sort")
-    [saved_formula] = saved.xpath("./template/text/xpath/variable[@name='calculated_property']/xpath/@function")
-    assert expression_tree(saved_formula) == expression_tree(SAVED_NAME) and not saved.findall("sort")
-    [sort] = priority.findall("sort")
-    assert (sort.get("order"), sort.get("direction"), sort.get("type")) == ("1", "ascending", "string")
-    for value in (priority.find("template"), sort):
-        assert value.xpath("./text/xpath/@function") == ["$calculated_property"]
-        [formula] = value.xpath("./text/xpath/variable[@name='calculated_property']/xpath/@function")
-        assert expression_tree(formula) == expression_tree(_formula(stage)), (stage, formula)
+    for field, order, direction, expected in (
+        (priority, "1", "ascending", _formula(stage)), (saved, "2", "descending", SAVED_NAME),
+        (village, "3", "ascending", OWN),
+        (backup, "4", "descending", _formula("first")),
+    ):
+        [sort] = field.findall("sort")
+        assert (sort.get("order"), sort.get("direction"), sort.get("type")) == (order, direction, "string")
+        for value in (field.find("template"), sort):
+            assert value.xpath("./text/xpath/@function") == ["$calculated_property"]
+            [formula] = value.xpath("./text/xpath/variable[@name='calculated_property']/xpath/@function")
+            assert expression_tree(formula) == expression_tree(expected), (stage, formula)
     return command

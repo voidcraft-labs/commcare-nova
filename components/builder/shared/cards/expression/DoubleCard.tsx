@@ -6,9 +6,8 @@
 // type. The result type is always `decimal`.
 //
 // Type-checker rule (per `checkExpression`'s `case "double":`):
-// operand must be text-shaped or numeric; geopoints / dates /
-// datetimes / times are rejected because their wire-form numeric
-// coercion is undefined. Errors land at `[..., "value"]`.
+// a column converts the selected scalar. Other slots need text or
+// numbers. Errors land at `[..., "value"]`.
 
 "use client";
 import type { ExpressionOfKind } from "@/lib/domain/expression";
@@ -18,15 +17,14 @@ import {
 	doubleOperandConstraint,
 	type Expression,
 	literal,
+	outputSlotConstraint,
+	type SlotConstraint,
 	term,
 } from "@/lib/domain/expression";
+import { usePredicateEditContext } from "../../editorContext";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { appendSlot, type EditorPath } from "../../path";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
-
-/** `double` reads a text-shaped or already-numeric value: module-const
- *  for a stable identity across renders. */
-const OPERAND_CONSTRAINT = doubleOperandConstraint();
 
 /** Default: `double(literal(""))`. The text-shaped seed lands clean
  *  through the type checker; authors who want to force a different
@@ -38,12 +36,19 @@ export function doubleDefault(
 }
 
 interface DoubleCardProps {
+	readonly constraint?: SlotConstraint;
 	readonly value: ExpressionOfKind<"double">;
 	readonly onChange: (next: Expression) => void;
 	readonly path: EditorPath;
 }
 
-export function DoubleCard({ value, onChange, path }: DoubleCardProps) {
+export function DoubleCard({
+	value,
+	onChange,
+	path,
+	constraint,
+}: DoubleCardProps) {
+	const { expressionContext } = usePredicateEditContext();
 	// Operand errors render via the `ExpressionPicker` shell's
 	// `CardShell` footer at `[..., "value"]`; no parallel
 	// `<InlineError>` is needed here.
@@ -65,7 +70,9 @@ export function DoubleCard({ value, onChange, path }: DoubleCardProps) {
 					value={value.value}
 					onChange={setOperand}
 					path={appendSlot(path, "value")}
-					constraint={OPERAND_CONSTRAINT}
+					constraint={doubleOperandConstraint(
+						outputSlotConstraint(expressionContext, constraint),
+					)}
 					variant="nested"
 				/>
 			</div>

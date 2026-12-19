@@ -105,6 +105,7 @@ import {
 	type SearchInputDef,
 	searchInputRequestKey,
 	searchInputRuntimeValueType,
+	searchPromptStartingExpression,
 } from "../modules";
 import {
 	type LocationProperty,
@@ -136,6 +137,7 @@ import { userPropertySlugsByUuid } from "../users";
 import type { Uuid } from "../uuid";
 import { formField, term } from "./builders";
 import { expressionChildren } from "./children";
+import { fixedChoiceText } from "./choiceValue";
 import type { FormNodeGraph } from "./formNodes";
 import {
 	type FormStructure,
@@ -144,7 +146,12 @@ import {
 } from "./formStructure";
 import { type ExpressionInference, inferExpressionTypes } from "./inference";
 import { EMPTY_LOOKUP_TYPES, isLookupTypeSnapshot } from "./lookupTypes";
-import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
+import {
+	type RuleSet,
+	readsCurrentSearchAnswers,
+	type SlotProfile,
+	slotProfile,
+} from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import { simplifyForEmission } from "./simplify";
 import type { Held, ScalarHeld, ScalarType } from "./typeChecker";
@@ -270,6 +277,71 @@ const submittedSearchInputs = partAnswer(
 		})),
 	{ heldWhileDeriving: true },
 );
+
+/** A completed inline query has its own answer instance. Only the names
+ * present on every route to this Search remain addressable. The current
+ * query replaces a prior instance with the same storage name. */
+export const earlierSearchInputs = documentAnswerBy(
+	"earlier Search inputs",
+	(moduleUuid: Uuid) => moduleUuid,
+	(doc: BlueprintDoc, moduleUuid: Uuid) => {
+		const module = doc.modules[moduleUuid];
+		if (!module) return undefined;
+		const supplies = entryDatumSupplies(doc, {
+			kind: "search",
+			module: moduleUuid,
+		});
+		const loaded = loadedSearchModules(supplies);
+		if (!loaded.length) return undefined;
+		const ownName = moduleFormsReadSearch(module)
+			? (module.searchResultsName ?? "inline")
+			: undefined;
+		const suppliers = new Map(
+			loaded.flatMap((supplier) => {
+				const name = doc.modules[supplier].searchResultsName ?? "inline";
+				return name === ownName ? [] : [[supplier, name] as const];
+			}),
+		);
+		if (!suppliers.size) return undefined;
+		const addresses = searchSupplierAddresses(doc.modules);
+		const inputs = [...suppliers.keys()].flatMap((supplier) =>
+			(doc.modules[supplier].caseListConfig?.searchInputs ?? []).map(
+				(input): SearchInputDecl => ({
+					uuid: input.uuid,
+					name: input.name,
+					supplier,
+					supplierId: addresses.get(supplier),
+					data_type: searchInputRuntimeValueType(input),
+					...(parentPathSearchRequestKey(input) !== undefined && {
+						matchingOnly: true as const,
+					}),
+				}),
+			),
+		);
+		return { suppliers, inputs };
+	},
+);
+
+const suppliedInputs = partAnswerBy(
+	"inputs available during Search",
+	(earlier: readonly SearchInputDecl[]) => [earlier],
+	(
+		current: readonly SearchInputDecl[],
+		earlier: readonly SearchInputDecl[],
+	) => [...current, ...earlier],
+	{ heldWhileDeriving: true },
+);
+
+export function searchInputsInScope(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	current: readonly SearchInputDecl[],
+): readonly SearchInputDecl[] {
+	const earlier = earlierSearchInputs(doc, moduleUuid);
+	return earlier?.inputs.length
+		? suppliedInputs(current, earlier.inputs)
+		: current;
+}
 
 /** Whether the question can evaluate any of its three projection paths.
  * A row ruled out by a predicate never supplies a label, code or sort key. */
@@ -565,6 +637,8 @@ export interface ExpressionContext {
 	readonly searchResultsName?: string;
 	/** Completed inline queries whose answers remain visible on this Search. */
 	readonly searchChoiceSuppliers?: ReadonlyMap<Uuid, string>;
+	/** Core can evaluate this validation while initializing the Search. */
+	readonly validatesOnSearchOpening?: true;
 	/** The query instance a companion formula can read when its result list is open. */
 	readonly companionSearchStorage?: "results" | `results:${string}`;
 	readonly projectedNode?: ReturnType<typeof projectedNodeKind>;
@@ -602,7 +676,7 @@ export interface ExpressionContext {
 	 * the search runs (`searchRuntimeValues.ts`): the slot names no device
 	 * target, yet Core evaluates this expression. */
 	readonly runsOnDevice?: true;
-	/** A displayed condition also reads the Search result snapshot when its menu offers Search. */
+	/** The list condition can also read a result row supplied by Search. */
 	readonly runsOnSearchResults?: true;
 	/** The translated pieces this calculated field owns. */
 	readonly caseTexts?: readonly {
@@ -1785,6 +1859,7 @@ function resolveSlotContext(
 	let profile: SlotProfile;
 	let companionSearchStorage: ExpressionContext["companionSearchStorage"];
 	let searchChoiceSuppliers: ExpressionContext["searchChoiceSuppliers"];
+	let validatesOnSearchOpening = false;
 	let caseTexts: ExpressionContext["caseTexts"];
 	let rows: RowScope[] = [];
 	let projectedNode: ExpressionContext["projectedNode"];
@@ -2300,6 +2375,17 @@ function resolveSlotContext(
 			searchInputUuid !== undefined
 				? caseListMemberOf(module.caseListConfig?.searchInputs, searchInputUuid)
 				: undefined;
+		if (slot.slot === "search_input_validation_rule" && input) {
+			const start = searchPromptStartingExpression(input);
+			validatesOnSearchOpening =
+				start !== undefined &&
+				fixedChoiceText(start) !== "" &&
+				!(
+					start.kind === "term" &&
+					start.term.kind === "literal" &&
+					start.term.value === null
+				);
+		}
 		if (
 			"member" in slot &&
 			"searchInputUuid" in slot.member &&
@@ -2576,6 +2662,14 @@ function resolveSlotContext(
 				kind: "search",
 				module: moduleUuid,
 			});
+		if (isSearchChoiceSlot(slot.slot) || readsCurrentSearchAnswers(slot.slot)) {
+			searchChoiceSuppliers = earlierSearchInputs(doc, moduleUuid)?.suppliers;
+			if (searchChoiceSuppliers)
+				profile = {
+					...profile,
+					searchInputs: searchInputsInScope(doc, moduleUuid, searchInputs),
+				};
+		}
 		if (isSearchChoiceSlot(slot.slot)) {
 			if (
 				input === undefined ||
@@ -2587,33 +2681,6 @@ function resolveSlotContext(
 				kind: "search",
 				module: moduleUuid,
 			});
-			const ownName = moduleFormsReadSearch(module)
-				? (module.searchResultsName ?? "inline")
-				: undefined;
-			searchChoiceSuppliers = new Map(
-				loadedSearchModules(supplies).flatMap((supplier) => {
-					const name = doc.modules[supplier].searchResultsName ?? "inline";
-					return name === ownName ? [] : [[supplier, name] as const];
-				}),
-			);
-			const addresses = searchChoiceSuppliers.size
-				? searchSupplierAddresses(doc.modules)
-				: undefined;
-			const earlierInputs = [...searchChoiceSuppliers.keys()].flatMap(
-				(supplier) =>
-					(doc.modules[supplier].caseListConfig?.searchInputs ?? []).map(
-						(input) => ({
-							uuid: input.uuid,
-							name: input.name,
-							supplier,
-							supplierId: addresses?.get(supplier),
-							data_type: searchInputRuntimeValueType(input),
-							...(parentPathSearchRequestKey(input) !== undefined && {
-								matchingOnly: true as const,
-							}),
-						}),
-					),
-			);
 			profile = slotProfile(
 				"form",
 				"global",
@@ -2624,7 +2691,9 @@ function resolveSlotContext(
 				{
 					formAnswers: false,
 					caseData: true,
-					searchInputs: [...searchInputs, ...earlierInputs],
+					searchInputs: searchChoiceSuppliers
+						? profile.searchInputs
+						: searchInputs,
 				},
 			);
 			if (
@@ -2766,6 +2835,9 @@ function resolveSlotContext(
 			}),
 		...(companionSearchStorage !== undefined && { companionSearchStorage }),
 		...(searchChoiceSuppliers?.size && { searchChoiceSuppliers }),
+		...(validatesOnSearchOpening && {
+			validatesOnSearchOpening: true as const,
+		}),
 		...(lookupCountSource && { caseListLookupCountSource: lookupCountSource }),
 		...(slot.entity === "module" &&
 			slot.slot === "case_detail_tab_condition" &&
@@ -2774,7 +2846,8 @@ function resolveSlotContext(
 			}),
 		ruleSet: profile.ruleSet,
 		...(caseTexts !== undefined && { caseTexts }),
-		...(slot.slot === "case_list_mapping_condition" &&
+		...((slot.slot === "case_list_mapping_condition" ||
+			slot.slot === "case_list_filter") &&
 			effectiveCaseSearchConfig(module) !== undefined && {
 				runsOnSearchResults: true,
 			}),

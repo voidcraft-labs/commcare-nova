@@ -7691,13 +7691,7 @@
 	{
 		"id": "hq-case-lists/calculated-column-mixed-arithmetic",
 		"base": "hq-case-lists",
-		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
-		"standing": "not-yet",
-		"place": {
-			"kind": "case-list",
-			"menu": 0,
-			"name": "Patients"
-		},
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/columns/-",
@@ -7711,7 +7705,49 @@
 				"format": "plain",
 				"useXpathExpression": true
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/5/expression/op",
+				"value": "+"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/5/expression/left/then/term/value",
+				"value": 2
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/5/expression/left/else/term/value",
+				"value": "pending"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/columns/5/expression/right/term/value",
+				"value": 1
+			}
+		]
 	},
 	{
 		"id": "hq-case-lists/calculated-column-mixed-display",
@@ -7789,8 +7825,59 @@
 	{
 		"id": "hq-case-lists/calculated-column-counts-each-case-s-saved-values",
 		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "count(*)",
+				"header": {
+					"en": "Saved values"
+				},
+				"format": "plain",
+				"useXpathExpression": true
+			}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/columns/5/expression/via/term",
+				"value": { "kind": "choice-row-node", "detail": "children" }
+			}
+		]
+	},
+	{
+		"id": "hq-search/calculated-column-counts-an-inline-result-s-children",
+		"base": "hq-search",
 		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
-		"standing": "not-yet",
+		"standing": "never",
+		"place": {
+			"kind": "case-list",
+			"menu": 2,
+			"name": "Visits"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/2/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "count(*)",
+				"header": {
+					"en": "Saved values"
+				},
+				"format": "plain",
+				"useXpathExpression": true
+			}
+		}
+	},
+	{
+		"id": "hq-case-lists/calculated-column-delays-each-name",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+		"standing": "never",
 		"place": {
 			"kind": "case-list",
 			"menu": 0,
@@ -7802,9 +7889,9 @@
 			"value": {
 				"doc_type": "DetailColumn",
 				"model": "case",
-				"field": "count(*)",
+				"field": "sleep(1, case_name)",
 				"header": {
-					"en": "Saved values"
+					"en": "Delayed name"
 				},
 				"format": "plain",
 				"useXpathExpression": true
@@ -11496,8 +11583,58 @@
 	{
 		"id": "hq-case-lists/filter-counts-each-case-s-saved-values",
 		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "count(*) > 5"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/filter/left/via/term",
+				"value": { "kind": "choice-row-node", "detail": "children" }
+			}
+		]
+	},
+	{
+		"id": "hq-search/filter-counts-an-inline-result-s-children",
+		"base": "hq-search",
 		"entry": "menus-and-case-lists/detail-filter-value-outside-predicate",
-		"standing": "not-yet",
+		"standing": "never",
+		"place": {
+			"kind": "case-list",
+			"menu": 2,
+			"name": "Visits"
+		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/2/case_details/short/filter",
+			"value": "count(*) > 5"
+		}
+	},
+	{
+		"id": "hq-case-lists/filter-reads-a-case-position",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/filter",
+			"value": "position() = 1"
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/filter/left",
+				"value": { "kind": "call", "fn": "position", "args": [] }
+			}
+		]
+	},
+	{
+		"id": "hq-case-lists/filter-reads-an-optional-property-position",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/detail-filter-value-outside-predicate",
+		"standing": "never",
 		"place": {
 			"kind": "case-list",
 			"menu": 0,
@@ -11506,7 +11643,7 @@
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/filter",
-			"value": "count(*) > 5"
+			"value": "position(phone) >= 0"
 		}
 	},
 	{
@@ -19063,6 +19200,32 @@
 		}
 	},
 	{
+		"id": "hq-case-lists/translatable-text-on-owner-name",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/translatable-text-on-owner-name",
+		"standing": "fix-in-hq",
+		"place": { "kind": "case-list", "menu": 1, "name": "Follow-ups" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/case_details/short/columns/-",
+			"value": {
+				"doc_type": "DetailColumn",
+				"model": "case",
+				"field": "parent/#owner_name",
+				"header": { "en": "Parent owner" },
+				"format": "translatable-enum",
+				"useXpathExpression": false,
+				"enum": [
+					{
+						"doc_type": "MappingItem",
+						"key": "north",
+						"value": { "en": "North" }
+					}
+				]
+			}
+		}
+	},
+	{
 		"id": "hq-case-lists/translatable-text-over-a-parent-property-beside-search",
 		"base": "hq-case-lists",
 		"entry": "menus-and-case-lists/translatable-enum-on-a-column-that-is-not-a-calculated-property-relation-offers",
@@ -20246,6 +20409,21 @@
 				"sort_calculation": "notes",
 				"doc_type": "SortElement"
 			}
+		}
+	},
+	{
+		"id": "hq-case-lists/distance-on-a-calculation-without-coordinates",
+		"base": "hq-case-lists",
+		"entry": "menus-and-case-lists/distance-on-a-calculation-without-coordinates",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Patients"
+		},
+		"change": {
+			"op": "named",
+			"name": "distance_on_a_status_label"
 		}
 	},
 	{
@@ -21595,6 +21773,53 @@
 				],
 				"pointer": "/searchResultsName",
 				"value": "members"
+			}
+		]
+	},
+	{
+		"id": "hq-case-management/child-search-requires-an-answer-from-its-parent",
+		"base": "hq-case-management",
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"entry": "case-search/earlier-search-answers",
+		"change": {
+			"op": "named",
+			"name": "child_search_requires_an_answer_from_its_parent"
+		},
+		"holds": [
+			{
+				"key": "app",
+				"pointer": "/appSettings/runsOnlyOn",
+				"value": "web-apps"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/searchResultsName",
+				"value": "households"
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/searchInputs/0/name",
+				"value": "village"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/searchResultsName",
+				"value": "members"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/name",
+				"value": "status_note"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/required/when/left/term/kind",
+				"value": "input"
+			},
+			{
+				"key": ["module", { "$menu": 1 }],
+				"pointer": "/caseListConfig/searchInputs/0/required/when/right/term/value",
+				"value": "north"
 			}
 		]
 	},
@@ -24861,20 +25086,25 @@
 	{
 		"id": "hq-case-lists/property-unavailable-in-a-preview-snapshot",
 		"base": "hq-case-lists",
-		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
-		"standing": "not-yet",
-		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/filter",
 			"value": "__proto__ = 'x'"
-		}
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/filter/left/term/property",
+				"value": "__proto__"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/form-condition-reading-a-property-nova-s-names-leave-out",
 		"base": "hq-case-management",
 		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
-		"standing": "not-yet",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "form",
 			"menu": 1,
@@ -28675,20 +28905,38 @@
 	{
 		"id": "hq-expressions/finished-after-a-time-finer-than-a-millisecond",
 		"base": "hq-expressions",
-		"entry": "expressions-and-data/a-form-expression-outside-what-nova-types",
-		"standing": "not-yet",
-		"place": {
-			"kind": "question",
-			"menu": 0,
-			"form": 0,
-			"menuName": "Checks",
-			"formName": "Survey",
-			"path": "language"
-		},
+		"entry": "expressions-and-data/xpath-operators-and-literals",
 		"change": {
 			"op": "named",
 			"name": "finished_after_a_time_finer_than_a_millisecond"
-		}
+		},
+		"holds": [
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["finished_at"]],
+				"pointer": "/kind",
+				"value": "datetime"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/kind",
+				"value": "gt"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/heldCoreComparison",
+				"value": true
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/left/term/kind",
+				"value": "field"
+			},
+			{
+				"key": ["field", { "$xmlns": [0, 0] }, ["language"]],
+				"pointer": "/calculate/cond/right/term",
+				"value": { "kind": "literal", "value": "2020-01-01T10:00:00.1234" }
+			}
+		]
 	},
 	{
 		"id": "hq-expressions/text-with-literal-prefix-greater-than-text",
@@ -28720,6 +28968,60 @@
 				"value": "m"
 			}
 		]
+	},
+	{
+		"id": "hq-expressions/a-property-without-a-case-type",
+		"base": "hq-expressions",
+		"entry": "questions/bind-calculate-on-a-hidden-value",
+		"change": {
+			"op": "named",
+			"name": "a_property_without_a_case_type"
+		},
+		"holds": [
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["language"]
+				],
+				"pointer": "/calculate/kind",
+				"value": "count"
+			},
+			{
+				"key": [
+					"field",
+					{
+						"$xmlns": [0, 0]
+					},
+					["language"]
+				],
+				"pointer": "/calculate/via/where/0/left/term",
+				"value": {
+					"kind": "restored-property",
+					"name": "travel_zone"
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-expressions/relationship-container-as-a-property",
+		"base": "hq-expressions",
+		"entry": "expressions-and-data/a-form-expression-outside-what-nova-types",
+		"standing": "never",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Checks",
+			"formName": "Survey",
+			"path": "language"
+		},
+		"change": {
+			"op": "named",
+			"name": "relationship_container_as_a_property"
+		}
 	},
 	{
 		"id": "hq-expressions/time-ordered-comparison",
@@ -45710,8 +46012,8 @@
 	{
 		"id": "hq-questions/save-to-case-case-element-beyond-nova-s-shape",
 		"base": "hq-questions",
-		"entry": "questions/savetocase-block-outside-nova-s-own-block-shape",
-		"standing": "not-yet",
+		"entry": "questions/savetocase-child-lost-on-editor-save",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "question",
 			"menu": 0,
@@ -45726,10 +46028,46 @@
 		}
 	},
 	{
-		"id": "hq-questions/save-to-case-update-of-a-household-any-property-selects",
+		"id": "hq-questions/save-to-case-required-name-bind",
+		"base": "hq-questions",
+		"entry": "questions/savetocase-block-outside-nova-s-own-block-shape",
+		"standing": "never",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_required_name_bind"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-name-from-several-repeat-rows",
 		"base": "hq-questions",
 		"entry": "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
-		"standing": "not-yet",
+		"standing": "never",
+		"place": {
+			"kind": "question",
+			"menu": 0,
+			"form": 0,
+			"menuName": "Questions",
+			"formName": "Survey",
+			"path": "nova_operations/make_household"
+		},
+		"change": {
+			"op": "named",
+			"name": "save_to_case_name_from_several_repeat_rows"
+		}
+	},
+	{
+		"id": "hq-questions/save-to-case-update-of-a-household-any-property-selects",
+		"base": "hq-questions",
+		"entry": "questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "question",
 			"menu": 0,
@@ -51081,9 +51419,7 @@
 	{
 		"id": "hq-search/validation-joining-literals",
 		"base": "hq-search",
-		"entry": "case-search/required-or-validation-test-outside-what-nova-types",
-		"standing": "not-yet",
-		"place": { "kind": "search", "menu": 0, "name": "Clients" },
+		"entry": "case-search/validations-0-test-text",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/1/validations",
@@ -51091,10 +51427,64 @@
 				{
 					"doc_type": "Assertion",
 					"test": "join(' ', 'a', 'b') = 'a b'",
-					"text": { "en": "Check the village" }
+					"text": {
+						"en": "Check the village"
+					}
 				}
 			]
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/validation/rule/kind",
+				"value": "eq"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/validation/rule/left/fn",
+				"value": "join"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/validation/rule/left/args/0/term/value",
+				"value": " "
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/validation/rule/right/term/value",
+				"value": "a b"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/validation/message",
+				"value": "Check the village"
+			}
+		]
 	},
 	{
 		"id": "hq-search/name-check-allows-both-quotes",
@@ -55244,10 +55634,17 @@
 	{
 		"id": "hq-search/standalone-search-result-calculation-hidden-action",
 		"base": "hq-search",
-		"entry": "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
-		"standing": "not-yet",
-		"place": { "kind": "case-list", "menu": 0, "name": "Clients" },
-		"change": { "op": "named", "name": "search_result_with_hidden_action" }
+		"entry": "menus-and-case-lists/search-calculation-without-query",
+		"standing": "fix-in-hq",
+		"place": {
+			"kind": "case-list",
+			"menu": 0,
+			"name": "Clients"
+		},
+		"change": {
+			"op": "named",
+			"name": "search_result_with_hidden_action"
+		}
 	},
 	{
 		"id": "hq-search/standalone-search-result-calculation-unreachable-answer",
@@ -58760,15 +59157,31 @@
 		}
 	},
 	{
-		"id": "hq-search/required-while-the-district-table-has-rows",
+		"id": "hq-search/a-required-answer-from-an-unavailable-inline-search",
 		"base": "hq-search",
 		"entry": "case-search/required-or-validation-test-outside-what-nova-types",
-		"standing": "not-yet",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "search",
 			"menu": 0,
 			"name": "Clients"
 		},
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/search_config/properties/1/required",
+			"value": {
+				"doc_type": "Assertion",
+				"test": "count(instance('search-input:results:inline')/input/field[@name = 'village']) > 0",
+				"text": {
+					"en": "Give a village."
+				}
+			}
+		}
+	},
+	{
+		"id": "hq-search/required-while-the-district-table-has-rows",
+		"base": "hq-search",
+		"entry": "case-search/required-test-text",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/search_config/properties/1",
@@ -58795,7 +59208,59 @@
 				"is_group": false,
 				"doc_type": "CaseSearchProperty"
 			}
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/required/when/kind",
+				"value": "gt"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/required/when/left/kind",
+				"value": "count"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/required/when/left/via/kind",
+				"value": "table-rows"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/required/when/right/term/value",
+				"value": 0
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/searchInputs/1/required/message",
+				"value": "Give a village."
+			}
+		]
 	},
 	{
 		"id": "hq-search/filter-chosen-by-a-pattern-on-the-worker-name",
@@ -58844,10 +59309,10 @@
 		]
 	},
 	{
-		"id": "hq-search/filter-chosen-by-an-empty-pattern",
+		"id": "hq-search/a-query-chosen-by-an-unavailable-inline-search",
 		"base": "hq-search",
 		"entry": "case-search/xpath-query-condition-nova-s-checker-refuses",
-		"standing": "not-yet",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "search",
 			"menu": 1,
@@ -58859,9 +59324,55 @@
 			"value": {
 				"property": "_xpath_query",
 				"doc_type": "DefaultCaseSearchProperty",
-				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, ''), \"village = 'north'\", \"village = 'south'\")"
+				"defaultValue": "if(count(instance('search-input:results:inline')/input/field[@name = 'village']) > 0, \"village = 'north'\", \"village = 'south'\")"
 			}
 		}
+	},
+	{
+		"id": "hq-search/filter-chosen-by-an-empty-pattern",
+		"base": "hq-search",
+		"entry": "case-search/clause-chosen-at-runtime-by-a-condition-over-session-worker",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "_xpath_query",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, ''), \"village = 'north'\", \"village = 'south'\")"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/kind",
+				"value": "matches-pattern"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/left/term/field",
+				"value": "username"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/pattern",
+				"value": ""
+			}
+		]
 	},
 	{
 		"id": "hq-search/address-picker-holding-a-choice-list",
@@ -58925,7 +59436,7 @@
 		"id": "hq-search/choices-from-the-worker-groups",
 		"base": "hq-search",
 		"entry": "case-search/itemset-nodeset-other-than-a-table-s-item-list",
-		"standing": "not-yet",
+		"standing": "fix-in-hq",
 		"place": {
 			"kind": "search",
 			"menu": 0,

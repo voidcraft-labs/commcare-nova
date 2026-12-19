@@ -11,9 +11,7 @@ import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import {
 	casePropertyPathIssue,
-	isCaseWritePropertyName,
 	isReadableCasePropertyName,
-	isWorkerCasePropertyName,
 } from "@/lib/domain/casePropertyName";
 import { caseListMemberOf } from "@/lib/domain/expression/context";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
@@ -81,6 +79,7 @@ export type SlotName = SlotContextRef["slot"];
  * for INERT, `refuse` for HELD-NEW and REFUSED.
  */
 export const EXPRESSION_CLAIMS = defineClaims("expressions", {
+	earlierSearchAnswers: take("case-search/earlier-search-answers", null),
 	webCasePropertyRead: take(
 		"expressions-and-data/web-apps-case-property-read",
 		null,
@@ -1547,6 +1546,10 @@ export const EXPRESSION_CLAIMS = defineClaims("expressions", {
 		"menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
 		"schema:DetailColumn.field",
 	),
+	"distance-on-a-calculation-without-coordinates": refuse(
+		"menus-and-case-lists/distance-on-a-calculation-without-coordinates",
+		"schema:DetailColumn.field",
+	),
 	"repeat-with-jr-count-naming-an-integer-question-of-the-form-s": take(
 		"questions/repeat-with-jr-count-naming-an-integer-question-of-the-form-s",
 		"mug:Repeat",
@@ -1708,14 +1711,12 @@ const C = EXPRESSION_CLAIMS;
 const M1 = C["session-data-datum-the-entry-does-not-supply"].entry;
 /** M2: a read of what is not there, a count of arguments Core refuses. */
 const M2 = C["an-expression-core-cannot-evaluate-as-its-author-meant"].entry;
-/** M3: a form expression CommCare runs and the checker narrows. */
+/** M3: a device expression with no single typed reference. */
 const M3 = C["a-form-expression-outside-what-nova-types"].entry;
 /** M5: a search test that reads the case. */
 const M5 = C["required-or-validation-test-reading-the-case"].entry;
-/** M6: a search test outside what Nova types. */
+/** M6 and M7: a Search test or request reads answers absent on this route. */
 const M6 = C["required-or-validation-test-outside-what-nova-types"].entry;
-/** M7: a search filter Nova's checker refuses for a reason no other row names. A comparison HQ's
- *  search converts is held (`csqlRead.ts::holdsHqConvertedComparison`). */
 const M7 = C["xpath-query-condition-nova-s-checker-refuses"].entry;
 
 // ── By slot ──────────────────────────────────────────────────────────
@@ -2186,22 +2187,12 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		C["blacklisted-owner-ids-expression-lifting-into-valueexpression"].entry,
 		C["blacklisted-owner-ids-expression-outside-valueexpression"].entry,
 	),
-	search_choice_rows: fixed(
-		"case-search/queried-search-choice-rows",
-		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
-	),
-	search_choice_label: fixed(
-		"case-search/queried-search-choice-rows",
-		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
-	),
-	search_choice_value: fixed(
-		"case-search/queried-search-choice-rows",
-		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
-	),
-	search_choice_sort: fixed(
-		"case-search/queried-search-choice-rows",
-		"case-search/itemset-nodeset-other-than-a-table-s-item-list",
-	),
+	// A missing editor binding stops at the prompt. In a complete itemset
+	// each path and its predicates have the ordinary XPath failure causes.
+	search_choice_rows: formSlot("case-search/queried-search-choice-rows"),
+	search_choice_label: formSlot("case-search/queried-search-choice-rows"),
+	search_choice_value: formSlot("case-search/queried-search-choice-rows"),
+	search_choice_sort: formSlot("case-search/queried-search-choice-rows"),
 	search_input_options: fixed(
 		C["itemset-nodeset-filter-predicate-lifting-into-predicate"].entry,
 		C["itemset-nodeset-filter-predicate-outside-predicate"].entry,
@@ -2295,7 +2286,7 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		C["default-value-outside-valueexpression"].entry,
 	),
 	search_input_required_when: {
-		...fixed(C["required-test-text"].entry, M6),
+		...fixed(C["required-test-text"].entry, M3),
 		held(_doc, _ref, bound) {
 			return readsSearchConstraintCaseQuery(bound)
 				? C["required-condition-counts-restored-cases"].entry
@@ -2303,7 +2294,7 @@ export const SLOT_ENTRIES: Readonly<Record<RegisteredSlotName, SlotRow>> = {
 		},
 	},
 	search_input_validation_rule: {
-		...fixed(C["validations-0-test-text"].entry, M6),
+		...fixed(C["validations-0-test-text"].entry, M3),
 		/** A check that calls `current()` itself is the Search feature Web Apps cannot evaluate
 		 *  (`platforms.ts::expressionLeafFeature`), a class of its own. */
 		held(_doc, _ref, bound) {
@@ -2611,35 +2602,6 @@ function schemeEntry(id: string | undefined): string | undefined {
 const LEGACY_SEARCH_INPUT =
 	C["legacy-search-input-read-after-the-query-in-the-results-detail"].entry;
 
-/** The root HQ's form builder gives every form's data, under which HQ's
- *  build adds its blocks. */
-const FORM_DATA_ROOT = "data";
-
-/** Whether a path the parser could not bind reads a block HQ's build adds to
- *  a form: `meta`, the case block, the worker's record block or a basic
- *  subcase. The parser refuses the path at its first step no question takes,
- *  so the path read is the longest plain path around the issue's span
- *  (`pathAroundSpan`), absolute or read from the question the slot evaluates
- *  at, and its step under the form's root names the block. */
-function readsBuildBlock(
-	doc: BlueprintDoc,
-	pending: PendingExpression,
-	issue: { readonly from?: number; readonly to?: number },
-): boolean {
-	const path = pathAroundSpan(doc, pending, issue, FORM_DATA_ROOT);
-	if (path === undefined) return false;
-	const [empty, root, block] = path.split("/");
-	return (
-		empty === "" &&
-		root === FORM_DATA_ROOT &&
-		block !== undefined &&
-		(block === "meta" ||
-			block === "case" ||
-			block === "commcare_usercase" ||
-			block.startsWith("subcase_"))
-	);
-}
-
 /** A question of the slot's form named in the text, whose choices come from a table or from cases. */
 function readsLookupChoices(
 	doc: BlueprintDoc,
@@ -2907,7 +2869,20 @@ export function parseIssueEntry(
 	const bindAscii = inBindAttribute(ref) && asciiOutsideStrings(pending.text);
 	const spanned = () =>
 		"from" in issue ? spannedSyntax(pending, issue) : undefined;
+	if (
+		isSearchChoiceSlot(ref.slot) &&
+		(issue.code === "case-reference" ||
+			issue.code === "case-row-attribute" ||
+			issue.code === "relative-no-context" ||
+			issue.code === "search-answer-unloaded" ||
+			issue.code === "search-results-remote")
+	)
+		return answer(M2);
 	switch (issue.code) {
+		// XPathPathExpr requires exactly one string literal at the root
+		// of any instance path, independent of its owning form or menu.
+		case "instance-argument":
+			return answer(M2);
 		case "case-reference":
 			if (ref.slot === "module_display_condition")
 				return answer(
@@ -3007,8 +2982,12 @@ export function parseIssueEntry(
 					)
 				: answer("slot-default");
 		case "search-answer-unloaded":
-			if (ref.entity === "module" && isSearchChoiceSlot(ref.slot))
-				return answer("slot-default");
+			if (pending.key === "csql-key:_xpath_query") return answer(M7);
+			if (
+				ref.slot === "search_input_required_when" ||
+				ref.slot === "search_input_validation_rule"
+			)
+				return answer(M6);
 			return ref.entity === "form" || ref.entity === "field"
 				? answer(
 						C["search-input-read-in-form-expressions-reached-through-a-search"]
@@ -3097,7 +3076,9 @@ export function parseIssueEntry(
 		case "relative-unknown": {
 			if (readsOperationId(doc, pending, issue, form))
 				return { entryId: M3, reason: "operation-id-outside-case-operation" };
-			return readsBuildBlock(doc, pending, issue) ? answer(M3) : answer(M2);
+			// Generated roles in scope have already bound. A spelling under
+			// /data/meta or /data/case alone does not supply the missing role.
+			return answer(M2);
 		}
 		case "unknown-location-property": {
 			// A reading declares a location property for every name a
@@ -3152,7 +3133,6 @@ export function parseIssueEntry(
 		case "row-step-after-value":
 		case "row-leaves-record":
 		case "relative-no-context":
-		case "instance-argument":
 		case "unknown-search-input":
 			return answer("slot-default");
 		default: {
@@ -3348,6 +3328,39 @@ export function checkErrorEntry(
 		candidate ??
 		(isProseSlotRef(ref) ? undefined : expressionSlotValue(doc, ref));
 	const node = nodeAt(tree, error.path);
+	// QueryPrompt casts the result of a whole check to Boolean. Core
+	// converts a nested test, so only the outer result has this boundary.
+	if (
+		(ref.slot === "search_input_required_when" ||
+			ref.slot === "search_input_validation_rule") &&
+		error.code === "record-position" &&
+		error.reason === "condition-expected" &&
+		error.path.length === 0
+	)
+		return answer(M2);
+	// A malformed call cannot be evaluated in any of the device slots.
+	if (
+		error.code === "arm-unavailable" &&
+		(error.reason === "function-arity" ||
+			error.reason === "weighted-checklist-without-factors")
+	)
+		return answer(M2);
+	// Core binds a path in each position (ItemSetParsingUtils). A scalar
+	// operation cannot supply one, but it can occur inside a predicate.
+	if (
+		isSearchChoiceSlot(ref.slot) &&
+		(error.code === "row-scope" ||
+			error.code === "unknown-search-input" ||
+			error.code === "unknown-lookup-column" ||
+			error.code === "unknown-lookup-table" ||
+			(error.code === "incompatible-values" &&
+				error.reason === "choice-path-required") ||
+			(error.code === "arm-unavailable" &&
+				error.path.length === 0 &&
+				(error.reason === "switch" ||
+					error.reason === "device-datetime-default")))
+	)
+		return answer(M2);
 	// A session read of a name a reading declares no worker property for
 	// (`worldEntities.ts::heldWorkerSlugs`), in every slot alike.
 	const workerName = sessionUserDataName(node);
@@ -3377,6 +3390,14 @@ export function checkErrorEntry(
 			return answer(C["jr-choice-name-on-a-lookup-itemset-select"].entry);
 	}
 	if (error.code === "search-answer-unavailable") {
+		if (error.reason === "unavailable-search-instance") {
+			if (searchRow) return answer(M7);
+			if (
+				ref.slot === "search_input_required_when" ||
+				ref.slot === "search_input_validation_rule"
+			)
+				return answer(M6);
+		}
 		return answer(
 			C["search-input-read-in-form-expressions-reached-through-a-search"].entry,
 		);
@@ -3435,25 +3456,24 @@ export function checkErrorEntry(
 			entryId: "slot-default",
 			reason: node?.kind === "call" ? `call:${node.fn}` : error.reason,
 		};
-	if (searchRow) return answer(M7);
+	if (searchRow) return answer(formRefusalEntry(error.code));
 	return { entryId: "slot-default", reason };
 }
 
-/** A form slot's default: M2 for the codes that say the expression reads what
- *  the form does not hold, which stops the form or reads blank on a device;
- *  M3 for every other code, which CommCare runs and Nova's checker narrows. */
+/** After specific rules, distinguish absent data from an unresolved
+ * identity or value type. */
 export function formRefusalEntry(code: CheckErrorCode): string {
 	switch (code) {
 		case "form-answer-unavailable":
 		case "case-data-unavailable":
 		case "many-values":
-			return M2;
-		case "unknown-property":
 		case "unknown-search-input":
 		case "unknown-form-field":
-		case "unknown-user-property":
 		case "unknown-lookup-table":
 		case "unknown-lookup-column":
+			return M2;
+		case "unknown-property":
+		case "unknown-user-property":
 		case "lookup-table-scope":
 		case "unknown-operation-id":
 		case "operation-context-value":
@@ -3530,13 +3550,9 @@ const NAME_REASONS = {
 	index: "name:index-identifier",
 } as const;
 
-/** A name the worker reads may be lost in a Preview snapshot or fail
- * HQ's check for that condition. Other non-ASCII failures are outside
- * both worker lexers. */
-function propertyNameEntry(name: string): string | "slot-default" {
-	if (isWorkerCasePropertyName(name))
-		return C["case-property-read-by-a-name-outside-nova-s-property-names"]
-			.entry;
+/** A name outside both worker lexers. A valid name rejected by a
+ * particular HQ condition has a separate, source-specific finding. */
+function unreadablePropertyEntry(name: string): string | "slot-default" {
 	for (let index = 0; index < name.length; index++)
 		if (name.charCodeAt(index) > 0x7f)
 			return C["update-key-holding-a-non-ascii-core-name-character"].entry;
@@ -3546,7 +3562,7 @@ function propertyNameEntry(name: string): string | "slot-default" {
 /** The refusal of a tree that names a case property outside
  *  the readable case property grammar, or a relation's index identifier
  *  outside `XML_ELEMENT_NAME_PATTERN`, the two grammars Nova keeps such names
- *  in unchanged: a property name by `propertyNameEntry`, an index identifier
+ *  in unchanged: a property name by the worker or HQ rule, an index identifier
  *  the slot's default. Undefined where every name the tree holds is in its
  *  grammar. */
 export function nameGrammarEntry(
@@ -3554,16 +3570,17 @@ export function nameGrammarEntry(
 	slot?: SlotName,
 ): NameRefusal | undefined {
 	let found: NameRefusal | undefined;
-	const property = (name: string, indexKey = false) => {
-		if (
-			found === undefined &&
-			(indexKey
-				? !isCaseWritePropertyName(name)
-				: !isReadableCasePropertyName(name) ||
-					(slot !== undefined && casePropertyPathIssue(name, slot)))
-		)
+	const property = (name: string) => {
+		if (found !== undefined) return;
+		if (!isReadableCasePropertyName(name))
 			found = {
-				entryId: propertyNameEntry(name),
+				entryId: unreadablePropertyEntry(name),
+				reason: NAME_REASONS.property,
+			};
+		else if (slot !== undefined && casePropertyPathIssue(name, slot))
+			found = {
+				entryId:
+					C["case-property-read-by-a-name-outside-nova-s-property-names"].entry,
 				reason: NAME_REASONS.property,
 			};
 	};
@@ -3593,12 +3610,10 @@ export function nameGrammarEntry(
 			if (term.kind !== "prop" && term.kind !== "form-case") return;
 			if (term.kind === "prop" && term.via?.kind === "ancestor")
 				for (const step of term.via.via) index(step.identifier);
-			// A raw Search index key never becomes a restored property step.
-			// Its admission stays on the existing property grammar.
-			property(
-				term.property,
-				term.kind === "prop" && term.searchIndexKey !== undefined,
-			);
+			// The Search grammar checks an exact server index key. It is
+			// neither a worker path step nor a case property write.
+			if (term.kind === "prop" && term.searchIndexKey !== undefined) return;
+			property(term.property);
 		},
 	});
 	return found;

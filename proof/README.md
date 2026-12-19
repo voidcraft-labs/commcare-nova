@@ -5007,6 +5007,15 @@ The rules whose readers reach past HQ's build and Core:
   screens alike; Android's is
   `predicates.py::test_a_form_reads_a_group_alike_with_and_without_a_repeat_row_count`.
 
+- **`search-assertion-literal`** applies to a Search field's required and
+  validation tests. HQ decodes HTML once while discovering instance names.
+  Core sees the literal's original characters. The writer cuts the text
+  after each ampersand so an escaped name cannot cause a false discovery.
+  The rule recognizes just that spelling in plain literals. The stored
+  check, the suite's declarations, the worker's answer and its message are
+  tested separately. Changing one character in the joined text changes
+  which answer Formplayer and Web Apps accept.
+
 - **`search-check-grouping`** (`search_check_grouping`): a Search field's
   check (`search_config.properties[].validations[].test` in `app.json`, the
   prompt's `validation@test` in a suite) read without the parentheses around

@@ -102,7 +102,7 @@ describe("a starter app's claims of its JSON", () => {
 	);
 
 	it(
-		"stand inside a hidden case list menu item, at its label, and at a condition's answer HQ reads past",
+		"cover a hidden case list, its related column and a condition's unused answer",
 		async () => {
 			const records = await appRecords("starter-wash");
 			expect(at(records, "/modules/3/case_list")).toEqual([
@@ -110,6 +110,13 @@ describe("a starter app's claims of its JSON", () => {
 			]);
 			expect(at(records, "/modules/3/case_list/label")).toEqual([
 				`schema:CaseList.label ${M}/module-case-list-label-or-media-beside-show-false`,
+			]);
+			// parent/full_address in HQ's water and sanitation starter app.
+			expect(
+				at(records, "/modules/3/case_details/long/columns/1/field"),
+			).toEqual([
+				`detail-field-type:property ${M}/idx-prop-parent-host-any-index-names-other-than-a-first-step`,
+				`schema:DetailColumn.field ${M}/field-property-paths-in-column-field-paths`,
 			]);
 			expect(
 				at(records, "/modules/3/forms/0/actions/close_case/condition/answer"),

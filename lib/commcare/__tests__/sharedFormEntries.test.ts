@@ -1201,16 +1201,41 @@ describe("two entries opening the same questions", () => {
 		}
 	});
 
-	it("refuses to guess the companion’s properties when visits can also link to members", async () => {
-		const result = readHqApp(await calculatedCompanion("ambiguous"));
-		expect(result).toMatchObject({
-			kind: "account",
-			defects: [],
-			findings: [
-				{ detail: { reason: "parse:case-query-untyped" } },
-				{ detail: { reason: "parse:case-query-untyped" } },
+	it("reads a companion’s actual properties when visits can also link to members", async () => {
+		const doc = readSharedLink(
+			await calculatedCompanion("ambiguous"),
+			false,
+			"household",
+		);
+		const again = readSharedLink(
+			await readBackInput(doc, servedExport(doc)),
+			false,
+			"household",
+		);
+		for (const [field, property, source] of [
+			["name", "village", companionIds],
+			[
+				"pet_name",
+				"district",
+				{ kind: "term", term: { kind: "repeat-row", attribute: "id" } },
 			],
-		});
+		] as const) {
+			const id = fieldNamed(doc, field);
+			expect(doc.fields[id]).toMatchObject({
+				relevant: {
+					kind: "gt",
+					left: {
+						kind: "count",
+						via: {
+							kind: "project",
+							of: { where: [{ right: source }] },
+							value: { kind: "restored-property", name: property },
+						},
+					},
+				},
+			});
+			expect(again.fields[id]).toEqual(doc.fields[id]);
+		}
 	});
 
 	it.each(["literal", "answer"] as const)(

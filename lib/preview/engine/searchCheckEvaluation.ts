@@ -9,11 +9,21 @@ import {
 	wireChildren,
 } from "@/lib/commcare/xpath/wire/serialize";
 import type { SerializedWire, WireExpr } from "@/lib/commcare/xpath/wire/tree";
-import { materializableCaseTypes, type SearchInputDef } from "@/lib/domain";
-import { partAnswer } from "@/lib/domain/answers";
+import {
+	type BlueprintDoc,
+	materializableCaseTypes,
+	type SearchInputDef,
+	type Uuid,
+} from "@/lib/domain";
+import { documentAnswerBy, partAnswer } from "@/lib/domain/answers";
+import { earlierSearchInputs } from "@/lib/domain/expression/context";
+import { searchCheckNeedsWorker } from "@/lib/preview/xpath/asyncFunctions";
 import { toBoolean } from "@/lib/preview/xpath/coerce";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
-import type { XPathInstance } from "@/lib/preview/xpath/runtimeValues";
+import {
+	type XPathInstance,
+	XPathInvalidPathError,
+} from "@/lib/preview/xpath/runtimeValues";
 import { dayNumberEpochOf } from "@/lib/preview/xpath/types";
 import {
 	WorkerPatternRequired,
@@ -35,6 +45,37 @@ import {
 	searchInputXPathInstance,
 } from "./xpathInstances";
 
+const earlierAnswerIds = documentAnswerBy(
+	"earlier Search answer instance ids for Results",
+	(moduleUuid: Uuid) => moduleUuid,
+	(doc: BlueprintDoc, moduleUuid: Uuid) => {
+		const suppliers = earlierSearchInputs(doc, moduleUuid)?.suppliers;
+		const ids = new Set<string>();
+		if (suppliers)
+			for (const name of suppliers.values())
+				ids.add(`${SEARCH_INPUT_INSTANCE_ID}:${name}`);
+		return ids;
+	},
+);
+
+/** Only the Results replay lacks the device's query history. Decide at
+ * the actual read so a skipped branch cannot hide a failed check. Never
+ * defer a broken reference in a loaded instance or an unknown source. */
+export function earlierAnswerOnDevice(
+	error: unknown,
+	environment: PreviewSearchEnvironment,
+): boolean {
+	return (
+		environment.replayingSubmission === true &&
+		error instanceof XPathInvalidPathError &&
+		error.missingInstance &&
+		error.missedIn !== null &&
+		earlierAnswerIds(environment.doc, environment.moduleUuid).has(
+			error.missedIn,
+		)
+	);
+}
+
 /** The same static guards and their exact test identities are used on
  * opening and on submission. No answer or device data belongs here. */
 export const searchPromptGuards = partAnswer(
@@ -54,6 +95,9 @@ export function searchCheckInstances(
 	environment: PreviewSearchEnvironment,
 ) {
 	const screen = searchScreenInstances(session, environment);
+	const suppliers = environment.earlierSearchAnswers?.size
+		? earlierSearchInputs(environment.doc, environment.moduleUuid)?.suppliers
+		: undefined;
 	const named = new WeakMap<SearchInputValues, Map<string, XPathInstance>>();
 	return function instancesFor(
 		answers: SearchInputValues,
@@ -61,7 +105,7 @@ export function searchCheckInstances(
 		test: WireExpr,
 		caseTypes?: ReturnType<typeof materializableCaseTypes>,
 	) {
-		const instances = screen(answers, needed, caseTypes);
+		const instances = screen(answers, needed, caseTypes, suppliers);
 		if (
 			!answers.size ||
 			(!needed.has(SEARCH_INPUT_INSTANCE_ID) && !needed.has("search-input"))
@@ -159,7 +203,7 @@ export function searchCheckEvaluation(
 				check,
 				needsCases ? generatedCases : undefined,
 			);
-			return evaluateCheck(check, printed, instances, session);
+			return evaluateCheck(check, printed, instances, session, environment);
 		},
 	};
 }
@@ -226,6 +270,20 @@ function namedAnswerReads(test: WireExpr): ReadonlySet<string> | undefined {
 	return visit(test) ? names : undefined;
 }
 
+/** A generated pattern runs locally if reached. Other worker calls must
+ * start there, without drawing entropy or evaluating an earlier operand
+ * twice. This includes clauses of a combined, guarded assertion. */
+function requiresWorker(test: WireExpr): boolean {
+	if (
+		test.k === "call" &&
+		test.fn !== "regex" &&
+		test.fn !== "replace" &&
+		searchCheckNeedsWorker(test.fn)
+	)
+		return true;
+	return wireChildren(test).some(requiresWorker);
+}
+
 /**
  * Whether an obligation holds over the Search screen's world: the answers,
  * the session with the datums supplied before the list, and, where the
@@ -244,14 +302,20 @@ function evaluateCheck(
 	printed: SerializedWire,
 	instances: SearchScreenXPath["instances"],
 	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
 ): boolean | SearchScreenXPath | undefined {
-	// A supplied, empty groups instance is available. A missing instance
-	// is the device's to judge.
+	// A server replay can lack the device's snapshot. An earlier Search,
+	// however, can be absent on the device itself. Only a path actually
+	// reached by Core's lazy operators reads that instance. Let the evaluator
+	// make the decision so a disabled branch cannot skip the entire rule.
 	for (const instance of printed.instances)
-		if (!instances.has(instance.id)) return undefined;
+		if (!instances.has(instance.id) && !instance.id.startsWith("search-input:"))
+			return undefined;
+	if (requiresWorker(test)) return { source: printed.text, instances };
 	try {
 		return toBoolean(
 			evaluate(printed.text, {
+				searchScreen: true,
 				contextPath: "",
 				position: 1,
 				getValue: () => undefined,
@@ -261,6 +325,7 @@ function evaluateCheck(
 			}),
 		);
 	} catch (error) {
+		if (earlierAnswerOnDevice(error, environment)) return undefined;
 		if (!(error instanceof WorkerPatternRequired)) throw error;
 		return { source: printed.text, instances };
 	}

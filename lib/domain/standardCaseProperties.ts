@@ -145,6 +145,19 @@ export const CASE_NODE_ATTRIBUTE_PROPERTIES: ReadonlySet<string> = new Set([
 	"status",
 ]);
 
+/** Core's Case.getCategory and getState consult a second property when
+ * the first is absent. A child path never uses this fallback. */
+export const RESTORED_CASE_ATTRIBUTE_FALLBACKS = {
+	category: "patient_type",
+	state: "current_status",
+} as const;
+
+export function hasRestoredCaseFallback(
+	name: string,
+): name is keyof typeof RESTORED_CASE_ATTRIBUTE_FALLBACKS {
+	return Object.hasOwn(RESTORED_CASE_ATTRIBUTE_FALLBACKS, name);
+}
+
 /**
  * The standard case list properties no property column of CommCare HQ can
  * show: `case_id`. HQ reads a property column's `field` through its

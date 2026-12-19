@@ -1024,6 +1024,7 @@ async function searchSnapshot(
 					moduleUuid: input.moduleUuid,
 					caseListConfig: searchConfig,
 					answers: values,
+					earlierSearchAnswers: environment.earlierSearchAnswers,
 					openingSearch,
 					viewerTimeZone: input.viewerTimeZone,
 					session,

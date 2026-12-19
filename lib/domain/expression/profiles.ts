@@ -129,6 +129,13 @@ export function isSearchPromptConstraint(slot: ExpressionSlotName): boolean {
 	return slotSite(slot) === "search-prompt-check";
 }
 
+/** The query manager adds the current answer instance and its legacy alias
+ * for assertions and for parameters sent to HQ. A starting value runs before
+ * that instance is populated. */
+export function readsCurrentSearchAnswers(slot: ExpressionSlotName): boolean {
+	return isSearchPromptConstraint(slot) || slotSite(slot) === "server-search";
+}
+
 /** Expressions the device evaluates on a Search prompt against its current
  * restore. */
 export function isSearchPromptDeviceExpression(

@@ -716,6 +716,15 @@ function collectFormSlotReferences(
 				);
 		}
 		for (const link of operation.links ?? []) {
+			if (
+				typeof link.nativeIndex === "object" &&
+				link.nativeIndex.lookupType === caseType
+			)
+				out.push(
+					sameRef(
+						`${operationLabel} in ${where} looks up a "${caseType}" case for "${link.identifier}"`,
+					),
+				);
 			if (link.targetType === caseType) {
 				out.push(
 					sameRef(

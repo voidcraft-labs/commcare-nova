@@ -392,7 +392,11 @@ const linkColumnInputArm = linkColumnArm.omit(columnToolOwnedSlots).extend({
 	),
 });
 const calculatedColumnInputArm = calculatedColumnArm
-	.omit({ ...columnToolOwnedSlots, inlineResultProperty: true })
+	.omit({
+		...columnToolOwnedSlots,
+		inlineResultProperty: true,
+		separateSortGroup: true,
+	})
 	.extend({
 		...columnInputSlots,
 		sort: columnSortInput(
@@ -933,6 +937,11 @@ export function stampColumnUuid(
 	return bindWorkerColumn(
 		{
 			...body,
+			...(body.kind === "calculated" &&
+				previous?.kind === "calculated" &&
+				previous.separateSortGroup && {
+					separateSortGroup: previous.separateSortGroup,
+				}),
 			// The typed calculation stays editable without teaching tools a native spelling.
 			...(body.kind === "calculated" &&
 				previous?.kind === "calculated" &&

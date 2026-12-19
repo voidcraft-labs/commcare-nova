@@ -21,7 +21,10 @@ import {
 } from "@/lib/domain";
 import {
 	and,
+	count,
+	double,
 	eq,
+	gt,
 	gte,
 	ifExpr,
 	input,
@@ -30,6 +33,7 @@ import {
 	prop,
 	sessionContext,
 	sessionUser,
+	subcasePath,
 	tableColumn,
 	tableLookup,
 	term,
@@ -84,7 +88,7 @@ import {
 	SEARCH_INPUT_INSTANCE_ID,
 	searchInputXPathInstance,
 } from "../xpathInstances";
-import { androidDevice } from "./fixtures/previewDevices";
+import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 // Preview's search path end to end, short of Postgres: the browser composes
 // the module's search, evaluates its runtime pieces over the Search screen's
@@ -241,6 +245,103 @@ function withRule(
 const ref = (name: string) => input(testUuid(`fold-preview-${name}`));
 
 describe("a search's runtime values in Preview", () => {
+	it.each([
+		[undefined, "3", 3],
+		["number", "2.8", 2],
+		["quoted", " +٤ ", 4],
+	] as const)(
+		"folds a child count using the earlier Search's limit for a %s bound",
+		async (spelling, limit, threshold) => {
+			const moduleUuid = testUuid("count-members");
+			const parentLimit = testUuid("household-limit");
+			const visits = count(subcasePath("parent", "visit"));
+			const earlier = term({
+				kind: "input",
+				supplier: households,
+				searchInputUuid: parentLimit,
+			});
+			const condition: Expression = {
+				...gt(visits, double(earlier)),
+				...(spelling && { searchCountRuntime: spelling }),
+			};
+			const caseListConfig = resolveCaseListConfig({
+				columns: [],
+				searchInputs: [
+					simpleSearchInputDef(
+						testUuid("member-limit"),
+						"limit",
+						"Member limit",
+						"text",
+						"case_name",
+					),
+				],
+				searchCondition: condition,
+			});
+			const doc = buildDoc(
+				{
+					caseTypes: [
+						{ name: "household", properties: [] },
+						{ name: "member", parent_type: "household", properties: [] },
+						{ name: "visit", parent_type: "member", properties: [] },
+					],
+					modules: [
+						{
+							uuid: households,
+							name: "Households",
+							caseType: "household",
+							caseSearchConfig: { formsReadSearch: true },
+							caseListConfig: resolveCaseListConfig({
+								columns: [],
+								searchInputs: [
+									simpleSearchInputDef(
+										parentLimit,
+										"limit",
+										"Visit limit",
+										"text",
+										"case_name",
+									),
+								],
+							}),
+							forms: [{ name: "Review household", type: "followup" }],
+						},
+						{
+							uuid: moduleUuid,
+							name: "Members",
+							caseType: "member",
+							parentCaseModuleUuid: households,
+							caseListConfig,
+							forms: [{ name: "Review member", type: "followup" }],
+						},
+					],
+				},
+				(doc) => {
+					doc.modules[households].searchResultsName = "families";
+				},
+			);
+			const evaluated = await evaluateSearchCsqlRuntime({
+				doc,
+				moduleUuid,
+				caseListConfig,
+				caseDatabase: device,
+				session: previewSessionValues(
+					previewAsMe({ id: "worker", name: "Worker" }, doc),
+					webAppsDevice(),
+				),
+				earlierSearchAnswers: new Map([[households, { limit }]]),
+				answers: new Map([["limit", "19"]]),
+			});
+			const wire = parseSearchCsqlRuntimeWire(
+				JSON.parse(JSON.stringify(evaluated)),
+			);
+			if (!wire) throw new Error("Missing count query.");
+			expect(wire.unevaluated).toBeUndefined();
+			const folded = foldSearchCsql(doc, moduleUuid, caseListConfig, wire);
+			expect(folded.nativeRefusal).toBeUndefined();
+			expect(folded.query).toMatchObject(gt(visits, literal(threshold)));
+			holdsNoRuntimeLeaf(folded.query);
+		},
+	);
+
 	it("checks an Android answer mapped to Phone without reading unrelated device rows", async () => {
 		const config = resolveCaseListConfig({
 			columns: [],
@@ -890,6 +991,29 @@ describe("a piece only the XPath worker runs", () => {
 			(await searched(doc, moduleUuid, {}, undefined, worker)).query,
 		).toEqual(eq(prop("member", "case_name"), literal("Ada")));
 	});
+
+	it.each(["", "^a", "a".repeat(1001)])(
+		"chooses a clause with the Java device pattern at index %#",
+		async (pattern) => {
+			const north = eq(prop("member", "case_name"), term(literal("Ada")));
+			const south = eq(prop("member", "home_village"), term(literal("South")));
+			const { doc, moduleUuid } = withRule(
+				ifExpr(matchesPattern(term(ref("mode")), pattern), north, south),
+				["mode"],
+			);
+			const query = await searched(
+				doc,
+				moduleUuid,
+				{ mode: "bea" },
+				undefined,
+				worker,
+			);
+			expect(query).toMatchObject({
+				unevaluated: false,
+				query: pattern === "" ? north : south,
+			});
+		},
+	);
 
 	it("folds a pattern from an answer before the store sees the Search condition", async () => {
 		const { doc, moduleUuid } = withRule(

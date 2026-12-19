@@ -59,6 +59,7 @@ import {
 import {
 	arith,
 	concat,
+	eq,
 	formField,
 	ifExpr,
 	literal,
@@ -474,7 +475,7 @@ describe("a Save to Case calculation over form answers", () => {
 	});
 });
 
-type AnswerKind = "text" | "single_select" | "multi_select" | "int";
+type AnswerKind = "text" | "single_select" | "multi_select" | "int" | "decimal";
 
 /** Start with HQ's calculation on a property row, before Nova has assigned
  *  identities or inferred a type for the saved property. */
@@ -750,21 +751,59 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 		);
 	});
 
-	it("still refuses a Whole Number compared with '01'", async () => {
+	it.each([
+		[
+			"int",
+			"if(/data/selection = '1', 'A', if(/data/selection = '01', 'B', 'C'))",
+		],
+		["int", "if('01' != /data/selection or /data/selection = '1.0', 'A', 'B')"],
+		[
+			"decimal",
+			"if(/data/selection = '01' or /data/selection = '02', 'A', 'B')",
+		],
+		[
+			"decimal",
+			"if(/data/selection >= '01' and /data/selection < '10', 'A', 'B')",
+		],
+		["int", "if(/data/k = /data/selection, 'A', 'B')"],
+		[
+			"multi_select",
+			"if(/data/selection = 1 or /data/selection = 2, 'A', 'B')",
+		],
+		["multi_select", "if(1 <= /data/selection, 'A', 'B')"],
+		["int", "if(now() < 200000, 'A', 'B')"],
+		["int", "if(/data/selection = today(), 'A', 'B')"],
+	] as const)("keeps an imported %s comparison in %s", async (kind, source) => {
+		const doc = await acceptedWrite(kind, source);
+		const [form] = Object.values(doc.forms);
+		const operation = form?.caseOperations?.[0];
+		const value = operation?.writes?.[0]?.value;
+		if (!form || !operation || value?.kind !== "if")
+			throw new Error("Expected a saved formula with individual comparisons.");
+		const slot = {
+			entity: "form",
+			uuid: form.uuid,
+			slot: "case_operation_write_value",
+			member: { operationUuid: operation.uuid, property: "clinic_name" },
+		} as const;
+		expect(recordDialectRoundTrip(doc, slot, value, new Map())).toBeUndefined();
+		const test = value.else.kind === "if" ? value.else.cond : value.cond;
+		const clauses =
+			test.kind === "and" || test.kind === "or" ? test.clauses : [test];
+		for (const clause of clauses)
+			expect(clause).toHaveProperty("heldCoreComparison", true);
+	});
+
+	it("refuses an ordering with a time of day beside a Whole Number", async () => {
 		const result = readHqApp(
-			await calculatedWrite(
-				"int",
-				"if(/data/selection = '1', 'A', if(/data/selection = '01', 'B', 'C'))",
-			),
+			await calculatedWrite("int", "if(/data/selection > '14:30', 'A', 'B')"),
 		);
+		expect(result.kind).toBe("account");
 		expect(result.defects).toEqual([]);
-		const findings = result.kind === "account" ? result.findings : [];
-		expect(findings).toMatchObject([
-			{
-				code: "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
-				detail: { reason: "incompatible-values" },
-			},
-		]);
+		if (result.kind === "account")
+			expect(result.findings.map(({ code }) => code)).toContain(
+				"expressions-and-data/or-with-a-time-on-either-side-a-time-answer-property-or-string",
+			);
 	});
 });
 
@@ -831,6 +870,12 @@ it("checks the link to the new type on first import and after HQ swaps the link 
 	const selector = valueBind(body, "/case/index/home").calculate;
 	expect(selector).toContain("@case_type = 'household'");
 	expect(valueBind(body, "/case/index/site").calculate).toBe(selector);
+	const conditional = withCandidate(doc, (draft) => {
+		const change = draft.forms[FORM].caseOperations?.[0];
+		if (change?.action !== "update") throw new Error("Missing the conversion.");
+		change.condition = eq(formField(id("key")), literal("convert"));
+	});
+	expect(runValidation(conditional, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	// The old guarded name now belongs to the unguarded link. The selector
 	// and the number of checks alone still match the old choice.
 	const swapped = withCandidate(doc, (draft) => {
@@ -841,6 +886,7 @@ it("checks the link to the new type on first import and after HQ swaps the link 
 	});
 	for (const [result, lookup, checked] of [
 		[readHqApp(await inputFor(body)), "home", "site"],
+		[readHqApp(await inputFor(exportedBody(conditional))), "home", "site"],
 		[await readBody(doc, exportedBody(swapped)), "site", "home"],
 	] as const) {
 		if (result.kind !== "read")
@@ -936,6 +982,35 @@ it("refuses a shared update and its added lookup guard together", async () => {
 });
 
 describe("a Save to Case block the form builder wrote inside a repeat", () => {
+	it.each([
+		["note", "questions/savetocase-child-lost-on-editor-save"],
+		["attachment", "questions/attachment-inside-a-savetocase-block"],
+		["required", "questions/savetocase-block-outside-nova-s-own-block-shape"],
+	])("keeps an uneditable %s at the case change", async (change, code) => {
+		const doc = clinicsInARepeat();
+		const body = exportedBody(doc, {
+			xml: (source) => {
+				const xml = parseXml(source);
+				const data = elementsOf(xml).find((element) => element.name === "case");
+				if (data === undefined)
+					throw new Error("Missing the case transaction.");
+				if (change === "required") blockBind(xml, NAME).required = "true()";
+				else appendChild(data, new Element(change, {}));
+				return serializeXml(xml);
+			},
+		});
+		expect(await readBody(doc, body)).toMatchObject({
+			kind: "account",
+			defects: [],
+			findings: [
+				{
+					code,
+					place: { kind: "question", path: "r/nova_operations/make_clinic" },
+				},
+			],
+		});
+	});
+
 	const removals: CaseOperationLink[] = [
 		{
 			identifier: "previous",
@@ -997,11 +1072,73 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 		},
 	);
 
-	it.each(["case_type", "relationship", "extra", "active", "invalid type"])(
+	it.each([
+		{ label: "", lookup: false },
+		{ label: "", lookup: true },
+		{ label: "household", lookup: true },
+	])(
+		"keeps the calculated ID independent of the saved label '$label' (lookup $lookup)",
+		async ({ label, lookup }) => {
+			const doc = clinicsInARepeat([
+				{
+					identifier: "previous",
+					relationship: "child",
+					targetType: "clinic",
+					target: { kind: "expression", expr: term(formField(id("j"))) },
+					...(lookup
+						? { nativeIndex: "lookup" as const }
+						: { keepTargetId: true as const }),
+				},
+			]);
+			const body = exportedBody(doc, {
+				xml: (xml) =>
+					removed(xml, (link) => {
+						link.attribs.case_type = label;
+					}),
+			});
+			const path = "/case/index/previous";
+			const calculation = valueBind(body, path).calculate;
+			if (lookup) expect(calculation).toContain("@case_type");
+			const result = await readBody(doc, body);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const read = result.draft.doc;
+			const links = read.forms[FORM].caseOperations?.[0].links;
+			expect(links).toMatchObject([
+				{
+					identifier: "previous",
+					relationship: "child",
+					targetType: label,
+					target: { kind: "expression" },
+					...(lookup
+						? { nativeIndex: { lookupType: "clinic" } }
+						: { keepTargetId: true }),
+				},
+			]);
+			if (lookup) expect(links?.[0].keepTargetId).toBeUndefined();
+			else expect(links?.[0].nativeIndex).toBeUndefined();
+			expect(read.caseTypes?.map(({ name }) => name)).not.toContain("");
+			const printed = exportedBody(read);
+			expect(valueBind(printed, path).calculate).toBe(calculation);
+			const [xml] = Object.values(
+				printed._attachments as Record<string, string>,
+			);
+			const index = elementsOf(parseXml(xml)).find(
+				(node) => node.name === "previous",
+			);
+			expect(index?.attribs).toEqual({
+				case_type: label,
+				relationship: "child",
+			});
+			expect((await readBody(read, printed)).kind).toBe("read");
+		},
+	);
+
+	it.each(["case_type", "relationship", "extra", "invalid type"])(
 		"keeps the strict index comparison for a changed attribute (%s)",
 		async (attribute) => {
 			const doc = clinicsInARepeat(
-				attribute === "active" || attribute === "invalid type"
+				attribute === "invalid type"
 					? [
 							{
 								identifier: "previous",
@@ -1017,9 +1154,7 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 				xml: (xml) =>
 					removed(xml, (link) => {
 						if (link.name !== "previous") return;
-						if (attribute === "active") link.attribs.case_type = "";
-						else if (attribute === "invalid type")
-							link.attribs.case_type = "a.b";
+						if (attribute === "invalid type") link.attribs.case_type = "a.b";
 						else if (attribute === "extra") link.attribs.extra = "value";
 						else delete link.attribs[attribute];
 					}),
@@ -1027,14 +1162,12 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 			const result = await readBody(doc, body);
 			expect(result.kind).toBe("account");
 			expect(result.defects).toEqual([]);
-			if (attribute === "active" || attribute === "invalid type") {
+			if (attribute === "invalid type") {
 				expect(
 					result.kind === "account" &&
 						result.findings.map((finding) => finding.code),
 				).toEqual([
-					attribute === "active"
-						? "questions/savetocase-block-outside-nova-s-own-block-shape"
-						: "questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",
+					"questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",
 				]);
 			}
 		},
@@ -1123,6 +1256,114 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 		}));
 	}
 
+	it("keeps a labelled lookup beside an independent required check", async () => {
+		const doc = clinicsInARepeat(namedLookups(["k", "j"], ["alternate"]));
+		const body = exportedBody(doc, {
+			xml: (xml) =>
+				removed(xml, (link) => {
+					if (link.name === "contact") link.attribs.case_type = "household";
+				}),
+		});
+		const result = await readBody(doc, body);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const read = result.draft.doc;
+		const [lookup, checked] = read.forms[FORM].caseOperations?.[0].links ?? [];
+		expect(lookup).toMatchObject({
+			targetType: "household",
+			nativeIndex: { lookupType: "clinic" },
+		});
+		expect(checked.nativeIndex).toBeUndefined();
+		const printed = exportedBody(read);
+		for (const path of [
+			"/case/index/contact",
+			"/case/index/alternate",
+			"nova_guard_make_clinic_type/case/@case_id",
+		])
+			expect(valueBind(printed, path)).toEqual(valueBind(body, path));
+		const again = await readBody(read, printed);
+		if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
+		expect(again.draft.doc.forms[FORM].caseOperations?.[0].links).toEqual([
+			lookup,
+			checked,
+		]);
+	});
+
+	it.each(["", "household"])(
+		"keeps the clinic check when another copy of that selector carries label '%s'",
+		async (label) => {
+			const doc = clinicsInARepeat(namedLookups(["j", "j"], ["alternate"]));
+			const body = exportedBody(doc, {
+				xml: (xml) =>
+					removed(xml, (link) => {
+						if (link.name === "contact") link.attribs.case_type = label;
+					}),
+			});
+			const stale = clinicsInARepeat(namedLookups(["j", "j"], ["contact"]));
+			for (const result of [
+				readHqApp(await inputFor(body)),
+				await readBody(doc, body),
+				await readBody(stale, body),
+			]) {
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const read = result.draft.doc;
+				const [form] = Object.values(read.forms);
+				const links = form.caseOperations?.[0].links;
+				expect(links).toMatchObject([
+					{
+						identifier: "contact",
+						targetType: label,
+						nativeIndex: { lookupType: "clinic" },
+					},
+					{ identifier: "alternate", targetType: "clinic" },
+				]);
+				expect(links?.[1].nativeIndex).toBeUndefined();
+				expect(links?.[0].target).toEqual(links?.[1].target);
+				const printed = exportedBody(read);
+				const [xml] = Object.values(
+					printed._attachments as Record<string, string>,
+				);
+				expect(
+					elementsOf(parseXml(xml)).find((node) => node.name === "contact")
+						?.attribs.case_type,
+				).toBe(label);
+				for (const path of [
+					"/case/index/contact",
+					"/case/index/alternate",
+					"nova_guard_make_clinic_type/case/@case_id",
+				])
+					expect(valueBind(printed, path).calculate).toBe(
+						valueBind(body, path).calculate,
+					);
+				const again = await readBody(read, printed);
+				if (again.kind !== "read")
+					throw new Error(JSON.stringify(again.findings));
+				const [reopened] = Object.values(again.draft.doc.forms);
+				expect(reopened.caseOperations?.[0].links).toEqual(links);
+			}
+		},
+	);
+
+	it("keeps the held name among eligible copies of an identical clinic lookup", async () => {
+		const doc = clinicsInARepeat(namedLookups(["j", "j", "j"], ["backup"]));
+		const body = exportedBody(doc, {
+			xml: (xml) =>
+				removed(xml, (link) => {
+					if (link.name === "contact") link.attribs.case_type = "household";
+				}),
+		});
+		const result = await readBody(doc, body);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(
+			result.draft.doc.forms[FORM].caseOperations?.[0].links?.map(
+				(link) => link.nativeIndex,
+			),
+		).toEqual([{ lookupType: "clinic" }, "lookup", undefined]);
+	});
+
 	it.each([
 		{
 			change: "adds a check",
@@ -1195,7 +1436,7 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 	});
 
 	it.each([
-		["current()/../../../../../../r/k", "case-id-extra-climb"],
+		["current()/../../../../../../r/k", undefined],
 		["../../../../../k", "parse:row-leaves-record"],
 	])(
 		"keeps the check on the current row when another selector reads %s",
@@ -1221,7 +1462,7 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 					return serializeXml(xml);
 				},
 			});
-			// Check the assignment before expression binding refuses the edit.
+			// Match the exact route first, even where Core reads the same row.
 			const [form] = reading.forms;
 			expect(
 				form.form.caseOperations?.[0].links?.map((one) => [
@@ -1232,6 +1473,22 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 				["contact", "lookup"],
 				["alternate", undefined],
 			]);
+			if (reason === undefined) {
+				const result = reading.whole;
+				if (result?.kind !== "read")
+					throw new Error(JSON.stringify(result?.findings));
+				const doc = result.draft.doc;
+				const held = Object.values(doc.forms)[0].caseOperations?.[0].links;
+				expect(held?.[0].target).toEqual(held?.[1].target);
+				expect(held?.[0].target?.kind).toBe("expression");
+				const printed = exportedBody(doc);
+				for (const key of ["contact", "alternate"])
+					expect(valueBind(printed, `/case/index/${key}`).calculate).toContain(
+						"current()/../../../../../k",
+					);
+				expect((await readBody(doc, printed)).kind).toBe("read");
+				return;
+			}
 			expect(reading.whole).toMatchObject({
 				kind: "account",
 				defects: [],
@@ -1245,6 +1502,29 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 			});
 		},
 	);
+
+	it("recognizes a guard even if only the checked selector re-enters its row", async () => {
+		const links = namedLookups(["k", "j"], ["contact"]);
+		const doc = clinicsInARepeat(links);
+		const body = exportedBody(doc, {
+			xml: (source) => {
+				const xml = parseXml(source);
+				const first = blockBind(xml, "/case/index/contact");
+				first.calculate = first.calculate.replace(
+					"current()/../../../../../k",
+					"current()/../../../../../../r/k",
+				);
+				return serializeXml(xml);
+			},
+		});
+		expect(valueBind(body, "/case/index/contact").calculate).toContain("/r/k");
+		const result = await readBody(doc, body);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.draft.doc.forms[FORM].caseOperations?.[0].links).toEqual(
+			links,
+		);
+	});
 
 	it("reads a value read by its absolute path into the same repeat as the block's own read", async () => {
 		const doc = clinicsInARepeat();

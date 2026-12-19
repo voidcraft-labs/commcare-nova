@@ -101,7 +101,7 @@ final class SessionOp {
 
     /**
      * {"appHandle", "restoreBase64": the case database as restore XML,
-     * "answerTable": proof/core/answers.json, "questionKinds"?: {data path: Nova
+     * "answerTable": proof/core/answers.json, "questionKinds"?: {indexed or generic data path: Nova
      * kind}, "locale"?, "clock": the instant now() reads, "script"?: [[step,
      * ...], ...], "searchAnswers"?: true where the client answers each case
      * search with HQ's own answer (ProofSessionUtils)} gives {"locale",

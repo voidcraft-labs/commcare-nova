@@ -33,6 +33,7 @@ import {
 	literal,
 	matchAll,
 	matchesPattern,
+	matchNone,
 	neq,
 	or,
 	prop,
@@ -1846,6 +1847,76 @@ describe("searchInputSubmissionErrors — Search screen required conditions and 
 				validationEnvironment(quoted),
 			).get("query"),
 		).toBe("Leave the query blank.");
+	});
+
+	it("checks an answered field with a quote guard even when an earlier Search branch stays disabled", async () => {
+		const name = input(NAME);
+		const unavailable = term({
+			kind: "search-field-nodes",
+			unavailable: { inline: "inline" },
+		});
+		const failures: unknown[] = [];
+		const submit = (opening?: string) => {
+			const config = resolveCaseListConfig({
+				columns: [],
+				searchInputs: [
+					advancedSearchInputDef(
+						NAME,
+						"query",
+						"Name",
+						"text",
+						whenInput(name, eq(prop("patient", "case_name"), name)),
+						{
+							validation: {
+								rule: ifExpr(
+									matchNone(),
+									gt(count(unavailable), literal(0)),
+									opening === undefined
+										? matchNone()
+										: matchesPattern(sessionContext("username"), term(name)),
+								),
+								message: "Choose another name.",
+							},
+						},
+					),
+				],
+			});
+			return manualSearchSubmission(
+				WEB_APPS_RULES,
+				config,
+				"patient",
+				new Map([["query", "Ben"]]),
+				{ context: { username: "Ben" }, user: {}, userPropertySlugs: {} },
+				validationEnvironment(config),
+				{
+					openingAnswers:
+						opening === undefined ? undefined : new Map([["query", opening]]),
+					evaluateOnDevice: async (xpath) => {
+						try {
+							return await evaluateOnWorker(xpath);
+						} catch (error) {
+							failures.push(error);
+							throw error;
+						}
+					},
+				},
+			);
+		};
+		const posted = await submit();
+		expect(posted.errors.get("query")).toBe("Choose another name.");
+		const blocked = await submit("^Alice$");
+		expect(blocked.openingBlocked).toBe(true);
+		expect(blocked.errors.get("query")).toBe("Choose another name.");
+		// Opening turns an evaluator error into a named screen refusal,
+		// while an ordinary posted check returns the evaluator error.
+		await expect(submit("[")).rejects.toMatchObject({
+			reason: { kind: "search-opening-check", input: "Name" },
+		});
+		expect(failures).toMatchObject([
+			{ message: "The regular expression is invalid." },
+		]);
+		const accepted = await submit("^Ben$");
+		expect(accepted.errors.size).toBe(0);
 	});
 
 	it("uses the native validation sentence when a message-free check shares the quote guard", () => {

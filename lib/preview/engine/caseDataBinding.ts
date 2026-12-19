@@ -226,6 +226,7 @@ import {
 	previewCaseListOrderLocale,
 	previewCaseStoreOrder,
 } from "./caseListOrder";
+import { encodeCaseReply } from "./casePropertyTransport";
 import { completedSearchRequest } from "./completedSearchRequest";
 import { previewDataRefusalSubject } from "./dataRefusal";
 import { SearchInputValuesError } from "./dateRangeInputValidation";
@@ -801,9 +802,11 @@ async function prepareRunningCaseRead(
 				message: candidate.message,
 				repair: "settings",
 			};
-		environment = openingSearch
-			? { ...candidate.environment, openingSearch: true }
-			: candidate.environment;
+		environment = {
+			...candidate.environment,
+			replayingSubmission: true,
+			...(openingSearch && { openingSearch: true as const }),
+		};
 	}
 	const requireEnvironment = (): PreviewSearchEnvironment => {
 		if (environment === undefined)
@@ -1928,6 +1931,12 @@ function searchResponseRetention(
 }
 
 export async function loadCasesAction(
+	...args: Parameters<typeof loadCases>
+): Promise<LoadCasesResult> {
+	return encodeCaseReply(await loadCases(...args));
+}
+
+async function loadCases(
 	request: RunningCaseReadArgs,
 ): Promise<LoadCasesResult> {
 	try {
@@ -2249,6 +2258,12 @@ export async function loadCasesAction(
  * population, so a module with no effective Search has no results to give.
  */
 export async function loadSearchResultsSnapshotAction(
+	...args: Parameters<typeof loadSearchResultsSnapshot>
+): Promise<LoadSearchResultsSnapshotResult> {
+	return encodeCaseReply(await loadSearchResultsSnapshot(...args));
+}
+
+async function loadSearchResultsSnapshot(
 	args: Omit<RunningCaseReadArgs, "page" | "search" | "viewerLocation"> & {
 		readonly formUuid?: Uuid;
 		readonly resultReceipt?: string;
@@ -3234,6 +3249,12 @@ export async function conversionImpactAction(args: {
  * or page. Form callers omit both and keep the raw-row path.
  */
 export async function loadCaseDataAction(
+	...args: Parameters<typeof loadCaseData>
+): Promise<LoadCaseDataResult> {
+	return encodeCaseReply(await loadCaseData(...args));
+}
+
+async function loadCaseData(
 	appId: string,
 	caseType: string,
 	caseId: string,
@@ -3636,6 +3657,12 @@ export async function loadCaseDataAction(
  * restore-scope expansion are all server-owned. The worker's claims are case
  * rows it owns, so the restore holds them and their hosts. */
 export async function loadCaseDatabaseSnapshotAction(
+	...args: Parameters<typeof loadCaseDatabaseSnapshot>
+): Promise<LoadCaseDatabaseSnapshotResult> {
+	return encodeCaseReply(await loadCaseDatabaseSnapshot(...args));
+}
+
+async function loadCaseDatabaseSnapshot(
 	appId: string,
 	personaUuid?: string,
 	/** Some form reads places (`expressionCaseReads.ts::appReadsPlaces`, over
@@ -3963,7 +3990,13 @@ export async function replaceParkedValueAction(args: {
  * the typed-error arms surface only the structural failures the
  * gate cannot catch.
  */
-export async function loadFilterPreviewAction(args: {
+export async function loadFilterPreviewAction(
+	...args: Parameters<typeof loadFilterPreview>
+): Promise<LoadFilterPreviewResult> {
+	return encodeCaseReply(await loadFilterPreview(...args));
+}
+
+async function loadFilterPreview(args: {
 	appId: string;
 	caseType: string;
 	blueprint: BlueprintDocShape;
@@ -4266,7 +4299,7 @@ export async function submitFormAction(
 ): Promise<SubmissionResult> {
 	return withEvaluationDeadline(Date.now() + submissionRequestBudgetMs(), () =>
 		submitFormWithinRequest(...args),
-	);
+	).then(encodeCaseReply);
 }
 
 async function submitFormWithinRequest(

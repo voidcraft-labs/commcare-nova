@@ -88,6 +88,7 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { isDeeplySettled } from "@/lib/domain/settled";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
+import { ASYNC_XPATH_FUNCTIONS } from "../xpath/asyncFunctions";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluateInDeviceZone } from "../xpath/coreDays";
 import { evaluate } from "../xpath/evaluator";
@@ -149,6 +150,10 @@ export interface SearchCsqlWorld {
 	readonly caseListConfig: CaseListConfig;
 	/** Every value the search carries, hidden inputs' included. */
 	readonly answers: SearchInputValues;
+	readonly earlierSearchAnswers?: ReadonlyMap<
+		string,
+		Readonly<Record<string, string>>
+	>;
 	/** A server replay uses the device's calendar. The browser already does. */
 	readonly viewerTimeZone?: string;
 	/** A query run with Core's initialized values, without a widget post. */
@@ -789,6 +794,7 @@ function searchCsqlInstances(world: SearchCsqlWorld) {
 	const instancesFor = searchCheckInstances(world.session, {
 		doc: world.doc,
 		moduleUuid: world.moduleUuid,
+		earlierSearchAnswers: world.earlierSearchAnswers,
 		sessionData: world.sessionData,
 		lookup: world.lookup,
 		caseDatabase: world.caseDatabase ?? { rows: [], indices: [] },
@@ -978,7 +984,7 @@ function textLiteral(value: Expression): string | undefined {
  * evaluate must be folded before the store reads a Search. The store can
  * read a chosen case's property itself with its id bound. */
 function readsDeviceData(node: Expression | Term): boolean {
-	if (node.kind === "call" && node.fn === "replace") return true;
+	if (node.kind === "call" && ASYNC_XPATH_FUNCTIONS.has(node.fn)) return true;
 	if (node.kind === "project" && readChosenCaseProperty(node) !== undefined)
 		return false;
 	switch (node.kind) {

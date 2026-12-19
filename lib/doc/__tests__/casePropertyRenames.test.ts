@@ -54,8 +54,10 @@ import {
 import {
 	ancestorPath,
 	concat,
+	count,
 	eq,
 	formField,
+	gt,
 	literal,
 	term,
 } from "@/lib/domain/expression/builders";
@@ -272,6 +274,35 @@ describe("explicit app-wide case-property rename", () => {
 			}
 		}
 
+		it.each([
+			{ name: "travel_zone", properties: ["travel_zone"] },
+			{ name: "state", properties: ["state", "current_status"] },
+			{ name: "category", properties: ["category", "patient_type"] },
+		])(
+			"protects the properties behind a form count of $name against a rename in either direction",
+			({ name, properties }) => {
+				const read = {
+					kind: "restored-property",
+					name,
+					...(name !== "travel_zone" && { attribute: true as const }),
+				} as const;
+				const doc = editDoc(fixture(), (draft) => {
+					const field = draft.fields[FIELD_A];
+					if (field.kind !== "text")
+						throw new Error("Expected the first question.");
+					field.relevant = gt(
+						count({
+							kind: "cases",
+							source: "casedb",
+							where: [eq(read, literal("north"))],
+						}),
+						literal(0),
+					);
+				});
+				for (const property of properties) checkMoves(doc, property);
+			},
+		);
+
 		it.each(["ID", "position"])(
 			"protects a Search check on a case chosen by %s",
 			(by) => {
@@ -381,14 +412,28 @@ describe("explicit app-wide case-property rename", () => {
 			},
 		);
 
-		it("keeps attributes and literal match values independent of property names", () => {
+		it("protects a choice label supplied by @state from a rename to its modern key or its fallback", () => {
+			const doc = choices({
+				kind: "query",
+				rows: { kind: "cases", source: "casedb", where: [] },
+				rowLabel: term({
+					kind: "restored-property",
+					name: "state",
+					attribute: true,
+				}),
+				rowValue: term({ kind: "prop", property: "case_id" }),
+			});
+			for (const name of ["state", "current_status"]) checkMoves(doc, name);
+		});
+
+		it("keeps unrelated attributes and literal match values independent of property names", () => {
 			for (const doc of [
 				choices({
 					kind: "query",
 					rows: { kind: "cases", source: "casedb", where: [] },
 					rowLabel: term({
 						kind: "restored-property",
-						name: "state",
+						name: "external_id",
 						attribute: true,
 					}),
 					rowValue: term({ kind: "prop", property: "case_id" }),

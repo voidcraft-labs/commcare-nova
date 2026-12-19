@@ -25,6 +25,12 @@ import {
 	mapPopulateSampleCasesError,
 	mapSubmitFormError,
 } from "../caseDataBindingClient";
+import { decodeCaseReply, encodeCaseReply } from "../casePropertyTransport";
+import {
+	evaluationScenarioCases,
+	evaluationScenarioSchema,
+} from "../evaluationScenario";
+import { openingCaseData } from "../formOpeningSnapshot";
 
 const APP_ID = "app-binding";
 
@@ -50,6 +56,154 @@ function buildSyntheticRow(properties: JsonObject): CaseRow {
 }
 
 describe("caseRowToFormPreload", () => {
+	it("carries case values and types through the action response without an own __proto__ wire key", () => {
+		const properties = {
+			["__proto__"]: "exact",
+			constructor: "ordinary",
+			village: "South",
+		};
+		const row = { ...buildSyntheticRow(properties), calculated: {} };
+		const propertyTypes = {
+			patient: { ["__proto__"]: "text", village: "text" },
+			["__proto__"]: { ["__proto__"]: "decimal", village: "text" },
+		} as const;
+		const snapshot = { rows: [row], indices: [], propertyTypes };
+		const search = {
+			rows: [
+				{
+					...row,
+					status: "open" as const,
+					opened_on: null,
+					modified_on: null,
+					indices: [],
+				},
+			],
+			totalMatches: 1,
+			propertyTypes,
+		};
+		const projection = {
+			cases: openingCaseData(snapshot),
+			endpointSearches: [
+				{
+					menu: testUuid("search"),
+					submission: "key",
+					answers: [],
+					results: search,
+				},
+			],
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+			choices: [],
+			primaryCaseIds: [row.case_id],
+			datums: {},
+			resolvedEntries: {},
+			sessionData: {},
+			complete: true,
+		};
+		for (const reply of [
+			{ kind: "data", snapshot },
+			{ kind: "data", snapshot: search },
+			{ kind: "rows", rows: [row], totalCount: 1 },
+			{
+				kind: "row",
+				row,
+				ancestors: [row],
+				recordPage: {
+					kind: "cases",
+					rows: [row],
+					caseType: "patient",
+					reading: "casedb",
+					offset: 0,
+					hasMore: false,
+				},
+			},
+			{ kind: "opening", projection },
+			{ kind: "survey", caseDatabasePatch: snapshot },
+		] as const) {
+			const encoded = encodeCaseReply(reply);
+			expect(JSON.stringify(encoded)).not.toContain('"__proto__":');
+			expect(decodeCaseReply(encoded)).toEqual(reply);
+		}
+		expect(Object.keys(properties)).toEqual([
+			"__proto__",
+			"constructor",
+			"village",
+		]);
+		expect(caseRowToFormPreload(row).get("__proto__")).toBe("exact");
+		expect(
+			caseRowDisplayValue(buildSyntheticRow({}), "__proto__", "casedb"),
+		).toBe("");
+	});
+
+	it("transports a grouped tile page without leaking a reserved property or breaking shared rows", () => {
+		const first = {
+			...buildSyntheticRow({ ["__proto__"]: "exact", village: "South" }),
+			calculated: {},
+		};
+		const second = {
+			...buildSyntheticRow({ village: "North" }),
+			case_id: "second",
+			calculated: {},
+		};
+		const page = {
+			kind: "rows",
+			rows: [first, second],
+			totalCount: 2,
+			constraintSource: "unconstrained",
+			grouped: {
+				groups: [
+					{ key: "east", rows: [first] },
+					{ key: "west", rows: [second] },
+				],
+				listOrder: [second.case_id, first.case_id],
+				pageOffset: 0,
+				pageSize: 10,
+				totalGroupCount: 2,
+			},
+		} as const;
+		const encoded = encodeCaseReply(page);
+		expect(JSON.stringify(encoded)).not.toContain('"__proto__":');
+		expect(encoded.grouped.groups[0].rows[0]).toBe(encoded.rows[0]);
+		expect(encoded.grouped.groups[1].rows[0]).toBe(second);
+		const decoded = decodeCaseReply(encoded);
+		expect(decoded).toEqual(page);
+		expect(decoded.grouped.groups[0].rows[0]).toBe(decoded.rows[0]);
+		expect(
+			caseRowDisplayValue(
+				decoded.grouped.groups[0].rows[0],
+				"__proto__",
+				"casedb",
+			),
+		).toBe("exact");
+	});
+
+	it("validates an explicit App Test population without dropping a prototype key", () => {
+		const doc = buildDoc({
+			appName: "Survey",
+			caseTypes: [
+				{ name: "patient", properties: [{ name: "__proto__", label: "Code" }] },
+			],
+			modules: [],
+		});
+		const input = (properties: object) => ({
+			records: [{ id: "one", caseType: "patient", properties }],
+		});
+		const cases = (value: string | number) =>
+			evaluationScenarioCases(
+				doc,
+				OWNER_A,
+				evaluationScenarioSchema.parse(input({ ["__proto__"]: value })),
+			);
+		expect(caseRowToFormPreload(cases("A").rows[0]).get("__proto__")).toBe("A");
+		expect(() => cases(1)).toThrow(/invalid properties/);
+		expect(
+			evaluationScenarioSchema.safeParse(input({ ["__proto__"]: false }))
+				.success,
+		).toBe(false);
+		expect(
+			evaluationScenarioSchema.safeParse(input({ "\0": "A" })).success,
+		).toBe(false);
+	});
+
 	it("reads exact case keys without falling through to inherited values", () => {
 		const properties = {
 			"first.name": "Ana",
@@ -57,6 +211,7 @@ describe("caseRowToFormPreload", () => {
 			Ωprobe: "Greek",
 			_probe: "underscore",
 			__Proto__: "mixed case",
+			["__proto__"]: "exact",
 			constructor: "own",
 		};
 		const row = buildSyntheticRow(properties);

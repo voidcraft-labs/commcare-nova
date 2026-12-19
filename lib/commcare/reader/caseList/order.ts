@@ -23,6 +23,7 @@ import {
 	columnFieldText,
 	columnSort,
 	defaultSortBlanks,
+	MAX_SEPARATE_SORT_GROUP,
 	type SortComparison,
 	type SortDirection,
 	savedFieldSortId,
@@ -1209,29 +1210,24 @@ export function readSortElements(
 	};
 }
 
-/**
- * HQ gives a positional sort to the first short column with the named field's
- * exact text. A guard withheld for the source comparison can make two fields
- * identical on publish. Check the actual order plan, including rules that
- * another rule would replace, before accepting that rewrite.
- */
-export function refuseMovedCalculationSorts(
-	ctx: ReadContext,
+export interface CalculationSortPlan {
+	readonly groups: ReadonlyMap<Uuid, number>;
+	readonly verify: (ctx: ReadContext, candidate: BlueprintDoc) => void;
+}
+
+/** Keep the source field of an explicit sort distinct when several spellings
+ * become one calculation. Equal source fields must still sort together.
+ * A later read sees the grouping, rediscovers the same distinction and
+ * prints the same grouping again. No source expression is stored. */
+export function planCalculationSorts(
 	doc: BlueprintDoc,
 	reading: CaseListReading,
-	stored: readonly {
-		readonly column: Readonly<Record<string, unknown>>;
-		readonly index: number;
-	}[],
 	inputs: ReadProjectionInputs,
-): void {
+): CalculationSortPlan | undefined {
 	const mod = menuWithInheritedCaseSettings(doc, reading.module.uuid);
-	// HQ's default is the first field. No earlier column can take it.
-	if (!mod || reading.sort.defaulted || stored.length < 2) return;
-	// A conditional can also acquire a guard around an ordinary session
-	// read. Its new field text can coincide with an earlier column's.
+	if (!mod?.caseListConfig || reading.sort.defaulted) return;
 	const calculations = new Map(
-		mod.caseListConfig?.columns.flatMap((column) =>
+		mod.caseListConfig.columns.flatMap((column) =>
 			column.sort && column.kind === "calculated"
 				? [
 						[
@@ -1243,6 +1239,10 @@ export function refuseMovedCalculationSorts(
 		),
 	);
 	if (!calculations.size) return;
+	const source = objectMembers(reading.short.peek("columns"));
+	if (!source) return;
+	const kept = source.filter((_, index) => !reading.dropped.short.has(index));
+	if (kept.length < 2) return;
 	const plan = moduleCaseListOrderPlan(
 		mod,
 		doc,
@@ -1250,50 +1250,101 @@ export function refuseMovedCalculationSorts(
 		inputs.lookupNaming,
 		inputs.identity.columnFieldWord,
 	);
-	const first = new Map<unknown, number>();
-	for (const [position, { column }] of stored.entries())
-		if (!first.has(column.field)) first.set(column.field, position);
-	// In HQ's positional pass the last distinct key for a text wins, in
-	// first-insertion order. A named tile can retain the other rows too.
-	const source = objectMembers(reading.short.peek("columns"));
-	const winner = new Map<unknown, string>();
-	for (const key of new Set(
-		reading.sort.sources.map((row) => row.peek("field")),
-	)) {
-		if (typeof key !== "string") continue;
-		const match = CALCULATED_FIELD.exec(key);
-		if (!match) continue;
-		const index = Number(match[1]);
-		winner.set(source?.[index]?.field, key);
+	const sorted = new Set<unknown>();
+	for (const { element } of plan.authored)
+		if (element.kind === "positional")
+			sorted.add(kept[element.position]?.field);
+	const firstPrinted = new Map<string, unknown>();
+	const groups = new Map<string, Map<unknown, number>>();
+	const separate = new Map<Uuid, number>();
+	chargeWork(
+		"visit",
+		source.length + plan.authored.length + plan.fields.length,
+	);
+	for (const { column, joinText, position } of plan.fields) {
+		const original = kept[position]?.field;
+		if (!firstPrinted.has(joinText)) firstPrinted.set(joinText, original);
+		else if (
+			column.kind === "calculated" &&
+			sorted.has(original) &&
+			original !== firstPrinted.get(joinText)
+		) {
+			let aliases = groups.get(joinText);
+			if (!aliases) {
+				aliases = new Map();
+				groups.set(joinText, aliases);
+			}
+			const rank = aliases.get(original) ?? aliases.size + 1;
+			// Over budget, leave the ordinary projection in place. The
+			// check below still refuses every changed landing or lost key.
+			if (rank > MAX_SEPARATE_SORT_GROUP) continue;
+			aliases.set(original, rank);
+			separate.set(column.uuid, rank);
+		}
 	}
-	for (const { column, element, landsOn } of plan.authored) {
-		if (element.kind !== "positional") continue;
-		const calculation = calculations.get(column);
-		if (!calculation) continue;
-		// readSortElements can rebind the rule to the first matching
-		// column. Its new position need not be the one HQ named.
-		const saved = reading.sort.kept[calculation.priority];
-		const key = reading.sort.sources[saved]?.peek("field");
-		if (typeof key !== "string") continue;
-		const match = CALCULATED_FIELD.exec(key);
-		if (!match) continue;
-		const named = Number(match[1]);
-		const text = source?.[named]?.field;
-		const before = winner.get(text) === key ? first.get(text) : undefined;
-		if (before === landsOn) continue;
-		ctx.accounting.findingAt(
-			EXPRESSION_CLAIMS[
-				"usexpathexpression-field-xpath-outside-valueexpression"
-			],
-			reading.short.place,
-			`${reading.short.pointer}/columns/${named}/field`,
-			{
-				reason: readsOnlySearchAnswers(calculation.expression)
-					? "search-answer-sort-placement"
-					: "calculated-sort-placement",
-			},
-		);
-	}
+	return {
+		groups: separate,
+		verify(ctx, candidate) {
+			// The grouping pass changes only its own menu's join texts.
+			const grouped = separate.size
+				? menuWithInheritedCaseSettings(candidate, mod.uuid)
+				: undefined;
+			const finalPlan = !grouped
+				? plan
+				: moduleCaseListOrderPlan(
+						grouped,
+						candidate,
+						inputs.assets !== undefined,
+						inputs.lookupNaming,
+						inputs.identity.columnFieldWord,
+					);
+			// Verify every physical landing again, including rules another
+			// positional key would otherwise replace.
+			const first = new Map<unknown, number>();
+			for (const [position, column] of kept.entries())
+				if (!first.has(column.field)) first.set(column.field, position);
+			// In HQ's positional pass the last distinct key for a text wins, in
+			// first-insertion order. A named tile can retain the other rows too.
+			const winner = new Map<unknown, string>();
+			for (const key of new Set(
+				reading.sort.sources.map((row) => row.peek("field")),
+			)) {
+				if (typeof key !== "string") continue;
+				const match = CALCULATED_FIELD.exec(key);
+				if (!match) continue;
+				const index = Number(match[1]);
+				winner.set(source[index]?.field, key);
+			}
+			for (const { column, element, landsOn } of finalPlan.authored) {
+				if (element.kind !== "positional") continue;
+				const calculation = calculations.get(column);
+				if (!calculation) continue;
+				// readSortElements can rebind the rule to the first matching
+				// column. Its new position need not be the one HQ named.
+				const saved = reading.sort.kept[calculation.priority];
+				const key = reading.sort.sources[saved]?.peek("field");
+				if (typeof key !== "string") continue;
+				const match = CALCULATED_FIELD.exec(key);
+				if (!match) continue;
+				const named = Number(match[1]);
+				const text = source[named]?.field;
+				const before = winner.get(text) === key ? first.get(text) : undefined;
+				if (before === landsOn) continue;
+				ctx.accounting.findingAt(
+					EXPRESSION_CLAIMS[
+						"usexpathexpression-field-xpath-outside-valueexpression"
+					],
+					reading.short.place,
+					`${reading.short.pointer}/columns/${named}/field`,
+					{
+						reason: readsOnlySearchAnswers(calculation.expression)
+							? "search-answer-sort-placement"
+							: "calculated-sort-placement",
+					},
+				);
+			}
+		},
+	};
 }
 
 /** Keep a native comparison which the final writer types do not imply.
@@ -1306,7 +1357,7 @@ export function retainSortComparisons(
 	reading: SortReading,
 	mediaOn: boolean,
 	lookupNaming?: LookupWireNaming,
-): BlueprintDoc {
+): Parameters<typeof withCandidate>[1] | undefined {
 	if (
 		!reading.calculations.length &&
 		!reading.namedTileOccurrences &&
@@ -1314,10 +1365,10 @@ export function retainSortComparisons(
 		reading.numeric.size === 0 &&
 		reading.textual.size === 0
 	)
-		return doc;
+		return;
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	const config = doc.modules[moduleUuid]?.caseListConfig;
-	if (!mod || !config) return doc;
+	if (!mod || !config) return;
 	const properties =
 		mod.caseType === undefined
 			? []
@@ -1412,8 +1463,8 @@ export function retainSortComparisons(
 			savedNamedTileSortRows.some((uuid, index) => uuid !== dense[index]) ||
 			plan.authored.some(({ landsOn }) => landsOn === undefined));
 	if (!overrides.size && !derivedCalculations.size && !keepsPhysicalOrder)
-		return doc;
-	return withCandidate(doc, (draft) => {
+		return;
+	return (draft) => {
 		const config = draft.modules[moduleUuid]?.caseListConfig;
 		if (config && keepsPhysicalOrder)
 			config.savedNamedTileSortRows = savedNamedTileSortRows;
@@ -1426,7 +1477,7 @@ export function retainSortComparisons(
 			if (column.sort && comparison !== undefined)
 				column.sort.comparator = comparison;
 		}
-	});
+	};
 }
 
 /** The type a `date` sort element declares for a property nothing else types: the element is

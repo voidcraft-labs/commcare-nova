@@ -360,7 +360,9 @@ export function resolveSearchResultDetailRoute(
 				module.caseListMenuItem !== undefined ||
 				config.tile !== undefined
 			: column.notOnList !== true || column.visibleInDetail === false) ||
-		column.sort !== undefined ||
+		// A submitted prompt has one value across all returned rows.
+		// Preserve its sort on the list, including any later tie-breaks.
+		(!onList && column.sort !== undefined) ||
 		column.texts !== undefined ||
 		column.showAs !== undefined ||
 		column.loadBehavior !== undefined ||
@@ -456,12 +458,26 @@ export function searchResultCalculationCanRun(
 	column: CalculatedColumn,
 ): boolean {
 	const result = column.searchResultCalculation;
-	if (!result || column.searchResultDetail || column.sort || column.rowField)
-		return false;
-	const { resultRoute } =
+	if (!result || column.searchResultDetail || column.rowField) return false;
+	const { resultRoute, inlineSearch } =
 		"resultRoute" in module ? module : searchResultPlacement(module, column);
 	if (resultRoute === "unavailable") return false;
-	if (result.searchOnly) return resultRoute === "automatic";
+	if (result.searchOnly) {
+		// A sorted inline answer has an ordinary twin. Preserve that
+		// canonical shape and its guard. A calculation over the returned
+		// rows has no such twin and sorts by the actual Results value.
+		if (
+			column.sort &&
+			inlineSearch &&
+			readsOnlySearchAnswers(result.expression)
+		)
+			return false;
+		return (
+			resultRoute === "automatic" ||
+			(resultRoute === "may-skip-search" &&
+				!readsSearchInstance(result.expression))
+		);
+	}
 	// HQ checks the saved paths before evaluating any guard. With automatic
 	// launch it accepts them even if a hidden action leaves the list local.
 	if (resultRoute === "may-skip-search")

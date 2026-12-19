@@ -39,9 +39,11 @@ import type { Expression } from "@/lib/domain/expression";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import type { CaseListSortChoice } from "@/lib/preview/caseListSortMenu";
 import {
-	loadCaseCountAction,
 	loadCaseDataAction,
 	loadCasesAction,
+} from "@/lib/preview/engine/caseActions";
+import {
+	loadCaseCountAction,
 	loadMissingConnectionCountAction,
 	loadParkedValuesAction,
 	populateSampleCasesAction,

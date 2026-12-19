@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { evaluateAsync } from "../asyncEvaluator";
 import { evaluate } from "../evaluator";
+import { XPathReplayLimitError } from "../fallbackReads";
 import type { EvalContext } from "../types";
 import type { ObserveVolatile } from "../volatileValues";
 
@@ -66,6 +67,86 @@ function expectCore(result: unknown, row: BranchRow, name: string): void {
 		expect(result, name).toBe(expected);
 	}
 }
+
+function nested(value: string, depth: number) {
+	let expression = value;
+	for (let i = 0; i < depth; i++) expression = `coalesce('', ${expression})`;
+	return expression;
+}
+
+describe("Search checks with nested fallbacks", () => {
+	it("reads a stable answer once, even under a skipped wait", async () => {
+		let reads = 0;
+		const context: EvalContext = {
+			searchScreen: true,
+			contextPath: "/answer",
+			position: 1,
+			getValue: () => {
+				reads++;
+				return "ready";
+			},
+		};
+		expect(evaluate(nested("string(.)", 12), context)).toBe("ready");
+		expect(reads).toBe(1);
+		await expect(
+			evaluateAsync(
+				nested("if(true(), string(.), sleep(-1, 'unused'))", 12),
+				context,
+			),
+		).resolves.toBe("ready");
+		expect(reads).toBe(2);
+	});
+
+	it("keeps the eager draw and wait order, including a later failure", async () => {
+		const visits: string[] = [];
+		const context: EvalContext = {
+			...counted().context,
+			searchScreen: true,
+			observeVolatile: (name) => {
+				visits.push(name);
+				return name === "uuid" ? "later" : visits.length / 10;
+			},
+		};
+		const tools = {
+			delay: async (ms: number) => {
+				visits.push(`wait ${ms}`);
+			},
+		};
+		await expect(
+			evaluateAsync("coalesce(sleep(2, random()), uuid())", context, tools),
+		).resolves.toBe(0.4);
+		expect(visits).toEqual(["random", "wait 2", "uuid", "random", "wait 2"]);
+		visits.length = 0;
+		await expect(
+			evaluateAsync(
+				"coalesce(sleep(2, random()), date('nope'))",
+				context,
+				tools,
+			),
+		).rejects.toThrow(DATE_REFUSAL);
+		expect(visits).toEqual(["random", "wait 2"]);
+	});
+
+	it("allows 64 visits per reached call and stops before another wait", async () => {
+		const { context, draws } = counted();
+		const screen = { ...context, searchScreen: true };
+		expect(evaluate(nested("random()", 6), screen)).toBe(control.random);
+		expect(draws()).toBe(64);
+		expect(() => evaluate(nested("random()", 7), screen)).toThrow(
+			XPathReplayLimitError,
+		);
+		expect(draws()).toBe(128);
+		let waits = 0;
+		await expect(
+			evaluateAsync(nested("sleep(1, 'ok')", 7), screen, {
+				delay: async () => {
+					waits++;
+				},
+			}),
+		).rejects.toThrow(XPathReplayLimitError);
+		expect(waits).toBe(64);
+	});
+});
 
 describe("the arguments Preview evaluates, as Core evaluates them", () => {
 	it("holds every row of the Core-checked control", () => {

@@ -1911,6 +1911,20 @@ def village_label_column_sorted(authoring, app_id):
     )
 
 
+def distance_on_a_status_label(authoring, app_id):
+    """A calculated field that displays correctly but gives Distance a label on some rows."""
+    short = "/modules/0/case_details/short"
+    _set_each(
+        authoring,
+        app_id,
+        (f"{short}/columns/4/field", "if(case_name = 'Ada', '1 2', 'pending')"),
+        (f"{short}/sort_elements/-", {
+            "doc_type": "SortElement", "field": "_cc_calculated_4", "type": "distance",
+            "direction": "ascending", "blanks": "first", "display": {"en": ""}, "sort_calculation": "",
+        }),
+    )
+
+
 def distance_on_translated_calculation(authoring, app_id):
     """The saved village-label column sorted by distance, which requires a position at the worker."""
     village_label_column_sorted(authoring, app_id)

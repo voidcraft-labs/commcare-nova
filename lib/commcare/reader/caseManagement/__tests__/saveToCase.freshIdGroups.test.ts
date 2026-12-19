@@ -405,16 +405,47 @@ it("reads the clinic village when only visits can link to households", async () 
 	});
 });
 
-it("refuses the village read when a member's guardian can be a clinic or a household", async () => {
-	expect(await readGuardianVillage("always")).toMatchObject({
-		kind: "account",
-		defects: [],
-		findings: [
-			{
-				code: "expressions-and-data/a-form-expression-outside-what-nova-types",
-				detail: { reason: "parse:case-query-untyped" },
+it("reads the linked case's actual village when a guardian can be a clinic or a household", async () => {
+	const reading = await readGuardianVillage("always");
+	if (reading.kind !== "read")
+		throw new Error(JSON.stringify(reading.findings));
+	expect(reading.defects).toEqual([]);
+	const doc = reading.draft.doc;
+	const graph = new CaseRelationCatalog(doc.caseTypes ?? []);
+	expect(graph.edges("member")).toEqual(
+		expect.arrayContaining([guardian, clinic]),
+	);
+	const note = Object.values(doc.fields).find((field) => field.id === "note");
+	if (!note || !("relevant" in note))
+		throw new Error("Expected the linked case note.");
+	expect(note.relevant).toMatchObject({
+		kind: "gt",
+		left: {
+			kind: "count",
+			via: {
+				kind: "project",
+				of: {
+					where: [
+						{
+							right: {
+								value: {
+									kind: "case-index",
+									caseType: "member",
+									identifier: "guardian",
+								},
+							},
+						},
+					],
+				},
+				value: { kind: "restored-property", name: "village" },
 			},
-		],
+		},
+	});
+	const again = readHqApp(await readBackInput(doc, servedExport(doc)));
+	if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
+	expect(again.defects).toEqual([]);
+	expect(again.draft.doc.fields[note.uuid]).toMatchObject({
+		relevant: note.relevant,
 	});
 });
 

@@ -717,10 +717,8 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 
 	// A registration whose own case is a Save to Case create, and a block that
 	// changes that case by the create's own case id, moved ahead of the
-	// create in the source. A block names a create of its form by that id
-	// only where the create's block comes earlier (`saveToCase.ts::
-	// readTarget`), so the block ahead reads as a case id outside Nova's
-	// typed vocabularies and never as a change of the case ahead of its create.
+	// create in the source. Knowing the future UUID does not make that case
+	// available to Core's update or close handler.
 	it.each([
 		[
 			"writes another property",
@@ -770,7 +768,7 @@ describe("a Save to Case change of the form's own case beside the form's own cha
 				throw new Error("A block ahead of the create it names was read.");
 			const codes = outcome.findings.map((one) => one.code);
 			expect(codes).toEqual([
-				"questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+				"questions/a-savetocase-change-a-device-refuses-a-blank-case-id-or-a-link-of-its-case-to-itself",
 			]);
 		},
 	);

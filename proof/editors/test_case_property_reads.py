@@ -11,6 +11,7 @@ import pytest
 from lxml import etree
 
 from proof.checks.manifest_value_classes import _worker_name_acceptance
+from proof.checks.xpath_tree import same
 from proof.core.client import load_answer_table
 from proof.core.test_session import form_step, screens
 from proof.editors import compare, pages
@@ -34,6 +35,7 @@ WEB = replace(BASE, declaration=Declaration("web-apps"))
 NAME = "Member visits"
 MENU = "Members"
 SELECTED = "selected-member"
+MEMBER_FILTER = "Ωprobe = 'x' and __proto__ = 'exact value'"
 ORIGINAL = "aΩprobe"
 OTHER = "aΩrenamed"
 MISSING = "aΩmissing"
@@ -41,17 +43,32 @@ GEORGIAN = "aაprobe"
 GEORGIAN_VALUE = "Georgian value"
 STAMP = "2025-12-01T08:00:00.000Z"
 NOTE = "Reviewed"
+LITERAL_CHILDREN = ("name", "owner_id", "status", "userid")
+OPTIONAL_ATTRIBUTES = {"external_id": "lookup-1", "state": "active", "category": "adult"}
 VALUES = {
     ORIGINAL: "original value", OTHER: "other value", "aOprobe": "Latin O",
     "Ωprobe": "x", "_probe": "underscored", "first.name": "dotted", "first_name": "plain",
+    "__proto__": "exact value", "__Proto__": "mixed value", "constructor": "own value",
+    "travel_zone": "south",
 }
 DATABASE = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, (), (
     casedata.CaseRecord(
-        "excluded-member", "member", "A different member", casedata.USER_ID, STAMP, STAMP, None,
-        (("Ωprobe", "no"), ("probe", "x"), (ORIGINAL, "wrong member"), (MISSING, "wrong record")),
+        "excluded-member", "member", "A different member", casedata.USER_ID, STAMP, STAMP, "lookup-1",
+        (("Ωprobe", "no"), ("probe", "x"), (ORIGINAL, "wrong member"), (MISSING, "wrong record"),
+         ("travel_zone", "north"), ("current_status", "active"), ("patient_type", "adult"),
+         ("__proto__", "exact value")),
+    ),
+    casedata.CaseRecord(
+        "near-match", "member", "Another member", casedata.USER_ID, STAMP, STAMP, None,
+        (("Ωprobe", "x"), ("__proto__", "different"), ("__Proto__", "exact value")),
     ),
     casedata.CaseRecord(
         SELECTED, "member", "Selected member", casedata.USER_ID, STAMP, STAMP, None, tuple(VALUES.items()),
+    ),
+    casedata.CaseRecord(
+        "another-record", "outreach", "Outside the menu", casedata.USER_ID, STAMP, STAMP, None,
+        (("travel_zone", "north"), ("state", "active"), ("category", "adult"),
+         ("current_status", "other"), ("patient_type", "other")),
     ),
 ))
 
@@ -63,13 +80,33 @@ def _source(title, web_only):
     form.new_question("note", "Review note")
     form.new_question("loaded", "On record")
     form.new_question("absent", "Missing value")
+    for child in LITERAL_CHILDREN:
+        form.new_question(f"literal_{child}", None, None)
     if web_only:
         form.new_question("web_loaded", "Other recorded value")
     selected = "instance('commcaresession')/session/data/case_id"
     row = f"instance('casedb')/casedb/case[@case_id = {selected}]"
+    other = "instance('casedb')/casedb/case[@case_id = 'another-record']"
+    form.new_question("loaded_children", None, None, calculate=f"count({other}/*)")
+    form.new_question("enough_children", None, None, calculate=f"count({other}[count(*) > 10])")
+    for zone in ("north", "west"):
+        form.new_question(
+            f"count_{zone}", None, None,
+            calculate=f"count(instance('casedb')/casedb/case[travel_zone = '{zone}'])",
+        )
+    for name, value in OPTIONAL_ATTRIBUTES.items():
+        form.new_question(
+            f"matches_{name}", None, None,
+            calculate=f"count(instance('casedb')/casedb/case[@{name} = '{value}'])",
+        )
+        form.new_question(
+            f"present_{name}", None, None,
+            calculate=f"count(instance('casedb')/casedb/case/@{name})",
+        )
     for field, key in (
         ("calculated", ORIGINAL), ("unchanged", ORIGINAL), ("alternative", OTHER), ("missing", MISSING),
         ("greek", "Ωprobe"), ("underscore", "_probe"), ("dotted", "first.name"),
+        ("exact", "__proto__"), ("mixed", "__Proto__"), ("own_value", "constructor"),
     ):
         form.new_question(field, None, None, calculate=f"{row}/{key}")
     if web_only:
@@ -91,12 +128,16 @@ def _author(author, *, web_only=False):
     ops.upload_form_source(author, app_id, 0, 0, lambda title: _source(title, web_only), "member-read")
     _pages.save_case_actions(author, app_id, 0, 0, updates={"review_note": "/data/note"})
     columns = [_pages.column("name", "Name")]
-    case_lists.save_list(author, app_id, 0, columns=columns, sort_elements=[], filter="Ωprobe = 'x'")
+    case_lists.save_list(author, app_id, 0, columns=columns, sort_elements=[], filter=MEMBER_FILTER)
     _pages.save_case_detail(author, app_id, 0, columns=columns)
 
     # The Basic tab keeps an existing preload but offers no Add control (hq_case_management.py).
     def preload(app):
         loads = {"/data/loaded": ORIGINAL, "/data/absent": MISSING}
+        # Python's end-of-string anchor admits one final newline. HQ keeps
+        # the original spelling in JSON but its name and owner aliases no
+        # longer match, so the generated XPath reads those actual children.
+        loads.update({f"/data/literal_{child}": child + "\n" for child in LITERAL_CHILDREN})
         if web_only:
             loads["/data/web_loaded"] = GEORGIAN
         app.get_module(0).get_form(0).actions.case_preload = PreloadAction(preload=loads)
@@ -125,7 +166,7 @@ def test_hq_checks_the_same_case_child_differently_in_a_preload_and_a_form_condi
             assert [error["type"] for error in errors] == ([] if key == "probe" else ["form filter has xpath error"])
 
         ops.set_json(author, app_id, "/modules/0/forms/0/form_filter", None)
-        for key in (ORIGINAL, "Ωprobe", "_probe", "first.name"):
+        for key in (ORIGINAL, "Ωprobe", "_probe", "first.name", "__proto__"):
             ops.set_json(author, app_id, "/modules/0/forms/0/actions/case_preload/preload/~1data~1loaded", key)
             errors = compare.build(state, app_id, record).errors
             assert [(error["type"], error.get("word")) for error in errors] == (
@@ -137,6 +178,34 @@ def _check_reads(doc, key, base):
     assert doc["appSettings"].get("runsOnlyOn") == base.declaration.runs_only_on
     [form] = doc["forms"].values()
     fields = {field["id"]: field for field in doc["fields"].values()}
+    children = {"kind": "choice-row-node", "detail": "children"}
+    loaded = fields["loaded_children"]["calculate"]
+    assert loaded["kind"] == "count" and loaded["via"]["kind"] == "project"
+    assert loaded["via"]["of"]["source"] == "casedb" and loaded["via"]["value"] == children
+    enough = fields["enough_children"]["calculate"]
+    assert enough["kind"] == "count" and enough["via"]["source"] == "casedb"
+    key_test, limit = enough["via"]["where"]
+    assert [key_test] == loaded["via"]["of"]["where"]
+    assert key_test["right"]["term"]["value"] == "another-record"
+    assert limit["kind"] == "gt" and limit["right"]["term"]["value"] == 10
+    assert limit["left"] == {"kind": "count", "via": {"kind": "term", "term": children}}
+    for zone in ("north", "west"):
+        count = fields[f"count_{zone}"]["calculate"]
+        assert count["kind"] == "count" and count["via"]["source"] == "casedb"
+        [condition] = count["via"]["where"]
+        assert condition["left"]["term"] == {"kind": "restored-property", "name": "travel_zone"}
+        assert condition["right"]["term"]["value"] == zone
+    for name, value in OPTIONAL_ATTRIBUTES.items():
+        attribute = {"kind": "restored-property", "name": name, "attribute": True}
+        count = fields[f"matches_{name}"]["calculate"]
+        assert count["kind"] == "count" and count["via"]["source"] == "casedb"
+        [condition] = count["via"]["where"]
+        assert condition["left"]["term"] == attribute and condition["right"]["term"]["value"] == value
+        present = fields[f"present_{name}"]["calculate"]
+        assert present["kind"] == "count" and present["via"]["kind"] == "project"
+        assert present["via"]["of"]["source"] == "casedb" and present["via"]["value"] == attribute
+    declared = {prop["name"] for owner in doc["caseTypes"] for prop in owner["properties"]}
+    assert declared.isdisjoint({"travel_zone", "state", "current_status", "category", "patient_type"}), declared
     loads = {"loaded": key, "absent": MISSING}
     if base.declaration == WEB.declaration:
         loads["web_loaded"] = GEORGIAN
@@ -147,9 +216,17 @@ def _check_reads(doc, key, base):
     assert {doc["fields"][row["field"]]["id"]: row["property"] for row in form["openingAssignments"]} == loads
     for row in form["openingAssignments"]:
         assert row["source"] == {"kind": "own"} and not row.get("via")
+    for child in LITERAL_CHILDREN:
+        default = fields[f"literal_{child}"]["default_value"]
+        assert default["kind"] == "project"
+        assert default["value"] == {"kind": "restored-property", "name": child}
+        [equal] = default["of"]["where"]
+        assert equal["left"]["term"] == {"kind": "prop", "caseType": "member", "property": "case_id"}
+        assert equal["right"]["term"] == {"kind": "form-case", "caseType": "member", "property": "case_id"}
     for field, prop in (
         ("calculated", key), ("unchanged", ORIGINAL), ("alternative", OTHER), ("missing", MISSING),
         ("greek", "Ωprobe"), ("underscore", "_probe"), ("dotted", "first.name"),
+        ("exact", "__proto__"), ("mixed", "__Proto__"), ("own_value", "constructor"),
     ):
         assert fields[field]["calculate"]["term"] == {"kind": "form-case", "caseType": "member", "property": prop}
 
@@ -181,6 +258,8 @@ def _check_platform_claims(read, key, web_only):
     # steps separately, including when every step works on both platforms.
     loads = {key, MISSING}
     expressions = {key, ORIGINAL, OTHER, MISSING, "Ωprobe", "_probe", "first.name"}
+    expressions.update(("__proto__", "__Proto__", "constructor"))
+    expressions.add("travel_zone")
     if web_only:
         loads.add(GEORGIAN)
         expressions.add(GEORGIAN)
@@ -281,8 +360,15 @@ def _journey(author, worker, observe, *, base=BASE):
         name = f"case-reads-{worker}-{phase}"
         [menu] = operations.held_app(state, app_id).modules
         [held] = menu.forms
+        condition = menu.case_details.short.filter
+        # The tree comparator only tokenizes ASCII names. Check the exact key
+        # before comparing the operators, literals and worker-visible spelling.
+        assert condition.count("Ωprobe") == 1 and "greek_probe" not in condition, condition
+        assert same(condition.replace("Ωprobe", "greek_probe"), MEMBER_FILTER.replace("Ωprobe", "greek_probe")), condition
         assert (menu.unique_id, held.unique_id, held.xmlns) == (module.unique_id, form.unique_id, form.xmlns)
         loads = {"/data/loaded": key, "/data/absent": MISSING}
+        if phase == "hq":
+            loads.update({f"/data/literal_{child}": child + "\n" for child in LITERAL_CHILDREN})
         if web_only:
             loads["/data/web_loaded"] = GEORGIAN
         assert held.actions.case_preload.preload == loads
@@ -297,6 +383,20 @@ def _journey(author, worker, observe, *, base=BASE):
         expected = {
             "loaded": VALUES[key], "calculated": VALUES[key], "unchanged": "original value", "alternative": "other value",
             "absent": "", "missing": "", "greek": "x", "underscore": "underscored", "dotted": "dotted", "note": NOTE,
+            "exact": "exact value", "mixed": "mixed value", "own_value": "own value",
+            "literal_name": "", "literal_owner_id": "", "literal_status": "", "literal_userid": DATABASE.user_id,
+            # The first member hidden by the filter and a case of another type
+            # both appear in the restore, but the selected case is south.
+            "count_north": "2", "count_west": "0",
+            # Name, two dates, userid, index and attachment, plus the
+            # outreach case's five stored properties. Attributes do not count.
+            "loaded_children": "11", "enough_children": "1",
+            # The first member has only the legacy spellings. The outreach
+            # case has conflicting legacy values, and the selected case
+            # supplies none of these attributes, even as empty strings.
+            "matches_external_id": "1", "present_external_id": "1",
+            "matches_state": "2", "present_state": "2",
+            "matches_category": "2", "present_category": "2",
         }
         if web_only:
             expected.update(web_loaded=GEORGIAN_VALUE, web_calculated=GEORGIAN_VALUE)
@@ -362,10 +462,12 @@ def test_signed_web_apps_reads_the_selected_member_after_republishing(hq, editor
 
     with hq_check(WEB.configuration) as (state, _):
         author = Authoring(state, {}, WEB.id, editor_driver, state.operation)
-        excluded, selected = DATABASE.cases
+        excluded, near_match, selected, outreach = DATABASE.cases
         values = {**VALUES, GEORGIAN: GEORGIAN_VALUE, "aaprobe": "Latin a"}
         excluded = replace(excluded, properties=(*excluded.properties, (GEORGIAN, "wrong member")))
-        database = replace(DATABASE, cases=(excluded, replace(selected, properties=tuple(values.items()))))
+        database = replace(DATABASE, cases=(
+            excluded, near_match, replace(selected, properties=tuple(values.items())), outreach,
+        ))
 
         def observe(app_id, name, loaded):
             with serve(

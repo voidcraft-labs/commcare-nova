@@ -3625,28 +3625,27 @@
 		"id": "expressions-and-data/a-form-expression-outside-what-nova-types",
 		"area": "expressions-and-data",
 		"section": "XPath functions and structure",
-		"item": "a form expression CommCare runs and Nova's checker refuses for a reason of its own: a comparison CommCare answers by turning one side into a number or a yes or no (a date with a date and time, a yes or no with text, ordered assembled text), a `*` step, a read of a block CommCare HQ's build adds (`meta`, `case`), a default outside a question's choices, a date and time finer than a millisecond",
+		"item": "a device expression whose selected value has no unambiguous scalar type or reference, such as a whole collection of case links used as a property",
 		"surfaceKeys": [],
-		"noSurfaceKey": "the checker's own narrowing of the form rule set, which no surface item states",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: the form rule set's wider vocabulary. Nothing in CommCare HQ needs changing: Core runs the expression today (`XPathEqExpr`, `FunctionUtils.toNumeric`, `::toBoolean`)",
+		"noSurfaceKey": "the correspondence between the expression, its evaluation scope and the catalog is not a property of an XPath token",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: Core builds the index element as a container with one child per relationship (CaseChildElement.buildIndexTreeElement). Comparing the container as one property identifies no scalar value. A named link or a custom property on restored cases keeps its identity even when several case types can match.",
 		"subject": "expressions",
-		"owner": "xform",
 		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS",
-			"webApps": {
-				"reading": "runs"
-			},
-			"android": {
-				"reading": "runs"
-			}
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
 			"cell": "—",
 			"markers": []
 		},
-		"gates": []
+		"gates": [],
+		"reasons": [
+			{
+				"kind": "untypeable",
+				"named": "Core builds the index element as a container with one child per relationship (CaseChildElement.buildIndexTreeElement). Comparing the container as one property identifies no scalar value. A named link or a custom property on restored cases keeps its identity even when several case types can match."
+			}
+		]
 	},
 	{
 		"id": "expressions-and-data/web-apps-case-property-read",
@@ -3674,23 +3673,25 @@
 		"id": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
 		"area": "expressions-and-data",
 		"section": "XPath functions and structure",
-		"item": "A case property read whose name a worker can parse but which Nova cannot carry through Preview (`__proto__`) or HQ cannot keep in that condition (such as a Greek initial in a form filter)",
+		"item": "A case property name that CommCare HQ rejects in a condition or rewrites as a different path",
 		"surfaceKeys": [],
-		"noSurfaceKey": "a relation between a read and the names Nova's case property grammar holds, which no surface item states",
-		"disposition": "HELD-NEW",
-		"dispositionCell": "**HELD-NEW**: Core reads the step, but Nova cannot yet preserve the value on every path that reads it.",
+		"noSurfaceKey": "The source condition selects the path parser and interpolation rules for a case property read.",
+		"disposition": "REFUSED",
+		"dispositionCell": "**REFUSED**: A name can be readable in a form calculation and fail HQ's check in a form or menu condition. HQ also substitutes the context path for an unprotected period in certain suite conditions. Other reads, including a case list filter on `__proto__`, use the ordinary rules for their expression.",
 		"subject": "case-property-names",
-		"owner": "xform",
-		"platforms": {
-			"kind": "each",
-			"cell": "RUNS / RUNS (a name the oldest supported Android's name table holds)",
-			"webApps": {
-				"reading": "runs"
+		"reasons": [
+			{
+				"kind": "not-hq-buildable",
+				"named": "HQ checks form conditions with validate_xpath. A Greek initial in a case property name fails the build with 'form filter has xpath error' (proof/editors/test_case_property_reads.py)."
 			},
-			"android": {
-				"reading": "runs",
-				"note": "Android API 23 cannot parse a read of a name outside its name table, such as one holding a Georgian letter (`proof/android/lookup_names/runtimes.json`)."
+			{
+				"kind": "not-hq-editable",
+				"named": "HQ validates the names in Search conditions and replaces each period without a neighboring decimal digit in paths processed by xpath.py::dot_interpolate."
 			}
+		],
+		"platforms": {
+			"kind": "none",
+			"cell": "—"
 		},
 		"emission": {
 			"cell": "—",

@@ -3194,6 +3194,7 @@ describe("form comparisons", () => {
 		["#form/t < '10:00'", ["time-ordering"]],
 		["'09:30' < #form/n", ["time-ordering"]],
 		["#form/time_hidden < 5", ["time-ordering"]],
+		["#form/d = '2024-01-01T10:00:00'", ["incompatible-values:date-datetime"]],
 		["#form/n < 'a:b'", ["number-value"]],
 		// An author's number leaves Nova's typed ordering, which compares
 		// moments, and a number names none.
@@ -4195,6 +4196,19 @@ describe("comparisons a device runs between two moments", () => {
 	const day = datetimeCoerce(term(dateLiteral("2026-01-01")));
 	const filterErrors = (expression: Expression) =>
 		slotOutcome(rulesDoc(), FILTER, expression).errors;
+
+	it("keeps device child counts out of server search even when a case is in scope", () => {
+		const children = count(
+			term({ kind: "choice-row-node", detail: "children" }),
+		);
+		const expression = gt(children, literal(5));
+		expect(filterErrors(expression)).toEqual([]);
+		expect(
+			slotOutcome(searchDoc(), PREDICATE, expression).errors,
+		).toContainEqual(
+			expect.objectContaining({ reason: "count-needs-list-row" }),
+		);
+	});
 
 	it("refuses a casedb system date ordered against a moment in a case list filter", () => {
 		expect(filterErrors(gte(opened, now()))).toMatchObject([

@@ -61,6 +61,9 @@ export interface SlotConstraint {
 	readonly termOnly?: boolean;
 	/** Inherited by alternatives a detail template prints, including in text. */
 	readonly columnOutput?: true;
+	/** An arithmetic operand can accept any scalar in a calculated column.
+	 * Start new literals as numbers without narrowing the author's choices. */
+	readonly numericSeed?: true;
 }
 
 /** The unconstrained slot — the additive default while plumbing, and
@@ -230,9 +233,19 @@ export function withinCenterConstraint(): SlotConstraint {
 	return { accepts: new Set<ResolvedType>(["geopoint", "text"]) };
 }
 
-/** An `arith` operand: numeric. */
-export function arithOperandConstraint(): SlotConstraint {
-	return { accepts: NUMERIC_TYPES };
+const NUMBER_OPERAND: SlotConstraint = { accepts: NUMERIC_TYPES };
+const DOUBLE_OPERAND: SlotConstraint = { accepts: TEXT_OR_NUMERIC_TYPES };
+const PRINTED_VALUE: SlotConstraint = { accepts: "any", columnOutput: true };
+const COLUMN_NUMBER_OPERAND: SlotConstraint = {
+	...PRINTED_VALUE,
+	numericSeed: true,
+};
+
+/** A calculated column converts its selected scalar to a number on the device. */
+export function arithOperandConstraint(
+	result?: SlotConstraint,
+): SlotConstraint {
+	return result?.columnOutput ? COLUMN_NUMBER_OPERAND : NUMBER_OPERAND;
 }
 
 /** A bare-numeric operand (`double` reads text-or-numeric; `date-add`'s
@@ -242,11 +255,11 @@ export function numericConstraint(): SlotConstraint {
 }
 
 /** `double`'s operand — a text-shaped string or an already-numeric value. */
-export function doubleOperandConstraint(): SlotConstraint {
-	return { accepts: TEXT_OR_NUMERIC_TYPES };
+export function doubleOperandConstraint(
+	result?: SlotConstraint,
+): SlotConstraint {
+	return result?.columnOutput ? PRINTED_VALUE : DOUBLE_OPERAND;
 }
-
-const PRINTED_VALUE: SlotConstraint = { accepts: "any", columnOutput: true };
 
 /** A `concat` part or `string` argument can have any scalar type. Only
  * the column's permission to print unlike alternatives passes through. */

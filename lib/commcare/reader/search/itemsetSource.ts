@@ -1,17 +1,17 @@
-/**
- * The table an itemset's nodeset reads, where the nodeset is that table's item list: the one
- * shape a Search field's lookup choices take in Nova (`lookupOptionsSourceSchema`), read by the
- * prompt reader and compared by the settle.
- */
-import { readFormSyntax } from "../syntaxRead";
+import {
+	literalInstanceId,
+	needsInstanceDeclaration,
+} from "../../xpath/formSyntax";
+import { readStoredNameSyntax } from "../syntaxRead";
 
 /** An itemset's nodeset as `instance('item-list:<tag>')/<tag>_list/<tag>[filter]`: the tag and the
  *  filter's text, where it is that shape. */
 export function itemsetSource(
 	text: unknown,
-): { tag: string; filter?: string } | undefined {
+	suiteSources?: ReadonlyMap<string, string>,
+): { tag: string; filter?: string; undiscovered?: true } | undefined {
 	if (typeof text !== "string") return undefined;
-	const read = readFormSyntax(text);
+	const read = readStoredNameSyntax(text);
 	let node = read.ok ? read.node : undefined;
 	let filter: string | undefined;
 	if (node?.kind === "filter") {
@@ -27,15 +27,42 @@ export function itemsetSource(
 		list.step.name !== `${item}_list`
 	)
 		return undefined;
-	const root = list.left;
+	const id = literalInstanceId(list.left);
+	if (id?.value !== `item-list:${item}`) return undefined;
 	if (
-		root?.kind !== "call" ||
-		root.name !== "instance" ||
-		root.args.length !== 1
+		suiteSources !== undefined &&
+		list.left !== undefined &&
+		needsInstanceDeclaration(list.left, text) &&
+		!suiteSources.has(id.value)
 	)
-		return undefined;
-	const id = root.args[0];
-	if (id?.kind !== "string" || id.value !== `item-list:${item}`)
-		return undefined;
+		return { tag: item, undiscovered: true };
 	return filter === undefined ? { tag: item } : { tag: item, filter };
+}
+
+/** A missing editor table can be recovered from the root of the rows path.
+ * A wildcard, filter or column below the root still belongs to this table.
+ * A table read inside a predicate or a projection says nothing about the
+ * source of the rows. Leave the path itself to the expression reader. */
+export function itemsetTableTag(text: unknown): string | undefined {
+	if (typeof text !== "string") return undefined;
+	const read = readStoredNameSyntax(text);
+	let node = read.ok ? read.node : undefined;
+	while (node !== undefined) {
+		if (node.kind === "filter") node = node.base;
+		else if (node.kind === "group") node = node.value;
+		else if (node.kind === "child") {
+			const id = literalInstanceId(node.left)?.value;
+			if (id?.startsWith("item-list:")) {
+				const tag = id.slice("item-list:".length);
+				return tag &&
+					!node.descendant &&
+					node.step.kind === "name" &&
+					node.step.name === `${tag}_list`
+					? tag
+					: undefined;
+			}
+			node = node.left;
+		} else return undefined;
+	}
+	return undefined;
 }

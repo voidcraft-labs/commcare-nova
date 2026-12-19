@@ -52,6 +52,7 @@ import {
 	restoredCasePropertyText,
 	restoredLegacyWallClock,
 } from "@/lib/domain/restoredCaseText";
+import { RESTORED_CASE_ATTRIBUTE_FALLBACKS } from "@/lib/domain/standardCaseProperties";
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import type { LocationFixtureRow } from "@/lib/organization/footprint";
 import { locationFixtureCoordinateText } from "@/lib/organization/locationFixtureCoordinate";
@@ -559,10 +560,11 @@ function caseElement(
 						),
 		}),
 	);
-	// Core's Case.getCategory and getState use these legacy property names
-	// when a restore has no value for the corresponding modern property.
-	const metadata = (name: string, legacy: string) => {
-		const key = row.properties[name] == null ? legacy : name;
+	const metadata = (name: keyof typeof RESTORED_CASE_ATTRIBUTE_FALLBACKS) => {
+		const key =
+			row.properties[name] == null
+				? RESTORED_CASE_ATTRIBUTE_FALLBACKS[name]
+				: name;
 		const value = row.properties[key];
 		return value == null
 			? {}
@@ -606,8 +608,8 @@ function caseElement(
 			...(!hasExternalId
 				? {}
 				: { external_id: normalizeCaseScalarTextValue(externalId) }),
-			...metadata("category", "patient_type"),
-			...metadata("state", "current_status"),
+			...metadata("category"),
+			...metadata("state"),
 		},
 		attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,
 		children: [
@@ -1176,8 +1178,12 @@ export function searchResultsXPathInstance(
 							),
 						)
 					: sourceOwner;
-			const metadata = (name: "category" | "state", legacy: string) => {
-				const value = row.properties[name] ?? row.properties[legacy];
+			const metadata = (
+				name: keyof typeof RESTORED_CASE_ATTRIBUTE_FALLBACKS,
+			) => {
+				const value =
+					row.properties[name] ??
+					row.properties[RESTORED_CASE_ATTRIBUTE_FALLBACKS[name]];
 				return value == null
 					? {}
 					: { [name]: searchResultPropertyText(value, types?.get(name)) };
@@ -1195,8 +1201,8 @@ export function searchResultsXPathInstance(
 					status: row.status ?? "open",
 					...(indexed && {
 						...(externalId !== "" && { external_id: externalId }),
-						...metadata("category", "patient_type"),
-						...metadata("state", "current_status"),
+						...metadata("category"),
+						...metadata("state"),
 					}),
 				},
 				attributeTemplates: CASE_ATTRIBUTE_TEMPLATES,

@@ -1,3 +1,4 @@
+import { partAnswer } from "@/lib/domain/answers";
 import {
 	restoredCaseKey,
 	restoredLeafType,
@@ -15,9 +16,13 @@ import {
 } from "@/lib/domain/expression/context";
 import {
 	isSearchPromptDeviceExpression,
+	readsCurrentSearchAnswers,
 	serverOnlySearchSlot,
 } from "@/lib/domain/expression/profiles";
-import { positionedRestoredSearchCase } from "@/lib/domain/expression/ruleSets";
+import {
+	listChildCountSlot,
+	positionedRestoredSearchCase,
+} from "@/lib/domain/expression/ruleSets";
 import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	datumRefKey,
@@ -196,6 +201,23 @@ function expressionTerm(
 			: undefined;
 }
 
+/** Index declarations once for all the unqualified reads of the same
+ * catalog. A literal restored child can match any number of types. */
+const propertyOwners = partAnswer(
+	"Case property declarations in form queries",
+	(types: ExpressionContext["facts"]["caseTypes"]) => {
+		const owners = new Map<string, Set<string>>();
+		for (const type of types)
+			for (const { name } of type.properties) {
+				const prior = owners.get(name);
+				if (prior) prior.add(type.name);
+				else owners.set(name, new Set([type.name]));
+			}
+		return owners;
+	},
+	{ heldWhileDeriving: true },
+);
+
 /** A reviewed source expression can retain a physical detail when the
  * builder changes its comparison or position through the formula editor. */
 function sourceLookupProperty(
@@ -273,7 +295,10 @@ function rowValue(
 		steps.length === 1 &&
 		first.where.length === 0 &&
 		anyChild(first.node) &&
-		isQueriedChoiceSlot(context.slot.slot)
+		(isQueriedChoiceSlot(context.slot.slot) ||
+			(row.kind === "case" &&
+				(listChildCountSlot(context.slot.slot) ||
+					(context.profile.ruleSet === "form" && row.root === "casedb"))))
 	)
 		return { kind: "choice-row-node", detail: "children" };
 	if (row.kind === "worker-group") {
@@ -418,7 +443,8 @@ function rowValue(
 			row.root === "casedb" &&
 			!tail.length &&
 			((restoredCaseAttribute(named.name) &&
-				(isQueriedChoiceSlot(context.slot.slot) ||
+				(context.ruleSet === "form" ||
+					isQueriedChoiceSlot(context.slot.slot) ||
 					isSearchPromptDeviceExpression(context.slot.slot))) ||
 				(isQueriedChoiceSlot(context.slot.slot) &&
 					!CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) &&
@@ -429,7 +455,7 @@ function rowValue(
 			refuse(
 				"case-row-attribute",
 				first.node,
-				`A record's @case_id, @case_type, @owner_id and @status can be read here, and @${named.name} can't. If ${named.name} is a property, you can read it without the @.`,
+				`This record can’t supply @${named.name} here. If ${named.name} is a property, you can read it without the @.`,
 			);
 		if (named.attribute && named.name === "case_type" && tail.length === 0)
 			return { kind: "case-row-type" };
@@ -487,7 +513,9 @@ function rowValue(
 			!named.attribute &&
 			row.root === "casedb" &&
 			((context.ruleSet === "form" &&
-				CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name)) ||
+				(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
+					(row.caseType === undefined &&
+						["name", "date-opened", "external-id"].includes(named.name)))) ||
 				(isQueriedChoiceSlot(context.slot.slot) &&
 					(CASE_NODE_ATTRIBUTE_PROPERTIES.has(named.name) ||
 						["name", "date-opened", "external-id"].includes(named.name))))
@@ -536,31 +564,37 @@ function rowValue(
 		if (caseType === undefined && !isStandardCaseListProperty(property)) {
 			if (row.root === "casedb" && isQueriedChoiceSlot(context.slot.slot))
 				return { kind: "restored-property", name: property };
-			const declares = (type: string) =>
-				context.facts.caseTypes.some(
-					(candidate) =>
-						candidate.name === type &&
-						candidate.properties.some((value) => value.name === property),
-				);
-			const hint = expressionTerm(binder.hint(whole));
+			const owners = propertyOwners(context.facts.caseTypes).get(property);
+			const prior = binder.hint(whole);
+			const hint =
+				prior?.kind === "project" ? prior.value : expressionTerm(prior);
 			if (
 				hint?.kind === "prop" &&
 				hint.property === property &&
 				hint.caseType !== undefined &&
-				declares(hint.caseType)
+				owners?.has(hint.caseType)
 			)
 				caseType = hint.caseType;
 			else {
-				const matches = context.facts.caseTypes.filter((type) =>
-					type.properties.some((value) => value.name === property),
-				);
-				if (matches.length !== 1)
+				// Neither a neighboring edit nor the later addition of a
+				// declaration should capture an existing literal read.
+				if (
+					row.root === "casedb" &&
+					context.ruleSet === "form" &&
+					!named.attribute &&
+					restoredLeafType(named.name, false) &&
+					(owners?.size !== 1 ||
+						(hint?.kind === "restored-property" && hint.name === named.name))
+				)
+					return { kind: "restored-property", name: named.name };
+				const first = owners?.values().next().value;
+				if (owners?.size !== 1 || first === undefined)
 					refuse(
 						"case-query-untyped",
 						whole,
-						`You can add [@case_type = '${matches[0]?.name ?? "visit"}'] so this query knows which records to read.`,
+						`You can add [@case_type = '${first ?? "visit"}'] so this query knows which records to read.`,
 					);
-				caseType = matches[0].name;
+				caseType = first;
 			}
 		}
 		return {
@@ -937,18 +971,20 @@ function instancePath(
 		);
 	}
 	const searchChoice = isSearchChoiceSlot(context.slot.slot);
+	const currentAnswers = readsCurrentSearchAnswers(context.slot.slot);
+	const answerRows = searchChoice || currentAnswers;
 	if (
 		id === "search-input:results" ||
 		id.startsWith("search-input:results:") ||
-		(searchChoice && id === "search-input")
+		(answerRows && id === "search-input")
 	) {
-		const earlierSearch = searchChoice
+		const earlierSearch = answerRows
 			? [...(context.searchChoiceSuppliers ?? [])].find(
 					([, name]) => id === `search-input:results:${name}`,
 				)?.[0]
 			: undefined;
-		if (
-			searchChoice &&
+		const unavailable =
+			answerRows &&
 			earlierSearch === undefined &&
 			id !== "search-input" &&
 			context.slot.entity === "module" &&
@@ -956,18 +992,21 @@ function instancePath(
 				searchInputInstanceForModule(
 					binder.scope.doc.modules[context.slot.uuid],
 				)
-		)
+				? id === "search-input:results"
+					? ("standalone" as const)
+					: { inline: id.slice("search-input:results:".length) }
+				: undefined;
+		if (unavailable && searchChoice)
 			refuse(
 				"search-answer-unloaded",
 				whole,
-				"This choice needs answers from a Search that hasn't run on every route to this screen.",
+				"This expression needs answers from a Search that hasn't run on every route to this screen.",
 			);
 		// Core builds this instance as <input><field name="…">answer</field>
 		// …</input> (`VirtualInstances.java::buildSearchInputInstance`), so an
 		// answer is read as /input/field[@name = '<name>'] with the name quoted.
 		const field = steps[1];
-		const anyField =
-			field !== undefined && searchChoice && anyChild(field.node);
+		const anyField = field !== undefined && answerRows && anyChild(field.node);
 		const named =
 			field === undefined || anyField ? undefined : name(field.node);
 		const predicate = field?.where.length === 1 ? field.where[0] : undefined;
@@ -978,16 +1017,20 @@ function instancePath(
 				? { key: name(predicate.left), value: predicate.right.value }
 				: undefined;
 		if (
-			searchChoice &&
+			answerRows &&
 			field &&
 			steps.length === 2 &&
 			plain(steps[0], "input") &&
 			(anyField || (named?.name === "field" && !named.attribute)) &&
-			(anyField || keyed?.key?.name !== "name" || !keyed.key.attribute)
+			(unavailable ||
+				anyField ||
+				keyed?.key?.name !== "name" ||
+				!keyed.key.attribute)
 		) {
 			const rows = binder.term(
 				{
 					kind: "search-field-nodes",
+					...(unavailable && { unavailable }),
 					...(earlierSearch !== undefined && { supplier: earlierSearch }),
 					...(anyField && { anyChild: true as const }),
 					...(id === "search-input" && { legacySearchInstance: true as const }),
@@ -1243,18 +1286,28 @@ function instancePath(
 			whole,
 		);
 	} else if (id === "groups") {
+		// HQ's UserGroupsFixtureProvider creates one group element per
+		// membership and no other children. Keep the Search field's own
+		// spelling so that a save preserves the editor's path exactly.
+		const anyChildRow =
+			searchChoice && rowsStep !== undefined && anyChild(rowsStep.node);
 		if (
 			!plain(steps[0], "groups") ||
 			!rowsStep ||
-			name(rowsStep.node)?.name !== "group" ||
-			name(rowsStep.node)?.attribute
+			(!anyChildRow &&
+				(name(rowsStep.node)?.name !== "group" ||
+					name(rowsStep.node)?.attribute))
 		)
 			refuse(
 				"instance-unknown",
 				whole,
 				"The worker’s groups are at instance('groups')/groups/group.",
 			);
-		base = { kind: "worker-groups", where: [] };
+		base = {
+			kind: "worker-groups",
+			...(anyChildRow && { anyChildRow: true as const }),
+			where: [],
+		};
 		row = { kind: "worker-group", root: "worker-groups" };
 		predicates = rowsStep.where;
 	} else if (id === "locations") {
@@ -1402,15 +1455,28 @@ function instancePath(
 				whole,
 			);
 	}
+	const formDefault =
+		context.ruleSet === "form" && context.slot.slot === "default_value";
 	if (
 		(context.profile.scope === "submission" ||
-			context.slot.slot === "calculate") &&
-		restoredCaseKey(base) &&
+			context.slot.slot === "calculate" ||
+			formDefault) &&
 		projected.length === 1 &&
-		projected[0].where.length === 0
+		projected[0].where.length === 0 &&
+		!anyChild(projected[0].node)
 	) {
 		const leaf = name(projected[0].node);
-		if (leaf && restoredLeafType(leaf.name, !!leaf.attribute))
+		const typedId =
+			leaf?.attribute &&
+			leaf.name === "case_id" &&
+			(context.slot.slot === "case_operation_target_expression" ||
+				context.slot.slot === "case_operation_link_target_expression");
+		if (
+			leaf &&
+			!(formDefault && leaf.attribute) &&
+			restoredLeafType(leaf.name, !!leaf.attribute) &&
+			restoredCaseKey(base, formDefault, typedId)
+		)
 			return binder.remember(
 				{
 					kind: "project",

@@ -57,6 +57,20 @@ describe("the saved outcome under Connect to", () => {
 		expect(optional.holdsTypeLabel).toBe(false);
 	});
 
+	it("names the opening lookup independently from a blank or different label", () => {
+		const [blank, other] = savedConnections([
+			{ ...lookup, targetType: "", nativeIndex: { lookupType: "patient" } },
+			{ ...required, nativeIndex: { lookupType: "patient" } },
+		]);
+		expect(blank.typePlaceholder).toBe("No case type saved");
+		expect(other.typePlaceholder).toBeUndefined();
+		for (const view of [blank, other]) {
+			expect(view.holdsTypeLabel).toBe(true);
+			expect(view.notice).toContain("“patient” cases");
+			expect(view.notice).toContain("removes the existing connection");
+		}
+	});
+
 	it("recognizes an earlier shared update even without a saved lookup flag", () => {
 		const [shared] = savedConnections([required], true);
 		const [explicit] = savedConnections([lookup]);

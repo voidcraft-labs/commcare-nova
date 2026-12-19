@@ -1,4 +1,4 @@
-"""A saved empty relationship removes a link. A guard can check the opening type and keep a new label."""
+"""An ID, the opening lookup type and the saved index label can all vary independently."""
 
 import base64
 import json
@@ -310,9 +310,11 @@ def _assert_read(doc, mode, links):
         if calculation == "''":
             native = "empty"
         elif calculation == SECOND or (calculation == PARENT and mode == "lookup"):
-            native = "lookup"
+            native = "lookup" if link_type == "household" else {"lookupType": "household"}
         assert link.get("nativeIndex") == native, link
+        assert bool(link.get("keepTargetId")) == calculation.startswith("/data/"), link
     assert all(case_type["name"] for case_type in doc["caseTypes"])
+    assert all(edge["targetType"] for row in doc["caseTypes"] for edge in row.get("relations", []))
 
 
 def _assert_link_claims(source, reading, block, *names):
@@ -358,56 +360,34 @@ def _source_reader(author, app_id):
     return capture
 
 
-@pytest.mark.parametrize(("mode", "parent_type", "answers"), [
-    pytest.param("direct", "", [OTHER], id="blank-type"),
-    pytest.param("lookup", "clinic", [NEW, OTHER], id="different-type"),
+@pytest.mark.parametrize(("mode", "parent_type"), [
+    ("unlink", "household"),
+    ("lookup", "household"),
+    ("guarded", "household"),
+    ("paired", "household"),
+    pytest.param("direct", "", id="blank-label"),
+    pytest.param("lookup", "", id="lookup-blank-label"),
+    pytest.param("lookup", "clinic", id="lookup-different-label"),
 ])
-def test_nova_stops_at_an_active_link_whose_type_it_cannot_keep(
-    hq, core_runner, editor_driver, tmp_path, mode, parent_type, answers,
+def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit(
+    hq, core_runner, editor_driver, tmp_path, mode, parent_type,
 ):
-    """An active ID can have a blank label. A household lookup can write a clinic label with no retype."""
+    journey = f"retained-case-links-{mode}"
+    if parent_type != "household":
+        journey += f"-{parent_type or 'blank'}"
     with hq_check(CONFIGURATION) as (state, record):
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
         app_id, links = _author(author, mode, parent_type=parent_type)
-        form = operations.held_app(state, app_id).get_module(0).get_form(0)
-        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved and not saved.page_errors and not saved.question_errors(), saved
-        _assert_source(core_runner, saved.stored_source, mode, links, LABEL)
-        seed = _seed(core_runner, links)
-        built = compare.build(state, app_id, record)
-        assert not built.errors, built.errors
-        with admitted(core_runner, arrange(built.files, tmp_path)) as native:
-            assert native["admitted"], native["problems"]
-            # The lookup links a household under the clinic label but removes the old link for a clinic ID.
-            results = [_submit(state, core_runner, native["app"], form, seed, mode, links, answer, SIBLING)
-                       for answer in answers]
-
-        journey = f"retained-case-links-{mode}-refused"
-        capture = _source_reader(author, app_id)
-        [read] = retain.run_bundle([{"id": journey, "mode": "first-read", "input": capture()}])
-        assert read["kind"] == "account", read
-        assert [row["code"] for row in read["findings"]] == [
-            "questions/savetocase-block-outside-nova-s-own-block-shape",
-        ], read["findings"]
-        [finding] = read["findings"]
-        assert finding["place"]["kind"] == "question" and finding["place"]["path"] == "record_visit", finding
-        write_evidence(journey, {"source": saved.stored_source, "outcomes": results, "finding": finding})
-
-
-@pytest.mark.parametrize("mode", ["unlink", "lookup", "guarded", "paired"])
-def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit(
-    hq, core_runner, editor_driver, tmp_path, mode,
-):
-    journey = f"retained-case-links-{mode}"
-    with hq_check(CONFIGURATION) as (state, record):
-        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
-        app_id, links = _author(author, mode)
         original = operations.held_app(state, app_id).get_module(0).get_form(0)
         menu_id, form_id, xmlns = original.get_module().unique_id, original.unique_id, original.xmlns
         seed = _seed(core_runner, links)
         answers = [(NEW, SIBLING)]
+        if mode == "direct":
+            # Both the clinic and the household keep the same blank label.
+            answers.append((OTHER, SIBLING))
         if mode in ("lookup", "guarded"):
-            # Only the first selector participates in the guard. A miss on the second always unlinks it.
+            # Even under the clinic label only a household matches. A miss on
+            # the second selector always unlinks it regardless of the first.
             answers.extend([(OTHER, SIBLING), ("missing", SIBLING), (NEW, OTHER)])
 
         def observe(stage, label):

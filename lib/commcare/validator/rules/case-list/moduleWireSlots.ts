@@ -203,6 +203,7 @@ export function collectModuleWireSlotFindings(
 	}
 	const request = effectiveFilterForEmission(
 		mod.caseListConfig?.searchCondition,
+		"case-search",
 	);
 	if (request !== undefined) {
 		csqlPredicates.push(request);
@@ -406,7 +407,10 @@ export function collectModuleWireSlotFindings(
 			);
 		}
 		if (input.kind !== "advanced") continue;
-		const effective = effectiveFilterForEmission(input.predicate);
+		const effective = effectiveFilterForEmission(
+			input.predicate,
+			"case-search",
+		);
 		if (effective === undefined) continue;
 		csqlPredicates.push(effective);
 		collect(

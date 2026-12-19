@@ -17,8 +17,10 @@ import {
 } from "../jsonNumber";
 import { type LookupTableId, lookupTableIdSchema } from "../lookupIds";
 import { type LookupRead, lookupReadSchema } from "../lookupRead";
+import { searchResultsNameSchema } from "../searchResultsName";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
+	hasRestoredCaseFallback,
 	isStandardCaseListProperty,
 } from "../standardCaseProperties";
 import { type Uuid, uuidSchema } from "../uuid";
@@ -183,7 +185,7 @@ export type FormCasePropertyRef = z.infer<typeof formCasePropertyRefSchema>;
 export const searchInputRefSchema = z.strictObject({
 	kind: z.literal("input"),
 	searchInputUuid: uuidSchema,
-	/** A Search choice can read the worker's answer through Core's older instance alias. */
+	/** A running Search can read one of its answers through Core's older instance alias. */
 	legacySearchInstance: z.literal(true).optional(),
 	/** The worker's current answer node in this field's Search validation. */
 	relativeToAnswer: z.literal(true).optional(),
@@ -762,7 +764,7 @@ const restoredPropertySchema = z.strictObject({
 	parentRow: z.literal(true).optional(),
 });
 export const restoredCaseAttribute = (name: string) =>
-	["external_id", "state", "category"].includes(name);
+	name === "external_id" || hasRestoredCaseFallback(name);
 const linkDetailSchema = z.enum(["record-type", "relationship"]);
 /** The links on one restored case. An unnamed read selects every link carried
  * on the device, including links to record types the app does not manage. */
@@ -784,12 +786,27 @@ const choiceRowNodeSchema = z.strictObject({
 		.optional(),
 });
 /** A collection of answers from the current or a completed named Search. */
-const searchFieldNodesSchema = z.strictObject({
-	kind: z.literal("search-field-nodes"),
-	supplier: uuidSchema.optional(),
-	legacySearchInstance: z.literal(true).optional(),
-	anyChild: z.literal(true).optional(),
-});
+const searchFieldNodesSchema = z
+	.strictObject({
+		kind: z.literal("search-field-nodes"),
+		supplier: uuidSchema.optional(),
+		/** An unavailable source can be retained only in a branch the worker
+		 * can never reach. No menu or field on the current route supplies it. */
+		unavailable: z
+			.union([
+				z.literal("standalone"),
+				z.strictObject({ inline: searchResultsNameSchema }),
+			])
+			.optional(),
+		legacySearchInstance: z.literal(true).optional(),
+		anyChild: z.literal(true).optional(),
+	})
+	.refine(
+		(read) =>
+			[read.unavailable, read.supplier, read.legacySearchInstance].filter(
+				(source) => source !== undefined,
+			).length <= 1,
+	);
 export const caseRowTypeTermSchema = z.strictObject({
 	kind: z.literal("case-row-type"),
 });
@@ -978,9 +995,9 @@ export type ConditionArm =
 			 * typed comparison (`typeChecker.ts::coreNumericOrdering`, which
 			 * works out every other case from the operands' types). */
 			heldCoreOrdering?: true;
-			/** A bare comparison of temporal values read from a device expression.
-			 * Its operator reads the values as held, without converting both to
-			 * instants. Comparisons authored in Nova omit this. */
+			/** A bare device comparison of dates and times or of a number
+			 * and text in a case change. It uses the values as Core holds
+			 * them. Comparisons authored in Nova omit this. */
 			heldCoreComparison?: true;
 			/** A direct HQ equality compares the resolved stored spelling. */
 			searchMatch?: "keyword";
@@ -1113,7 +1130,12 @@ export type InstanceArm =
 			where: Expression[];
 	  }
 	| { kind: "locations"; rootOnly?: true; where: Expression[] }
-	| { kind: "worker-groups"; rootOnly?: true; where: Expression[] }
+	| {
+			kind: "worker-groups";
+			rootOnly?: true;
+			anyChildRow?: true;
+			where: Expression[];
+	  }
 	| { kind: "selected-cases"; module: Uuid }
 	/** The session slot for companion results in physical order. An opening
 	 * value stored in that slot appears before the numeric counts. */
@@ -1663,11 +1685,16 @@ const instanceSchemas = [
 		rootOnly: z.literal(true).optional(),
 		where: z.array(E),
 	}),
-	z.strictObject({
-		kind: z.literal("worker-groups"),
-		rootOnly: z.literal(true).optional(),
-		where: z.array(E),
-	}),
+	z
+		.strictObject({
+			kind: z.literal("worker-groups"),
+			rootOnly: z.literal(true).optional(),
+			anyChildRow: z.literal(true).optional(),
+			where: z.array(E),
+		})
+		.refine(({ rootOnly, anyChildRow }) => !(rootOnly && anyChildRow), {
+			message: "Choose either the collection or its groups.",
+		}),
 	z.strictObject({ kind: z.literal("selected-cases"), module: uuidSchema }),
 	z.strictObject({
 		kind: z.literal("project"),

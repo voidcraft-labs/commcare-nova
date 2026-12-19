@@ -190,6 +190,9 @@ export const PLATFORM_CELLS: Readonly<
 		stated("tile-grouping"),
 	"menus-and-case-lists/standalone-search-result-calculation@android":
 		structural("search-result-detail-text"),
+	"case-search/earlier-search-answers@android": expression(
+		"earlier-search-answers",
+	),
 	"case-search/field-key-without-a-search-heading@web-apps": structural(
 		"search-unmatched-heading",
 	),

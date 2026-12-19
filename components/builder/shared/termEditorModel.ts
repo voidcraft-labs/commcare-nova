@@ -40,7 +40,7 @@ import {
 	SEARCH_ONLY_CASE_PROPERTY_LABELS,
 	type SearchOnlyCaseProperty,
 } from "@/lib/domain/standardCaseProperties";
-import { reseedLiteralForConstraint } from "./cards/reseed";
+import { seedLiteralForSlot } from "./cards/reseed";
 import {
 	CHOICE_SOURCE_LABEL,
 	choiceOf,
@@ -456,9 +456,7 @@ export function buildTermDefault(
 			throw new Error("No selected form record property is available.");
 		}
 		case "literal":
-			return constraint.accepts === "any"
-				? literal("")
-				: reseedLiteralForConstraint(literal(""), constraint.accepts);
+			return seedLiteralForSlot(constraint);
 		case "property": {
 			const ct = ctx.caseTypes.find((c) => c.name === ctx.currentCaseType);
 			const filter = propertyFilterFor(constraint);

@@ -100,7 +100,10 @@ import {
 	casePropertyDataTypeSchema,
 } from "@/lib/domain/casePropertyTypes";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
-import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
+import {
+	compileCasePropertyValidator,
+	createCasePropertyValidator,
+} from "@/lib/domain/expression/casePropertyValidator";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -112,7 +115,7 @@ import {
 } from "@/lib/domain/expression/jsonSchema";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
 import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
-import { ownRecordValue } from "@/lib/domain/records";
+import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import {
 	caseDatetimeValue,
 	paddedTimeOfDay,
@@ -4662,7 +4665,10 @@ export class PostgresCaseStore implements CaseStore {
 								...Object.fromEntries(
 									[...fromOpening, ...openedWrittenRows.values()].flatMap(
 										({ case_type: type }) => {
-											const properties = opening?.propertyTypes?.[type];
+											const properties = ownRecordValue(
+												opening?.propertyTypes,
+												type,
+											);
 											return properties === undefined
 												? []
 												: [[type, properties]];
@@ -6428,8 +6434,8 @@ export class PostgresCaseStore implements CaseStore {
 				continue;
 			}
 			const sources = new Set(renames.map((rename) => rename.from));
-			const properties: JsonObject = {};
-			const legacyTimeTags = Object.fromEntries(
+			const properties = recordFromEntries<JsonValue>([]);
+			const legacyTimeTags = recordFromEntries(
 				Object.entries(row.legacy_time_tags).filter(
 					([key]) => !sources.has(key),
 				),
@@ -8325,7 +8331,7 @@ export class PostgresCaseStore implements CaseStore {
 		}
 
 		const decoded = decodeStoredCaseSchema(appId, caseType, row.schema);
-		const validate = this.ajv.compile(decoded.schema);
+		const validate = compileCasePropertyValidator(this.ajv, decoded.schema);
 		const entry: ValidatorCacheEntry = {
 			schemaJson,
 			linkedOnly: row.linked_only,
@@ -8459,6 +8465,8 @@ function submissionCaseTypes(args: ApplySubmissionArgs): string[] {
 		}
 		for (const link of entry.operation.links ?? []) {
 			if (link.targetType) types.add(link.targetType);
+			if (typeof link.nativeIndex === "object")
+				types.add(link.nativeIndex.lookupType);
 		}
 		for (const caseType of entry.parentUserCaseTypes ?? []) types.add(caseType);
 		for (const caseType of entry.viaCaseTypes?.values() ?? []) {

@@ -854,14 +854,29 @@ describe("a record slot read by the whole expression stage", () => {
 			slot: "search_input_required_when",
 			member: { searchInputUuid: REGION },
 		} as const;
+		// Search evaluates replace with all three arguments. The column
+		// does not, and a Search check missing the replacement still stops.
+		const supported = readExpressions(
+			doc,
+			[registration(doc, required, "replace('1', '1', '2') = '2'")],
+			readEnv(),
+		);
+		expect(supported.bound).toMatchObject([
+			{
+				kind: "eq",
+				left: {
+					kind: "call",
+					fn: "replace",
+					args: ["1", "1", "2"].map((value) => ({ term: { value } })),
+				},
+				right: { term: { value: "2" } },
+			},
+		]);
 		const reading = readExpressions(
 			doc,
 			[
-				// Calls neither slot evaluates: a calculated column and a worker's
-				// Search setting now run `int` (CASE_DATUM_NUMERIC_CALLS,
-				// WORKER_SEARCH_SCALAR_CALLS), and neither runs `replace`.
 				registration(doc, column, "replace(age, '1', '2')"),
-				registration(doc, required, "replace('1', '1', '2') = '2'"),
+				registration(doc, required, "replace('1', '1') = '2'"),
 			],
 			readEnv(),
 		);

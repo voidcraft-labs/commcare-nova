@@ -25,6 +25,7 @@ import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
 import { expandDoc } from "@/lib/commcare/expander";
 import { lookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { slotContext } from "@/lib/domain/expression/context";
+import { findingLine } from "@/lib/publish/hqFindingCopy";
 import { type LaneReading, readForLane } from "@/proof/reader/laneReading";
 
 type Json = Record<string, unknown>;
@@ -61,6 +62,65 @@ function readWithFilter(base: string, menu: number, filter: string) {
 		details.short.filter = filter;
 	});
 }
+
+it("keeps a Search result's unstable child set out of a device child count", async () => {
+	const reading = await readWithFilter("hq-search", 2, "count(*) > 5");
+	if (reading.kind !== "account")
+		throw new Error(`Expected findings, the reading was ${reading.kind}.`);
+	expect(findingLine(reading.findings[0]).sentence).toContain("Search result");
+	expect(reading.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/detail-filter-value-outside-predicate",
+			place: { kind: "case-list" },
+		},
+	]);
+}, 180_000);
+
+it("distinguishes the row's ordinal from a missing child's position", async () => {
+	const row = await readWithFilter("hq-case-lists", 0, "position() = 1");
+	if (row.kind !== "read") throw new Error(row.kind);
+	const menu = row.doc.modules[row.doc.moduleOrder[0]];
+	expect(menu.caseListConfig?.filter).toMatchObject({
+		kind: "eq",
+		left: { kind: "call", fn: "position", args: [] },
+	});
+	const child = await readWithFilter(
+		"hq-case-lists",
+		0,
+		"position(phone) >= 0",
+	);
+	if (child.kind !== "account") throw new Error(child.kind);
+	expect(findingLine(child.findings[0]).sentence).toContain("position()");
+	expect(child.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/detail-filter-value-outside-predicate",
+			place: { kind: "case-list" },
+		},
+	]);
+}, 180_000);
+
+it("keeps the delay of a calculated cell separate from the list's filter and order", async () => {
+	const reading = await readWithDetails("hq-case-lists", 0, ({ short }) => {
+		(short.columns as Json[]).push({
+			doc_type: "DetailColumn",
+			model: "case",
+			format: "plain",
+			field: "sleep(1, case_name)",
+			header: { en: "Delayed name" },
+			useXpathExpression: true,
+		});
+	});
+	if (reading.kind !== "account") throw new Error(reading.kind);
+	expect(findingLine(reading.findings[0]).sentence).toContain(
+		"wait on each row",
+	);
+	expect(reading.findings).toMatchObject([
+		{
+			code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+			place: { kind: "case-list" },
+		},
+	]);
+}, 180_000);
 
 const DRAWN = {
 	kind: "gt",
@@ -112,9 +172,8 @@ describe("a case list filter that draws random()", () => {
  * spelling (`now() > '1970-01-01T00:00:00.020Z'`) is text Core reads as no
  * number at all. The plausible failure: the reading stops at the list's
  * read-back (`unrecognized` at `schema:Detail.filter`), or holds a filter
- * that means another moment. The filter is placed under its own entry until
- * Nova orders a moment by Core's day count; a moment against a moment still
- * reads.
+ * that means another moment. Retain the actual comparison in the list's
+ * filter, sort and tab condition, including through the publish check.
  */
 describe("a case list filter that orders now() against a number", () => {
 	it.each([
@@ -124,34 +183,22 @@ describe("a case list filter that orders now() against a number", () => {
 		"now() >= 20000.5",
 		"now() > -1",
 	])(
-		"places %s under the filter's own entry",
+		"keeps %s as Core's day comparison",
 		async (filter) => {
 			const reading = await readWithFilter("hq-case-lists", 0, filter);
-			if (reading.kind !== "account")
-				throw new Error(`Expected findings, the reading was ${reading.kind}.`);
-			// One reason for every spelling: the ordering itself, never a later
-			// check of the tree Nova would have printed in its place.
-			expect(
-				reading.findings.map((one) => [one.code, one.place.kind, one.detail]),
-			).toEqual([
-				[
-					"menus-and-case-lists/detail-filter-value-outside-predicate",
-					"case-list",
-					{ name: "filter", reason: "moment-against-number" },
-				],
-			]);
+			if (reading.kind !== "read")
+				throw new Error(`Expected a reading, got ${reading.kind}.`);
+			const menu = reading.doc.modules[reading.doc.moduleOrder[0]];
+			expect(menu.caseListConfig?.filter).toMatchObject({
+				heldCoreComparison: true,
+			});
 		},
 		180_000,
 	);
 
-	// The same ordering in the list's other record slots, under each slot's
-	// own entry: a calculated sort, and a detail tab's display condition,
-	// where the reading stopped (`unrecognized` at
-	// `schema:DetailTab.relevant`) before the ordering was placed.
 	const SLOTS = [
 		[
 			"a calculated sort",
-			"menus-and-case-lists/sort-calculation-without-a-typed-value",
 			(condition: string) => (details: { short: Json; long: Json }) => {
 				details.short.sort_elements = [
 					{
@@ -168,7 +215,6 @@ describe("a case list filter that orders now() against a number", () => {
 		],
 		[
 			"a detail tab's display condition",
-			"menus-and-case-lists/tab-display-condition-outside-its-case-scope",
 			(condition: string) => (details: { short: Json; long: Json }) => {
 				details.long.tabs = [
 					{
@@ -187,21 +233,14 @@ describe("a case list filter that orders now() against a number", () => {
 	] as const;
 
 	it.each(SLOTS)(
-		"places now() > 20000 in %s under the slot's own entry",
-		async (_slot, entry, change) => {
+		"keeps now() > 20000 in %s",
+		async (_slot, change) => {
 			const reading = await readWithDetails(
 				"hq-case-lists",
 				0,
 				change("now() > 20000"),
 			);
-			if (reading.kind !== "account")
-				throw new Error(`Expected findings, the reading was ${reading.kind}.`);
-			expect(
-				reading.findings.map((one) => [
-					one.code,
-					(one.detail as { reason?: string } | undefined)?.reason,
-				]),
-			).toEqual([[entry, "moment-against-number"]]);
+			expect(reading.kind).toBe("read");
 		},
 		180_000,
 	);

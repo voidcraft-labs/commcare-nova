@@ -95,7 +95,7 @@ function showColumn(doc: BlueprintDoc) {
 	return { view, committed: () => committed };
 }
 
-it("resolves Search prompts in a sorted calculation in the ordinary column slot", async () => {
+it("keeps a sorted inline Search answer when adding and removing a Results calculation", async () => {
 	const column = calculatedColumn(
 		testUuid("status"),
 		"Status",
@@ -106,17 +106,35 @@ it("resolves Search prompts in a sorted calculation in the ordinary column slot"
 		),
 		{ sort: { direction: "asc", priority: 0 } },
 	);
-	const { view } = showColumn(inlineDoc(column));
+	const { view, committed } = showColumn(inlineDoc(column));
 	try {
 		expect(
 			screen.getByRole("button", { name: "Search answer: Name" }),
 		).toBeDefined();
 		expect(screen.queryByText("No longer available")).toBeNull();
-		expect(
-			screen.queryByRole("button", {
+		fireEvent.click(
+			screen.getByRole("button", {
 				name: "Add calculation for Search results",
 			}),
+		);
+		await settleBaseUiTransitions();
+		expect(committed()).toMatchObject({
+			...column,
+			searchResultCalculation: { expression: column.expression },
+		});
+		// A sort keeps an inline answer in the ordinary slot when there
+		// is only one formula. A Results-only edit would undo itself.
+		expect(
+			screen.queryByRole("button", {
+				name: "Publish only the Search calculation",
+			}),
 		).toBeNull();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Remove Search calculation" }),
+		);
+		await settleBaseUiTransitions();
+		expect(committed()).toMatchObject(column);
+		expect(committed()).not.toHaveProperty("searchResultCalculation");
 	} finally {
 		view.unmount();
 		await settleBaseUiTransitions();

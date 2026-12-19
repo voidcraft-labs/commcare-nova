@@ -94,6 +94,7 @@ import {
 import { isPortableName } from "./portableName";
 import { ownRecordSchema } from "./records";
 import { searchResultDetailTextSchema } from "./searchResultDetailShape";
+import { searchResultsNameSchema } from "./searchResultsName";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
@@ -1133,6 +1134,13 @@ const linkColumnSchema = columnBase.extend({
 	loadBehavior: columnLoadBehaviorSchema.optional(),
 });
 
+/** Keep extra grouping bounded independently of the number of columns.
+ * Core's Parser.parseBalanced scans each nesting level recursively, as
+ * does the wire printer. Budget at most 128 extra characters per field.
+ * This is a limit on generated aliases for ONE normalized calculation,
+ * never on the number of rules or columns in a list. */
+export const MAX_SEPARATE_SORT_GROUP = 64;
+
 /**
  * Calculated column — author-defined `Expression` that yields
  * a derived per-row value (e.g. "days since last visit",
@@ -1178,6 +1186,15 @@ const calculatedColumnSchema = columnBase.extend({
 		.optional(),
 	/** Keep the native spelling of a property read from its own inline result. */
 	inlineResultProperty: z.literal(true).optional(),
+	/** Publishing can make distinct calculations print alike. Keep
+	 * the rule on its original field when they must sort separately.
+	 * The first field and exact copies share the unnumbered group. */
+	separateSortGroup: z
+		.number()
+		.int()
+		.positive()
+		.max(MAX_SEPARATE_SORT_GROUP)
+		.optional(),
 	loadBehavior: columnLoadBehaviorSchema.optional(),
 });
 
@@ -5828,22 +5845,7 @@ const menuFormSourceSchema = z.strictObject({
 		.optional(),
 });
 export type MenuFormSource = z.infer<typeof menuFormSourceSchema>;
-/** HQ's Case List editor accepts an ASCII initial letter followed by Python word
- * characters (letters, numbers and underscore). Its suite loader recognizes
- * certain built-in instances by substring and cannot host them as search names. */
-export const searchResultsNameSchema = z
-	.string()
-	.refine(
-		(name) => /^[A-Za-z][\p{L}\p{N}_]*$/u.test(name),
-		"Choose a name that starts with A to Z or a to z. The rest can use letters, numbers and underscores.",
-	)
-	.refine(
-		(name) =>
-			!["casedb", "ledgerdb", "fixture", "session"].some((word) =>
-				name.includes(word),
-			),
-		"This name overlaps a reserved name. You can use another name, such as FamilySearch.",
-	);
+export { searchResultsNameSchema } from "./searchResultsName";
 
 export const moduleSchema = z.strictObject({
 	/** A second route to the source menu's actual forms. The menu owns its appearance,

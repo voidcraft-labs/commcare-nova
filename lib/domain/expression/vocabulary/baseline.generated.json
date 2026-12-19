@@ -61,7 +61,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -479,11 +479,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -572,7 +572,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -990,11 +990,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -1083,7 +1083,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -1501,11 +1501,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -1594,7 +1594,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -2012,11 +2012,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -2106,7 +2106,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -2525,11 +2525,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -2618,7 +2618,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -3036,11 +3036,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -3239,7 +3239,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -3556,11 +3556,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer ; expected-value:whole-number-count>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; expected-value:whole-number-count>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer ; row-scope:case>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer ; row-scope:case>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer ; expected-value:whole-number-count>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer ; row-scope:case>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer ; expected-value:whole-number-count>questions/jr-count-naming-a-hidden-value-whose-calculate-is-not-an-integer": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -3632,7 +3632,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -4050,11 +4050,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -4261,7 +4261,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -4563,11 +4563,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; row-scope:case>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; row-scope:case>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; row-scope:case>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -4805,7 +4805,7 @@
 			"collection:count-table-rows",
 			"collection:count-locations"
 		],
-		"arm-unavailable:function-arity>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -5060,7 +5060,7 @@
 		"arm-unavailable:device-datetime-default>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:device-datetime-default/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
@@ -5300,7 +5300,7 @@
 			"collection:count-table-rows",
 			"collection:count-locations"
 		],
-		"arm-unavailable:function-arity>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -5555,7 +5555,7 @@
 		"arm-unavailable:device-datetime-default>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:device-datetime-default/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
@@ -5795,7 +5795,7 @@
 			"collection:count-table-rows",
 			"collection:count-locations"
 		],
-		"arm-unavailable:function-arity>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -6050,7 +6050,7 @@
 		"arm-unavailable:device-datetime-default>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:device-datetime-default/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/itemset-over-casedb-or-another-instance-advanced-data-source ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>questions/itemset-over-casedb-or-another-instance-advanced-data-source": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
@@ -6084,7 +6084,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>unrecognized": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -6760,7 +6760,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -7178,11 +7178,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -7271,7 +7271,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -7689,11 +7689,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -7782,7 +7782,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -8200,11 +8200,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -8293,7 +8293,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -8711,11 +8711,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -8804,7 +8804,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -9222,11 +9222,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -9315,7 +9315,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -9733,11 +9733,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -9826,7 +9826,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -10244,11 +10244,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -10337,7 +10337,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -10755,11 +10755,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -10848,7 +10848,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -11266,11 +11266,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -11359,7 +11359,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -11777,11 +11777,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -11870,7 +11870,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -12288,11 +12288,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -12381,7 +12381,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -12799,11 +12799,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -12892,7 +12892,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -13310,11 +13310,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -13403,7 +13403,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -13821,11 +13821,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -13914,7 +13914,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -14332,11 +14332,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -14425,7 +14425,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -14843,11 +14843,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -14936,7 +14936,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -15354,11 +15354,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -15447,7 +15447,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -15865,11 +15865,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -15958,7 +15958,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -16376,11 +16376,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -16412,7 +16412,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/navigation-condition-outside-typed-worker-context": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -17029,7 +17029,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/badge-calculation-outside-typed-values": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -17829,7 +17829,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -18247,11 +18247,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -18340,7 +18340,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -18758,11 +18758,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -18851,7 +18851,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -19269,11 +19269,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -19362,7 +19362,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -19780,11 +19780,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id ; row-scope:case>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id ; row-scope:case>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id ; row-scope:case>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -19873,7 +19873,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -20291,11 +20291,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -20514,7 +20514,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types ; datum-not-supplied:target-not-requested>expressions-and-data/session-data-datum-the-entry-does-not-supply": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; datum-not-supplied:target-not-requested>expressions-and-data/session-data-datum-the-entry-does-not-supply": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -20799,11 +20799,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; datum-not-supplied:target-not-requested>expressions-and-data/session-data-datum-the-entry-does-not-supply": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; datum-not-supplied:target-not-requested>expressions-and-data/session-data-datum-the-entry-does-not-supply": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; datum-not-supplied:target-not-requested>expressions-and-data/session-data-datum-the-entry-does-not-supply": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; row-scope:case>expressions-and-data/a-form-expression-outside-what-nova-types ; datum-not-supplied:target-not-requested>expressions-and-data/session-data-datum-the-entry-does-not-supply": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form ; datum-not-supplied:target-not-requested>expressions-and-data/session-data-datum-the-entry-does-not-supply": [
@@ -20818,7 +20818,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -21433,7 +21433,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -22046,7 +22046,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -22659,7 +22659,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -23274,7 +23274,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -23889,7 +23889,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -24502,7 +24502,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -25117,7 +25117,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -25732,7 +25732,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -26345,7 +26345,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -26958,7 +26958,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -27573,7 +27573,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -28186,7 +28186,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -28801,7 +28801,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -29414,7 +29414,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -30029,7 +30029,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -30644,7 +30644,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -31259,7 +31259,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -31872,7 +31872,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -32487,7 +32487,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -33103,7 +33103,7 @@
 			"call:abs/typed",
 			"call:abs/node-test"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/navigation-condition-outside-typed-worker-context": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -33715,7 +33715,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/badge-calculation-outside-typed-values": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -34496,7 +34496,7 @@
 			"call:tan/literal",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/detail-filter-value-outside-predicate": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -34972,7 +34972,7 @@
 			"call:upper-case/typed",
 			"call:upper-case/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/detail-filter-value-outside-predicate": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
@@ -35014,7 +35014,7 @@
 			"call:abs/typed",
 			"call:abs/node-test"
 		],
-		"arm-unavailable:function-arity>unrecognized": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -35672,7 +35672,7 @@
 			"call:tan/literal",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -36097,7 +36097,7 @@
 			"call:distinct-values/literal",
 			"call:distinct-values/typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
@@ -36188,7 +36188,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/lookup-extras-key-value": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -36606,11 +36606,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/lookup-extras-key-value": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/lookup-extras-key-value ; row-scope:case>menus-and-case-lists/lookup-extras-key-value ; row-scope:case>menus-and-case-lists/lookup-extras-key-value": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>menus-and-case-lists/lookup-extras-key-value ; row-scope:case>menus-and-case-lists/lookup-extras-key-value": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -36642,7 +36642,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/form-context-expression-outside-its-case-scope": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -37364,7 +37364,7 @@
 			"call:tan/typed",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:function-arity>case-search/search-button-display-condition-outside-predicate": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -37865,7 +37865,7 @@
 			"call:string-length/typed",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>case-search/blacklisted-owner-ids-expression-outside-valueexpression": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -38375,7 +38375,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/tab-display-condition-outside-its-case-scope": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -38994,7 +38994,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/detail-tab-without-a-resolvable-row-source ; incompatible-values:unresolved-detail-tab-rows>menus-and-case-lists/detail-tab-without-a-resolvable-row-source": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:unresolved-detail-tab-rows>menus-and-case-lists/detail-tab-without-a-resolvable-row-source": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -39613,7 +39613,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/detail-tab-without-a-resolvable-row-source": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -40276,7 +40276,7 @@
 			"call:string-length/typed",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -40741,11 +40741,11 @@
 			"call:uuid/arity-1-typed",
 			"call:uuid/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; property-scope>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; property-scope>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; property-scope>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; property-scope>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:platform-unavailable>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
@@ -40819,7 +40819,7 @@
 			"call:tan/literal",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -41284,7 +41284,7 @@
 			"call:uuid/arity-1-typed",
 			"call:uuid/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
@@ -41324,7 +41324,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/mapping-condition-outside-predicate": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -41941,7 +41941,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/sort-calculation-without-a-typed-value": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -42563,7 +42563,7 @@
 			"call:abs/typed",
 			"call:abs/node-test"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/navigation-condition-outside-typed-worker-context": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -43175,7 +43175,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/badge-calculation-outside-typed-values": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -43919,7 +43919,7 @@
 			"call:abs/typed",
 			"call:abs/node-test"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/detail-filter-value-outside-predicate": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -44538,7 +44538,7 @@
 			"call:abs/typed",
 			"call:abs/node-test"
 		],
-		"arm-unavailable:function-arity>unrecognized": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -45196,7 +45196,7 @@
 			"call:tan/literal",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -45621,7 +45621,7 @@
 			"call:distinct-values/literal",
 			"call:distinct-values/typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/lookup-display-results-lookup-field-header-lookup-field-template": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
@@ -45712,7 +45712,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/lookup-extras-key-value": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -46130,11 +46130,11 @@
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/lookup-extras-key-value": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/lookup-extras-key-value ; row-scope:case>menus-and-case-lists/lookup-extras-key-value ; row-scope:case>menus-and-case-lists/lookup-extras-key-value": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>menus-and-case-lists/lookup-extras-key-value ; row-scope:case>menus-and-case-lists/lookup-extras-key-value": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -46166,7 +46166,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/form-context-expression-outside-its-case-scope": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -46888,7 +46888,7 @@
 			"call:tan/typed",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:function-arity>case-search/search-button-display-condition-outside-predicate": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -47389,7 +47389,7 @@
 			"call:string-length/typed",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>case-search/blacklisted-owner-ids-expression-outside-valueexpression": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -47899,7 +47899,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/tab-display-condition-outside-its-case-scope": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -48518,7 +48518,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/detail-tab-without-a-resolvable-row-source ; incompatible-values:unresolved-detail-tab-rows>menus-and-case-lists/detail-tab-without-a-resolvable-row-source": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:unresolved-detail-tab-rows>menus-and-case-lists/detail-tab-without-a-resolvable-row-source": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -49137,7 +49137,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/detail-tab-without-a-resolvable-row-source": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -49799,7 +49799,7 @@
 			"call:tan/typed",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:function-arity>case-search/native-filter-value-outside-screen-scope": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -50361,7 +50361,7 @@
 			"call:string-length/typed",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -50826,11 +50826,11 @@
 			"call:uuid/arity-1-typed",
 			"call:uuid/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; property-scope>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; property-scope>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; property-scope>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression ; property-scope>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:platform-unavailable>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
@@ -50904,7 +50904,7 @@
 			"call:tan/literal",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -51369,7 +51369,7 @@
 			"call:uuid/arity-1-typed",
 			"call:uuid/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
@@ -51409,7 +51409,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/mapping-condition-outside-predicate": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -52026,7 +52026,7 @@
 			"call:abs/literal",
 			"call:abs/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/sort-calculation-without-a-typed-value": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -52692,7 +52692,7 @@
 			"call:tan/typed",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:function-arity>expressions-and-data/a-form-expression-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -53215,20 +53215,12 @@
 			"call:atan/typed",
 			"call:atan2/literal",
 			"call:atan2/typed",
-			"call:boolean-from-string/literal",
-			"call:boolean-from-string/typed",
 			"call:ceiling/literal",
 			"call:ceiling/typed",
-			"call:checklist/literal",
-			"call:checklist/typed",
-			"call:checklist/arity-3",
-			"call:checklist/arity-3-typed",
 			"call:checksum/literal",
 			"call:checksum/typed",
 			"call:closest-point-on-polygon/literal",
 			"call:closest-point-on-polygon/typed",
-			"call:contains/literal",
-			"call:contains/typed",
 			"call:cos/literal",
 			"call:cos/typed",
 			"call:count-selected/literal",
@@ -53245,8 +53237,6 @@
 			"call:distinct-values/typed",
 			"call:encrypt-string/literal",
 			"call:encrypt-string/typed",
-			"call:ends-with/literal",
-			"call:ends-with/typed",
 			"call:exp/literal",
 			"call:exp/typed",
 			"call:floor/literal",
@@ -53261,10 +53251,6 @@
 			"call:index-of/typed",
 			"call:int/literal",
 			"call:int/typed",
-			"call:is-point-inside-polygon/literal",
-			"call:is-point-inside-polygon/typed",
-			"call:is-selected/literal",
-			"call:is-selected/typed",
 			"call:join/literal",
 			"call:join/typed",
 			"call:join/arity-2",
@@ -53347,8 +53333,6 @@
 			"call:uuid/typed",
 			"call:uuid/arity-1",
 			"call:uuid/arity-1-typed",
-			"call:weighted-checklist/arity-4",
-			"call:weighted-checklist/arity-4-typed",
 			"collection:cases",
 			"collection:count-cases",
 			"collection:project-cases",
@@ -53360,7 +53344,7 @@
 			"collection:project-locations",
 			"collection:worker-groups"
 		],
-		"arm-unavailable:function-arity>search-row": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -53599,12 +53583,20 @@
 			"call:boolean/literal",
 			"call:boolean/typed",
 			"call:boolean/node-test",
+			"call:boolean-from-string/literal",
+			"call:boolean-from-string/typed",
 			"call:boolean-from-string/node-test",
 			"call:ceiling/node-test",
+			"call:checklist/literal",
+			"call:checklist/typed",
+			"call:checklist/arity-3",
+			"call:checklist/arity-3-typed",
 			"call:checklist/node-test",
 			"call:checksum/node-test",
 			"call:closest-point-on-polygon/node-test",
 			"call:cond/node-test",
+			"call:contains/literal",
+			"call:contains/typed",
 			"call:contains/node-test",
 			"call:cos/node-test",
 			"call:count-selected/node-test",
@@ -53613,6 +53605,8 @@
 			"call:distance/node-test",
 			"call:distinct-values/node-test",
 			"call:encrypt-string/node-test",
+			"call:ends-with/literal",
+			"call:ends-with/typed",
 			"call:ends-with/node-test",
 			"call:exp/node-test",
 			"call:floor/node-test",
@@ -53620,7 +53614,11 @@
 			"call:id-compress/node-test",
 			"call:index-of/node-test",
 			"call:int/node-test",
+			"call:is-point-inside-polygon/literal",
+			"call:is-point-inside-polygon/typed",
 			"call:is-point-inside-polygon/node-test",
+			"call:is-selected/literal",
+			"call:is-selected/typed",
 			"call:is-selected/node-test",
 			"call:join/node-test",
 			"call:join-chunked/node-test",
@@ -53654,7 +53652,10 @@
 			"call:translate/node-test",
 			"call:upper-case/node-test",
 			"call:uuid/node-test",
+			"call:weighted-checklist/arity-4",
+			"call:weighted-checklist/arity-4-typed",
 			"arm:matches-pattern",
+			"arm:matches-pattern/empty",
 			"arm:if/condition"
 		],
 		"record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row": [
@@ -53674,18 +53675,13 @@
 			"call:device-datetime-default/arity-2-typed",
 			"call:device-datetime-default/node-test"
 		],
-		"record-position:condition-expected>search-row ; arm-unavailable:weighted-checklist-without-factors>search-row": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
-			"call:weighted-checklist/typed"
-		],
-		"arm-unavailable:weighted-checklist-without-factors>search-row": [
+			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
-		],
-		"arm-unavailable:record-pattern-length>search-row": [
-			"arm:matches-pattern/empty"
 		],
 		"record-position:condition-expected>search-row ; record-position:condition-expected>search-row": [
 			"arm:if/value",
@@ -53742,7 +53738,7 @@
 			"call:tan/typed",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:function-arity>case-search/default-value-outside-valueexpression": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -54222,7 +54218,7 @@
 			"call:weighted-checklist/arity-4",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"record-position:value-expected>case-search/default-value-outside-valueexpression ; arm-unavailable:weighted-checklist-without-factors>case-search/default-value-outside-valueexpression": [
+		"record-position:value-expected>case-search/default-value-outside-valueexpression ; arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/node-test"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -54256,21 +54252,35 @@
 		]
 	},
 	"case-list-searchable/search_input_required_when": {
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/literal",
 			"call:acos/literal",
 			"call:asin/literal",
 			"call:atan/literal",
 			"call:atan2/literal",
-			"call:boolean-from-string/literal",
 			"call:ceiling/literal",
+			"call:checksum/literal",
+			"call:closest-point-on-polygon/literal",
 			"call:cos/literal",
 			"call:count-selected/literal",
-			"call:ends-with/literal",
+			"call:decrypt-string/literal",
+			"call:depend/literal",
+			"call:depend/arity-2",
+			"call:distance/literal",
+			"call:distinct-values/literal",
+			"call:encrypt-string/literal",
 			"call:exp/literal",
 			"call:floor/literal",
+			"call:format-date-for-calendar/literal",
+			"call:format-date-for-calendar/arity-3",
+			"call:id-compress/literal",
+			"call:index-of/literal",
 			"call:int/literal",
-			"call:is-selected/literal",
+			"call:join/literal",
+			"call:join/arity-2",
+			"call:join-chunked/literal",
+			"call:join-chunked/arity-4",
+			"call:json-property/literal",
 			"call:log/literal",
 			"call:log10/literal",
 			"call:lower-case/literal",
@@ -54283,9 +54293,17 @@
 			"call:pi/literal",
 			"call:pi/typed",
 			"call:pow/literal",
+			"call:random/literal",
+			"call:random/typed",
+			"call:replace/literal",
 			"call:round/literal",
 			"call:selected-at/literal",
 			"call:sin/literal",
+			"call:sleep/literal",
+			"call:sort/literal",
+			"call:sort/arity-2",
+			"call:sort-by/literal",
+			"call:sort-by/arity-3",
 			"call:sqrt/literal",
 			"call:string/literal",
 			"call:string-length/literal",
@@ -54293,25 +54311,38 @@
 			"call:substr/arity-3",
 			"call:substring-after/literal",
 			"call:substring-before/literal",
+			"call:sum/literal",
 			"call:tan/literal",
 			"call:translate/literal",
 			"call:upper-case/literal",
+			"call:uuid/literal",
+			"call:uuid/typed",
+			"call:uuid/arity-1",
 			"collection:cases",
 			"collection:count-cases",
-			"collection:project-cases"
+			"collection:project-cases",
+			"collection:table-rows",
+			"collection:count-table-rows",
+			"collection:project-table-rows",
+			"collection:locations",
+			"collection:count-locations",
+			"collection:project-locations",
+			"collection:worker-groups"
 		],
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:abs/typed",
 			"call:acos/typed",
 			"call:asin/typed",
 			"call:atan/typed",
-			"call:boolean-from-string/typed",
 			"call:ceiling/typed",
 			"call:cos/typed",
 			"call:count-selected/typed",
+			"call:depend/typed",
+			"call:distinct-values/typed",
 			"call:exp/typed",
 			"call:floor/typed",
 			"call:int/typed",
+			"call:join/typed",
 			"call:log/typed",
 			"call:log10/typed",
 			"call:lower-case/typed",
@@ -54321,13 +54352,16 @@
 			"call:number/typed",
 			"call:round/typed",
 			"call:sin/typed",
+			"call:sort/typed",
 			"call:sqrt/typed",
 			"call:string/typed",
 			"call:string-length/typed",
+			"call:sum/typed",
 			"call:tan/typed",
-			"call:upper-case/typed"
+			"call:upper-case/typed",
+			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>case-search/required-or-validation-test-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -54565,16 +54599,27 @@
 			"call:atan2/node-test",
 			"call:boolean/literal",
 			"call:boolean/node-test",
+			"call:boolean-from-string/literal",
 			"call:boolean-from-string/node-test",
 			"call:ceiling/node-test",
+			"call:checklist/literal",
+			"call:checklist/arity-3",
+			"call:checklist/node-test",
 			"call:contains/literal",
 			"call:contains/node-test",
 			"call:cos/node-test",
 			"call:count-selected/node-test",
+			"call:depend/node-test",
+			"call:distance/node-test",
+			"call:ends-with/literal",
 			"call:ends-with/node-test",
 			"call:exp/node-test",
 			"call:floor/node-test",
+			"call:index-of/node-test",
 			"call:int/node-test",
+			"call:is-point-inside-polygon/literal",
+			"call:is-point-inside-polygon/node-test",
+			"call:is-selected/literal",
 			"call:is-selected/node-test",
 			"call:log/node-test",
 			"call:log10/node-test",
@@ -54584,69 +54629,102 @@
 			"call:pi/node-test",
 			"call:position/node-test",
 			"call:pow/node-test",
+			"call:random/node-test",
 			"call:round/node-test",
 			"call:sin/node-test",
 			"call:sqrt/node-test",
 			"call:string-length/node-test",
+			"call:sum/node-test",
 			"call:tan/node-test",
+			"call:weighted-checklist/arity-4",
 			"arm:matches-pattern",
+			"arm:matches-pattern/empty",
 			"arm:if/condition"
 		],
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:atan2/typed",
-			"call:ends-with/typed",
-			"call:is-selected/typed",
+			"call:checksum/typed",
+			"call:closest-point-on-polygon/typed",
+			"call:depend/arity-2-typed",
+			"call:distance/typed",
+			"call:format-date-for-calendar/typed",
+			"call:index-of/typed",
+			"call:join/arity-2-typed",
+			"call:json-property/typed",
 			"call:max/arity-2-typed",
 			"call:min/arity-2-typed",
 			"call:pow/typed",
 			"call:selected-at/typed",
+			"call:sleep/typed",
+			"call:sort/arity-2-typed",
+			"call:sort-by/typed",
 			"call:substr/typed",
 			"call:substring-after/typed",
 			"call:substring-before/typed"
 		],
-		"case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
-			"call:boolean/typed"
+		"case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:boolean/typed",
+			"call:boolean-from-string/typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:checklist)": [
-			"call:checklist/literal",
+		"case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:checklist/typed",
-			"call:checklist/arity-3",
-			"call:checklist/arity-3-typed",
-			"call:checklist/node-test"
+			"call:contains/typed",
+			"call:ends-with/typed",
+			"call:is-point-inside-polygon/typed",
+			"call:is-selected/typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:checksum)": [
-			"call:checksum/literal",
-			"call:checksum/typed",
-			"call:checksum/node-test"
+		"case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:checklist/arity-3-typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:closest-point-on-polygon)": [
-			"call:closest-point-on-polygon/literal",
-			"call:closest-point-on-polygon/typed",
-			"call:closest-point-on-polygon/node-test"
+		"expected-value>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:checksum/node-test",
+			"call:closest-point-on-polygon/node-test",
+			"call:cond/node-test",
+			"call:decrypt-string/node-test",
+			"call:distinct-values/node-test",
+			"call:encrypt-string/node-test",
+			"call:format-date-for-calendar/node-test",
+			"call:id-compress/node-test",
+			"call:join/node-test",
+			"call:join-chunked/node-test",
+			"call:json-property/node-test",
+			"call:lower-case/node-test",
+			"call:normalize-space/node-test",
+			"call:replace/node-test",
+			"call:selected-at/node-test",
+			"call:sleep/node-test",
+			"call:sort/node-test",
+			"call:sort-by/node-test",
+			"call:string/node-test",
+			"call:substr/node-test",
+			"call:substring-after/node-test",
+			"call:substring-before/node-test",
+			"call:translate/node-test",
+			"call:upper-case/node-test",
+			"call:uuid/node-test"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:cond)": [
-			"call:cond/literal",
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:cond/literal"
+		],
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:cond/typed",
-			"call:cond/arity-5",
-			"call:cond/arity-5-typed",
-			"call:cond/node-test"
-		],
-		"case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
-			"call:contains/typed"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:decrypt-string)": [
-			"call:decrypt-string/literal",
 			"call:decrypt-string/typed",
-			"call:decrypt-string/node-test"
+			"call:encrypt-string/typed",
+			"call:format-date-for-calendar/arity-3-typed",
+			"call:join-chunked/typed",
+			"call:replace/typed",
+			"call:sort-by/arity-3-typed",
+			"call:substr/arity-3-typed",
+			"call:translate/typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:depend)": [
-			"call:depend/literal",
-			"call:depend/typed",
-			"call:depend/arity-2",
-			"call:depend/arity-2-typed",
-			"call:depend/node-test"
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:cond/arity-5"
 		],
-		"arm-unavailable:device-datetime-default>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:cond/arity-5-typed",
+			"call:id-compress/typed"
+		],
+		"arm-unavailable:device-datetime-default>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:device-datetime-default/literal",
 			"call:device-datetime-default/typed",
 			"call:device-datetime-default/arity-0",
@@ -54655,175 +54733,63 @@
 			"call:device-datetime-default/arity-2-typed",
 			"call:device-datetime-default/node-test"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:distance)": [
-			"call:distance/literal",
-			"call:distance/typed",
-			"call:distance/node-test"
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:join-chunked/arity-4-typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:distinct-values)": [
-			"call:distinct-values/literal",
-			"call:distinct-values/typed",
-			"call:distinct-values/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:encrypt-string)": [
-			"call:encrypt-string/literal",
-			"call:encrypt-string/typed",
-			"call:encrypt-string/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:format-date-for-calendar)": [
-			"call:format-date-for-calendar/literal",
-			"call:format-date-for-calendar/typed",
-			"call:format-date-for-calendar/arity-3",
-			"call:format-date-for-calendar/arity-3-typed",
-			"call:format-date-for-calendar/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:id-compress)": [
-			"call:id-compress/literal",
-			"call:id-compress/typed",
-			"call:id-compress/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:index-of)": [
-			"call:index-of/literal",
-			"call:index-of/typed",
-			"call:index-of/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:is-point-inside-polygon)": [
-			"call:is-point-inside-polygon/literal",
-			"call:is-point-inside-polygon/typed",
-			"call:is-point-inside-polygon/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:join)": [
-			"call:join/literal",
-			"call:join/typed",
-			"call:join/arity-2",
-			"call:join/arity-2-typed",
-			"call:join/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:join-chunked)": [
-			"call:join-chunked/literal",
-			"call:join-chunked/typed",
-			"call:join-chunked/arity-4",
-			"call:join-chunked/arity-4-typed",
-			"call:join-chunked/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:json-property)": [
-			"call:json-property/literal",
-			"call:json-property/typed",
-			"call:json-property/node-test"
-		],
-		"expected-value>case-search/required-or-validation-test-outside-what-nova-types": [
-			"call:lower-case/node-test",
-			"call:normalize-space/node-test",
-			"call:selected-at/node-test",
-			"call:string/node-test",
-			"call:substr/node-test",
-			"call:substring-after/node-test",
-			"call:substring-before/node-test",
-			"call:translate/node-test",
-			"call:upper-case/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:position)": [
+		"arm-unavailable:call>expressions-and-data/a-form-expression-outside-what-nova-types(call:position)": [
 			"call:position/literal",
 			"call:position/typed",
 			"call:position/arity-1",
 			"call:position/arity-1-typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:random)": [
-			"call:random/literal",
-			"call:random/typed",
-			"call:random/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:replace)": [
-			"call:replace/literal",
-			"call:replace/typed",
-			"call:replace/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:sleep)": [
-			"call:sleep/literal",
-			"call:sleep/typed",
-			"call:sleep/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:sort)": [
-			"call:sort/literal",
-			"call:sort/typed",
-			"call:sort/arity-2",
-			"call:sort/arity-2-typed",
-			"call:sort/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:sort-by)": [
-			"call:sort-by/literal",
-			"call:sort-by/typed",
-			"call:sort-by/arity-3",
-			"call:sort-by/arity-3-typed",
-			"call:sort-by/node-test"
-		],
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
-			"call:substr/arity-3-typed",
-			"call:translate/typed"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:sum)": [
-			"call:sum/literal",
-			"call:sum/typed",
-			"call:sum/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:uuid)": [
-			"call:uuid/literal",
-			"call:uuid/typed",
-			"call:uuid/arity-1",
-			"call:uuid/arity-1-typed",
-			"call:uuid/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:weighted-checklist)": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
-			"call:weighted-checklist/typed",
-			"call:weighted-checklist/arity-4",
-			"call:weighted-checklist/arity-4-typed",
 			"call:weighted-checklist/node-test"
+		],
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:weighted-checklist/typed"
+		],
+		"case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:weighted-checklist/arity-4-typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
 		],
-		"arm-unavailable:record-pattern-length>case-search/required-or-validation-test-outside-what-nova-types": [
-			"arm:matches-pattern/empty"
-		],
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"arm:if/value",
 			"arm:switch/value"
-		],
-		"arm-unavailable:table-rows>case-search/required-or-validation-test-outside-what-nova-types(table-rows)": [
-			"collection:table-rows"
-		],
-		"arm-unavailable:count>case-search/required-or-validation-test-outside-what-nova-types(count)": [
-			"collection:count-table-rows"
-		],
-		"arm-unavailable:project>case-search/required-or-validation-test-outside-what-nova-types(project)": [
-			"collection:project-table-rows"
-		],
-		"arm-unavailable:places-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
-			"collection:locations",
-			"collection:count-locations",
-			"collection:project-locations"
-		],
-		"arm-unavailable:worker-groups>case-search/required-or-validation-test-outside-what-nova-types": [
-			"collection:worker-groups"
 		]
 	},
 	"case-list-searchable/search_input_validation_rule": {
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/literal",
 			"call:acos/literal",
 			"call:asin/literal",
 			"call:atan/literal",
 			"call:atan2/literal",
-			"call:boolean-from-string/literal",
 			"call:ceiling/literal",
+			"call:checksum/literal",
+			"call:closest-point-on-polygon/literal",
 			"call:cos/literal",
 			"call:count-selected/literal",
-			"call:ends-with/literal",
+			"call:decrypt-string/literal",
+			"call:depend/literal",
+			"call:depend/arity-2",
+			"call:distance/literal",
+			"call:distinct-values/literal",
+			"call:encrypt-string/literal",
 			"call:exp/literal",
 			"call:floor/literal",
+			"call:format-date-for-calendar/literal",
+			"call:format-date-for-calendar/arity-3",
+			"call:id-compress/literal",
+			"call:index-of/literal",
 			"call:int/literal",
-			"call:is-selected/literal",
+			"call:join/literal",
+			"call:join/arity-2",
+			"call:join-chunked/literal",
+			"call:join-chunked/arity-4",
+			"call:json-property/literal",
 			"call:log/literal",
 			"call:log10/literal",
 			"call:lower-case/literal",
@@ -54836,9 +54802,17 @@
 			"call:pi/literal",
 			"call:pi/typed",
 			"call:pow/literal",
+			"call:random/literal",
+			"call:random/typed",
+			"call:replace/literal",
 			"call:round/literal",
 			"call:selected-at/literal",
 			"call:sin/literal",
+			"call:sleep/literal",
+			"call:sort/literal",
+			"call:sort/arity-2",
+			"call:sort-by/literal",
+			"call:sort-by/arity-3",
 			"call:sqrt/literal",
 			"call:string/literal",
 			"call:string-length/literal",
@@ -54846,25 +54820,38 @@
 			"call:substr/arity-3",
 			"call:substring-after/literal",
 			"call:substring-before/literal",
+			"call:sum/literal",
 			"call:tan/literal",
 			"call:translate/literal",
 			"call:upper-case/literal",
+			"call:uuid/literal",
+			"call:uuid/typed",
+			"call:uuid/arity-1",
 			"collection:cases",
 			"collection:count-cases",
-			"collection:project-cases"
+			"collection:project-cases",
+			"collection:table-rows",
+			"collection:count-table-rows",
+			"collection:project-table-rows",
+			"collection:locations",
+			"collection:count-locations",
+			"collection:project-locations",
+			"collection:worker-groups"
 		],
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:abs/typed",
 			"call:acos/typed",
 			"call:asin/typed",
 			"call:atan/typed",
-			"call:boolean-from-string/typed",
 			"call:ceiling/typed",
 			"call:cos/typed",
 			"call:count-selected/typed",
+			"call:depend/typed",
+			"call:distinct-values/typed",
 			"call:exp/typed",
 			"call:floor/typed",
 			"call:int/typed",
+			"call:join/typed",
 			"call:log/typed",
 			"call:log10/typed",
 			"call:lower-case/typed",
@@ -54874,13 +54861,16 @@
 			"call:number/typed",
 			"call:round/typed",
 			"call:sin/typed",
+			"call:sort/typed",
 			"call:sqrt/typed",
 			"call:string/typed",
 			"call:string-length/typed",
+			"call:sum/typed",
 			"call:tan/typed",
-			"call:upper-case/typed"
+			"call:upper-case/typed",
+			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>case-search/required-or-validation-test-outside-what-nova-types": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -55118,16 +55108,27 @@
 			"call:atan2/node-test",
 			"call:boolean/literal",
 			"call:boolean/node-test",
+			"call:boolean-from-string/literal",
 			"call:boolean-from-string/node-test",
 			"call:ceiling/node-test",
+			"call:checklist/literal",
+			"call:checklist/arity-3",
+			"call:checklist/node-test",
 			"call:contains/literal",
 			"call:contains/node-test",
 			"call:cos/node-test",
 			"call:count-selected/node-test",
+			"call:depend/node-test",
+			"call:distance/node-test",
+			"call:ends-with/literal",
 			"call:ends-with/node-test",
 			"call:exp/node-test",
 			"call:floor/node-test",
+			"call:index-of/node-test",
 			"call:int/node-test",
+			"call:is-point-inside-polygon/literal",
+			"call:is-point-inside-polygon/node-test",
+			"call:is-selected/literal",
 			"call:is-selected/node-test",
 			"call:log/node-test",
 			"call:log10/node-test",
@@ -55137,69 +55138,102 @@
 			"call:pi/node-test",
 			"call:position/node-test",
 			"call:pow/node-test",
+			"call:random/node-test",
 			"call:round/node-test",
 			"call:sin/node-test",
 			"call:sqrt/node-test",
 			"call:string-length/node-test",
+			"call:sum/node-test",
 			"call:tan/node-test",
+			"call:weighted-checklist/arity-4",
 			"arm:matches-pattern",
+			"arm:matches-pattern/empty",
 			"arm:if/condition"
 		],
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:atan2/typed",
-			"call:ends-with/typed",
-			"call:is-selected/typed",
+			"call:checksum/typed",
+			"call:closest-point-on-polygon/typed",
+			"call:depend/arity-2-typed",
+			"call:distance/typed",
+			"call:format-date-for-calendar/typed",
+			"call:index-of/typed",
+			"call:join/arity-2-typed",
+			"call:json-property/typed",
 			"call:max/arity-2-typed",
 			"call:min/arity-2-typed",
 			"call:pow/typed",
 			"call:selected-at/typed",
+			"call:sleep/typed",
+			"call:sort/arity-2-typed",
+			"call:sort-by/typed",
 			"call:substr/typed",
 			"call:substring-after/typed",
 			"call:substring-before/typed"
 		],
-		"case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
-			"call:boolean/typed"
+		"case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:boolean/typed",
+			"call:boolean-from-string/typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:checklist)": [
-			"call:checklist/literal",
+		"case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:checklist/typed",
-			"call:checklist/arity-3",
-			"call:checklist/arity-3-typed",
-			"call:checklist/node-test"
+			"call:contains/typed",
+			"call:ends-with/typed",
+			"call:is-point-inside-polygon/typed",
+			"call:is-selected/typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:checksum)": [
-			"call:checksum/literal",
-			"call:checksum/typed",
-			"call:checksum/node-test"
+		"case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:checklist/arity-3-typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:closest-point-on-polygon)": [
-			"call:closest-point-on-polygon/literal",
-			"call:closest-point-on-polygon/typed",
-			"call:closest-point-on-polygon/node-test"
+		"expected-value>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:checksum/node-test",
+			"call:closest-point-on-polygon/node-test",
+			"call:cond/node-test",
+			"call:decrypt-string/node-test",
+			"call:distinct-values/node-test",
+			"call:encrypt-string/node-test",
+			"call:format-date-for-calendar/node-test",
+			"call:id-compress/node-test",
+			"call:join/node-test",
+			"call:join-chunked/node-test",
+			"call:json-property/node-test",
+			"call:lower-case/node-test",
+			"call:normalize-space/node-test",
+			"call:replace/node-test",
+			"call:selected-at/node-test",
+			"call:sleep/node-test",
+			"call:sort/node-test",
+			"call:sort-by/node-test",
+			"call:string/node-test",
+			"call:substr/node-test",
+			"call:substring-after/node-test",
+			"call:substring-before/node-test",
+			"call:translate/node-test",
+			"call:upper-case/node-test",
+			"call:uuid/node-test"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:cond)": [
-			"call:cond/literal",
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:cond/literal"
+		],
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:cond/typed",
-			"call:cond/arity-5",
-			"call:cond/arity-5-typed",
-			"call:cond/node-test"
-		],
-		"case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
-			"call:contains/typed"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:decrypt-string)": [
-			"call:decrypt-string/literal",
 			"call:decrypt-string/typed",
-			"call:decrypt-string/node-test"
+			"call:encrypt-string/typed",
+			"call:format-date-for-calendar/arity-3-typed",
+			"call:join-chunked/typed",
+			"call:replace/typed",
+			"call:sort-by/arity-3-typed",
+			"call:substr/arity-3-typed",
+			"call:translate/typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:depend)": [
-			"call:depend/literal",
-			"call:depend/typed",
-			"call:depend/arity-2",
-			"call:depend/arity-2-typed",
-			"call:depend/node-test"
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:cond/arity-5"
 		],
-		"arm-unavailable:device-datetime-default>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:cond/arity-5-typed",
+			"call:id-compress/typed"
+		],
+		"arm-unavailable:device-datetime-default>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"call:device-datetime-default/literal",
 			"call:device-datetime-default/typed",
 			"call:device-datetime-default/arity-0",
@@ -55208,157 +55242,31 @@
 			"call:device-datetime-default/arity-2-typed",
 			"call:device-datetime-default/node-test"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:distance)": [
-			"call:distance/literal",
-			"call:distance/typed",
-			"call:distance/node-test"
+		"record-position:condition-expected>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:join-chunked/arity-4-typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:distinct-values)": [
-			"call:distinct-values/literal",
-			"call:distinct-values/typed",
-			"call:distinct-values/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:encrypt-string)": [
-			"call:encrypt-string/literal",
-			"call:encrypt-string/typed",
-			"call:encrypt-string/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:format-date-for-calendar)": [
-			"call:format-date-for-calendar/literal",
-			"call:format-date-for-calendar/typed",
-			"call:format-date-for-calendar/arity-3",
-			"call:format-date-for-calendar/arity-3-typed",
-			"call:format-date-for-calendar/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:id-compress)": [
-			"call:id-compress/literal",
-			"call:id-compress/typed",
-			"call:id-compress/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:index-of)": [
-			"call:index-of/literal",
-			"call:index-of/typed",
-			"call:index-of/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:is-point-inside-polygon)": [
-			"call:is-point-inside-polygon/literal",
-			"call:is-point-inside-polygon/typed",
-			"call:is-point-inside-polygon/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:join)": [
-			"call:join/literal",
-			"call:join/typed",
-			"call:join/arity-2",
-			"call:join/arity-2-typed",
-			"call:join/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:join-chunked)": [
-			"call:join-chunked/literal",
-			"call:join-chunked/typed",
-			"call:join-chunked/arity-4",
-			"call:join-chunked/arity-4-typed",
-			"call:join-chunked/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:json-property)": [
-			"call:json-property/literal",
-			"call:json-property/typed",
-			"call:json-property/node-test"
-		],
-		"expected-value>case-search/required-or-validation-test-outside-what-nova-types": [
-			"call:lower-case/node-test",
-			"call:normalize-space/node-test",
-			"call:selected-at/node-test",
-			"call:string/node-test",
-			"call:substr/node-test",
-			"call:substring-after/node-test",
-			"call:substring-before/node-test",
-			"call:translate/node-test",
-			"call:upper-case/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:position)": [
+		"arm-unavailable:call>expressions-and-data/a-form-expression-outside-what-nova-types(call:position)": [
 			"call:position/literal",
 			"call:position/typed",
 			"call:position/arity-1",
 			"call:position/arity-1-typed"
 		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:random)": [
-			"call:random/literal",
-			"call:random/typed",
-			"call:random/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:replace)": [
-			"call:replace/literal",
-			"call:replace/typed",
-			"call:replace/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:sleep)": [
-			"call:sleep/literal",
-			"call:sleep/typed",
-			"call:sleep/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:sort)": [
-			"call:sort/literal",
-			"call:sort/typed",
-			"call:sort/arity-2",
-			"call:sort/arity-2-typed",
-			"call:sort/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:sort-by)": [
-			"call:sort-by/literal",
-			"call:sort-by/typed",
-			"call:sort-by/arity-3",
-			"call:sort-by/arity-3-typed",
-			"call:sort-by/node-test"
-		],
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types ; case-data-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
-			"call:substr/arity-3-typed",
-			"call:translate/typed"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:sum)": [
-			"call:sum/literal",
-			"call:sum/typed",
-			"call:sum/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:uuid)": [
-			"call:uuid/literal",
-			"call:uuid/typed",
-			"call:uuid/arity-1",
-			"call:uuid/arity-1-typed",
-			"call:uuid/node-test"
-		],
-		"arm-unavailable:call>case-search/required-or-validation-test-outside-what-nova-types(call:weighted-checklist)": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
-			"call:weighted-checklist/typed",
-			"call:weighted-checklist/arity-4",
-			"call:weighted-checklist/arity-4-typed",
 			"call:weighted-checklist/node-test"
+		],
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:weighted-checklist/typed"
+		],
+		"case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types ; case-data-unavailable>expressions-and-data/a-form-expression-outside-what-nova-types": [
+			"call:weighted-checklist/arity-4-typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
 		],
-		"arm-unavailable:record-pattern-length>case-search/required-or-validation-test-outside-what-nova-types": [
-			"arm:matches-pattern/empty"
-		],
-		"record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types ; record-position:condition-expected>case-search/required-or-validation-test-outside-what-nova-types": [
+		"record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types ; record-position:condition-expected>expressions-and-data/a-form-expression-outside-what-nova-types": [
 			"arm:if/value",
 			"arm:switch/value"
-		],
-		"arm-unavailable:table-rows>case-search/required-or-validation-test-outside-what-nova-types(table-rows)": [
-			"collection:table-rows"
-		],
-		"arm-unavailable:count>case-search/required-or-validation-test-outside-what-nova-types(count)": [
-			"collection:count-table-rows"
-		],
-		"arm-unavailable:project>case-search/required-or-validation-test-outside-what-nova-types(project)": [
-			"collection:project-table-rows"
-		],
-		"arm-unavailable:places-unavailable>case-search/required-or-validation-test-outside-what-nova-types": [
-			"collection:locations",
-			"collection:count-locations",
-			"collection:project-locations"
-		],
-		"arm-unavailable:worker-groups>case-search/required-or-validation-test-outside-what-nova-types": [
-			"collection:worker-groups"
 		]
 	},
 	"case-list-searchable/search_input_hidden_value": {
@@ -55411,7 +55319,7 @@
 			"call:tan/typed",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:function-arity>case-search/default-value-outside-valueexpression": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -55891,7 +55799,7 @@
 			"call:weighted-checklist/arity-4",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"record-position:value-expected>case-search/default-value-outside-valueexpression ; arm-unavailable:weighted-checklist-without-factors>case-search/default-value-outside-valueexpression": [
+		"record-position:value-expected>case-search/default-value-outside-valueexpression ; arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/node-test"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
@@ -55994,7 +55902,7 @@
 			"call:tan/typed",
 			"call:upper-case/typed"
 		],
-		"arm-unavailable:function-arity>case-search/itemset-nodeset-filter-predicate-outside-predicate": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -56480,7 +56388,7 @@
 		]
 	},
 	"case-list-searchable/search_choice_rows": {
-		"incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/literal",
 			"call:abs/node-test",
 			"call:acos/literal",
@@ -56625,7 +56533,7 @@
 			"collection:count-table-rows",
 			"collection:count-locations"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/typed",
 			"call:acos/typed",
 			"call:asin/typed",
@@ -56659,7 +56567,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -56889,7 +56797,7 @@
 			"call:weighted-checklist/arity-3",
 			"call:weighted-checklist/arity-3-typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:atan2/typed",
 			"call:checklist/typed",
 			"call:checksum/typed",
@@ -56912,7 +56820,7 @@
 			"call:substring-after/typed",
 			"call:substring-before/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:checklist/arity-3-typed",
 			"call:decrypt-string/typed",
 			"call:encrypt-string/typed",
@@ -56923,10 +56831,10 @@
 			"call:substr/arity-3-typed",
 			"call:translate/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:cond/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:cond/arity-5-typed"
 		],
 		"ok:null": [
@@ -56935,15 +56843,15 @@
 			"call:index-of/literal",
 			"call:sleep/literal"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:depend/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:depend/arity-2-typed",
 			"call:index-of/typed",
 			"call:sleep/typed"
 		],
-		"arm-unavailable:device-datetime-default>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:device-datetime-default>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:device-datetime-default/literal",
 			"call:device-datetime-default/typed",
 			"call:device-datetime-default/arity-0",
@@ -56951,27 +56859,27 @@
 			"call:device-datetime-default/arity-2",
 			"call:device-datetime-default/arity-2-typed"
 		],
-		"arm-unavailable:device-datetime-default>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:device-datetime-default>expressions-and-data/a-form-expression-outside-what-nova-types ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:device-datetime-default/node-test"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:id-compress/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
 		],
-		"arm-unavailable:switch>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:switch>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"arm:switch/value"
 		],
 		"ok:{\"data\":{\"nodes\":\"case\",\"cardinality\":\"many\"},\"held\":{\"nodes\":\"string\"}}": [
@@ -56993,7 +56901,7 @@
 		]
 	},
 	"case-list-searchable/search_choice_label": {
-		"incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/literal",
 			"call:abs/node-test",
 			"call:acos/literal",
@@ -57138,7 +57046,7 @@
 			"collection:count-table-rows",
 			"collection:count-locations"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/typed",
 			"call:acos/typed",
 			"call:asin/typed",
@@ -57172,7 +57080,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -57402,7 +57310,7 @@
 			"call:weighted-checklist/arity-3",
 			"call:weighted-checklist/arity-3-typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:atan2/typed",
 			"call:checklist/typed",
 			"call:checksum/typed",
@@ -57425,7 +57333,7 @@
 			"call:substring-after/typed",
 			"call:substring-before/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:checklist/arity-3-typed",
 			"call:decrypt-string/typed",
 			"call:encrypt-string/typed",
@@ -57436,10 +57344,10 @@
 			"call:substr/arity-3-typed",
 			"call:translate/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:cond/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:cond/arity-5-typed"
 		],
 		"ok:null": [
@@ -57448,15 +57356,15 @@
 			"call:index-of/literal",
 			"call:sleep/literal"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:depend/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:depend/arity-2-typed",
 			"call:index-of/typed",
 			"call:sleep/typed"
 		],
-		"arm-unavailable:device-datetime-default>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:device-datetime-default>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:device-datetime-default/literal",
 			"call:device-datetime-default/typed",
 			"call:device-datetime-default/arity-0",
@@ -57464,27 +57372,27 @@
 			"call:device-datetime-default/arity-2",
 			"call:device-datetime-default/arity-2-typed"
 		],
-		"arm-unavailable:device-datetime-default>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:device-datetime-default>expressions-and-data/a-form-expression-outside-what-nova-types ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:device-datetime-default/node-test"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:id-compress/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
 		],
-		"arm-unavailable:switch>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:switch>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"arm:switch/value"
 		],
 		"ok:{\"data\":{\"nodes\":\"case\",\"cardinality\":\"many\"},\"held\":{\"nodes\":\"string\"}}": [
@@ -57506,7 +57414,7 @@
 		]
 	},
 	"case-list-searchable/search_choice_value": {
-		"incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/literal",
 			"call:abs/node-test",
 			"call:acos/literal",
@@ -57651,7 +57559,7 @@
 			"collection:count-table-rows",
 			"collection:count-locations"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/typed",
 			"call:acos/typed",
 			"call:asin/typed",
@@ -57685,7 +57593,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -57915,7 +57823,7 @@
 			"call:weighted-checklist/arity-3",
 			"call:weighted-checklist/arity-3-typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:atan2/typed",
 			"call:checklist/typed",
 			"call:checksum/typed",
@@ -57938,7 +57846,7 @@
 			"call:substring-after/typed",
 			"call:substring-before/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:checklist/arity-3-typed",
 			"call:decrypt-string/typed",
 			"call:encrypt-string/typed",
@@ -57949,10 +57857,10 @@
 			"call:substr/arity-3-typed",
 			"call:translate/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:cond/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:cond/arity-5-typed"
 		],
 		"ok:null": [
@@ -57961,15 +57869,15 @@
 			"call:index-of/literal",
 			"call:sleep/literal"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:depend/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:depend/arity-2-typed",
 			"call:index-of/typed",
 			"call:sleep/typed"
 		],
-		"arm-unavailable:device-datetime-default>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:device-datetime-default>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:device-datetime-default/literal",
 			"call:device-datetime-default/typed",
 			"call:device-datetime-default/arity-0",
@@ -57977,27 +57885,27 @@
 			"call:device-datetime-default/arity-2",
 			"call:device-datetime-default/arity-2-typed"
 		],
-		"arm-unavailable:device-datetime-default>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:device-datetime-default>expressions-and-data/a-form-expression-outside-what-nova-types ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:device-datetime-default/node-test"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:id-compress/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
 		],
-		"arm-unavailable:switch>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:switch>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"arm:switch/value"
 		],
 		"ok:{\"data\":{\"nodes\":\"case\",\"cardinality\":\"many\"},\"held\":{\"nodes\":\"string\"}}": [
@@ -58019,7 +57927,7 @@
 		]
 	},
 	"case-list-searchable/search_choice_sort": {
-		"incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/literal",
 			"call:abs/node-test",
 			"call:acos/literal",
@@ -58164,7 +58072,7 @@
 			"collection:count-table-rows",
 			"collection:count-locations"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/typed",
 			"call:acos/typed",
 			"call:asin/typed",
@@ -58198,7 +58106,7 @@
 			"call:upper-case/typed",
 			"call:uuid/arity-1-typed"
 		],
-		"arm-unavailable:function-arity>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -58428,7 +58336,7 @@
 			"call:weighted-checklist/arity-3",
 			"call:weighted-checklist/arity-3-typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:atan2/typed",
 			"call:checklist/typed",
 			"call:checksum/typed",
@@ -58451,7 +58359,7 @@
 			"call:substring-after/typed",
 			"call:substring-before/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:checklist/arity-3-typed",
 			"call:decrypt-string/typed",
 			"call:encrypt-string/typed",
@@ -58462,10 +58370,10 @@
 			"call:substr/arity-3-typed",
 			"call:translate/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:cond/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:cond/arity-5-typed"
 		],
 		"ok:null": [
@@ -58474,15 +58382,15 @@
 			"call:index-of/literal",
 			"call:sleep/literal"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:depend/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:depend/arity-2-typed",
 			"call:index-of/typed",
 			"call:sleep/typed"
 		],
-		"arm-unavailable:device-datetime-default>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:device-datetime-default>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:device-datetime-default/literal",
 			"call:device-datetime-default/typed",
 			"call:device-datetime-default/arity-0",
@@ -58490,27 +58398,27 @@
 			"call:device-datetime-default/arity-2",
 			"call:device-datetime-default/arity-2-typed"
 		],
-		"arm-unavailable:device-datetime-default>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:device-datetime-default>expressions-and-data/a-form-expression-outside-what-nova-types ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:device-datetime-default/node-test"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:id-compress/typed"
 		],
-		"row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:join-chunked/arity-4-typed",
 			"call:weighted-checklist/arity-4-typed"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; row-scope:case>case-search/itemset-nodeset-other-than-a-table-s-item-list ; incompatible-values:choice-path-required>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; row-scope:case>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant ; incompatible-values:choice-path-required>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/typed"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
 		],
-		"arm-unavailable:switch>case-search/itemset-nodeset-other-than-a-table-s-item-list": [
+		"arm-unavailable:switch>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"arm:switch/value"
 		],
 		"ok:{\"data\":{\"nodes\":\"case\",\"cardinality\":\"many\"},\"held\":{\"nodes\":\"string\"}}": [
@@ -58543,20 +58451,12 @@
 			"call:atan/typed",
 			"call:atan2/literal",
 			"call:atan2/typed",
-			"call:boolean-from-string/literal",
-			"call:boolean-from-string/typed",
 			"call:ceiling/literal",
 			"call:ceiling/typed",
-			"call:checklist/literal",
-			"call:checklist/typed",
-			"call:checklist/arity-3",
-			"call:checklist/arity-3-typed",
 			"call:checksum/literal",
 			"call:checksum/typed",
 			"call:closest-point-on-polygon/literal",
 			"call:closest-point-on-polygon/typed",
-			"call:contains/literal",
-			"call:contains/typed",
 			"call:cos/literal",
 			"call:cos/typed",
 			"call:count-selected/literal",
@@ -58573,8 +58473,6 @@
 			"call:distinct-values/typed",
 			"call:encrypt-string/literal",
 			"call:encrypt-string/typed",
-			"call:ends-with/literal",
-			"call:ends-with/typed",
 			"call:exp/literal",
 			"call:exp/typed",
 			"call:floor/literal",
@@ -58589,10 +58487,6 @@
 			"call:index-of/typed",
 			"call:int/literal",
 			"call:int/typed",
-			"call:is-point-inside-polygon/literal",
-			"call:is-point-inside-polygon/typed",
-			"call:is-selected/literal",
-			"call:is-selected/typed",
 			"call:join/literal",
 			"call:join/typed",
 			"call:join/arity-2",
@@ -58675,8 +58569,6 @@
 			"call:uuid/typed",
 			"call:uuid/arity-1",
 			"call:uuid/arity-1-typed",
-			"call:weighted-checklist/arity-4",
-			"call:weighted-checklist/arity-4-typed",
 			"collection:cases",
 			"collection:count-cases",
 			"collection:project-cases",
@@ -58688,7 +58580,7 @@
 			"collection:project-locations",
 			"collection:worker-groups"
 		],
-		"arm-unavailable:function-arity>search-row": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -58927,12 +58819,20 @@
 			"call:boolean/literal",
 			"call:boolean/typed",
 			"call:boolean/node-test",
+			"call:boolean-from-string/literal",
+			"call:boolean-from-string/typed",
 			"call:boolean-from-string/node-test",
 			"call:ceiling/node-test",
+			"call:checklist/literal",
+			"call:checklist/typed",
+			"call:checklist/arity-3",
+			"call:checklist/arity-3-typed",
 			"call:checklist/node-test",
 			"call:checksum/node-test",
 			"call:closest-point-on-polygon/node-test",
 			"call:cond/node-test",
+			"call:contains/literal",
+			"call:contains/typed",
 			"call:contains/node-test",
 			"call:cos/node-test",
 			"call:count-selected/node-test",
@@ -58941,6 +58841,8 @@
 			"call:distance/node-test",
 			"call:distinct-values/node-test",
 			"call:encrypt-string/node-test",
+			"call:ends-with/literal",
+			"call:ends-with/typed",
 			"call:ends-with/node-test",
 			"call:exp/node-test",
 			"call:floor/node-test",
@@ -58948,7 +58850,11 @@
 			"call:id-compress/node-test",
 			"call:index-of/node-test",
 			"call:int/node-test",
+			"call:is-point-inside-polygon/literal",
+			"call:is-point-inside-polygon/typed",
 			"call:is-point-inside-polygon/node-test",
+			"call:is-selected/literal",
+			"call:is-selected/typed",
 			"call:is-selected/node-test",
 			"call:join/node-test",
 			"call:join-chunked/node-test",
@@ -58982,7 +58888,10 @@
 			"call:translate/node-test",
 			"call:upper-case/node-test",
 			"call:uuid/node-test",
+			"call:weighted-checklist/arity-4",
+			"call:weighted-checklist/arity-4-typed",
 			"arm:matches-pattern",
+			"arm:matches-pattern/empty",
 			"arm:if/condition"
 		],
 		"record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row": [
@@ -59002,18 +58911,13 @@
 			"call:device-datetime-default/arity-2-typed",
 			"call:device-datetime-default/node-test"
 		],
-		"record-position:condition-expected>search-row ; arm-unavailable:weighted-checklist-without-factors>search-row": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
-			"call:weighted-checklist/typed"
-		],
-		"arm-unavailable:weighted-checklist-without-factors>search-row": [
+			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
-		],
-		"arm-unavailable:record-pattern-length>search-row": [
-			"arm:matches-pattern/empty"
 		],
 		"record-position:condition-expected>search-row ; record-position:condition-expected>search-row": [
 			"arm:if/value",
@@ -59063,7 +58967,7 @@
 			"call:tan/literal",
 			"call:tan/typed"
 		],
-		"arm-unavailable:function-arity>menus-and-case-lists/detail-filter-value-outside-predicate": [
+		"arm-unavailable:function-arity>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:abs/arity-0",
 			"call:abs/arity-0-typed",
 			"call:abs/arity-2",
@@ -59539,7 +59443,7 @@
 			"call:upper-case/typed",
 			"call:upper-case/node-test"
 		],
-		"arm-unavailable:weighted-checklist-without-factors>menus-and-case-lists/detail-filter-value-outside-predicate": [
+		"arm-unavailable:weighted-checklist-without-factors>expressions-and-data/an-expression-core-cannot-evaluate-as-its-author-meant": [
 			"call:weighted-checklist/literal",
 			"call:weighted-checklist/typed",
 			"call:weighted-checklist/node-test"

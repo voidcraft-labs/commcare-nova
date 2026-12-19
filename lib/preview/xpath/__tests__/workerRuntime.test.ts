@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { webAppsDevice } from "../../engine/__tests__/fixtures/previewDevices";
+import { workerFailureError } from "../../engine/dataRefusal";
 import { previewSessionValues } from "../../engine/identity";
 import {
 	caseDatabaseXPathInstance,
@@ -366,6 +367,64 @@ describe("XPath worker runtime", () => {
 			properties: {},
 		};
 	}
+
+	it("rechecks an earlier argument after a Search fallback reads a missing case property", async () => {
+		const runtime = ownedRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
+		const cases = caseDatabaseXPathInstance({
+			rows: [patient("first")],
+			indices: [],
+		});
+		const flag = "instance('casedb')/casedb/case/flag";
+		const read = `string(${flag})`;
+		for (const later of [read, `if(true(), ${read}, sleep(-1, 'unused'))`])
+			await expect(
+				runtime.request(
+					request({
+						profile: "search",
+						source: `coalesce(count(${flag}), ${later})`,
+						instances: {
+							secondary: [snapshotXPathWorkerInstance(cases)],
+							contextPath: "",
+						},
+					}),
+				),
+			).resolves.toMatchObject({ ok: true, value: 1 });
+	});
+
+	it("reports the Search limit through the worker without charging separate candidates together", async () => {
+		const runtime = ownedRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
+		const cases = caseDatabaseXPathInstance({
+			rows: [patient("first"), patient("second")],
+			indices: [],
+		});
+		const run = (depth: number) => {
+			let value = "count(instance('casedb')/casedb/case[random() >= 0])";
+			for (let i = 0; i < depth; i++) value = `coalesce('', ${value})`;
+			return runtime.request(
+				request({
+					profile: "search",
+					source: value,
+					instances: {
+						secondary: [snapshotXPathWorkerInstance(cases)],
+						contextPath: "",
+					},
+					observeVolatile: true,
+				}),
+			);
+		};
+		const allowed = await run(6);
+		expect(allowed).toMatchObject({ ok: true, value: 2 });
+		expect(allowed.observations).toHaveLength(128);
+		const stopped = await run(7);
+		if (stopped.ok) throw new Error("Expected the Search check to stop.");
+		expect(workerFailureError(stopped)).toMatchObject({
+			reason: { kind: "search-replay-limit" },
+		});
+	});
 
 	it("returns only newly read blanks beside an ambiguous warning's diagnostic", async () => {
 		const runtime = ownedRuntime({

@@ -63,8 +63,9 @@ only when the exact text names those choices. Other calculations keep their
 operands.
 
 A field, choice, worker property, text unit, lookup table or column is saved by
-identity. Case reads retain their case type and property; selected-record reads
-and query-row reads stay distinct. `referenceBindings.ts` also binds prose
+identity. A typed case read retains its case type and property. An unqualified
+restored-case read across types keeps the exact property name. Selected-record
+reads and query-row reads stay distinct. `referenceBindings.ts` also binds prose
 insertions directly to the separate prose-reference union. No expression parser
 is used to manufacture prose parts.
 
@@ -86,6 +87,13 @@ a query row's ID and index, even in a form that saves no cases. The
 selection check follows the identity of each possible answer, or the
 generated bind's held type for a child without an authored identity.
 The device layout is built on demand.
+
+A form can count the immediate children of restored cases. Bind the final
+`*` in `count(instance('casedb')/casedb/case[@case_id = 'selected']/*)` and
+the row step in `case[count(*) > 5]` as `choice-row-node` with
+`detail: "children"`. Count consumes the selected nodes together. Each case
+contributes its loaded properties and system children, including index and
+attachment. Attributes stay separate. A bare child set has no scalar identity.
 
 `FormParseScope.reading` (`FormReadingHooks`) is present only while reading an
 app made in CommCare HQ. Without the hook the parser is as described here. With

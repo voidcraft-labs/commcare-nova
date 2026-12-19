@@ -31,6 +31,7 @@ import {
 	type RecordQueryContext,
 	recordQueryContext,
 	type SearchInputDecl,
+	searchInputsInScope,
 } from "@/lib/domain/expression/context";
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
@@ -397,7 +398,7 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 						);
 					return { uuid: field.uuid, path, kind: field.kind };
 				});
-		this.inputs =
+		const inputs =
 			options.inputs ??
 			(formUuid
 				? formExpressionFacts(doc, formUuid)?.searchInputs
@@ -405,6 +406,10 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 			(module?.caseListConfig?.searchInputs
 				? menuInputs(module.caseListConfig.searchInputs)
 				: []);
+		this.inputs =
+			moduleUuid && !formUuid && module?.caseListConfig
+				? searchInputsInScope(doc, moduleUuid, inputs)
+				: inputs;
 		this.tables = options.tables ?? [];
 		const lookupTables = new Map(
 			this.tables.map((table) => [table.id, lookupReadTypes(table)]),

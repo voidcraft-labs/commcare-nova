@@ -1713,16 +1713,31 @@ describe("an advanced form's loads and open actions", () => {
 			expect(codesOf(named)).toEqual([]);
 			expect(nameAssignment(named.doc)).toEqual(householdName);
 			expect(named.doc).toEqual((await preloadOf("name")).doc);
-			const UNNAMED =
-				"expressions-and-data/a-form-expression-outside-what-nova-types";
-			for (const property of ["name\n", "status\n", "owner_id\n"]) {
-				const reading = await preloadOf(property);
-				expect(codesOf(reading), property).toContain(UNNAMED);
-				expect(codesOf(reading), property).not.toContain(
-					`${F}/update-key-failing-hq-s-grammar-or-in-case-reserved-words-json`,
-				);
+			for (const property of ["name", "status", "owner_id"]) {
+				const reading = await preloadOf(`${property}\n`);
+				expect(codesOf(reading), property).toEqual([]);
 				expect(reading.outcome.defects, property).toEqual([]);
+				expect(nameDefault(reading.doc)).toMatchObject({
+					kind: "project",
+					of: {
+						where: [
+							{
+								right: {
+									term: {
+										kind: "form-case",
+										caseType: "household",
+										property: "case_id",
+									},
+								},
+							},
+						],
+					},
+					value: { kind: "restored-property", name: property },
+				});
 			}
+			expect(codesOf(await preloadOf("index\n"))).toContain(
+				`${F}/a-source-only-record-load-with-no-equivalent-editable-initial-value`,
+			);
 		});
 
 		it.each([

@@ -715,9 +715,8 @@ def text_with_literal_prefix_greater_than_text(authoring, app_id):
 
 
 def finished_after_a_time_finer_than_a_millisecond(authoring, app_id):
-    """A calculation comparing ``finished_at`` with a time written to a ten-thousandth of a second, which Core
-    compares as it compares any date and time (``XPathCmpExpr``, ``FunctionUtils.toNumeric``) and Nova's checker
-    keeps to the millisecond."""
+    """A bare ordering of ``finished_at`` against a quoted timestamp. Core reads the text as NaN through
+    ``FunctionUtils.toNumeric``. Nova must preserve every digit and the bare operator."""
     _language(authoring, app_id, "if(/data/finished_at > '2020-01-01T10:00:00.1234', 'later', 'not later')",
               "finished-after-a-time-finer-than-a-millisecond")
 
@@ -763,6 +762,22 @@ def parent_after_a_named_step(authoring, app_id):
 def variable_in_a_calculation(authoring, app_id):
     """A calculation of ``$kind``, a variable no form context defines."""
     _language(authoring, app_id, "$kind", "variable-in-a-calculation")
+
+
+def a_property_without_a_case_type(authoring, app_id):
+    """The choice of record type is entirely up to the current restore."""
+    _language(
+        authoring, app_id, "count(instance('casedb')/casedb/case[travel_zone = 'north'])",
+        "a-property-without-a-case-type", declare=(("casedb", "jr://instance/casedb"),),
+    )
+
+
+def relationship_container_as_a_property(authoring, app_id):
+    """The case's whole collection of links is not a scalar case property."""
+    _language(
+        authoring, app_id, "count(instance('casedb')/casedb/case[index = 'north'])",
+        "relationship-container-as-a-property", declare=(("casedb", "jr://instance/casedb"),),
+    )
 
 
 def time_ordered_comparison(authoring, app_id):

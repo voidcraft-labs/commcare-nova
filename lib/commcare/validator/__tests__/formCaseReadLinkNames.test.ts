@@ -1484,6 +1484,38 @@ describe("a saved case ID beside another connection", () => {
 		expect(memberForm(doc).relevant).toBe(printed("home"));
 	});
 
+	it("uses the checked household when parent is a clinic ID labelled as a household", () => {
+		const linked = members([
+			[
+				{ identifier: "parent", removes: "lookup" },
+				{ identifier: "home" },
+				{ identifier: "site", targetType: "clinic" },
+			],
+		]);
+		const doc = editDoc(linked, (draft) => {
+			delete draft.modules[MEMBERS].parentCaseModuleUuid;
+			const links = draft.forms[HOUSEHOLD_VISIT].caseOperations?.[1].links;
+			if (!links) throw new Error("Missing the member's links.");
+			const [parent, home, site] = links;
+			parent.nativeIndex = { lookupType: "clinic" };
+			for (const link of [parent, site])
+				link.target = { kind: "expression", expr: term(literal("clinic-1")) };
+			home.target = { kind: "expression", expr: term(literal("house-1")) };
+		});
+		expect(codes(doc)).toEqual([]);
+		// Site protects the lookup from a miss but requires a clinic.
+		// The note must read the real household through home.
+		expect(memberForm(doc).relevant).toBe(printed("home"));
+		expect(ancestorWalk(doc, "member", "clinic")).toMatchObject({
+			kind: "one",
+			identifier: "site",
+		});
+		expect(ancestorWalk(doc, "member", "household")).toMatchObject({
+			kind: "one",
+			identifier: "home",
+		});
+	});
+
 	it.each([
 		{ initial: "home", selection: undefined, expected: undefined },
 		{
@@ -1620,6 +1652,16 @@ describe("a saved case ID beside another connection", () => {
 			});
 		});
 		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+		// When home also looks for a pet, both links select the same ID
+		// and the earlier update makes it a household before the write.
+		const aligned = editDoc(doc, (draft) => {
+			const update = draft.forms[HOUSEHOLD_VISIT].caseOperations?.[3];
+			const home = update?.links?.find((link) => link.identifier === "home");
+			if (!home) throw new Error("Missing the member's home link.");
+			home.nativeIndex = { lookupType: "pet" };
+		});
+		expect(codes(aligned)).toEqual([]);
+		expect(memberForm(aligned).relevant).toBe(printed("home"));
 	});
 
 	it.each([

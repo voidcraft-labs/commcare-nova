@@ -102,6 +102,355 @@ function context(
 	};
 }
 
+test("filters and displays the current case's child count before and after an unsynced change", async ({
+	db,
+}) => {
+	const visit = (id: string) =>
+		makeCaseRow({
+			app_id: APP,
+			project_id: PROJECT,
+			case_type: "visit",
+			case_id: id,
+			owner_id: "owner",
+		});
+	await db
+		.insertInto("cases")
+		.values([
+			visit("missing"),
+			{ ...visit("no-owner"), owner_id: null },
+			{ ...visit("blank"), properties: JSON.stringify({ phone: "" }) },
+			{
+				...visit("several"),
+				external_id: "ext",
+				location_id: "loc",
+				properties: JSON.stringify({ userid: "owner", tags: ["a", "b"] }),
+				saved_case_properties: JSON.stringify({ status: "ready" }),
+			},
+		])
+		.execute();
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: "actor",
+		ownerId: "owner",
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	const children = count(term({ kind: "choice-row-node", detail: "children" }));
+	const displayed = {
+		uuid: testUuid("children"),
+		expression: children,
+		deviceText: true as const,
+	};
+	const phone = term(prop("visit", "phone"));
+	const length: Expression = {
+		kind: "call",
+		fn: "string-length",
+		args: [ifExpr(eq(term(literal(1)), literal(1)), phone, term(literal(2)))],
+	};
+	const lengthColumn = {
+		uuid: testUuid("missing-phone-length"),
+		expression: length,
+		deviceText: true as const,
+	};
+	const lengthGuard = {
+		uuid: testUuid("empty-phone"),
+		expression: ifExpr(
+			eq(length, literal(0)),
+			term(literal("empty")),
+			term(literal("set")),
+		),
+		deviceText: true as const,
+	};
+	const forced = {
+		uuid: testUuid("after-phone"),
+		expression: concat(
+			{ kind: "call", fn: "string", args: [phone] },
+			term(literal(":")),
+			children,
+		),
+		deviceText: true as const,
+	};
+	const text = (value: Expression): Expression => ({
+		kind: "call",
+		fn: "string",
+		args: [value],
+	});
+	const known = term(literal("known"));
+	const slash = term(literal("/"));
+	const skipped = {
+		uuid: testUuid("skipped-phone"),
+		expression: concat(
+			coalesce(known, phone),
+			slash,
+			switchExpr(known, [switchCase(literal("other"), text(phone))], known),
+			slash,
+			{
+				kind: "call",
+				fn: "cond",
+				args: [eq(known, literal("other")), text(phone), known],
+			},
+			slash,
+			children,
+		),
+		deviceText: true as const,
+	};
+	// A scalar in a fallback is evaluated even when the first
+	// argument wins. A bare path above stays lazy.
+	const eager = {
+		uuid: testUuid("eager-phone"),
+		expression: concat(coalesce(known, text(phone)), slash, children),
+		deviceText: true as const,
+	};
+	const nested = {
+		uuid: testUuid("nested-phone"),
+		expression: concat(
+			coalesce(known, coalesce(phone, known)),
+			slash,
+			children,
+		),
+		deviceText: true as const,
+	};
+	const delayed = {
+		uuid: testUuid("delayed-phone"),
+		expression: concat(ifExpr(eq(known, known), phone, known), slash, children),
+		deviceText: true as const,
+	};
+	const scalarChoice = {
+		uuid: testUuid("scalar-phone"),
+		expression: concat(
+			text(
+				ifExpr(
+					eq(prop("visit", "case_name"), literal("Ada")),
+					text(phone),
+					phone,
+				),
+			),
+			slash,
+			children,
+		),
+		deviceText: true as const,
+	};
+	const expanded = {
+		uuid: testUuid("expanded-phone"),
+		expression: concat(
+			{ kind: "call", fn: "join", args: [slash, phone] },
+			slash,
+			children,
+		),
+		deviceText: true as const,
+	};
+	const visitType: CaseType = {
+		name: "visit",
+		properties: [
+			{ name: "phone", label: proseText("Phone"), data_type: "text" },
+		],
+	};
+	const query = {
+		appId: APP,
+		caseType: "visit",
+		caseTypeSchemas: new Map([[visitType.name, visitType]]),
+		reading: CASEDB_READING,
+		calculated: [
+			displayed,
+			forced,
+			skipped,
+			eager,
+			nested,
+			delayed,
+			scalarChoice,
+			expanded,
+			lengthColumn,
+			lengthGuard,
+		],
+	};
+	const snapshot = await store.query(query);
+	expect(
+		snapshot.find((row) => row.case_id === "missing")?.calculated,
+	).toMatchObject({
+		[lengthColumn.uuid]: "0",
+		[lengthGuard.uuid]: "empty",
+	});
+	const values = (rows: typeof snapshot) =>
+		Object.fromEntries(
+			rows.map((row) => [row.case_id, row.calculated[displayed.uuid]]),
+		);
+	expect(values(snapshot)).toEqual({
+		missing: "6",
+		"no-owner": "5",
+		blank: "7",
+		several: "10",
+	});
+	expect(
+		Object.fromEntries(
+			snapshot.map((row) => [row.case_id, row.calculated[forced.uuid]]),
+		),
+	).toEqual({ missing: ":7", "no-owner": ":6", blank: ":7", several: ":11" });
+	expect(
+		snapshot.find((row) => row.case_id === "missing")?.calculated,
+	).toMatchObject({
+		[skipped.uuid]: "known/known/known/6",
+		[eager.uuid]: "known/7",
+		[nested.uuid]: "known/7",
+		[delayed.uuid]: "/6",
+		[scalarChoice.uuid]: "/7",
+		[expanded.uuid]: "/6",
+	});
+	// The second conjunct sees the empty child created by the first.
+	const predicate = and(eq(phone, literal("")), gt(children, literal(6)));
+	expect(values(await store.query({ ...query, predicate }))).toEqual({
+		missing: "6",
+		blank: "7",
+		several: "10",
+	});
+	const patch = await store.readCaseDatabasePatch({
+		appId: APP,
+		caseIds: ["missing"],
+	});
+	const rows = await store.query({
+		...query,
+		restoreScope: { ownerIds: ["owner"] },
+		deviceCasePatch: {
+			...patch,
+			rows: patch.rows.map((row) => ({
+				...row,
+				external_id: "",
+				location_id: "",
+				deviceEmptyLocationId: true as const,
+				deviceEmptyExternalId: true as const,
+			})),
+		},
+		predicate: gt(children, literal(7)),
+		datumNodeTest: gt(children, literal(7)),
+	});
+	expect(values(rows)).toEqual({ missing: "8", several: "10" });
+});
+
+test("alternating reads and counts share the row without accumulating skipped branches or copying every prefix", async ({
+	db,
+}) => {
+	const keys = Array.from({ length: 24 }, (_, i) => `answer_${i}`);
+	const visit: CaseType = {
+		name: "visit",
+		properties: keys.map((name) => ({
+			name,
+			label: proseText(name),
+			data_type: "text",
+		})),
+	};
+	await db
+		.insertInto("cases")
+		.values(
+			["left", "right"].map((case_name) =>
+				makeCaseRow({
+					app_id: APP,
+					project_id: PROJECT,
+					case_id: case_name,
+					case_name,
+					case_type: visit.name,
+					properties: JSON.stringify({ [keys[0]]: "" }),
+				}),
+			),
+		)
+		.execute();
+	const ctx = {
+		...context(db, "UTC"),
+		caseTypeSchemas: new Map([[visit.name, visit]]),
+	};
+	const forced = (name: string): Expression => ({
+		kind: "call",
+		fn: "string",
+		args: [term(prop(visit.name, name))],
+	});
+	const size = () =>
+		count(term({ kind: "choice-row-node", detail: "children" }));
+	const branch = ifExpr(
+		eq(prop(visit.name, "case_name"), literal("left")),
+		concat(forced(keys[0]), size()),
+		concat(forced(keys[1]), size()),
+	);
+	const query = (width: number) => {
+		const series = concat(
+			size(),
+			...keys.slice(0, width).flatMap((name) => [forced(name), size()]),
+		);
+		return db
+			.selectFrom("cases as c")
+			.select([
+				"c.case_id",
+				compileExpression(series, ctx).as("counts"),
+				compileExpression(branch, ctx).as("chosen"),
+			])
+			.orderBy("c.case_id");
+	};
+	const payload = (width: number) => {
+		const compiled = query(width).compile();
+		return compiled.sql.length + JSON.stringify(compiled.parameters).length;
+	};
+	expect(payload(24)).toBeLessThan(payload(8) * 4);
+	const full = query(24);
+	// A key can enter and leave the list once. The old growing arrays
+	// repeated the first name at every subsequent count.
+	const prefixes = full.compile().parameters.filter(Array.isArray);
+	expect(
+		prefixes.flat().filter((key) => key === keys[0]).length,
+	).toBeLessThanOrEqual(4);
+	const counts = `7${keys.map((_, i) => 7 + i).join("")}`;
+	expect(await full.execute()).toEqual([
+		{ case_id: "left", counts, chosen: "7" },
+		{ case_id: "right", counts, chosen: "8" },
+	]);
+});
+
+test("a saved ID lookup keeps the type guard in either predicate order", async ({
+	db,
+}) => {
+	await db
+		.insertInto("cases")
+		.values(
+			makeCaseRow({
+				app_id: APP,
+				project_id: PROJECT,
+				case_id: CHILD,
+				case_type: "visit",
+			}),
+		)
+		.execute();
+	const read = (id: string, type: string, separate: boolean) => {
+		const key = eq(literal(id), prop(type, "case_id"));
+		const guard = eq(
+			{ kind: "case-row-type" },
+			{ kind: "case-type", caseType: type },
+		);
+		return compileExpression(
+			{
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: separate ? [key, guard] : [and(guard, key)],
+				},
+				value: { kind: "restored-property", name: "case_id", attribute: true },
+			},
+			context(db, "UTC"),
+		);
+	};
+	expect(
+		await db
+			.selectNoFrom([
+				read(CHILD, "visit", true).as("separate"),
+				read(CHILD, "visit", false).as("combined"),
+				read(CHILD, "household", true).as("wrong_type"),
+				read(PARENT, "visit", false).as("missing"),
+			])
+			.executeTakeFirstOrThrow(),
+	).toEqual({
+		separate: CHILD,
+		combined: CHILD,
+		wrong_type: null,
+		missing: null,
+	});
+});
+
 test("indexes and restores a legacy case with no status as open", async ({
 	db,
 }) => {
@@ -1747,13 +2096,39 @@ test("a mixed column keeps printable non-finite numbers but never orders NaN in 
 	const pending = term(literal("pending"));
 	const choose = (value: Expression) =>
 		ifExpr(eq(num(1), num(1)), value, pending);
-	const examples: [Expression, string][] = [
+	const examples: [Expression, string, number?][] = [
 		[choose(gt(nan, num(-1))), "false"],
 		[choose(gte(nan, nan)), "false"],
 		[ifExpr(gt(nan, num(-1)), num(1), pending), "pending"],
 		[choose(gt(divide(1), num(1))), "true"],
 		[choose(gt(num(-1), divide(-1))), "true"],
 		[choose(nan), "NaN"],
+		[arith("+", choose(num(2)), num(1)), "3", 3],
+		[{ kind: "call", fn: "string-length", args: [choose(num(12))] }, "2", 2],
+		[
+			{
+				kind: "call",
+				fn: "string-length",
+				args: [ifExpr(eq(num(1), num(2)), num(12), pending)],
+			},
+			"7",
+			7,
+		],
+		[{ kind: "call", fn: "abs", args: [choose(num(-2))] }, "2", 2],
+		[
+			arith("+", ifExpr(eq(num(1), num(2)), num(2), pending), num(1)),
+			"NaN",
+			Number.NaN,
+		],
+		[
+			arith(
+				"*",
+				ifExpr(eq(num(1), num(2)), num(2), term(literal("02"))),
+				num(4),
+			),
+			"8",
+			8,
+		],
 		[choose(divide(1)), "Infinity"],
 		[choose(divide(-1)), "-Infinity"],
 		[coalesce(nan, pending), "pending"],
@@ -1772,8 +2147,11 @@ test("a mixed column keeps printable non-finite numbers but never orders NaN in 
 			]),
 		)
 		.executeTakeFirstOrThrow();
-	for (const [index, [expression, expected]] of examples.entries()) {
-		expect(row[`shown_${index}`], JSON.stringify(expression)).toBe(expected);
+	for (const [index, [expression, expected, numeric]] of examples.entries()) {
+		// An arithmetic result is numeric even when its operands vary by row.
+		expect(row[`shown_${index}`], JSON.stringify(expression)).toBe(
+			numeric ?? expected,
+		);
 		expect(row[`ordered_${index}`], JSON.stringify(expression)).toBe(expected);
 	}
 });

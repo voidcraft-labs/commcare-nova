@@ -42,9 +42,9 @@ reference in wording or an independent value in a current translation. HQ
 reads a Search condition's property names on the server. The worker name
 check applies to the values the device supplies to that condition and to a
 case list filter the device also evaluates.
-A catalog entry alone makes no platform claim. React drops the exact key
-`__proto__` from case snapshots, so the catalog and all worker reads exclude
-it, including a child of an untyped restored case. A Search requirement
+A catalog entry alone makes no platform claim. A case property named
+`__proto__` is an own property. The action boundary encodes that key
+for React Flight and restores it in Preview. A Search requirement
 checks the relative path and period rules first. A query's device values go
 through the same checks whether a pattern chooses the query or filters a row.
 
@@ -196,10 +196,14 @@ A form's `case-index` term retains the case type that owns the link. Its
 `caseIdOf` is the unique declared destination of that index on the device
 case row. A missing or ambiguous link supplies no type to another query.
 The same rule applies when a repeat's row ID comes from an index projection.
-An existing ID equality can instead bind the row to the proven owner of
-the projected index. Its properties keep their reference identities. Only
-an unchanged equality supplies that prior binding when editing. New ID
-operands follow the declared destination.
+An existing ID equality can explicitly bind the row to the proven owner of
+the projected index. An unqualified ID keeps its row untyped and its
+properties keep their saved identities. Only an unchanged equality supplies
+that prior binding when editing. New ID operands follow the declared
+destination. A form can also read the optional restored attributes
+`@external_id`, `@category` and `@state` in a `casedb` predicate or projection.
+These use `restored-property` with `attribute: true` on both typed and
+untyped rows. A Search result need not provide the same attributes.
 In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
 evaluated (`XPathSleepFunc.evalBody`). A calculated sort runs on the device,
 including on Search results. A list filter can also use `sleep()` unless
@@ -402,7 +406,9 @@ an author. Whether an ordering is Core's is worked out from its operands'
 types wherever it is checked, printed or read, never stored, so retyping an
 operand changes it in the same batch on every editor. A reading of CommCare
 HQ's source sets `heldCoreOrdering` on a form ordering where an author's
-same text would use a typed comparison. It counts only
+same text would use a typed comparison. An ordering that can receive a
+clock still stops, even through a branch of a retained comparison. Core
+reads wall-clock text as NaN. The flag counts only
 while Core's ordering still applies to the operands' types, and a record
 slot refuses it (`held-core-ordering`). The form rule
 set then refuses only, one finding per comparison: a time ordered before or
@@ -418,12 +424,36 @@ date/datetime pair authored in Nova is `incompatible-values` reason `date-dateti
 relationship resolution, assignment representation rules, and slot-specific
 availability.
 
-A Search requirement or check may count the answer nodes of a field in
-scope (`ruleSets.ts::countedSearchAnswer`). The field is a typed input
-reference. Core casts the whole check to Boolean, so a count needs a
-comparison or another operator that consumes it. Logical operators with
-multiple operands, `not` and the test of `if` convert a numeric count to
-boolean. A one-clause group prints its child alone and performs no conversion.
+A Search requirement, check or device branch of a Search filter may read
+a named answer by input UUID, or all answer nodes with `search-field-nodes`.
+The current query supplies both its ordinary instance and the legacy alias.
+An earlier inline query with a distinct name supplies its answers only when
+it ran on every route. Bind it by module UUID. Preserve an unavailable
+source in a statically skipped branch by its typed standalone or inline name.
+The checker follows Core's lazy boolean and conditional operators and blocks
+any edit that could reach it. An answer entered by a worker can change and
+cannot prove that a branch is permanently disabled.
+
+For a Search filter or advanced field, distinguish a device expression from
+the clauses it supplies to HQ. The device constructs every branch of an
+HQ `and`, `or` or row-dependent choice before HQ tests any rows. A known
+true comparison in an `or` cannot make the next clause's answer available
+on Android. Only a branch removed before emission, a choice the device
+makes between clauses or a short-circuit within one device XPath can
+avoid the read. Use the emitted filter's CSQL positions for that decision.
+
+Android drops a named Search's answers when it keeps its results. Use
+`androidNeedsEarlierSearchAnswers` both at the gate and when detecting
+what a document can run. Choices, requirements, device query clauses
+and checks on fields that can start with an answer need Web Apps for
+a read from an earlier Search. Android ignores a check on a field that
+always starts blank, even after the worker types an answer.
+
+Core casts the whole Search check to Boolean, so a count or a joined
+answer needs a comparison or another operator that consumes it. Logical
+operators with multiple operands, `not` and the test of `if` convert scalar
+operands to boolean. Arithmetic converts its operands to numbers.
+A one-clause group prints its child alone and performs no conversion.
 When removing the other operand in the builder, keep a surviving answer
 count boolean with `> 0`. In a restored-case or property filter a bare
 count is valid and selects a position. Each filter on the case, its
@@ -438,9 +468,9 @@ supplies a position. In `coalesce`, a later argument can supply the result
 only if all earlier arguments can be blank. Core keeps scalar booleans
 including false and finite counts including zero, even inside an `if`
 or `switch`. The function table marks calls that always return a finite
-number. Conversions such as `int` can return NaN, which Core skips. Keep
-the same rules for which calls a Search field can use. Its record rules
-exclude `cond`.
+number. Conversions such as `int` can return NaN, which Core skips.
+Check the arguments of `cond` in alternating condition and value positions,
+ending with the fallback value.
 
 HQ interpolates the dots in a Search requirement before it can supply
 a case. A property filter there can select by position, but cannot use
@@ -457,11 +487,14 @@ HQ's `cond` in a column uses the corresponding conditional tree.
 When these results disagree on type, `branchResult` reports a text column
 with `mixedColumnOutput` and leaves each arm intact. The same expression in
 a device list filter keeps the chosen scalar's native class for the test.
-Guards, arithmetic, comparison operands, independent order calculations
-and typed case writes keep their own rules. A null arm stays neutral.
+An arithmetic operation in a column converts the selected scalar to a
+number. `string-length` counts the UTF-16 units of its text. These conversions
+also apply within a test. A direct comparison, a whole-number quotient, an
+independent order calculation and a typed case write keep their own rules.
+A null arm stays neutral.
 `resultPathIndex` follows only the paths to returned values so that the
 checker distinguishes assignments from their operands. The reader uses
-`columnOutputPathIndex` to follow printed arguments too, keeping a
+`columnOutputPathIndex` to follow converted arguments too, keeping a
 displayed choice from typing one property by another.
 `outputSlotConstraint` gives the editor the same boundary for narrowing
 choices by their siblings.
@@ -492,8 +525,11 @@ position that needs one value (`many-values`, reason `repeat` or
 `selected-cases`). Positions that take a node-set (`expressionFunctions.ts`'
 `manyArguments`, a node-set profile or expectation) admit it; pass-through
 positions (`if` branches, `coalesce`'s last, `switch` results) carry the mark
-to their consumer. A date-and-time literal finer than a millisecond is
-`datetime-literal-precision` in every profile; a `format-date` pattern that is
+to their consumer. Nova's form comparisons of moments enforce millisecond
+precision (`datetime-literal-precision`). A bare form comparison brought in
+from HQ keeps the whole timestamp as quoted text, including any longer
+fraction. Core reads that text as NaN in an ordering and preserves its
+spelling in a text equality. A `format-date` pattern that is
 not one fixed CommCare pattern is `format-date-pattern-not-fixed` where the
 profile targets the case store. `here()` is admitted where its cell holds
 (`vocabulary/cells.ts::hereCell`): where Core installs the handler, a case
@@ -513,8 +549,10 @@ An incoming bare comparison can have the same two operands as a Nova
 comparison of moments and give a different answer. The comparison itself
 keeps `heldCoreComparison` where `instantOperand.ts::readingHoldsCoreComparison`
 recognizes that distinction, including a record's date against a date and
-time. A device orders a Date by its whole day and date-and-time text as
-NaN. Equality compares two Dates by ISO day and two strings by exact text.
+time, a form's day against timestamp text and an ordering where a branch
+can supply either a day or a number. A device orders a Date by its whole
+day and date-and-time text as NaN. Equality compares two Dates by ISO
+day and two strings by exact text.
 The checker still checks both operands and their slot. It refuses the flag
 outside these comparisons. An edit around the test keeps the flag, and a
 new comparison uses Nova's rules.
@@ -842,6 +880,8 @@ device alone evaluates it: the admission cell
 `vocabulary/cells.ts::patternCell`, held in form logic and, among record
 rules, at a Search prompt's `required.when` and `validation.rule` and in
 device positions of `case_search_filter` and `search_input_predicate`.
+An empty Java pattern finds a match even on an empty answer. Keep it
+and longer expressions intact in device rules.
 When a pattern chooses the Search clause or value, check all device values
 for untyped reads like `case[1]/village` against each worker's XPath name
 alphabet. The case at that position has no declared type to supply a
@@ -859,6 +899,21 @@ Python or Postgres.
 
 ## Record rules worth knowing
 
+The row wildcard in `count(*)` is the existing `choice-row-node` with
+`detail: "children"`. A form query over restored cases can count a row's
+children in a predicate or count the children projected from all matching
+rows. The checker validates the whole query before counting its results.
+An ordinary case list can count it in its filter,
+columns, sort and mappings. This gives no scalar meaning to a wildcard.
+A Search result can have different children from the restored record.
+An ordered comparison of a date and time with a number in a suite case
+expression uses `heldCoreComparison` to keep Core's day comparison.
+
+- A case change's target or link can select one restored ID with an
+  optional type check. `restoredCaseKey` recognizes a single ID test and
+  a fixed type in the same predicate or separate predicates, preserving
+  both operands and their order. A name or other property can match
+  several cases. It never identifies a single restored record on its own.
 - When a calculation reads a submitted case change, derive the answer from
   its placement. A worker name or fixed text property can read the original
   answer directly. If another change creates a trimmed answer for the same
@@ -898,7 +953,7 @@ Python or Postgres.
   since Core reads text as true wherever it is not empty, a stored `0`
   included. The Postgres compiler decides such a read's truth from its bound
   answer and what CommCare holds it as (`compilePredicate.ts::compileBareRead`).
-- Two comparisons of types `typesCompatible` keeps apart are admitted under
+- Two comparisons of types `typesCompatible` keeps apart can be authored under
   `=`, `!=` and `in`, because every runtime answers them as their author means
   (`ruleSets.ts::coercedEquality`, over `XPathEqExpr.testEquality`): a whole
   number against a text literal spelling a whole number as CommCare writes one
@@ -911,9 +966,20 @@ Python or Postgres.
   `compilePredicate.ts::compileEquality`, held to Core by
   `proof/native/core/NumericCoercionRuntimeTest.java` over one checked-in
   control.
+- In a Save to Case expression read from HQ, a number tested against Text,
+  choices or a date also keeps Core's own equality or ordering
+  (`submissionKeepsCoreComparison`). The original operator carries
+  `heldCoreComparison` wherever ordinary record equality would refuse it.
+  For example, a Whole Number answer of 1 matches both `'1'` and `'01'`.
+  A Text answer of 01 matches the number but differs from the text `'1'`.
+  Multiple choices form a single space-separated string, so 01 alone equals
+  the number 1 and 01 2 does not. A Date contributes its local day number.
+  Folding to a switch, membership or range would lose those individual
+  comparisons. Time-of-day and blank orderings stay refused.
 - Strings are excluded from `ORDERED_TYPES`: locale-dependent string ordering is
   rarely meaningful for a case-list filter, so `gt`/`lt` refuse text, except in
-  a worker search slot (`ruleSets.ts::ordersSearchText`) and in a condition
+  the imported comparisons above, a worker search slot
+  (`ruleSets.ts::ordersSearchText`) and in a condition
   CommCare HQ's search orders by its index (`searchIndexedComparison.ts`). An
   operand of an ordering every value of which is `null` (the literal, or a
   `coalesce` of it) is `ordered-values` reason `blank`: a device reads it
@@ -1014,7 +1080,10 @@ multi-clause lists stay as written, because a multi-clause `and` holding
 `match-all` is a meaningful editing state. Emission-time simplification
 (`simplify.ts::simplifyForEmission`) drops every boolean identity at every
 depth, recursing through every nested condition position (`count.where`,
-`if.cond`, every `where`). Never call it from the construction or doc layer.
+`if.cond`, every `where`). Search has one exception. When the device
+chooses between clauses, keep its `if` test intact. It may short-circuit
+before a read whose source is unavailable. Simplify HQ's logical clauses
+and both branches as usual. Never call it from the construction or doc layer.
 
 `effectiveFilterForEmission` simplifies a `caseListConfig.filter` and folds an
 all-true result to `undefined`; it is the single home of "match-all means no
