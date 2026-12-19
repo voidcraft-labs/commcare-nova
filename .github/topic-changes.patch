@@ -93,7 +93,7 @@ index a4095ee9c..ebd3c4ac0 100644
  			"1500-03-10T07:00:00Z",
  			"UTC",
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index b38a6dffc..a83e12328 100644
+index b38a6dffc..8cbbe06bd 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -2166,14 +2166,11 @@ function unroundableDay(day: AliasableExpression<unknown>) {
@@ -223,7 +223,7 @@ index b38a6dffc..a83e12328 100644
 +		// Reuse the formatter's own calendar and zone conversion. Compute
 +		// missing fields only before the Gregorian cutover.
 +		const day = calendar
-+			? calendarDayText(calendar)
++			? deviceCalendarLabel(calendar)
 +			: deviceDayText(wallClock ?? javaLocalTimestamp(zone, instant));
 +		const canRound = bindOnce("checked_day", day, (label) =>
 +			sql`case when ${unroundableDay(label)}
@@ -241,12 +241,12 @@ index b38a6dffc..a83e12328 100644
  			deviceCalendarDate(date),
 -			(label) =>
 -				sql`left(${label}, -4) || '-' || left(right(${label}, 4), 2) || '-' || right(${label}, 2)`,
-+			calendarDayText,
++			deviceCalendarLabel,
  		),
  	);
  }
  
-+function calendarDayText(label: AliasableExpression<unknown>) {
++function deviceCalendarLabel(label: AliasableExpression<unknown>) {
 +	return sql`left(${label}, -4) || '-' || left(right(${label}, 4), 2) || '-' || right(${label}, 2)`;
 +}
 +
