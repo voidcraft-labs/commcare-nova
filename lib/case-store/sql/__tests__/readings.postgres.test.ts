@@ -22,6 +22,7 @@ import {
 	datetimeLiteral,
 	eq,
 	formatDate,
+	formField,
 	gt,
 	gte,
 	ifExpr,
@@ -46,12 +47,14 @@ import {
 } from "@/lib/domain/expression/temporalType";
 import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
+import { calculatedDeviceText } from "@/lib/preview/engine/caseListFilterFields";
 import { up as migrateSubmittedPropertyValues } from "../../migrations/20261210020000_submitted_property_values";
 import { nativeSearchPropertyText } from "../../postgres/nativeSearchMatching";
 import { PostgresCaseStore } from "../../postgres/store";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import {
 	compileExpression,
+	compileRecordColumnValue,
 	type ExpressionCompileContext,
 } from "../compileExpression";
 import { compilePredicate } from "../compilePredicate";
@@ -801,6 +804,212 @@ for (const retained of [
 		).rejects.toMatchObject({ code: "22007" });
 	});
 }
+
+test("a restored calendar year keeps its digits without a session date guess", async ({
+	db,
+}) => {
+	const caseType: CaseType = {
+		name: "visit",
+		properties: [
+			{ name: "observed", label: proseText("Observed"), data_type: "date" },
+		],
+	};
+	for (const reading of ["casedb", "results", "search"] as const) {
+		const value = compileExpression(term(prop("visit", "observed")), {
+			...context(db, "UTC", reading),
+			devicePropertyTypes: { visit: { observed: "date" } },
+			caseTypeSchemas: new Map([["visit", caseType]]),
+		});
+		const rows = await sql`select (${value})::text as day
+			from unnest(array['21-06-15','0021-06-15','10000-01-01','21-02-29','12-31-23'])
+				with ordinality raw(v, n)
+			cross join lateral jsonb_populate_record(null::cases, jsonb_build_object(
+				'case_type', 'visit', 'properties', jsonb_build_object('observed', raw.v))) c
+			order by raw.n`.execute(db);
+		expect(rows.rows, reading).toEqual([
+			{ day: reading === "search" ? null : "0021-06-15" },
+			{ day: "0021-06-15" },
+			{ day: reading === "search" ? null : "10000-01-01" },
+			{ day: null },
+			{ day: null },
+		]);
+	}
+});
+
+test("a restored date keeps its original year in text and equality", async ({
+	db,
+}) => {
+	const caseType: CaseType = {
+		name: "visit",
+		properties: [
+			{ name: "observed", label: proseText("Observed"), data_type: "date" },
+		],
+	};
+	const observed = term(prop("visit", "observed"));
+	const selected = coalesce(observed, term(dateLiteral("2000-01-01")));
+	const calculated = dateCoerce(term(literal("0021-06-15")));
+	// XPathEqExpr.testEquality compares these as strings. Only the
+	// calculated Date gets its year from DateUtils.formatDate.
+	for (const reading of ["casedb", "results"] as const) {
+		const ctx: ExpressionCompileContext = {
+			...context(db, "UTC", reading),
+			devicePropertyTypes: { visit: { observed: "date" } },
+			caseTypeSchemas: new Map([["visit", caseType]]),
+		};
+		const shown = concat(observed, term(literal("/")), selected);
+		const rows = await sql`select
+			${compileExpression(shown, ctx)} as shown,
+			${compilePredicate(eq(observed, calculated), ctx)} as direct,
+			${compilePredicate(eq(selected, calculated), ctx)} as selected
+			from unnest(array['21-06-15','0021-06-15']) with ordinality raw(v, n)
+			cross join lateral jsonb_populate_record(null::cases, jsonb_build_object(
+				'case_type', 'visit', 'properties', jsonb_build_object('observed', raw.v))) c
+			order by raw.n`.execute(db);
+		expect(rows.rows, reading).toEqual([
+			{ shown: "21-06-15/21-06-15", direct: true, selected: true },
+			{ shown: "0021-06-15/0021-06-15", direct: false, selected: false },
+		]);
+	}
+});
+
+test("a case day matches a quoted year by spelling and keeps it in a calculated column", async ({
+	db,
+}) => {
+	const caseType: CaseType = {
+		name: "visit",
+		properties: ["observed", "expected"].map((name) => ({
+			name,
+			label: proseText(name),
+			data_type: "date",
+		})),
+	};
+	const observed = term(prop("visit", "observed"));
+	const quoted = dateLiteral("0021-06-15");
+	const selected = coalesce(observed, term(dateLiteral("2000-01-01")));
+	const match = switchExpr(
+		selected,
+		[switchCase(quoted, term(literal("padded")))],
+		term(literal("other")),
+	);
+	for (const reading of ["casedb", "results"] as const) {
+		const ctx: ExpressionCompileContext = {
+			...context(db, "UTC", reading),
+			devicePropertyTypes: { visit: { observed: "date", expected: "date" } },
+			caseTypeSchemas: new Map([["visit", caseType]]),
+		};
+		const rows = await sql<{
+			column_value: Parameters<typeof calculatedDeviceText>[0];
+			direct: boolean;
+			selected: boolean;
+			paired: boolean;
+			member: boolean;
+			branch: string;
+		}>`select
+			${compileRecordColumnValue(selected, ctx)} as column_value,
+			${compilePredicate(eq(observed, quoted), ctx)} as direct,
+			${compilePredicate(eq(selected, quoted), ctx)} as selected,
+			${compilePredicate(eq(observed, prop("visit", "expected")), ctx)} as paired,
+			${compilePredicate(isIn(selected, quoted, dateLiteral("2000-01-01")), ctx)} as member,
+			${compileExpression(match, ctx)} as branch
+			from unnest(array['21-06-15','0021-06-15']) with ordinality raw(v, n)
+			cross join lateral jsonb_populate_record(null::cases, jsonb_build_object(
+				'case_type', 'visit', 'properties', jsonb_build_object('observed', raw.v, 'expected', '0021-06-15'))) c
+			order by raw.n`.execute(db);
+		expect(
+			rows.rows.map(({ column_value, ...rest }) => ({
+				...rest,
+				shown: calculatedDeviceText(column_value, "date"),
+			})),
+			reading,
+		).toEqual([
+			{
+				shown: "21-06-15",
+				direct: false,
+				selected: false,
+				paired: false,
+				member: false,
+				branch: "other",
+			},
+			{
+				shown: "0021-06-15",
+				direct: true,
+				selected: true,
+				paired: true,
+				member: true,
+				branch: "padded",
+			},
+		]);
+	}
+});
+
+test("a calculated form day compares with the case as written and still supports arithmetic", async ({
+	db,
+}) => {
+	const id = testUuid("calculated-visit-day");
+	const field = term(formField(id));
+	const original = term({ ...formField(id), spelling: "current" });
+	const observed = term(prop("visit", "observed"));
+	const selected = coalesce(field, term(dateLiteral("1999-06-15")));
+	const ctx: ExpressionCompileContext = {
+		...context(db, "UTC"),
+		formFieldCalculations: new Map([
+			[id, dateCoerce(term(literal("0021-06-15")))],
+		]),
+		formFieldHeld: new Map([[id, "date"]]),
+		originFormFieldHeld: new Map([[id, "date"]]),
+		formFieldTypes: new Map([[id, "date"]]),
+		bindings: {
+			viewerTimeZone: "UTC",
+			formFields: new Map([[id, "21-06-15"]]),
+			originFormFields: new Map([[id, "22-06-15"]]),
+			calculatedFieldClasses: new Map([[id, "date"]]),
+		},
+		devicePropertyTypes: { visit: { observed: "date" } },
+		caseTypeSchemas: new Map([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: [
+						{
+							name: "observed",
+							label: proseText("Observed"),
+							data_type: "date",
+						},
+					],
+				},
+			],
+		]),
+	};
+	const label = concat(selected, term(literal("/")), original);
+	const tomorrow = formatDate(
+		dateAdd(field, "days", term(literal(1))),
+		"%Y-%m-%d",
+	);
+	const rows = await sql`select
+		${compilePredicate(eq(observed, field), ctx)} as direct,
+		${compilePredicate(eq(selected, observed), ctx)} as selected,
+		${compilePredicate(eq(observed, original), ctx)} as original,
+		${compilePredicate(eq(field, dateLiteral("0021-06-15")), ctx)} as padded,
+		${compileExpression(label, ctx)} as shown,
+		${compileExpression(tomorrow, ctx)} as tomorrow,
+		(${compileExpression(dateCoerce(field), ctx)})::text as typed
+		from jsonb_populate_record(null::cases, jsonb_build_object(
+			'case_type', 'visit', 'properties', jsonb_build_object('observed', '21-06-15'))) c`.execute(
+		db,
+	);
+	expect(rows.rows).toEqual([
+		{
+			direct: true,
+			selected: true,
+			original: false,
+			padded: false,
+			shown: "21-06-15/22-06-15",
+			tomorrow: "0021-06-16",
+			typed: "0021-06-15",
+		},
+	]);
+});
 
 test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
 	db,

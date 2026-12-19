@@ -1520,7 +1520,7 @@ function jsonbColumnRead(args: {
 				else to_jsonb(nullif(${text}, '')) end`;
 		}
 		if (dataType === "datetime") return compileStoredInstant(text);
-		if (dataType === "date") return compileStoredDate(text);
+		if (dataType === "date") return compileStoredDate(text, "device");
 		return text;
 	}
 	const cast = POSTGRES_CAST_FOR_DATA_TYPE[dataType];
@@ -1566,7 +1566,11 @@ function jsonbColumnRead(args: {
 			then to_jsonb(string_to_array(nullif(${leaf} #>> '{}', ''), ' '))
 			else ${leaf} end`,
 		);
-	if (dataType === "date") return compileStoredDate(jsonRead);
+	if (dataType === "date")
+		return compileStoredDate(
+			jsonRead,
+			args.reading === "results" ? "device" : "fixed",
+		);
 	if (dataType === "time")
 		return readOnce(
 			"time_leaf",

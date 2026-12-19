@@ -239,11 +239,19 @@ function compiled(expression: SqlExpression<unknown>): CompiledSql {
 	return db.selectNoFrom(sql`${expression}`.as("v")).compile();
 }
 
-/** How many times `operand`'s own SQL stands in `query`, parameters aside. */
+/** Ignore parameter numbers, but retain which property each read names.
+ * A mapping can test a note and then sort on a stored date. Both leaves
+ * read as text, so erasing their keys would count either read twice. */
 function embeddings(query: CompiledSql, operand: CompiledSql): number {
 	const text = (of: CompiledSql) =>
 		of.sql
-			.replace(/\$\d+/g, "$")
+			.replace(/\$(\d+)/g, (_, index: string) => {
+				const value = of.parameters[Number(index) - 1];
+				return typeof value === "string" &&
+					(PROPERTIES as readonly string[]).includes(value)
+					? `$${value}`
+					: "$";
+			})
 			.replace(/^select /, "")
 			.replace(/ as "v"$/, "");
 	return text(query).split(text(operand)).length - 1;
@@ -608,6 +616,22 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
 						);
 			},
 		);
+
+		it("reads each of the mapping condition and the mapped date once", () => {
+			const key = sortKeysOver(read("born")).find(
+				(key) =>
+					key.kind === "case-mapping" &&
+					key.rows.some((row) => row.match === "condition"),
+			);
+			if (!key) throw new Error("Expected a conditional mapping.");
+			const query = orderedBy(key, ctx);
+			for (const property of ["born", "note"]) {
+				const operand = compiled(
+					compileDeviceTextExpression(read(property), ctx),
+				);
+				expect(embeddings(query, operand), property).toBe(1);
+			}
+		});
 
 		it("reads a text property once where a number is compared with it", () => {
 			for (const number of [5, 2026, 1.5])

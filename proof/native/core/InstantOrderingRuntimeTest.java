@@ -26,6 +26,7 @@ import org.javarosa.core.model.instance.FormInstance;
 import org.javarosa.core.model.instance.TreeElement;
 import org.javarosa.core.model.utils.DateUtils;
 import org.javarosa.core.model.utils.TimezoneProvider;
+import org.javarosa.xform.util.XFormAnswerDataSerializer;
 import org.javarosa.xpath.XPathParseTool;
 import org.javarosa.xpath.XPathTypeMismatchException;
 import org.javarosa.xpath.expr.FunctionUtils;
@@ -470,6 +471,12 @@ public class InstantOrderingRuntimeTest {
                 assertDraws(setup, "typed historical day", input.getString("historicalMidnight"), 0, null);
                 assertDraws(setup, "bare historical day", input.getString("historicalBareDay"), 0, null);
                 assertDraws(setup, "historical day in text", input.getString("historicalDayText"), 0, null);
+                for (String name : new String[] {"shortYearText", "shortYearFormat",
+                        "shortYearEquality", "shortYearMidnight", "longYearFormat"}) {
+                    assertDraws(setup, name, input.getString(name), 0, null);
+                }
+                DateData day = new DateData(DateUtils.getDate(21, 6, 15));
+                assertEquals("21-06-15", new XFormAnswerDataSerializer().serializeAnswerData(day));
                 for (String name : new String[] {"beforeNextDay", "afterDay", "onDay"}) {
                     assertDraws(setup, name, input.getString(name), 0, null);
                 }

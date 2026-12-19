@@ -700,6 +700,25 @@ export const passedNumberFilters = {
 	),
 };
 const decemberDay = dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")));
+export const shortYearDay = dateCoerce(
+	term(datetimeLiteral("0021-06-15T05:00:00Z")),
+);
+export const yearWidthFilters = {
+	shortYearText: eq(concat(shortYearDay, text("")), literal("21-06-15")),
+	shortYearFormat: eq(
+		formatDate(shortYearDay, "%Y-%m-%d"),
+		literal("0021-06-15"),
+	),
+	shortYearEquality: neq(shortYearDay, dateLiteral("0021-06-15")),
+	shortYearMidnight: eq(
+		datetimeCoerce(shortYearDay),
+		datetimeLiteral("0021-06-15T00:00:00Z"),
+	),
+	longYearFormat: eq(
+		formatDate(dateCoerce(term(literal(2_932_897))), "%Y %y"),
+		literal("10000 000"),
+	),
+};
 // The absolute day falls on Julian February 29. DateUtils.roundDate
 // checks the fields again against Gregorian leap years and returns null.
 const missingLeapDay = dateCoerce(term(literal(-171596)));
@@ -782,6 +801,7 @@ export const instantProofFilters = {
 		...savedDayFilters,
 		...passedNumberFilters,
 		...historicalDayFilters,
+		...yearWidthFilters,
 		...missingLeapFilters,
 		missingComparisonDay: missingComparisonDay(0.25),
 		missingOffsetSign: missingOffsetSign(0.25),

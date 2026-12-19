@@ -27,6 +27,8 @@ import {
 	and,
 	arith,
 	count,
+	dateCoerce,
+	dateLiteral,
 	eq,
 	formatDate,
 	formField,
@@ -2808,6 +2810,96 @@ it("replays no row added to a repeat the form hid at that step", async () => {
 		CaptureSubmissionRejectedError,
 	);
 }, 30_000);
+
+it.each(["write", "comparison"] as const)(
+	"replays a calculated date with a short year for a case %s",
+	async (use) => {
+		const visited = testUuid("replay-short-year");
+		const visit = buildDoc(
+			{
+				appId: "worker-history-replay",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "visited", label: "Visited", data_type: "date" },
+							{ name: "label", label: "Visit label", data_type: "text" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								uuid: form,
+								name: "Record a visit",
+								type: "survey",
+								fields: [
+									{
+										uuid: visited,
+										kind: "hidden",
+										id: "visited",
+										calculate: dateCoerce(term(literal("0021-06-15"))),
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.forms[form].caseOperations = [
+					{
+						uuid: testUuid("replay-short-year-create"),
+						id: "record_visit",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						name: term(literal("Visit")),
+						writes: [
+							use === "write"
+								? { property: "visited", value: term(formField(visited)) }
+								: {
+										property: "label",
+										value: ifExpr(
+											eq(formField(visited), dateLiteral("0021-06-15")),
+											term(literal("Padded")),
+											term(literal("Other")),
+										),
+									},
+						],
+					},
+				];
+			},
+		);
+		const device = webAppsDevice();
+		const mutation = await recordEntry(device, async () => {}, visit);
+		const answers = mutation.operationAnswers;
+		if (!answers) throw new Error("Expected the visit's submitted answers.");
+		expect(answers.root).toEqual([
+			{ fieldUuid: visited, value: "21-06-15", calculatedClass: "date" },
+		]);
+		const { program } = await submitted(device, mutation, visit);
+		const row = program?.scopes[0]?.iterations[0];
+		expect(row?.formFields.get(visited)).toBe("21-06-15");
+		expect(row?.calculatedClasses?.get(visited)).toBe("date");
+
+		// Even the same calendar day with the expression's original padding
+		// differs from the worker's calculated answer.
+		const changed: SubmissionMutation = {
+			...mutation,
+			operationAnswers: {
+				...answers,
+				root: answers.root.map((answer) => ({
+					...answer,
+					value: "0021-06-15",
+				})),
+			},
+		};
+		await expect(submitted(device, changed, visit)).rejects.toThrow(CALCULATED);
+	},
+);
 
 /* The browser evaluates in the zone it reports, whatever its spelling: a
  * name with no slash, an `Area/Location` name, or a fixed offset. The replay

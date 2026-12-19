@@ -23,9 +23,11 @@ import {
 	passedNumberFilters,
 	savedClockOrCode,
 	savedDayFilters,
+	shortYearDay,
 	stableFraction,
 	typedClockFilter,
 	wideClockFilter,
+	yearWidthFilters,
 } from "@/lib/commcare/__tests__/instantDraws";
 import type { CaseType } from "@/lib/domain";
 import {
@@ -1273,6 +1275,28 @@ test("a calculated day compares and prints on Core’s calendar while arithmetic
 			direct: "1500-12-25",
 			selected: "1500-12-25",
 			days: -171296,
+		},
+	]);
+});
+
+test("a calculated year keeps the spelling of its consumer", async () => {
+	const { db, ctx, check } = await fixture();
+	for (const mode of ["list", "bracket"] as const)
+		for (const [name, filter] of Object.entries(yearWidthFilters))
+			await check(name, filter, 0, true, mode);
+	const quoted = term(dateLiteral("0021-06-15"));
+	const result = await sql`select
+		${compileRecordColumnValue(shortYearDay, ctx)} as displayed,
+		${compileSubmissionValue(shortYearDay, ctx, true)} as direct,
+		${compileSubmissionValue(coalesce(shortYearDay, quoted), ctx, true)} as calculated,
+		${compileSubmissionValue(coalesce(quoted, shortYearDay), ctx, true)} as quoted
+		from (values ('a')) as c(case_id)`.execute(db);
+	expect(result.rows).toEqual([
+		{
+			displayed: "21-06-15",
+			direct: "21-06-15",
+			calculated: "21-06-15",
+			quoted: "0021-06-15",
 		},
 	]);
 });

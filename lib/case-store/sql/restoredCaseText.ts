@@ -144,14 +144,23 @@ export function restoredPropertyText(
 /** A lexical calendar day. A retained value that cannot name one never
  * participates in a date comparison or aborts the rest of the query. The
  * text is read once (`readOnce`): every path tests its shape first. */
-export function compileStoredDate(text: AliasableExpression<unknown>) {
-	return readOnce(
-		"stored_date_text",
-		text,
-		(stored) => sql<Date | null>`case
-		when (${stored}) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-			and pg_input_is_valid(${stored}, 'date')
-		then (${stored})::date
-	end`,
-	);
+export function compileStoredDate(
+	text: AliasableExpression<unknown>,
+	year: "fixed" | "device" = "fixed",
+) {
+	return readOnce("stored_date_text", text, (stored) => {
+		// DateData submits the integer year. PostgreSQL can read a
+		// short year as a month or a modern year. Pad only for this
+		// typed read, retaining the original case text everywhere else.
+		const shape =
+			year === "device"
+				? sql`'^([0-9]{4}|[1-9][0-9]{0,2}|[1-9][0-9]{4,5})-[0-9]{2}-[0-9]{2}$'`
+				: sql`'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`;
+		const date =
+			year === "device"
+				? sql`lpad(${stored}, greatest(10, length(${stored})), '0')`
+				: stored;
+		return sql<Date | null>`case when (${stored}) ~ ${shape}
+				and pg_input_is_valid(${date}, 'date') then (${date})::date end`;
+	});
 }

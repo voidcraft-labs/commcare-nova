@@ -585,9 +585,16 @@ which occurrence of a repeated hour it holds. A clock field parses its
 source before the next draw. An invalid date must fail before any later
 wait can run. Formatting a typed day or day number for a UTC midnight
 comparison uses Core's calendar, including before the Gregorian cutover.
-The same spelling applies when a calculated day becomes text or meets
-a quoted date in equality. Arithmetic and ordering use the absolute
-day. A held clock can display a Julian leap day. When counting days,
+When a calculated day becomes text or meets a quoted date in equality,
+Core prints the year as an integer. A DateData case update sends that
+same text. A literal or a restored custom date keeps its spelling, even
+when selected by a branch or returned in Search results. Only the typed
+read pads a short year for Postgres. A Hidden Value verified as a
+calculated day follows that same rule when a case change reads it.
+The formatter pads the year to
+at least four digits for `%Y` and drops the first two for `%y`.
+Arithmetic and ordering use the absolute day. A held clock can display
+a Julian leap day. When counting days,
 `DateUtils.dateAdd` rounds the result through `DateFields.check` and
 returns Java null for a day such as February 29, 1500. Coalesce can
 skip that value in a filter, formatter, column or submission. A comparison

@@ -120,7 +120,8 @@ export function caseCalculationRoots(
 		if (!calculation) return false;
 		// A day calculation can share a date-and-time bind with text.
 		// Replay that choice before projecting the worker's local day.
-		// A calculation known to return a Date needs no extra history.
+		// A calendar answer that can supply its own day text is handled
+		// separately below. A known timestamp needs no extra replay.
 		const ambiguousClock = () =>
 			field.held !== "date" &&
 			fieldValueType(
@@ -193,11 +194,17 @@ export function caseCalculationRoots(
 	};
 	for (const uuid of consumedFields) {
 		const field = fields.get(uuid);
+		// A DateData can submit a year outside four digits. Verify
+		// that text and its class whether the change copies the answer
+		// or compares it with a case value before choosing what to save.
 		if (
 			field?.kind === "hidden" &&
 			(saved.has(uuid) ||
 				field.type === "decimal" ||
 				field.type === "int" ||
+				(field.hiddenValueSource === "calculate" &&
+					(field.type === "date" ||
+						(field.held === "date" && field.type !== "datetime"))) ||
 				needsAnswerClass(uuid))
 		)
 			roots.add(uuid);

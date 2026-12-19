@@ -209,7 +209,7 @@ import {
 	javaOffsetMinutes,
 	javaWallInstant,
 } from "./javaZone";
-import { caseLeafJsonText } from "./restoredCaseText";
+import { caseLeafJsonText, compileStoredDate } from "./restoredCaseText";
 import { LIST_REPLAY_LIMIT, SLEEP_NEGATIVE } from "./sleepWait";
 import { UUID_TOO_LONG } from "./uuidLength";
 import { resolveViewerTimeZone, sqlViewerTimeZone } from "./viewerTimeZone";
@@ -343,8 +343,15 @@ export function compileExpression(
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx);
 	switch (expr.kind) {
-		case "term":
+		case "term": {
+			// PostgreSQL can interpret a two-digit year as a month. A
+			// typed read of DateData uses calendar fields, just as it
+			// does when reading the same day back from a case.
+			const answer = calculatedDayAnswer(expr, ctx);
+			if (answer !== undefined)
+				return compileStoredDate(eb.val(answer), "device");
 			return compileTerm(expr.term, ctx);
+		}
 		case "today":
 			if (expr.clock === "project-space") {
 				const zone = ctx.bindings.projectTimeZone;
@@ -989,7 +996,7 @@ export function canReturnMultiSelect(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): boolean {
-	return returnsChoicesOrInstant(expr, ctx, "choices");
+	return needsScalarProjection(expr, ctx, "choices");
 }
 
 /** A quoted date or clock reaches the device as written. The storage
@@ -1003,23 +1010,26 @@ function quotedTemporal(term: Literal) {
 	);
 }
 
-/** A text consumer also needs to project timestamps before combining the
- * branches. SQL cannot combine an array with text, and converting an
- * instant to text at the end would use the session's time zone. */
-function returnsChoicesOrInstant(
+/** Project each leaf before combining branches. A SQL array cannot share
+ * a type with text. Casting a timestamp uses the session's time zone and
+ * casting a calendar day can change the stored spelling of its year. */
+function needsScalarProjection(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
-	mode: "choices" | "device-text",
+	mode: "choices" | "device-text" | "stored-day",
 ): boolean {
 	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1])
-		return returnsChoicesOrInstant(expr.args[1], ctx, mode);
+		return needsScalarProjection(expr.args[1], ctx, mode);
 	if (expr.kind === "term" && expr.term.kind === "literal")
 		return (
-			expr.term.data_type === "multi_select" ||
+			(mode !== "stored-day" && expr.term.data_type === "multi_select") ||
 			(mode === "device-text" && quotedTemporal(expr.term))
 		);
 	if (expr.kind === "term" && expr.term.kind === "field")
-		return holdsMultipleChoices(expr.term, ctx);
+		return (
+			(mode !== "choices" && calculatedDayAnswer(expr, ctx) !== undefined) ||
+			(mode !== "stored-day" && holdsMultipleChoices(expr.term, ctx))
+		);
 	if (expr.kind === "term" && expr.term.kind === "prop") {
 		if (
 			mode === "device-text" &&
@@ -1027,18 +1037,29 @@ function returnsChoicesOrInstant(
 		)
 			return true;
 		const data = storedTextDataType(expr.term, ctx);
+		if (mode === "stored-day") return data === "date";
 		return (
-			data === "multi_select" || (mode === "device-text" && data === "datetime")
+			data === "multi_select" ||
+			(mode === "device-text" && (data === "datetime" || data === "date"))
 		);
 	}
 	if (expr.kind === "project") {
 		const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+		if (mode === "stored-day") {
+			if (data !== "date") return false;
+			const chosen = readChosenCaseProperty(expr);
+			return (
+				(ctx.reading === "results" && !!singleSearchResultProperty(expr)) ||
+				(!!chosen && !RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(chosen.property))
+			);
+		}
 		return (
-			data === "multi_select" || (mode === "device-text" && data === "datetime")
+			data === "multi_select" ||
+			(mode === "device-text" && (data === "datetime" || data === "date"))
 		);
 	}
 	return selectedValues(expr).some((value) =>
-		returnsChoicesOrInstant(value, ctx, mode),
+		needsScalarProjection(value, ctx, mode),
 	);
 }
 
@@ -1150,6 +1171,8 @@ function deviceAnswerOrLiteral(
 ): AliasableExpression<unknown> | undefined {
 	if (ctx.reading === "search" || expr.kind !== "term") return;
 	const term = expr.term;
+	const day = calculatedDayAnswer(expr, ctx);
+	if (day !== undefined) return sql`to_jsonb(${day}::text)`;
 	if (term.kind === "literal") {
 		if (term.value === null) return sql`null::jsonb`;
 		return typeof term.value === "number"
@@ -1238,8 +1261,14 @@ export function compileDeviceComparison(
 ): Expression<SqlBool> | undefined {
 	if (ctx.reading === "search") return undefined;
 	const mixed = mixedCaseScalars(left, ctx) || mixedCaseScalars(right, ctx);
+	// A quoted year and a case year can name the same day and still be
+	// distinct to XPathEqExpr. Keep date ordering on its typed path.
 	const calendar =
-		returnsCalculatedDay(left, ctx) || returnsCalculatedDay(right, ctx);
+		returnsCalculatedDay(left, ctx) ||
+		returnsCalculatedDay(right, ctx) ||
+		(operator === "=" &&
+			(needsScalarProjection(left, ctx, "stored-day") ||
+				needsScalarProjection(right, ctx, "stored-day")));
 	if (
 		!mixed &&
 		!calendar &&
@@ -1257,6 +1286,27 @@ export function compileDeviceComparison(
 	const a = instantOperand(left, types);
 	const b = instantOperand(right, types);
 	const plan = comparisonPlan(operator === "=" ? "eq" : "lt", a, b);
+	if (
+		calendar &&
+		plan === "bare" &&
+		operator === "=" &&
+		left.kind === "term" &&
+		right.kind === "term"
+	) {
+		// A restored day and a quoted day are already strings. A common
+		// property filter needs neither JSON tags nor numeric coercion.
+		const dayText = (value: Extract<DomainExpression, { kind: "term" }>) => {
+			const term = value.term;
+			if (term.kind === "literal" && typeof term.value === "string")
+				return eb.val(term.value);
+			if (term.kind === "prop" && storedTextDataType(term, ctx) === "date")
+				return compileStoredText(term, ctx);
+		};
+		const lhs = dayText(left);
+		const rhs = dayText(right);
+		if (lhs && rhs)
+			return sql<SqlBool>`coalesce(${lhs}, '') = coalesce(${rhs}, '')`;
+	}
 	if ((mixed || calendar) && plan === "bare")
 		return compileHeldComparison(left, operator, right, ctx);
 	// A restored day has no clock on the device. Keep the typed
@@ -1826,6 +1876,8 @@ function heldComparisonText(
 ): AliasableExpression<unknown> | undefined {
 	if (expr.kind === "term") {
 		const term = expr.term;
+		const answer = calculatedDayAnswer(expr, ctx);
+		if (answer !== undefined) return eb.val(answer);
 		if (term.kind === "literal" && typeof term.value === "string")
 			return eb.val(term.value);
 		if (term.kind === "table-column")
@@ -2030,7 +2082,7 @@ function compileCaseNodeTestValue(
 				(d) =>
 					sql`case when ${d} = 'NaN' then jsonb_build_array(${d})
 						when ${unroundableDay(d)} then jsonb_build_object('unroundedDay', ${d})
-						else to_jsonb(${d}) end`,
+						else to_jsonb(${dateAnswerText(d)}) end`,
 			);
 		const text = heldComparisonText(expr, ctx, scalar === "date");
 		if (text !== undefined) return sql`to_jsonb((${text})::text)`;
@@ -2164,6 +2216,12 @@ export function compileCaseDatumNodeTest(
  * Only a calculated day gets this tag, never a quoted or stored string. */
 function unroundableDay(day: AliasableExpression<unknown>) {
 	return sql`(right(${day}, 6) = '-02-29' and not pg_input_is_valid(${day}, 'date'))`;
+}
+
+/** DateData and FunctionUtils.toString use the year of era as an integer.
+ * Keep the padded calendar fields for validation and format-date(%Y). */
+function dateAnswerText(label: AliasableExpression<unknown>) {
+	return sql<string>`ltrim(${label}, '0')`;
 }
 
 /** A non-final fallback skips a day when dateAdd cannot rebuild midnight.
@@ -2974,6 +3032,8 @@ export function compileReadingText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const answer = calculatedDayAnswer(expr, ctx);
+	if (answer !== undefined) return eb.cast(eb.val(answer), "text");
 	if (expr.kind === "call" && expr.fn === "sleep")
 		return compileSleep(expr.args, ctx, compileReadingText);
 	if (
@@ -3030,6 +3090,11 @@ export function compileRecordColumnValue(
 ): AliasableExpression<unknown> {
 	const day = deviceCalculatedDayText(expr, ctx);
 	if (day !== undefined) return day;
+	if (
+		ctx.reading !== "search" &&
+		needsScalarProjection(expr, ctx, "stored-day")
+	)
+		return compileDeviceTextExpression(expr, ctx);
 	return canReturnNumericCaseText(expr, ctx)
 		? caseScalarText(expr, ctx)
 		: compileExpression(expr, ctx);
@@ -3144,7 +3209,7 @@ export function compileDeviceTextExpression(
 	if (
 		ctx.reading !== "search" &&
 		selectedValues(expr).some((value) =>
-			returnsChoicesOrInstant(value, ctx, "device-text"),
+			needsScalarProjection(value, ctx, "device-text"),
 		)
 	)
 		return caseScalarTextValue(selectedDeviceScalar(expr, ctx));
@@ -3163,6 +3228,23 @@ export function compileDeviceTextExpression(
 			return eb.cast(eb.val(expr.term.value), "text");
 		if (expr.term.data_type === "multi_select")
 			return caseScalarText(expr, ctx);
+	}
+	// Restore text before the typed read pads a short year. A malformed
+	// case date still has a spelling even when it has no calendar value.
+	if (ctx.reading !== "search") {
+		if (
+			expr.kind === "term" &&
+			expr.term.kind === "prop" &&
+			storedTextDataType(expr.term, ctx) === "date"
+		)
+			return compileStoredText(expr.term, ctx);
+		const chosen = readChosenCaseProperty(expr);
+		if (
+			chosen &&
+			!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(chosen.property) &&
+			scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data) === "date"
+		)
+			return compileChosenCaseProperty(chosen, ctx, "stored-text");
 	}
 	const compiled = compileReadingText(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
@@ -3211,6 +3293,36 @@ function keepsCalculatedNumberText(
 	);
 }
 
+/** Replay attests the class and the submitted text together. Only a
+ * calculated DateData with an integer year outside the storage spelling
+ * needs special treatment. A date question never receives this exception. */
+function calculatedDayAnswer(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (
+		ctx.reading === "search" ||
+		expr.kind !== "term" ||
+		expr.term.kind !== "field" ||
+		expr.term.filters ||
+		expr.term.role
+	)
+		return;
+	const id = expr.term.uuid;
+	const held =
+		expr.term.spelling === "current" && ctx.originFormFieldHeld
+			? ctx.originFormFieldHeld.get(id)
+			: ctx.bindings.calculatedFieldClasses?.get(id);
+	if (held !== "date" || !ctx.formFieldCalculations?.has(id)) return;
+	const value = formAnswersFor(expr.term, ctx.bindings)?.get(id);
+	if (
+		typeof value === "string" &&
+		value.length !== 10 &&
+		/^[1-9]\d{0,5}-\d{2}-\d{2}$/.test(value)
+	)
+		return value;
+}
+
 /** Keep the source of a final case leaf when saving to a typed property.
  * A selection carries the chosen branch's provenance. Arithmetic, casts and
  * worker answers supply new values and undergo normal destination validation. */
@@ -3220,7 +3332,26 @@ function compileCaseCopyWrite(
 ): AliasableExpression<unknown> {
 	const bound = submittedBinding(expr, ctx);
 	if (bound) return bound;
+	const answer = ctx.submissionDateTimeBinding
+		? undefined
+		: calculatedDayAnswer(expr, ctx);
+	if (answer !== undefined) {
+		const value = eb.cast(eb.val(answer), "text");
+		return sql`case when ${compileStoredDate(value, "device")} is not null
+			then jsonb_build_object('caseLeaf', ${value}) else to_jsonb(${value}) end`;
+	}
 	const text = submittedTextOutput(expr, ctx);
+	// A DateData calculated here can have a year outside the four-digit
+	// storage form. Retain that verified leaf only on the chosen branch.
+	// A literal or a supplied answer still takes the normal write gate.
+	if (text !== undefined && calculatedDay(expr, ctx))
+		return bindOnce(
+			"date_leaf",
+			text,
+			(value) =>
+				sql`case when length(${value}) <> 10 then jsonb_build_object('caseLeaf', ${value})
+				else to_jsonb(${value}) end`,
+		);
 	if (text !== undefined) return eb.fn("to_jsonb", [text]);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx, compileCaseCopyWrite);
@@ -3327,13 +3458,23 @@ export function compileSubmissionValue(
 	const outputContext = savedAsText
 		? { ...ctx, submissionLiteralText: true as const }
 		: ctx;
+	if (
+		keepsCaseLeaf &&
+		!ctx.submissionDateTimeBinding &&
+		ctx.reading !== "search" &&
+		returnsCalculatedDay(expr, ctx)
+	)
+		return compileCaseCopyWrite(expr, outputContext);
 	const text = submittedTextOutput(expr, outputContext, "direct");
 	if (text !== undefined) return text;
 	if (keepsCaseLeaf) {
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
 			visitAssignmentOutputs(expr, [], (output) => {
-				if (keepsCalculatedNumberText(output, ctx))
+				if (
+					calculatedDayAnswer(output, ctx) !== undefined ||
+					keepsCalculatedNumberText(output, ctx)
+				)
 					mayCopyVerifiedAnswer = true;
 			});
 		if (
@@ -3411,7 +3552,8 @@ function submittedTextOutput(
 		return bindOnce(
 			"submitted_day",
 			deviceDayText(formattingDay(value, ctx)),
-			(day) => sql`case when not ${unroundableDay(day)} then ${day} end`,
+			(day) =>
+				sql`case when not ${unroundableDay(day)} then ${dateAnswerText(day)} end`,
 		);
 	if (value.kind !== "term") return;
 	const term = value.term;
@@ -3454,6 +3596,8 @@ function submittedTextOutput(
 			);
 	}
 	if (!ctx.submissionLiteralText) return;
+	const day = calculatedDayAnswer(value, ctx);
+	if (day !== undefined) return eb.cast(eb.val(day), "text");
 	if (ctx.submittedUpdateAnswer) {
 		const read = caseWriteValueField(value);
 		if (read?.link === false) {
@@ -5658,7 +5802,9 @@ function switchDispatch(
 	if (selected !== undefined) return selected;
 	const held =
 		mixedCaseScalars(on, ctx) ||
-		(ctx.reading !== "search" && returnsCalculatedDay(on, ctx));
+		(ctx.reading !== "search" &&
+			(returnsCalculatedDay(on, ctx) ||
+				needsScalarProjection(on, ctx, "stored-day")));
 	if (ctx.caseDatumPosition !== undefined || held) {
 		const subject = () =>
 			compileCaseNodeTestValue(on, ctx, held ? "comparison" : undefined);
@@ -6363,7 +6509,7 @@ function compileCommCareDateToken(
 		case "Y":
 			return calendar ? sql`left(${calendar},-4)` : toChar("YYYY");
 		case "y":
-			return calendar ? sql`right(left(${calendar},-4),2)` : toChar("YY");
+			return calendar ? sql`substr(left(${calendar},-4),3)` : toChar("YY");
 		case "m":
 			return month();
 		case "n":
