@@ -4,6 +4,7 @@ import {
 	ANY_CONSTRAINT,
 	arith,
 	comparisonObjectConstraint,
+	gt,
 	ifExpr,
 	literal,
 	matchAll,
@@ -14,7 +15,7 @@ import {
 import { proseText } from "@/lib/domain/prose";
 import { expressionEditorErrors } from "../expressionEditorValidity";
 
-const context = expressionEditorFixture("calculated-column", {
+const vocabulary = {
 	caseTypes: [
 		{
 			name: "patient",
@@ -25,16 +26,20 @@ const context = expressionEditorFixture("calculated-column", {
 	],
 	knownInputs: [],
 	currentCaseType: "patient",
-}).context.expressionContext;
+};
+const context = expressionEditorFixture("calculated-column", vocabulary).context
+	.expressionContext;
+const menu = expressionEditorFixture("global-condition", vocabulary).context
+	.expressionContext;
 describe("expression editor error projection", () => {
 	it("keeps precise nested checker paths and adds no second operator finding", () => {
 		const errors = expressionEditorErrors(
-			arith("+", term(literal("text")), term(literal(1))),
-			context,
+			gt(arith("+", term(literal("text")), term(literal(1))), literal(0)),
+			menu,
 			ANY_CONSTRAINT,
 		);
 		expect(errors.map(({ code, path }) => ({ code, path }))).toEqual([
-			{ code: "number-value", path: ["left"] },
+			{ code: "number-value", path: ["left", "left"] },
 		]);
 	});
 	it("reports root slot mismatch and accepts the corresponding numeric value", () => {
@@ -48,17 +53,19 @@ describe("expression editor error projection", () => {
 			expressionEditorErrors(term(prop("patient", "age")), context, constraint),
 		).toEqual([]);
 	});
-	it("accepts a displayed choice but keeps branch errors inside arithmetic", () => {
+	it("accepts mixed arithmetic in a column but keeps branch errors in a menu condition", () => {
 		const choice = ifExpr(matchAll(), term(literal(1)), term(literal("text")));
 		expect(expressionEditorErrors(choice, context, ANY_CONSTRAINT)).toEqual([]);
+		const sum = arith("+", choice, term(literal(2)));
+		expect(expressionEditorErrors(sum, context, ANY_CONSTRAINT)).toEqual([]);
 		const errors = expressionEditorErrors(
-			arith("+", choice, term(literal(2))),
-			context,
+			gt(sum, literal(0)),
+			menu,
 			ANY_CONSTRAINT,
 		);
 		expect(errors.map(({ code, path }) => ({ code, path }))).toContainEqual({
 			code: "branch-values",
-			path: ["left", "if"],
+			path: ["left", "left", "if"],
 		});
 	});
 	it("does not invent a root type diagnostic when the referenced type is unavailable", () => {

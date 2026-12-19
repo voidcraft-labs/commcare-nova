@@ -1899,6 +1899,9 @@ Cross-workspace authoring surface for record expressions (the `Expression` union
   inherit it. So do the parts of a displayed `concat` and the value printed
   by `string`. A saved comparison there opens its condition card. Changing
   a displayed `coalesce` to `concat` can keep comparisons in its parts.
+  Column arithmetic, negation and numeric function arguments can convert
+  their operands. Start a new literal there at zero and keep an existing
+  operand's value and type. Whole-number division still needs integers.
   Guards, comparison operands and independent order calculations keep their
   own constraints. The whole expression still has to pass the slot's gate.
   A translated field ordered by distance needs a direct location path when

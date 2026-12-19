@@ -182,13 +182,9 @@ describe("a read of the household from a member", () => {
 		expect(noteRelevant(source)).toBe(printed("case_id", "home"));
 	});
 
-	it("reads, in Preview, the household the member holds under that index", () => {
-		const doc = members("home", true);
-		const tree = formSessionBindings(doc, UNDER_TEST).formCaseProperty(
-			"household",
-			"remark",
-		);
-		const text = serializeWire(tree, { target: "preview" }).text;
+	/** The selected household has a remark. A second link can name a
+	 * different household, with its own remark, or be missing entirely. */
+	function previewMember(text: string, index: string, remark?: string) {
 		const row = (caseId: string, caseType: string, remark: string) => ({
 			case_id: caseId,
 			app_id: "app-1",
@@ -214,30 +210,41 @@ describe("a read of the household from a member", () => {
 		const casedb = caseDatabaseXPathInstance({
 			rows: [
 				row("chosen", "household", "the chosen household"),
-				row("other", "household", "another household"),
+				row("other", "household", remark ?? ""),
 				row("member-1", "member", ""),
 			],
-			// The member is chosen under `chosen` through `home`, and holds a
-			// `parent` index to another household.
-			indices: [edge("chosen", "home"), edge("other", "parent")],
+			indices: [
+				edge("chosen", "home"),
+				...(remark === undefined ? [] : [edge("other", index)]),
+			],
 		} as never);
 		const session = commcareSessionXPathInstance(
 			{ context: {}, user: {}, userPropertySlugs: {} } as never,
 			{ case_id_load_member1: "member-1" },
 		);
-		expect(
-			evaluate(text, {
-				getValue: () => undefined,
-				contextPath: "/data",
-				position: undefined,
-				resolveXPathInstance: (id) =>
-					id === "casedb"
-						? casedb
-						: id === "commcaresession"
-							? session
-							: undefined,
-			}),
-		).toBe("the chosen household");
+		return evaluate(text, {
+			getValue: () => undefined,
+			contextPath: "/data",
+			position: undefined,
+			resolveXPathInstance: (id) =>
+				id === "casedb"
+					? casedb
+					: id === "commcaresession"
+						? session
+						: undefined,
+		});
+	}
+
+	it("reads, in Preview, the household the member holds under that index", () => {
+		const doc = members("home", true);
+		const tree = formSessionBindings(doc, UNDER_TEST).formCaseProperty(
+			"household",
+			"remark",
+		);
+		const text = serializeWire(tree, { target: "preview" }).text;
+		expect(previewMember(text, "parent", "another household")).toBe(
+			"the chosen household",
+		);
 	});
 
 	it("reads the household an evaluation's records link the member to, under the app's own index", () => {
@@ -456,52 +463,68 @@ describe("a read of the household from a member", () => {
 		return { body, told };
 	}
 
-	it("keeps a separately declared parent query distinct from the household chosen through home", async () => {
-		const { body, told } = separateIndex("parent");
-		// HQ's writers and advanced selection name only home. Nova's held
-		// member.parent_type separately declares parent as a household ID.
-		expect(readHqApp(await inputFor(body))).toMatchObject({
-			kind: "account",
-			defects: [],
-			findings: [{ place: { path: "note" } }],
-		});
-		const outcome = readHqApp(await inputFor(body, told));
-		expect(outcome.defects).toEqual([]);
-		if (outcome.kind !== "read")
-			throw new Error(JSON.stringify(outcome.findings));
-		const result = outcome.draft.doc;
-		const parentId = {
-			kind: "project",
-			value: { kind: "case-index", caseType: "member", identifier: "parent" },
-		};
-		const note = Object.values(result.fields).find(
-			(field) => field.id === "note",
-		);
-		expect(note).toMatchObject({
-			relevant: {
-				kind: "is-blank",
-				left: {
-					kind: "project",
-					value: { kind: "prop", caseType: "household", property: "remark" },
-					of: { kind: "cases", where: [{ kind: "eq", right: parentId }] },
+	it.each([
+		["parent", false],
+		["parent", true],
+		["sponsor", false],
+		["sponsor", true],
+	] as const)(
+		"keeps the %s query distinct from the household chosen through home (held catalog %s)",
+		async (index, held) => {
+			const { body, told } = separateIndex(index);
+			const outcome = readHqApp(await inputFor(body, held ? told : undefined));
+			expect(outcome.defects).toEqual([]);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			const result = outcome.draft.doc;
+			// Only the held member.parent_type declares where parent leads.
+			// Otherwise Core reads the literal remark on whichever case the
+			// member's index names, without assuming a household or a visit.
+			const value =
+				held && index === "parent"
+					? { kind: "prop", caseType: "household", property: "remark" }
+					: { kind: "restored-property", name: "remark" };
+			const linkedId = {
+				kind: "project",
+				value: { kind: "case-index", caseType: "member", identifier: index },
+			};
+			const note = Object.values(result.fields).find(
+				(field) => field.id === "note",
+			);
+			expect(note).toMatchObject({
+				relevant: {
+					kind: "is-blank",
+					left: {
+						kind: "project",
+						value,
+						of: { kind: "cases", where: [{ kind: "eq", right: linkedId }] },
+					},
 				},
-			},
-		});
-		const { form, source } = underTest(result);
-		expect(form.actions?.load_update_cases?.[1]).toMatchObject({
-			case_index: { reference_id: "home" },
-		});
-		expect(noteRelevant(source)).toBe(
-			printed("case_id_load_member1", "parent"),
-		);
-	});
+			});
+			const { form, source } = underTest(result);
+			expect(form.actions?.load_update_cases?.[1]).toMatchObject({
+				case_index: { reference_id: "home" },
+			});
+			const condition = noteRelevant(source);
+			expect(condition).toBe(printed("case_id_load_member1", index));
+			if (!condition) throw new Error("The note needs its condition.");
+			expect(previewMember(condition, index)).toBe(true);
+			expect(previewMember(condition, index, "")).toBe(true);
+			expect(previewMember(condition, index, "visited")).toBe(false);
+		},
+	);
 
-	it("holds no household read through an index absent even from the held catalog", async () => {
-		const { body, told } = separateIndex("sponsor");
+	it("refuses a link attribute in place of the linked case ID", async () => {
+		const { body, told } = separateIndex("sponsor/@case_type");
 		expect(readHqApp(await inputFor(body, told))).toMatchObject({
 			kind: "account",
 			defects: [],
-			findings: [{ place: { path: "note" } }],
+			findings: [
+				{
+					place: { path: "note" },
+					detail: { reason: "parse:row-step-after-value" },
+				},
+			],
 		});
 	});
 });

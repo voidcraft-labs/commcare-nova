@@ -79,7 +79,6 @@ import {
 	input,
 	insideRowQuery,
 	isConditionArm,
-	literal,
 	now,
 	prop,
 	type SlotConstraint,
@@ -105,7 +104,7 @@ import {
 	TermCard,
 	termHasMeaningfulContent,
 } from "../cards/expression/TermCard";
-import { reseedValueForConstraint } from "../cards/reseed";
+import { seedLiteralForSlot } from "../cards/reseed";
 import type { StaticSelectSubject } from "../choiceValueModel";
 import {
 	type ExpressionChangeAdmission,
@@ -718,9 +717,7 @@ function termSeedForSlot(
 		}
 	}
 
-	return constraint.accepts === "any"
-		? term(literal(""))
-		: reseedValueForConstraint(term(literal("")), constraint.accepts);
+	return term(seedLiteralForSlot(constraint));
 }
 
 function expressionSeedContextAdmission(

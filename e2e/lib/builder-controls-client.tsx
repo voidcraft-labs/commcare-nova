@@ -683,16 +683,18 @@ function OptionalConditionFixture() {
 }
 
 function DiagnosticFixture({ kind }: { kind: string }) {
-	// A column can display either result. Arithmetic needs both to be numbers.
+	// A menu condition needs numbers. A calculated column converts the
+	// selected result without changing either authored branch.
+	const column = kind === "mixed-arithmetic";
 	const choice = ifExpr(matchAll(), term(literal(1)), term(literal("text")));
-	const [value, setValue] = useState<Expression>(() =>
-		kind === "arith-error"
-			? arith("+", term(literal("bad number")), term(literal(1)))
-			: arith("+", choice, term(literal(2))),
-	);
+	const [value, setValue] = useState<Expression>(() => {
+		const left = kind === "arith-error" ? term(literal("bad number")) : choice;
+		const sum = arith("+", left, term(literal(2)));
+		return column ? sum : gt(sum, literal(0));
+	});
 	const [valid, setValid] = useState<boolean | undefined>();
 	const fixture = expressionEditorFixture(
-		"calculated-column",
+		column ? "calculated-column" : "global-condition",
 		EDITOR_VOCABULARY,
 	);
 	return (
@@ -708,13 +710,17 @@ function DiagnosticFixture({ kind }: { kind: string }) {
 				currentCaseType="patient"
 				onValidityChange={setValid}
 			/>
-			<Button
-				onClick={() =>
-					setValue(kind === "if-error" ? choice : term(literal(1)))
-				}
-			>
-				Load corrected value
-			</Button>
+			{!column && (
+				<Button
+					onClick={() =>
+						setValue(
+							gt(arith("+", term(literal(1)), term(literal(2))), literal(0)),
+						)
+					}
+				>
+					Load corrected value
+				</Button>
+			)}
 			<output aria-label="Expression validity">{String(valid)}</output>
 		</BlueprintDocProvider>
 	);
@@ -2533,7 +2539,9 @@ createRoot(root).render(
 			<IntegerTermFixture />
 		) : scenario === "property-picker" ? (
 			<PropertyPickerFixture />
-		) : scenario === "arith-error" || scenario === "if-error" ? (
+		) : scenario === "arith-error" ||
+			scenario === "if-error" ||
+			scenario === "mixed-arithmetic" ? (
 			<DiagnosticFixture kind={scenario} />
 		) : scenario === "optional-condition" ? (
 			<OptionalConditionFixture />

@@ -800,13 +800,19 @@ for (const { kind, message } of [
 		await page.getByRole("button", { name: "Load corrected value" }).click();
 		await expect(page.getByLabel("Expression validity")).toHaveText("true");
 		await expect(page.getByText(message, { exact: true })).toHaveCount(0);
-		if (kind === "if-error") {
-			// Displaying the same choice directly keeps both authored values.
-			await expect(page.getByLabel("Number value")).toHaveValue("1");
-			await expect(page.getByLabel("Text value")).toHaveValue("text");
-		}
 	});
 }
+test("calculated column arithmetic keeps both kinds of answer in a choice", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}/?scenario=mixed-arithmetic`);
+	await expect(page.getByLabel("Expression validity")).toHaveText("true");
+	await expect(page.getByLabel("Number value").first()).toHaveValue("1");
+	await expect(page.getByLabel("Text value")).toHaveValue("text");
+	await expect(page.getByText("Choose a number", { exact: true })).toHaveCount(
+		0,
+	);
+});
 test("property search keeps full labels readable and selects the exact information identity", async ({
 	page,
 }) => {

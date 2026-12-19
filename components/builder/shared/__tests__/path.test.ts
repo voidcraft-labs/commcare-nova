@@ -465,17 +465,21 @@ describe("focused expression constraints mirror inline branch rules", () => {
 		for (const side of [
 			["left", "left"],
 			["left", "left", "negate", "value"],
-			["left", "left", "negate", "value", "value"],
 			["left", "right"],
 			["left", "right", "call", "args", 0],
+			["left", "right", "call", "args", 0, "if", "then"],
 		])
 			expect(at(...side)?.constraint).toEqual({
 				accepts: "any",
 				columnOutput: true,
+				numericSeed: true,
 			});
-		expect(
-			at("left", "right", "call", "args", 0, "if", "then")?.constraint,
-		).toEqual({ accepts: "any", columnOutput: true });
+		// The source of an explicit text-to-number conversion still starts
+		// as text, even when the result is negated.
+		expect(at("left", "left", "negate", "value", "value")?.constraint).toEqual({
+			accepts: "any",
+			columnOutput: true,
+		});
 		expect(at("right")?.constraint.accepts).not.toBe("any");
 		expect(
 			at("left", "right", "call", "args", 0, "if", "cond", "right")?.constraint

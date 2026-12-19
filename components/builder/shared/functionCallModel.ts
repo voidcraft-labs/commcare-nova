@@ -20,7 +20,6 @@ import {
 	type FunctionOffer,
 	functionCallSeed,
 	leastAuthoredArity,
-	literal,
 	offeredCalls,
 	outputSlotConstraint,
 	printedValueConstraint,
@@ -36,6 +35,7 @@ import type {
 	FunctionFamily,
 	FunctionRow,
 } from "@/lib/domain/expression/vocabulary/functions";
+import { seedLiteralForSlot } from "./cards/reseed";
 import { argumentName, FUNCTION_COPY } from "./functionCallCopy";
 
 /** How the card edits one argument: a value, typed by the row's parameter
@@ -47,8 +47,6 @@ export type ArgumentUse =
 			readonly constraint: SlotConstraint;
 	  }
 	| { readonly kind: "condition"; readonly name: string };
-
-const NUMBER_ARGUMENT = arithOperandConstraint();
 
 export function callRow(fn: CallFunction): FunctionRow {
 	const row = CALL_ROWS.find(([name]) => name === fn)?.[1];
@@ -85,17 +83,17 @@ export function functionArguments(
 		// the value after the first that holds, or the last.
 		if (fn === "cond" && index % 2 === 0 && index < count - 1)
 			return { kind: "condition", name };
-		if (operands.columnOutput)
-			return {
-				kind: "value",
-				name,
-				constraint: printedValueConstraint(operands),
-			};
-		const type = row.paramTypes?.[index];
+		// Only cond returns an argument as-is. A string conversion starts
+		// a fresh text slot even when arithmetic consumes its result.
+		if (fn === "cond" && operands.columnOutput)
+			return { kind: "value", name, constraint: operands };
 		return {
 			kind: "value",
 			name,
-			constraint: type === "number" ? NUMBER_ARGUMENT : ANY_CONSTRAINT,
+			constraint:
+				row.paramTypes?.[index] === "number"
+					? arithOperandConstraint(operands)
+					: printedValueConstraint(operands),
 		};
 	});
 }
@@ -119,13 +117,7 @@ export function argumentBounds(fn: CallFunction): {
 /** A literal for an argument the card adds. */
 function argumentSeed(use: ArgumentUse): Expression {
 	if (use.kind === "condition") return { kind: "match-all" };
-	return term(
-		literal(
-			use.constraint.accepts !== "any" && acceptsType(use.constraint, "int")
-				? 0
-				: "",
-		),
-	);
+	return term(seedLiteralForSlot(use.constraint));
 }
 
 /** Whether the card can add an argument to `call`. */
@@ -144,11 +136,16 @@ export function canAddArgument(call: ExpressionOfKind<"call">): boolean {
  *  condition and weight). `cond` keeps its last value last. */
 export function addArgument(
 	call: ExpressionOfKind<"call">,
+	constraint: SlotConstraint = ANY_CONSTRAINT,
 ): ExpressionOfKind<"call"> {
 	if (!canAddArgument(call)) return call;
 	const { step } = argumentBounds(call.fn);
 	const count = call.args.length + step;
-	const uses = functionArguments(call.fn, count);
+	const uses = functionArguments(
+		call.fn,
+		count,
+		call.fn === "cond" ? constraint : ANY_CONSTRAINT,
+	);
 	if (call.fn === "cond") {
 		const last = call.args[call.args.length - 1];
 		const head = call.args.slice(0, -1);

@@ -33,6 +33,7 @@ import {
 	matchAll,
 	type RelationPath,
 	type ScalarType,
+	type SlotConstraint,
 	scalarDataType,
 	term,
 	timeLiteral,
@@ -142,6 +143,17 @@ export function reseedLiteralForConstraint(
 		if (accepts.has(t)) return emptyLiteralForType(t);
 	}
 	return literal(null);
+}
+
+/** Seed a new literal. A calculated column can convert authored text
+ * to a number in arithmetic while still starting a new operand at zero. */
+export function seedLiteralForSlot(
+	constraint: SlotConstraint,
+	untyped: "" | null = "",
+): Literal {
+	if (constraint.accepts !== "any")
+		return reseedLiteralForConstraint(literal(""), constraint.accepts);
+	return literal(constraint.numericSeed ? 0 : untyped);
 }
 
 /**

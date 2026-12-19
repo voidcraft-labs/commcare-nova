@@ -299,9 +299,9 @@ function CountSourceSelect({
 	const items = useMemo(
 		() =>
 			groups.flatMap((group) => {
-				// A prompt can accept an answer count as a logical test while
-				// refusing a case count. Within each group the source is already
-				// in scope and the containing rule sees the same count shape.
+				// Within each group the source is already in scope and the
+				// containing rule sees the same count shape. A comparison or
+				// logical operator can consume a count that cannot stand alone.
 				const disabled =
 					active && group.length > 0 && available?.(group[0]) === false;
 				return group.map(({ id, label }) => (

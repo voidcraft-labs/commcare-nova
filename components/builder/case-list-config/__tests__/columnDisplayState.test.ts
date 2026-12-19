@@ -930,35 +930,42 @@ it.each([
 		expect(columnAdmittedForContext(next, editor)).toBe(allowed);
 		expect(columnAdmittedForContext(column, editor)).toBe(true);
 
-		// A retained Search-only draft still needs automatic launch, even
-		// when its expression reads only the selected case.
+		// When automatic launch can be skipped, Web Apps can still show
+		// the selected case's name. It cannot read a submitted answer.
 		const plain = plainColumn(uuid, "case_name", "Status");
 		const after = commitWorkspace(
 			doc,
 			columnSnapshotMutations(moduleUuid, column, plain),
 		);
-		const original = {
-			...column,
-			searchResultCalculation: {
-				expression: term(name),
-				searchOnly: true as const,
-			},
-		};
-		const restored = nextColumnDisplay(
-			plain,
-			"calculated",
-			display(after, plain),
-			new Map([["calculated", original]]),
-		);
-		const restore = mutationCommitVerdict(
-			after,
-			columnSnapshotMutations(moduleUuid, plain, original),
-			LOOKUP_CONTEXT_UNAVAILABLE,
-		);
-		expect(restore.ok).toBe(allowed);
-		expect(
-			restored?.kind === "calculated" && !!restored.searchResultCalculation,
-		).toBe(allowed);
+		for (const [formula, canRestore] of [
+			[term(name), allowed || route === "hidden" || route === "forms above"],
+			[answer, allowed],
+		] as const) {
+			const original = {
+				...column,
+				expression: term(literal("")),
+				searchResultCalculation: {
+					expression: formula,
+					searchOnly: true as const,
+				},
+			};
+			const restored = nextColumnDisplay(
+				plain,
+				"calculated",
+				display(after, plain),
+				new Map([["calculated", original]]),
+			);
+			const restore = mutationCommitVerdict(
+				after,
+				columnSnapshotMutations(moduleUuid, plain, original),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(restore.ok).toBe(canRestore);
+			if (restored?.kind !== "calculated") throw new Error("Missing draft.");
+			expect(restored.searchResultCalculation).toEqual(
+				canRestore ? original.searchResultCalculation : undefined,
+			);
+		}
 	},
 );
 

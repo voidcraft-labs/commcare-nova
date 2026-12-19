@@ -840,6 +840,7 @@ describe("lookup type-context integration", () => {
 		const lookupInt = tableLookup(TABLE_A, INT_A, matchAll());
 		const wrongPredicate = eq(lookupInt, literal("North"));
 		const calculatedUuid = testUuid("typed-lookup-carrier-rank");
+		const convertedUuid = testUuid("typed-lookup-carrier-converted");
 		const defaultInputUuid = testUuid("typed-lookup-carrier-default");
 		const textInputUuid = testUuid("typed-lookup-carrier-text-default");
 		const advancedInputUuid = testUuid("typed-lookup-carrier-advanced");
@@ -870,6 +871,11 @@ describe("lookup type-context integration", () => {
 							calculatedColumn(
 								calculatedUuid,
 								"Rank",
+								arith("quotient", lookupText, term(literal(1))),
+							),
+							calculatedColumn(
+								convertedUuid,
+								"Next rank",
 								arith("+", lookupText, term(literal(1))),
 							),
 						],
@@ -969,6 +975,13 @@ describe("lookup type-context integration", () => {
 				}),
 			]),
 		);
+		// The column converts the table value for addition. Whole-number
+		// division still requires an integer.
+		expect(
+			findings.filter(
+				(finding) => finding.details?.columnUuid === convertedUuid,
+			),
+		).toEqual([]);
 		// Query Manager prints a text widget's evaluated starting value as text
 		// (`RemoteQuerySessionManager.java::initUserAnswers`), so a number
 		// seeds it (8c42ab36).

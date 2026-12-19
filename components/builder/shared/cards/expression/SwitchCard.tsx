@@ -83,8 +83,8 @@ import {
 import { useStableListIdentity } from "../../useStableListIdentity";
 import {
 	reseedLiteralForConstraint,
-	reseedValueForConstraint,
 	resolveExpressionType,
+	seedLiteralForSlot,
 } from "../reseed";
 
 /** Default `switch`: `switch(literal(""), [{ when: "", then: "" }],
@@ -279,10 +279,7 @@ function EditableSwitchCard({
 			fallbackType,
 			...branchTypes,
 		);
-		const thenSeed =
-			resultConstraint.accepts === "any"
-				? term(literal(null))
-				: reseedValueForConstraint(term(literal("")), resultConstraint.accepts);
+		const thenSeed = term(seedLiteralForSlot(resultConstraint, null));
 		const next = [...value.cases, literalSwitchCase(whenSeed, thenSeed)];
 		apply(next, {
 			kind: "splice",

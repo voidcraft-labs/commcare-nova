@@ -3,10 +3,14 @@ import { expressionEditorFixture } from "@/__tests__/helpers/expressionEditorFix
 import { caseChoiceDoc, choiceUuid } from "@/lib/__tests__/caseChoiceFixture";
 import { lookupColumnIdSchema, lookupTableIdSchema } from "@/lib/domain";
 import {
+	arith,
 	checkExpression,
+	coalesce,
+	type ExpressionOfKind,
 	literal,
 	literalType,
 	lt,
+	matchAll,
 	prop,
 	type ScalarType,
 	term,
@@ -20,7 +24,10 @@ import {
 	isAuthorableExpressionKind,
 	isCardValue,
 } from "../expressionEditorSchemas";
+import { addArgument } from "../functionCallModel";
 import { defaultExpressionForSlot } from "../primitives/ExpressionPicker";
+import { locateRuleNode } from "../ruleNavigation";
+import { buildTermDefault } from "../termEditorModel";
 
 describe("expression contextual authorability", () => {
 	it("offers the source row position only where a form choice filter reads its candidate", () => {
@@ -101,6 +108,44 @@ const context: ExpressionEditContext = expressionEditorFixture(
 	},
 ).context;
 describe("actual slot defaults used by expression menus", () => {
+	it("starts new arithmetic answers at zero without replacing existing text in a column", () => {
+		const text = term(literal("02"));
+		const number = term(literal(7));
+		const zero = term(literal(0));
+		const choices: ExpressionOfKind<"call"> = {
+			kind: "call",
+			fn: "cond",
+			args: [matchAll(), text, number],
+		};
+		const column = arith("+", choices, number);
+		const at = (...path: (string | number)[]) => {
+			const location = locateRuleNode(column, path, {
+				...context,
+				rootFamily: "expression",
+			});
+			if (!location) throw new Error("Missing arithmetic operand");
+			return location.constraint;
+		};
+		const next = addArgument(choices, at("left"));
+		expect(next.args).toEqual([matchAll(), text, matchAll(), zero, number]);
+		expect(
+			checkExpression(arith("+", next, number), context.expressionContext)
+				.errors,
+		).toEqual([]);
+		const answer = at("left", "call", "args", 1);
+		expect(
+			buildTermDefault("literal", { ...context, userProperties: [] }, answer),
+		).toEqual(literal(0));
+		expect(
+			defaultExpressionForSlot(
+				expressionCardSchemas.coalesce,
+				context,
+				answer,
+				"value",
+			),
+		).toEqual(coalesce(zero, zero));
+	});
+
 	it.each(["if", "switch", "coalesce"] as const)(
 		"seeds all %s result branches for an integer slot",
 		(kind) => {

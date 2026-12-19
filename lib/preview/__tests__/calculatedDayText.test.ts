@@ -11,6 +11,7 @@ import {
 	dateCoerce,
 	eq,
 	ifExpr,
+	input,
 	literal,
 	prop,
 	term,
@@ -66,20 +67,28 @@ test("shows NaN and text that names no day as they are", () => {
 });
 
 test.each([
-	{ searchOnly: false, inline: false },
-	{ searchOnly: true, inline: false },
-	{ searchOnly: true, inline: true },
+	{ searchOnly: false, inline: false, needsAnswer: false },
+	{ searchOnly: true, inline: false, needsAnswer: false },
+	{ searchOnly: true, inline: true, needsAnswer: false },
+	{ searchOnly: true, inline: false, needsAnswer: true },
 ])(
-	"formats a direct record using the case roster test (Search only $searchOnly, inline $inline)",
-	({ searchOnly, inline }) => {
-		const separateFormula = searchOnly && !inline;
+	"formats the formula available to a direct record (Search only $searchOnly, inline $inline, needs answer $needsAnswer)",
+	({ searchOnly, inline, needsAnswer }) => {
+		const prompt = simpleSearchInputDef(
+			testUuid("name"),
+			"name",
+			"Name",
+			"text",
+			"case_name",
+		);
+		const name = needsAnswer ? input(prompt.uuid) : prop("person", "case_name");
 		const uuid = testUuid("returned-record-column");
 		const column = {
 			...calculatedColumn(uuid, "Appointment", today()),
 			searchResultCalculation: {
 				...(searchOnly && { searchOnly: true as const }),
 				expression: ifExpr(
-					eq(prop("person", "case_name"), literal("Ada")),
+					eq(name, literal("Ada")),
 					dateCoerce(term(literal(0))),
 					term(literal("pending")),
 				),
@@ -95,15 +104,7 @@ test.each([
 						columns: [column],
 						listColumnOrder: [uuid],
 						detailColumnOrder: [uuid],
-						searchInputs: [
-							simpleSearchInputDef(
-								testUuid("name"),
-								"name",
-								"Name",
-								"text",
-								"case_name",
-							),
-						],
+						searchInputs: [prompt],
 					},
 				},
 			],
@@ -142,7 +143,7 @@ test.each([
 				direct.detail.calculatedTemporalTypes.get(uuid),
 			),
 		).toMatchObject(
-			separateFormula ? { dateTime: "2026-03-08T00:00:00.000Z" } : mixed,
+			needsAnswer ? { dateTime: "2026-03-08T00:00:00.000Z" } : mixed,
 		);
 		// A retained selection can return before its Search has been restored.
 		const selected = calculatedColumnTypes({
@@ -151,7 +152,7 @@ test.each([
 			completedSearch: false,
 			selectedSearch: true,
 		});
-		expect(selected.list.get(uuid)).toBe(separateFormula ? "date" : undefined);
+		expect(selected.list.get(uuid)).toBe(needsAnswer ? "date" : undefined);
 		expect(selected.detail.reading).toBe("results");
 		expect(
 			projectCalculatedValue(
