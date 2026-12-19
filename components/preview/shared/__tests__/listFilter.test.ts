@@ -34,7 +34,9 @@ import {
 } from "@/lib/domain";
 import {
 	coalesce,
+	eq,
 	ifExpr,
+	input,
 	literal,
 	lt,
 	prop,
@@ -42,6 +44,7 @@ import {
 } from "@/lib/domain/expression/builders";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { projectProseTemplate } from "@/lib/domain/prose";
+import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import {
 	caseListSortOptions,
 	LIST_ORDER,
@@ -51,7 +54,9 @@ import { tileResultsColumns } from "@/lib/preview/caseTileRendering";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
 import { previewWorkerCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
+import { previewDataRefusalSubject } from "@/lib/preview/engine/dataRefusal";
 import { previewPlatformRules } from "@/lib/preview/platform";
+import { dataRefusalCopy } from "@/lib/preview/runtimeMessages";
 import { projectWorkerColumn } from "@/lib/preview/workerModule";
 
 const NAME = testUuid("list-filter-name");
@@ -142,6 +147,7 @@ function listOf(
 	});
 	const mod = doc.modules[doc.moduleOrder[0]];
 	return {
+		doc,
 		shown: columns.filter((column) => column.visibleInList !== false),
 		optimizations: config.optimizations,
 		display: config.searchInputs.length
@@ -612,6 +618,176 @@ describe("the fields fuzzy search reads", () => {
 				imageReference: NO_IMAGES,
 			}),
 		).toEqual(["a"]);
+	});
+});
+
+describe("an optimized Android Search column with an unloaded answer", () => {
+	const prompt = testUuid("list-filter-prompt");
+	const status = testUuid("list-filter-status");
+	const note = testUuid("list-filter-note");
+	const ready = { uuid: testUuid("list-filter-ready"), label: "Ready" };
+	// Search calculations cannot carry an authored sort. A translated
+	// calculation has its own key even when Name orders the list. Deferring
+	// Note selects Android's optimized reader for every column.
+	const list = (translated: boolean) =>
+		listOf(
+			[
+				plainColumn(NAME, "case_name", "Name", {
+					sort: { direction: "asc", priority: 0 },
+				}),
+				{
+					...calculatedColumn(
+						status,
+						"Status",
+						translated
+							? { kind: "case-text", textUuid: ready.uuid }
+							: term(literal(ready.label)),
+						{ visibleInDetail: false },
+					),
+					...(translated && { texts: [ready] }),
+					searchResultCalculation: {
+						expression: ifExpr(
+							eq(prop("client", "case_name"), literal("Zara")),
+							term(input(prompt)),
+							term(literal("Riverside")),
+						),
+					},
+				},
+				plainColumn(VILLAGE, "village", "Village", {
+					sort: { direction: "asc", priority: 1 },
+				}),
+				{
+					...calculatedColumn(note, "Note", term(literal("Open"))),
+					loadBehavior: "defer",
+				},
+			],
+			{
+				optimizations: true,
+				searchInputs: [
+					simpleSearchInputDef(prompt, "village", "Village", "text", "village"),
+				],
+			},
+		);
+	const withKey = list(true);
+	const withoutKey = list(false);
+	const options = {
+		fuzzy: true,
+		rules: ANDROID,
+		optimizations: withKey.optimizations,
+		edited: true,
+		imageReference: NO_IMAGES,
+	};
+	const earlier = {
+		...client("a", "Adele"),
+		calculated: { [status]: "Riverside", [note]: "Open" },
+	};
+	const diagnosticText = {
+		...client("z", "Zara", "Riverside"),
+		calculated: {
+			[status]: "<invalid xpath: Montréal has not been loaded>",
+			[note]: "Open",
+		},
+	};
+	const failed = { ...diagnosticText, androidSearchCellErrors: [status] };
+	const page = [earlier, failed];
+	const read = (text: string) =>
+		readFilteredPage(
+			withKey.shown,
+			page,
+			text,
+			withKey.display,
+			withKey.plan,
+			options,
+		);
+
+	it("admits both lists and gives only the translated Status a sort key", () => {
+		for (const { doc, plan } of [withKey, withoutKey]) {
+			assertAdmittedPreviewDoc(doc);
+			expect(plan.fields[0].key).toMatchObject({ property: "case_name" });
+			expect(plan.fields[1].column.uuid).toBe(status);
+			expect(plan.fields[1].rule).toBeUndefined();
+			expect(plan.fields[2].key).toMatchObject({ property: "village" });
+		}
+		expect(withKey.plan.fields[1].key).toEqual({
+			kind: "calculated",
+			column: status,
+		});
+		expect(withoutKey.plan.fields[1].key).toBeUndefined();
+	});
+
+	it.each([
+		"Instance referenced by instance(search-input:results) has not been loaded",
+		"Attempting to select element 1 of a list with only 1 elements.",
+		"unsupported construct [Bad algorithm key Ada.]",
+	])(
+		"explains the failed Android sort without guessing the cause for %s",
+		(message) => {
+			const row = {
+				...failed,
+				calculated: {
+					...failed.calculated,
+					[status]: `<invalid xpath: ${message}>`,
+				},
+			};
+			const { refusal } = readFilteredPage(
+				withKey.shown,
+				[row],
+				"riverside",
+				withKey.display,
+				withKey.plan,
+				options,
+			);
+			if (!refusal) throw new Error("Expected a stopped filter");
+			const subject = previewDataRefusalSubject(refusal.reason, null);
+			expect(dataRefusalCopy("eng", "filter", subject).body).toContain("sort");
+			expect(dataRefusalCopy("spa", "filter", subject).body).toContain(
+				"ordenar",
+			);
+		},
+	);
+
+	it("withholds partial matches and recovers on editing or clearing the same page", () => {
+		// The second row stops before its village, even though that would match.
+		const stopped = read("riverside");
+		expect(stopped.rows).toEqual([]);
+		if (!stopped.refusal) throw new Error("Expected a stopped filter");
+		const subject = previewDataRefusalSubject(stopped.refusal.reason, null);
+		expect(subject.kind).toBe("android-result-calculation");
+		expect(dataRefusalCopy("eng", "filter", subject)).toMatchObject({
+			title: "Android couldn’t filter these results",
+			body: expect.stringContaining("change or clear the filter"),
+		});
+		expect(dataRefusalCopy("spa", "filter", subject)).toMatchObject({
+			title: "Android no pudo filtrar estos resultados",
+			body: expect.stringContaining("cambiar o borrar el filtro"),
+		});
+		expect(read("zara")).toEqual({ rows: [failed], refusal: undefined });
+		expect(read("")).toEqual({ rows: page, refusal: undefined });
+	});
+
+	it("stops on the first fuzzy miss, even for a short second term", () => {
+		expect(read("Zara q").refusal?.reason).toEqual({
+			kind: "android-result-calculation",
+		});
+		expect(filtered(withKey, [failed], "Zora XPATH", options)).toEqual(["z"]);
+	});
+
+	it("requires a failed sort key and fuzzy search on Android", () => {
+		const exact = { ...options, fuzzy: false };
+		const web = { ...options, rules: WEB_APPS };
+		expect(filtered(withoutKey, [failed], "riverside", options)).toEqual(["z"]);
+		expect(filtered(withKey, [failed], "riverside", exact)).toEqual(["z"]);
+		expect(filtered(withKey, [failed], "riverside", web)).toEqual(["z"]);
+	});
+
+	it("folds accents in ordinary text even when it looks like the diagnostic", () => {
+		expect(
+			filtered(withKey, [failed], "montreal", { ...options, fuzzy: false }),
+		).toEqual([]);
+		for (const rules of [ANDROID, WEB_APPS])
+			expect(
+				filtered(withKey, [diagnosticText], "montreal", { ...options, rules }),
+			).toEqual(["z"]);
 	});
 });
 

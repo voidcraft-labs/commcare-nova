@@ -581,7 +581,7 @@ const SORT_DESCRIPTIONS = {
 		"This column's order rule. Shown on Results, an interval column orders by the text it shows, compared as text, so 10 comes before 2.",
 	link: "This column's order rule. A link column orders by the saved value, never by its link text.",
 	calculated:
-		"This column's order rule. A calculated column orders by its result, as a number where the expression gives a number and as text otherwise.",
+		"This column's order rule. A calculated column can show different kinds of values in different rows. Without an explicit comparator, a numeric expression orders by number and a calculation with mixed results orders by text.",
 } as const;
 
 const VISIBLE_IN_LIST =

@@ -24,9 +24,10 @@ import { caseListStep } from "../caseListPhase";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import {
 	androidSearchResultColumns,
-	projectAndroidSearchResultColumns,
+	prepareAndroidSearchResultPage,
 } from "../engine/androidSearchResultColumns";
 import {
+	projectedSearchColumns,
 	readCases,
 	runningCaseMembershipQuery,
 } from "../engine/caseDataBindingHelpers";
@@ -46,6 +47,7 @@ import {
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
+import { keepsAndroidSearchTile } from "../pinnedCaseTile";
 import { previewPlatformRules } from "../platform";
 import { searchAfterClear } from "../searchStanding";
 import type { WorkerListPurpose } from "../workerModule";
@@ -267,10 +269,26 @@ export function appTestSearchWorld(
 		lookup: context.lookup,
 		caseTypeSchemas: context.caseTypeSchemas,
 		timeZone: context.clock.timeZone,
+		viewerLocation: context.viewerLocation,
 		restoreScope: context.restoreScope,
 		selections: state.selections,
 		earlierSearchAnswers: appTestRouteSearchAnswers(context, state),
 	};
+}
+
+/** Lists on this task's route, newest first. A submission may carry the
+ * same case into another form. Its earlier Search belongs to Back alone. */
+export function* appTestRouteLists(state: AppTestSessionState) {
+	for (let index = state.history.length - 1; index >= 0; index--) {
+		const frame = state.history[index];
+		if (
+			frame.kind === "form" ||
+			frame.kind === "home" ||
+			frame.kind === "device-home"
+		)
+			return;
+		if (frame.kind === "records") yield { frame, index };
+	}
 }
 
 /** The signed journey's navigation history owns the queries. A draft or
@@ -280,16 +298,8 @@ function appTestRouteSearchAnswers(
 	state: AppTestSessionState,
 ) {
 	const answers = new Map<string, Readonly<Record<string, string>>>();
-	for (let index = state.history.length - 1; index >= 0; index--) {
-		const frame = state.history[index];
+	for (const { frame } of appTestRouteLists(state)) {
 		if (
-			frame.kind === "form" ||
-			frame.kind === "home" ||
-			frame.kind === "device-home"
-		)
-			break;
-		if (
-			frame.kind !== "records" ||
 			!frame.completedInlineSearch ||
 			answers.has(frame.moduleUuid) ||
 			!(state.selections[frame.moduleUuid]?.cases.length ?? 0)
@@ -524,8 +534,10 @@ async function readPreparedRecords(
 		draws && context.rules.orderDraws === "per-load"
 			? (screen.drawnOrder?.load ?? randomUUID())
 			: undefined;
+	const completedSearch =
+		searched && read?.searchPopulation?.request !== undefined;
 	const resultColumns =
-		searched &&
+		completedSearch &&
 		search.submitted !== undefined &&
 		context.rules.searchResultDetailText
 			? searchResultDetailColumns(context.doc, menu)
@@ -552,18 +564,19 @@ async function readPreparedRecords(
 	} = {};
 	screen.offeredResultIds = undefined;
 	const androidResults =
-		searched &&
+		completedSearch &&
 		previewPlatformRules(context.device.platform).searchResultCalculations ===
 			"returned-records";
 	const androidColumns =
 		androidResults && automaticMaximum === undefined
-			? androidSearchResultColumns(menu, "list")
+			? androidSearchResultColumns(menu, "list", context.doc, read?.order?.plan)
 			: [];
 	const retainInstance =
 		searched &&
 		(hasSearchRecordTabs(context.doc, menu) ||
 			(androidResults &&
-				androidSearchResultColumns(menu, "detail").length > 0));
+				(androidSearchResultColumns(menu, "detail", context.doc).length > 0 ||
+					keepsAndroidSearchTile(context.doc, menu, read?.order?.plan))));
 	const result =
 		refusal !== undefined
 			? ({
@@ -596,8 +609,14 @@ async function readPreparedRecords(
 										}),
 							},
 							read.searchPopulation?.request &&
-								(retainInstance || androidColumns.length > 0)
+								(retainInstance || androidResults)
 								? {
+										...(androidResults && {
+											projectedSearchColumns: projectedSearchColumns(
+												menu,
+												context.device.platform,
+											),
+										}),
 										...(retainInstance && {
 											keepInstance: async (instance) => {
 												captured.snapshot = searchResultsSnapshotFromInstance(
@@ -612,21 +631,24 @@ async function readPreparedRecords(
 											},
 										}),
 										...(androidColumns.length > 0 && {
-											projectRows: (rows, instance) =>
-												projectAndroidSearchResultColumns({
+											preparePage: (sorted) =>
+												prepareAndroidSearchResultPage({
 													doc: context.doc,
 													menu,
+													bindings: read.bindings,
 													columns: androidColumns,
-													rows,
-													results: searchResultsSnapshotFromInstance(
-														instance,
-														false,
+													sorted,
+													loading: read.order?.loading,
+													indexed:
 														read.searchResultStorage === "indexed"
 															? true
 															: undefined,
-													),
 													loadWorld: () =>
-														appTestSearchResultWorld(context, next),
+														appTestSearchResultWorld(
+															context,
+															next,
+															screen.taskCases,
+														),
 													locale: read.order?.locale,
 													timeZone: context.clock.timeZone,
 												}),
@@ -656,7 +678,7 @@ async function readPreparedRecords(
 		detailIds.length > 0 &&
 		automaticMaximum === undefined
 	)
-		screen.resultDetails = result.rows.map((row) => ({
+		screen.resultDetails = offeredAppTestRows(result).map((row) => ({
 			caseId: row.case_id,
 			values: detailIds.map((id) =>
 				retainSearchCalculation(id, row.calculated[id] ?? null),
@@ -683,7 +705,14 @@ async function readPreparedRecords(
 		screen.completedInlineSearch = true;
 	screen.visibleList = step === "search" ? undefined : step;
 	screen.servedSearch = screen.visibleList ? searched : undefined;
-	const records = { state: next, step, search, searched, result };
+	const records = {
+		state: next,
+		step,
+		search,
+		searched,
+		completedSearch,
+		result,
+	};
 	if (!screen.visibleList) return { ...records, registration: undefined };
 	const candidateUuid = afterEmptySearchRegistrationFormOf(
 		context.doc,
@@ -784,14 +813,16 @@ export async function appTestChoiceRows(
 		);
 	// Checked records can span pages. Verify them against the complete
 	// current datum, only after confirming it is still the one they came from.
-	if (
-		screen.kind !== "records" ||
-		!screen.drawnOrder ||
-		checkedMaximum !== undefined
-	)
+	if (screen.kind !== "records" || checkedMaximum !== undefined)
 		return readPreparedRecords(context, prepared, checkedMaximum);
+	// Replaying a page to select a case would replace its Web Apps calculations
+	// or Android response before the worker can expand Details above a form.
+	const offered =
+		screen.offeredResultIds ??
+		screen.drawnOrder?.offered ??
+		screen.resultDetails?.map(({ caseId }) => caseId);
+	if (!offered) return readPreparedRecords(context, prepared);
 	const { read, refusal } = prepared;
-	const offered = screen.drawnOrder.offered;
 	const allowed = read?.caseIds && new Set(read.caseIds);
 	const result =
 		read && refusal === undefined && offered.length > 0

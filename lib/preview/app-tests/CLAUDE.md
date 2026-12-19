@@ -109,6 +109,20 @@ can change between reads. A journey started under an earlier version can
 hold a page chosen with different values or a different order. Start a
 new journey before choosing or checking a record.
 
+Version 29 reads each calculated field with the type of the expression
+that supplied its value. Only a completed Search supplies its response.
+Opening Details and expanding them above a form share the same projection
+(`details.ts::appTestDetailView`). For a case chosen from Search, Web Apps
+keeps the selected row's calculated values and Android evaluates against the
+saved response. Android Results and Details use the session's simulated
+`locationFix` for `here()` and the active detail language for translated
+wording. Without a fix the location is blank.
+A borrowed menu's layout and a record opened directly use the positive
+arm of a roster check for fixed text and case-only calculations. They
+cannot supply the borrowed menu's Search. Looking for the Search that supplied the
+case stops at Home or the previous form. Following a link to another
+form cannot reuse an earlier task's Search for its expanded tile.
+
 Form evaluation receives a captured record snapshot before initialization,
 with the worker's `locations` fixture beside it when some form of the app
 reads places (`engine/expressionCaseReads.ts::appReadsPlaces`, as Preview's
@@ -559,9 +573,10 @@ It also pins retained worker sessions, the shared presentation
 hierarchy and distinct page/route controls, alongside case-list metadata reads:
 Results/Details expose built-in dates at native calendar precision, and
 calculated columns and calculated ordering read them under the list's reading
-(a browse list's casedb day; over a search's results, `date_opened` the UTC day
-and `last_modified` its instant), while custom datetime values keep their
-clocks. Retained
+and the response's storage. A browse list uses the casedb day.
+Search results hold the UTC day for `date_opened`. Indexed Web Apps
+results also hold the day for `last_modified`, while XML keeps its
+instant. Custom datetime values keep their clocks. Retained
 older observations remain readable, but a fresh journey is needed to execute
 these semantics.
 

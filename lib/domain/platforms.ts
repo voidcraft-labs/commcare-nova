@@ -1174,17 +1174,17 @@ export const PLATFORM_FEATURES: Readonly<
 		android: { reading: "ignored", note: "the fields appear in ordinary rows" },
 	},
 	"search-result-detail-text": {
-		label: "Submitted Search text on Results or Details",
+		label: "Columns that need Search to open first or use submitted answers",
 		channel: "structure",
 		webApps: { reading: "runs" },
 		android: {
 			reading: "unavailable",
-			note: "the results carry no submitted prompt answers",
+			note: "the case list can open before Search and the results carry no submitted answers",
 		},
 		refusal: {
-			what: "shows a submitted Search answer on Results or Details",
-			why: "Android does not keep the prompt answers on the result.",
-			alternative: "remove the submitted Search answer",
+			what: "needs Search to open first or uses a submitted Search answer",
+			why: "Android can open local cases before Search and does not keep submitted answers with the results.",
+			alternative: "use a property on the selected case instead",
 			pickerLine:
 				"Available only in Web Apps. You can change where this app runs in App settings.",
 		},

@@ -32,6 +32,7 @@ import type {
 	CalculatedValue,
 	CaseRowWithCalculated,
 } from "@/lib/preview/engine/caseDataBindingTypes";
+import { calculatedDeviceText } from "@/lib/preview/engine/caseListFilterFields";
 import { usePreviewPlatformRules } from "@/lib/session/hooks";
 
 /**
@@ -118,8 +119,11 @@ export function CaseTile({
 				const rawText =
 					presentation === "raw" || presentation === "group-raw"
 						? entry.column.kind === "calculated"
-							? String((row?.calculated ?? fixture)?.[entry.column.uuid] ?? "")
-							: row && columnRawText(entry.column, row, displayContext.reading)
+							? calculatedDeviceText(
+									(row?.calculated ?? fixture)?.[entry.column.uuid],
+									displayContext.calculatedTemporalTypes.get(entry.column.uuid),
+								)
+							: row && columnRawText(entry.column, row, displayContext)
 						: undefined;
 				const formatContext =
 					platformRules.linkColumnInList === "raw-text"

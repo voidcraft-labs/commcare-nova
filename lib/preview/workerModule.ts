@@ -36,6 +36,7 @@ import {
 	searchHeadingWordingKeys,
 } from "@/lib/domain/modules";
 import { ordinaryAssetInInstallation } from "@/lib/domain/navigationPackaging";
+import { searchResultCaseValue } from "@/lib/domain/searchResultCaseValue";
 import { settledEditOf } from "@/lib/domain/settled";
 import {
 	localizeTranslationUnit,
@@ -319,6 +320,32 @@ function projectSearchWordingKeys(
  * choice uses the target list's filter and exactly one selection. Both use
  * the short detail, including its standalone Search and Register actions. */
 export type WorkerListPurpose = "form-selection" | "advanced-list-item";
+
+/** Keep the case formula that the inline detail actually prints before
+ * removing its Search from the Advanced entry's transient document. */
+function restoredInlineColumn(column: Column): Column {
+	if (
+		column.kind !== "calculated" ||
+		(column.searchResultCalculation &&
+			!column.searchResultCalculation.searchOnly)
+	)
+		return column;
+	const expression = searchResultCaseValue(column, true);
+	if (!expression) return column;
+	// The Advanced entry keeps the inline detail even after its Search
+	// action disappears. Carry the Results formula on this temporary
+	// local view just as the roster test does on an ordinary case.
+	return {
+		...column,
+		expression,
+		...(column.searchResultCalculation && {
+			searchResultCalculation: {
+				expression: column.searchResultCalculation.expression,
+			},
+		}),
+	};
+}
+
 export function workerListFor(
 	module: Module | undefined,
 	purpose?: WorkerListPurpose,
@@ -339,6 +366,9 @@ export function workerListFor(
 				: undefined,
 		caseListConfig: module.caseListConfig && {
 			...module.caseListConfig,
+			...(search?.formsReadSearch && {
+				columns: module.caseListConfig.columns.map(restoredInlineColumn),
+			}),
 			searchInputs: standalone ? module.caseListConfig.searchInputs : [],
 			...(purpose === "form-selection"
 				? { selection: undefined }

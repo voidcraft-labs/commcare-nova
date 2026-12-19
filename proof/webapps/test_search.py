@@ -3765,6 +3765,7 @@ def test_hq_cannot_build_a_search_field_name_its_strings_or_suite_cannot_carry(h
     "list-first-without-flag", "list-first-casedb", "list-first-results",
     "standalone-result-record", "standalone-result-count", "positive-roster-boundary",
     "standalone-result-property-count", "standalone-result-sum", "standalone-two-results", "standalone-result-order",
+    "standalone-other-result",
 ])
 def test_search_calculation_distinguishes_input_and_record_sources(
     hq, formplayer_runner, editor_driver, webapps_documents, evidence, scenario,
@@ -3789,6 +3790,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         client = dataclasses.replace(client, properties=(("village", "Manually entered"), ("last_visit", "2025-01-01")))
     multiple_matches = scenario in {
         "standalone-result-property-count", "standalone-result-sum", "standalone-two-results", "standalone-result-order",
+        "standalone-other-result",
     }
     if multiple_matches:
         client = dataclasses.replace(client, properties=(*client.properties, ("village", "2.5")))
@@ -3810,6 +3812,11 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         "standalone-result-property-count": "count(instance('results')/results/case/village)",
         "standalone-result-sum": "sum(instance('results')/results/case/village)",
         "standalone-two-results": "instance('results')/results/case[@case_id = current()/@case_id]/case_name",
+        # A leading attribute lookup compares each returned ID with the
+        # selected case. Evaluating both operands on each candidate yields 0.
+        "standalone-other-result": (
+            "if(count(instance('results')/results/case[@case_id != @case_id]) = 1, 'one other', 0)"
+        ),
         "standalone-result-order": (
             "concat(instance('results')/results/case[1]/case_name, ' → ', "
             "instance('results')/results/case[@status = 'open'][2]/case_name, ' → ', "
@@ -3958,6 +3965,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
             "standalone-result-property-count": [(False, "1")],
             "standalone-result-sum": [(False, "2.5")],
             "standalone-two-results": [(False, client.name)],
+            "standalone-other-result": [(False, "one other")],
             "standalone-result-order": [(False, f"{other.name} → {client.name} → 0 / {other.name} → {client.name} / 2.5–7 / {client.name}")],
             "default-visible": [(False, "Seeded on entry"), (True, "Manually entered")],
             "default-address": [(False, "Seeded on entry"), (True, "Missing")],
@@ -4077,7 +4085,7 @@ def test_search_calculation_distinguishes_input_and_record_sources(
         with project.released(formplayer_runner, database=data, driver=editor_driver, saves=sections,
                               label=f"result-calculation-{scenario}-reopened") as release:
             run_worker(release, "reopened", "Search calculation checked")
-        if scenario in {"standalone-result-count", "standalone-result-record"}:
+        if scenario in {"standalone-result-count", "standalone-result-record", "standalone-other-result"}:
             [published_read] = retain.run_bundle([{
                 **request, "id": f"result-calculation-{scenario}-published", "input": source_input(),
             }])

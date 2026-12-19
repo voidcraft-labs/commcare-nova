@@ -21,6 +21,7 @@ import {
 	compileDeviceTextExpression,
 	compileIntervalText,
 	compilePredicate,
+	compileRecordColumnValue,
 } from "../sql";
 import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
@@ -28,6 +29,7 @@ import { coreSortNumber } from "../sql/coreSortNumber";
 import type { Database } from "../sql/database";
 import { LIST_REPLAY_LIMIT, SLEEP_NEGATIVE } from "../sql/sleepWait";
 import type { SortKey } from "../store";
+import type { ProjectedColumn, SearchSortProjection } from "./searchSort";
 
 /** Quick Filter reads the same text as the comparator, including a
  * calendar day. Return it as text before the driver can turn a SQL date
@@ -154,6 +156,10 @@ function compileCaseMapping(
 	);
 }
 
+function comparatorOf(key: SortKey) {
+	return "comparator" in key ? key.comparator : "text";
+}
+
 /**
  * One sort key as `ORDER BY` terms, in order, each with its direction. The
  * value is the text a device reads (`compileDeviceTextExpression`: a multi
@@ -184,11 +190,12 @@ function compileSortKey(
 	caseType: string,
 	alias: string,
 	whole?: RawBuilder<unknown>,
+	result?: { value: AliasableExpression<unknown>; failureAlias?: string },
 ): {
 	/** The value, as a column of the filtered read. */
 	readonly column: AliasedRawBuilder<unknown, string>;
-	/** The terms, reading the column from the rows aliased `rows`. */
-	readonly termsOver: (rows: string) => SortTerm[];
+	/** A later pick can compare the same column a different way. */
+	readonly termsOver: (rows: string, by?: SortKey) => SortTerm[];
 } {
 	let context: ExpressionCompileContext = key.showOwner
 		? { ...exprCtx, showColumnOwnerName: true }
@@ -201,38 +208,60 @@ function compileSortKey(
 		const rule = `${calculation.load}:${calculation.uuid}`;
 		context = { ...context, nextSortDraw: () => `${rule}:${call++}:` };
 	}
+	if (
+		key.kind === "expression" &&
+		(key.resultColumnUuid ||
+			key.resultSearchAnswers ||
+			key.localResultCalculation)
+	)
+		context = {
+			...context,
+			printedCaseRoot: "results",
+			...(key.resultSearchAnswers && {
+				bindings: {
+					...context.bindings,
+					searchInputs: key.resultSearchAnswers,
+				},
+				deviceCaseCalculation: true as const,
+			}),
+		};
+	function projectedValue() {
+		if (!result)
+			throw new Error("A Search sort field has no projected values.");
+		return result.value;
+	}
 	const rawValue =
-		key.kind === "case-mapping"
-			? compileCaseMapping(key, exprCtx)
-			: key.kind === "interval-text"
-				? compileIntervalText(
-						{
-							caseType,
-							readFrom: key.readFrom,
-							...(key.relation !== undefined && { via: key.relation.via }),
-							property: key.property,
-							display: key.display,
-							thresholdDays: key.thresholdDays,
-							divisorDays: key.divisorDays,
-							text: key.text,
-						},
-						context,
-					)
-				: key.kind === "expression" && whole
-					? filteredComparison(key, context, whole)
-					: calculation
-						? compileOrderCalculation(key.expression, context)
-						: compileDeviceTextExpression(key.expression, context);
+		key.kind === "projected-search"
+			? projectedValue()
+			: key.kind === "case-mapping"
+				? compileCaseMapping(key, exprCtx)
+				: key.kind === "interval-text"
+					? compileIntervalText(
+							{
+								caseType,
+								readFrom: key.readFrom,
+								...(key.relation !== undefined && { via: key.relation.via }),
+								property: key.property,
+								display: key.display,
+								thresholdDays: key.thresholdDays,
+								divisorDays: key.divisorDays,
+								text: key.text,
+							},
+							context,
+						)
+					: key.kind === "expression" && whole
+						? filteredComparison(key, context, whole)
+						: calculation
+							? compileOrderCalculation(key.expression, context)
+							: (result?.value ??
+								compileRecordColumnValue(key.expression, context, "text"));
 	const computed =
 		key.kind === "distance"
 			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation, key.mode)
 			: rawValue;
 	const column = sql<unknown>`(${computed})`.as(alias);
-	const comparator =
-		key.kind === "expression" || key.kind === "distance"
-			? key.comparator
-			: "text";
-	const termsOver = (rows: string): SortTerm[] => {
+	const termsOver = (rows: string, by: SortKey = key): SortTerm[] => {
+		const comparator = comparatorOf(by);
 		// AsyncEntity.evaluateSortData calls StringUtils.normalize before
 		// EntitySorter tests for blanks and applies the type. Strip only the
 		// Combining Diacritical Marks block after NFD. The text comparator
@@ -240,19 +269,26 @@ function compileSortKey(
 		// with the quick filter and its projection retains the original text.
 		const projected = sql.ref(`${rows}.${alias}`);
 		const raw = whole ? sql`(${projected})[1]` : projected;
-		const value = key.normalizeSort
+		const normalized = by.normalizeSort
 			? sql<string>`regexp_replace(normalize((${raw})::text, NFD) collate "C", '[\u0300-\u036f]+', '', 'g')`
 			: raw;
+		// AsyncEntity stores a caught error directly. A successful value
+		// may have exactly the same text, so keep the failure separate.
+		const value =
+			by.normalizeSort && result?.failureAlias
+				? sql`case when ${sql.ref(`${rows}.${result.failureAlias}`)}
+				then ${raw} else ${normalized} end`
+				: normalized;
 		const blanks = {
 			expression: sql<unknown>`(nullif((${value})::text, '') is null)`,
-			direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),
+			direction: by.blanks === "first" ? ("desc" as const) : ("asc" as const),
 		};
 		if (comparator === "text")
 			return [
 				blanks,
 				{
 					expression: sql<unknown>`lower(coalesce((${value})::text, '') collate "pg_c_utf8") collate "C"`,
-					direction: key.direction,
+					direction: by.direction,
 				},
 			];
 		return [
@@ -262,7 +298,7 @@ function compileSortKey(
 				comparator,
 				exprCtx.bindings.viewerTimeZone,
 				exprCtx.bindings.dayNumberEpoch,
-			).map((expression) => ({ expression, direction: key.direction })),
+			).map((expression) => ({ expression, direction: by.direction })),
 		];
 	};
 	return { column, termsOver };
@@ -275,6 +311,58 @@ export interface SortTerm {
 }
 
 export const FILTER_WHOLE_LIST = "__nova_filter_whole_list";
+
+/** A column can show the same joined response on every case. Sort each
+ * distinct packed cell once per comparison, decoding it once for all ranks.
+ * Equal worker values must have equal ranks even when assembled from
+ * different pieces, so later keys can still decide those ties. */
+function sharedOrder(
+	alias: string,
+	projection: ProjectedColumn,
+	unpack: NonNullable<ProjectedColumn["unpack"]>,
+	failureAlias: string | undefined,
+) {
+	const token = `${alias}_token`;
+	const ranks: RawBuilder<unknown>[] = [];
+	const packed = failureAlias
+		? sql`jsonb_build_array(${projection.value}, ${projection.failed})`
+		: sql`coalesce(${projection.value}, 'null'::jsonb)`;
+	const packedCell = (rows: string) => {
+		const cell = sql.ref(`${rows}.${token}`);
+		return failureAlias ? sql`(${cell} -> 0)` : cell;
+	};
+	const failed = failureAlias
+		? sql`, (cells.${sql.id(token)} ->> 1)::boolean as ${sql.id(failureAlias)}`
+		: sql``;
+	const id = sql.id(token);
+	return {
+		column: packed.as(token),
+		token,
+		display(rows: string) {
+			const cell = packedCell(rows);
+			return (projection.displayPacked ? cell : unpack(cell)).as(alias);
+		},
+		addRank(terms: SortTerm[]) {
+			const rank = `${alias}_rank_${ranks.length}`;
+			const by = sql.join(
+				terms.map(
+					(term) =>
+						sql`${term.expression} ${term.direction === "desc" ? sql`desc` : sql`asc`}`,
+				),
+			);
+			ranks.push(sql`dense_rank() over (order by ${by}) as ${sql.id(rank)}`);
+			return rank;
+		},
+		join: () => sql`join (
+			select ${id}, ${sql.join(ranks)}
+			from (
+				select ${id}, ${unpack(packedCell("cells")).as(alias)}${failed}
+				from (select distinct ${id} from sort_input) as cells
+				offset 0
+			) as decoded
+		) as ${sql.id(`${alias}_ranks`)} using (${id})`,
+	};
+}
 
 /**
  * A list's order, in two halves. `columns` are hidden columns the caller
@@ -306,6 +394,8 @@ export function sortedBy(
 		readonly trailing?: readonly AliasableExpression<unknown>[];
 		/** A window over the complete read, before sorting or paging. */
 		readonly filterWholeList?: RawBuilder<boolean>;
+		readonly projected?: SearchSortProjection;
+		readonly resultSorts?: SearchSortProjection;
 	} = {},
 ): {
 	readonly columns: AliasedRawBuilder<unknown, string>[];
@@ -317,13 +407,17 @@ export function sortedBy(
 	readonly termsOver: (rows: string) => SortTerm[];
 	readonly aliases: string[];
 	readonly projectedAliases: SortProjection[];
+	readonly sharedDisplay: (
+		rows: string,
+	) => AliasedRawBuilder<unknown, string>[];
 } {
 	const columns: AliasedRawBuilder<unknown, string>[] = [];
 	const comparisons: RawBuilder<unknown>[] = [];
 	const keys: ((rows: string) => SortTerm[])[] = [];
 	const aliases: string[] = [];
 	const projectedAliases: SortProjection[] = [];
-	const projected = new Set<string>();
+	const shared: ReturnType<typeof sharedOrder>[] = [];
+	const projected = new Map<string, (by: SortKey) => void>();
 	// A deferred key partitions by the comparisons before it. A case ID
 	// identifies exactly one such partition. Carry it forward so the next
 	// window adds only the intervening terms, including this key's value.
@@ -353,16 +447,53 @@ export function sortedBy(
 				? sql.ref(`${exprCtx.anchorAlias}.${FILTER_WHOLE_LIST}`)
 				: undefined;
 		const peerAlias = `${alias}_peer`;
-		if (key.kind === "expression" && key.orderCalculation) {
-			const { uuid } = key.orderCalculation;
-			// Android can pick the same key as an earlier tie-break. Once
-			// that key ties it cannot break a later tie with itself.
-			if (projected.has(uuid)) return;
-			projected.add(uuid);
-			projectedAliases.push({ uuid, alias, ...(whole && { peerAlias }) });
+		const resultField =
+			key.kind === "projected-search"
+				? key.valueId
+				: key.kind === "expression" && key.resultColumnUuid;
+		const calculation = key.kind === "expression" && key.orderCalculation;
+		const uuid = calculation ? calculation.uuid : resultField;
+		const reuse = uuid && projected.get(uuid);
+		if (reuse) {
+			reuse(key);
+			return;
 		}
-		const compiled = compileSortKey(key, exprCtx, caseType, alias, whole);
-		if (deferred) {
+		let projection: ProjectedColumn | undefined;
+		let failureAlias: string | undefined;
+		if (resultField) {
+			if (order.projected) {
+				const column = order.projected.get(resultField);
+				if (!column)
+					throw new Error("A Search sort field has no projected values.");
+				projection = column;
+				// A later comparison may normalize even if the first one
+				// reads the template verbatim.
+				if (column.failed) {
+					failureAlias = `${alias}_failed`;
+					if (!column.unpack) {
+						columns.push(column.failed.as(failureAlias));
+						aliases.push(failureAlias);
+					}
+				}
+			} else projection = order.resultSorts?.get(resultField);
+		}
+		const resultValue = projection?.value;
+		const compiled = compileSortKey(
+			key,
+			exprCtx,
+			caseType,
+			alias,
+			whole,
+			resultValue ? { value: resultValue, failureAlias } : undefined,
+		);
+		const field = projection?.unpack
+			? sharedOrder(alias, projection, projection.unpack, failureAlias)
+			: undefined;
+		if (field) {
+			shared.push(field);
+			columns.push(field.column);
+			aliases.push(field.token);
+		} else if (deferred) {
 			// EntitySorter.compare stops at the first difference. On Web Apps
 			// AsyncNodeEntityFactory has no cache to prime, so even the first
 			// calculation is unused for a singleton. Count peers of this row
@@ -394,8 +525,33 @@ export function sortedBy(
 				aliases.push(peerAlias);
 			} else comparisons.push(sql`${read} as ${sql.id(alias)}`);
 		} else columns.push(compiled.column);
-		aliases.push(alias);
-		keys.push(compiled.termsOver);
+		if (!field) aliases.push(alias);
+		if (!uuid || (!resultValue && !calculation)) {
+			keys.push(compiled.termsOver);
+			return;
+		}
+		projectedAliases.push({ uuid, alias, ...(whole && { peerAlias }) });
+		// A named tile can move a numeric sort onto another slot. An
+		// earlier pick of the original slot still breaks ties by its text.
+		// Direction and blank placement cannot separate values already
+		// tied under the same comparator and normalization.
+		const compared = new Set<string>();
+		const compare = (by: SortKey) => {
+			const signature = `${comparatorOf(by)}:${by.normalizeSort === true}`;
+			if (compared.has(signature)) return;
+			compared.add(signature);
+			if (!field) {
+				keys.push((rows) => compiled.termsOver(rows, by));
+				return;
+			}
+			const rank = field.addRank(compiled.termsOver("decoded", by));
+			aliases.push(rank);
+			keys.push((rows) => [
+				{ expression: sql.ref(`${rows}.${rank}`), direction: "asc" },
+			]);
+		};
+		projected.set(uuid, compare);
+		compare(key);
 	});
 	ascending(order.trailing, "trailing");
 	if (comparisons.length && order.filterWholeList)
@@ -408,6 +564,17 @@ export function sortedBy(
 			// Each dependent comparison reads the previous key's projected
 			// value, never another evaluation of its expression or draws.
 			let rows = withoutCtes(filtered);
+			// Every key sees the same filtered cases and volatile draws. Join
+			// just the ranks before paging, never the expanded strings.
+			if (shared.length)
+				rows = sql<Record<string, unknown>>`(
+					with sort_input as materialized (${rows})
+					select * from sort_input
+					${sql.join(
+						shared.map((field) => field.join()),
+						sql` `,
+					)}
+				)`;
 			if (comparisons.length && order.filterWholeList)
 				rows = sql<
 					Record<string, unknown>
@@ -422,6 +589,7 @@ export function sortedBy(
 		termsOver,
 		aliases,
 		projectedAliases,
+		sharedDisplay: (rows) => shared.map((field) => field.display(rows)),
 	};
 }
 
@@ -429,6 +597,8 @@ export interface SortProjection {
 	readonly uuid: string;
 	readonly alias: string;
 	readonly peerAlias?: string;
+	/** This calculated field preserves a selected clock beside XML text. */
+	readonly heldClock?: boolean;
 }
 
 /** The filtered read, as the query that orders it selects from it. */

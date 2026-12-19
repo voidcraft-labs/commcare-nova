@@ -57,7 +57,9 @@ export type AppTestCaseStore = Pick<
 
 /** The caller holds live app + membership + test-session locks BEFORE entry.
  * No source authorization runs under this temporary search path. This narrow
- * context cannot perform schema DDL, sample-data reset or external capture IO.
+ * context cannot change persistent schemas, reset sample data or perform
+ * external capture IO. A large Search sort can use a query-private temporary
+ * table that disappears when this transaction ends.
  * All data operations join the caller's transaction, including its step receipt. */
 export async function withAppTestNamespace<T>(
 	tx: Transaction<Database>,

@@ -34,6 +34,13 @@ A new arm needing an off-surface Postgres feature follows the same shape: find t
 
 A compile context's `db` is a `SubqueryDb` (`statementDb.ts`): every subquery an arm builds starts from a handle that carries no `WITH`, and reads by name the CTEs only the outermost statement declares (the device overlay, the restore closure, a Search's sealed results). `subqueriesOf` is the one way to get one; `lib/case-store/CLAUDE.md`, "One statement declares its CTEs once", is the rule.
 
+- A calculated column can print a selected scalar directly or through
+  `string` and `concat`. `printedColumnChoice` uses the same branch and
+  fallback rules for display and sort. Keep numeric NaN distinct from
+  the word "NaN" until selection. In a UTF-16 concatenation a selected
+  substring can supply half a surrogate pair. Only convert the units to
+  Postgres text after joining the parts.
+
 ## Readings
 
 Every compile site states what the rows it reads stand for, in a required
@@ -87,7 +94,10 @@ case the device wrote before syncing, whose submitted-device row reads the
 device's local day (`compileTerm.ts::reservedColumnRead`, the
 `deviceLocalOpenedOn` / `deviceLocalModifiedOn` metadata). Under
 `results`, `date_opened` is the UTC calendar date of `opened_on` (HQ's
-`json_format_date`) and `last_modified` its instant, whose text (a sort key,
+`json_format_date`). For indexed Web Apps results, Formplayer loads a
+case instance. Its `last_modified` is also a UTC day, including inside a
+projection over a matching result. Results never use the device's unsynced
+dates. For XML results, `last_modified` is the instant, whose text (a sort key,
 an interval column's key) is HQ's `json_format_datetime` built at UTC
 (`compileExpression.ts::compileReadingText`), never the session-zoned
 `timestamptz` cast. Under `search`, both are
@@ -104,10 +114,10 @@ renders it; under `search` it is the written day, as HQ's search reads it.
 
 Temporal result inference (`resolveCaseListTemporalType`, which takes the
 reading) does not revalidate an admitted expression against different property
-types. It follows value branches independently of conditions. Under `casedb`, a
-mixed date/datetime branch, and a system date compared with an instant, promote
+types. It follows value branches independently of conditions. Under `casedb`
+and indexed `results`, mixed date/datetime branches promote
 the calendar value to midnight in the validated viewer timezone before
-PostgreSQL merges or compares them, because the `Date` Core holds is local
+PostgreSQL merges them, because the `Date` Core holds is local
 midnight. The connection timezone cannot decide that instant. A bare device
 comparison brought in from CommCare HQ takes each branch as the device holds
 it, including a date against a date and time. Calendar-only branches and
@@ -143,14 +153,28 @@ naive literal pins to UTC; `now` is the transaction instant; `datetime-coerce`
 of text or a date is `compilePinnedInstant(value, "UTC")`, so a date is UTC
 midnight, HQ's meaning; `datetime-coerce` of a number is that many days of
 elapsed time after the UTC epoch (`coreDayNumber.ts::compileEpochDayInstant`,
-24-hour intervals, which no zone's daylight saving moves). A `casedb` system
-date is the viewer-midnight instant of the `DateData` a device holds, a
-`results` `date_opened` is the UTC date the results instance holds, and a
+24-hour intervals, which no zone's daylight saving moves). A `casedb` or indexed
+`results` system date is the viewer-midnight instant of the `DateData` a device holds,
+an XML `results` `date_opened` is the UTC date the results instance holds, and a
 `search` system date is the stored instant.
 `__tests__/instantOrdering.postgres.test.ts` computes each verdict of the
 operand and pair table Core's `InstantOrderingRuntimeTest` reads from the
 operands' instants, and holds Postgres to it under every reading, in four viewer
 and session zones chosen apart.
+
+The formula's slot determines which comparison the printer emits.
+An ordinary column compares calendar dates directly even on a Search
+row. A Results formula keeps its printed comparison when opened over
+a local case. The actual row determines which value that comparison
+receives. A nested collection supplies a new row of its own.
+
+The printer plans an instant comparison on `results` `last_modified`
+before Formplayer chooses the storage format. The emitted expression reads
+the clock fields from the timestamp's own text. On an indexed row the
+day string has no clock fields, so the number is NaN. Equality and ordered
+comparisons fail even against another identical day. `compileDeviceComparison`
+and `instantDispatch` use the printed operand plan and read the actual
+stored day through the same field operations. XML retains the timestamp.
 
 An incoming bare comparison marked `heldCoreComparison` runs on the device
 under `casedb` or `results`. The predicate and a positional case test both
@@ -158,7 +182,8 @@ reach `compileExpression.ts::compileHeldComparison`. An `if`, `switch` or
 `coalesce` passes on the class of the chosen value. Core reads a Date as the
 worker's calendar day. A quoted literal, a restored case property and a
 lookup cell keep their text. In a Search result, `last_modified` carries
-HQ's UTC timestamp text. An explicit `datetime-coerce` uses the device's
+HQ's UTC timestamp text in XML and its day when indexed.
+An explicit `datetime-coerce` uses the device's
 value spelling from the shared `instantOperand` classification.
 
 For ordering, `XPathCmpExpr.evalRaw` reads numbers. The ISO day gives its
@@ -369,6 +394,28 @@ displayed row's alias and case type for both a typed value and its stored
 text. A whole multi-select answer and a test for one of its choices use
 that same row.
 
+Search projections join the delivered IDs to their first positions once.
+At a final text boundary, joining whole property values with a literal
+separator uses the same order directly. Inside a UTF-16 operation the
+join keeps its code units until the outer expression presents the text.
+
+When a Web Apps sort can return the same joined response for many cases,
+`compileSharedSearchSort` carries a numeric reference for that branch.
+Ordinary values retain their text or the column carrier's native class.
+Inside `string` or `concat`, each row holds an ordered sequence of the
+selected references and ordinary values. Nested wrappers flatten their
+pieces without enumerating combinations of branches. A blank wrapper
+still falls through in `coalesce`, while a printed numeric NaN is the
+word "NaN". The sort joins UTF-16 units before converting the complete
+text, since a character can span two pieces. It ranks distinct cells by
+their decoded text and decodes displayed cells after paging. Only a
+reached branch reads its roster. A reached
+`coalesce` checks every argument before selection, including an empty or
+failing join. When a fallback varies by case, the shared join is tested
+once on first use. Its blank stays blank and a present roster enters the
+candidate list as its reference. A displayed-case filter, a draw or a
+wait keeps the corresponding calculation on its own row.
+
 A Results read orders by the case list's order plan
 (`lib/domain/caseListOrder.ts`), each rule one `SortKey` of `lib/case-store/store.ts`. Each key compiles under the read's columns reading (`QueryArgs.reading.columns`, "Readings").
 Most keys are an `Expression` this compiler already compiles (a property,
@@ -434,10 +481,10 @@ compares with `=` is equal within Core's 1e-12 (`XPathEqExpr.java::testEquality`
 exact equality. A device compares a literal as printed. An annotation
 cannot quote a number or turn quoted text into a numeric literal in a
 direct test, a membership test or a branch. Core's NaN stays a value in a
-calculated column and a case datum's node test; every other consumer reads it as
-SQL `NULL` (`deviceNumber`), so a comparison with it is false and `coalesce`
-passes over it, where Postgres would order NaN above every number. A `search`
-reading is HQ's arithmetic, on `numeric`, as below.
+calculated column and a case datum's node test. An ordered comparison in
+either still treats NaN as unordered (`orderedDeviceNumber`), including when
+its result is the displayed value. Other consumers read it as SQL `NULL`
+(`deviceNumber`). A `search` reading is HQ's arithmetic, on `numeric`, as below.
 
 Numeric coercion binds its input through `text` before the numeric cast. Inside
 `if`, `switch` and `coalesce`, the operand's text value is also gated by the
@@ -508,6 +555,12 @@ For a selection that can return a case timestamp or multiple choices,
 each branch projects its device spelling before SQL combines the values.
 This keeps the session zone out of Search's `last_modified` and a custom
 date and time, and lets a choice list share a branch with ordinary text.
+In explicit XML Results, even two datetime branches can differ. A direct
+`last_modified` gives HQ's UTC text down to microseconds, while `now()`
+gives a Date. `compileRecordColumnValue` uses `heldClockValue` to preserve
+the winning branch through a selection. Only the marked calculated
+columns unpack that private clock representation. Raw tile slots and
+Quick Filter keep the XML text and read a Date as the worker's day.
 A projection of one Search result unpacks the choices on that row once.
 The same device text feeds concatenation, string length and UTF-16 operations.
 The same two slots compile `sleep(ms, value)` (`compileExpression.ts::compileSleep`):
@@ -705,6 +758,9 @@ selection finishes so a fallback skips numeric NaN but keeps the text
 `NaN`. A quoted timestamp can lack a
 fraction or include an offset, while a restored datetime property reads
 as HQ's UTC text. A comparison of instants still uses the typed values.
+In Search results, a custom Time property keeps the spelling on the
+returned case for both display and text order, even in a choice between
+two Time properties. A typed clock comparison still compares the times.
 
 `EntitySorter.applyType` passes text to `toInt` and `toDouble`. When that
 text spells a date, both take `DateUtils.daysSinceEpoch` through
@@ -769,6 +825,16 @@ condition can also guard the draw inside a duration. Each such check is
 a lazy scalar reference shared by nested fallbacks. Keep the original
 predicate and switch comparison rules. Never lift a test on a filtered
 row into the listed case, or draw a value to decide whether to draw again.
+
+An ordinary list compares system dates using the local case comparison,
+even when Search supplies the rows. An XML result can carry a timestamp
+for the last modification. When the two held operands qualify for an
+instant comparison, a fallback choosing that timestamp keeps its clock
+visits without parsing the timestamp again. A day-only leaf on either
+side rules out those visits. Pass this reading through a date and time
+conversion and down the operand's result branches only. The other
+operand, selectors and independent text or sort values keep their own
+evaluation rules. A stored calendar day alone needs no clock visits.
 
 In Preview and App Tests a selected fallback that can change whether
 a wait fails spends one of six nested doublings. Both visits inherit
@@ -837,8 +903,16 @@ A wide fallback projects whether the next argument is reached and whether
 an earlier value fixes the result for the current case. Each new argument
 adds one decision. Reprinting all prior tests at each argument makes the
 SQL and work per case grow quadratically, including on the second visit.
-Keep the final coalesce fallback inside `COALESCE`, where an unknown bound input
-inherits the preceding SQL type. Switch dispatch retains its authored comparison
+Keep a final fallback that cannot fail inside `COALESCE`, where an unknown
+bound input inherits the preceding SQL type. Core evaluates all arguments
+of a fallback, including a wait and a read of an unloaded Search prompt in
+an Android records tab. Project those arguments eagerly within their own
+conditional branch. The same rule follows a calculated column into nested
+text, UTF-16, numeric and predicate operations. A computed argument can
+fail even after an earlier fallback supplied a value. Only the enclosing
+branch decides whether to evaluate that fallback. Plain bound terms retain
+the surrounding SQL type. Even an empty sequence evaluates the item of `index-of`
+and the separator of `join`. Switch dispatch retains its authored comparison
 context. A numeric question with numeric matches carries an explicit numeric
 cast. A form switch crossing text and numeric classes or testing a numeric
 question against blank uses `caseScalarEquality` for each match. A literal null
@@ -884,6 +958,27 @@ store compiles to CommCare Core's answers to the function vectors
 column, which a device shows as `string()` of the value. The classes it
 settles:
 
+- A calculated column whose alternatives have different scalar types
+  (`hasMixedColumnOutput`) keeps each chosen class until the template reads
+  it as text. `compileRecordColumnValue` supplies that same text for display
+  and ordering. `compileColumnCoalesce` evaluates all its arguments before
+  choosing the first nonblank or the final value, as `XpathCoalesceFunc`
+  does. A numeric NaN is blank and the text `NaN` is present. This slot
+  excludes per-row draws and waits. A custom date or time on a Search
+  result carries its XML text, including a retained unreadable date.
+  Metadata and custom timestamps keep their own HQ formatting.
+  For a Search calculation, a leading attribute comparison on the full
+  response can read its right side on the displayed case. The XML tree
+  batches paths and quoted text and infers numeric attributes. The indexed
+  store looks up metadata as text and can take a calculated key. Bind all
+  those keys before filtering, even when the first lookup misses. The first
+  ordinary predicate ends that batch, including the usual exclusion of
+  related cases. Keep joins using the displayed case out of the shared
+  sort dictionary. Retained Details use the response's original storage.
+  Boolean operands in columns run left to right, including failure paths.
+  An empty sequence does not skip the item passed to `index-of`.
+  A device filter continues to test the native value before display order
+  and paging.
 - A selection (`coalesce`, `if`, `switch`, `cond`) whose values Core holds
   as a number in one and as text or a yes or no in another compiles through
   the held-class carrier and reads as Core's text of the value it chose
@@ -943,9 +1038,11 @@ The one value the case store cannot hold as Core does is half a surrogate
 pair: Core's Java strings can end in one (`id-compress`, `join-chunked` and
 `translate` can split a pair), but Postgres text cannot, so
 `nova_device_utf16_text` presents U+FFFD in its place, the character a
-browser draws for a lone surrogate, and the query goes on. The vector test
-applies that presentation to Core's answer (`presentable`) and nowhere
-else.
+browser draws for a lone surrogate, and the query goes on. Android Search
+values arriving from the evaluator need the same presentation before a
+JSONB cast (`searchSort.ts::presentableSortText`). Paired halves survive even
+when a shared piece ends or starts between them. The vector test applies
+that presentation to Core's answer (`presentable`) and nowhere else.
 
 ## Tenant-scope contract
 

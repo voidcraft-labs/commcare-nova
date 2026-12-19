@@ -63,6 +63,9 @@ export function compileDetailCaseCollection(
 	const { rowAlias } = selection;
 	const rowContext = {
 		...selection.rowContext,
+		// The child tab's fields and filter use the child case slot,
+		// regardless of which instance supplied the family.
+		printedCaseRoot: "casedb" as const,
 		currentCaseType: source.caseType,
 	};
 	const link = context.db

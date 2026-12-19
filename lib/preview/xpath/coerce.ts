@@ -1,12 +1,16 @@
-import { openJdk17DoubleToString } from "@/lib/domain/expression/openJdk17DoubleString";
+import {
+	deviceNumberOrDateText,
+	deviceNumberText,
+} from "@/lib/domain/expression/numberLiteral";
 import {
 	coreDateAdd,
 	coreFractionalDays,
 	type DayNumberEpoch,
 } from "./coreDays";
-import { javaTrim } from "./javaString";
 import {
+	coreXPathException,
 	isXPathNodeSet,
+	unpackForConversion,
 	unpackXPathRuntimeValue,
 	type XPathRuntimeValue,
 } from "./runtimeValues";
@@ -39,16 +43,13 @@ export function toNumber(
 	input: XPathRuntimeValue,
 	epoch: DayNumberEpoch,
 ): number {
-	const v = unpackXPathRuntimeValue(input);
+	const v = unpackForConversion(input, "number");
 	if (typeof v === "number") return v;
 	if (typeof v === "boolean") return v ? 1 : 0;
 	if (isXPathDate(v)) return v.coreDaysUnder(epoch);
-	const trimmed = javaTrim(v as string);
-	if (trimmed === "") return NaN;
-	if (/[^0-9.-]/.test(trimmed)) return NaN;
-	const parsed = Number(trimmed);
-	if (!Number.isNaN(parsed)) return parsed;
-	const date = XPathDate.parse(trimmed);
+	const parsed = deviceNumberOrDateText(v as string);
+	if (typeof parsed === "number") return parsed;
+	const date = XPathDate.parse(parsed);
 	return date !== null ? date.coreDaysUnder(epoch) : NaN;
 }
 
@@ -60,22 +61,11 @@ export function toNumber(
  */
 
 export function xpathToString(input: XPathRuntimeValue): string {
-	const v = unpackXPathRuntimeValue(input);
+	const v = unpackForConversion(input, "string");
 	if (typeof v === "string") return v;
 	if (typeof v === "boolean") return v ? "true" : "false";
 	if (isXPathDate(v)) return v.toISOString();
-	/* number */
-	if (Number.isNaN(v)) return "NaN";
-	if (Math.abs(v) < 1.0e-12) return "0";
-	if (!Number.isFinite(v)) return v < 0 ? "-Infinity" : "Infinity";
-	if (
-		v >= -2_147_483_648 &&
-		v <= 2_147_483_647 &&
-		Math.abs(v - Math.trunc(v)) < 1.0e-12
-	) {
-		return String(Math.trunc(v));
-	}
-	return openJdk17DoubleToString(v);
+	return deviceNumberText(v);
 }
 
 /** CommCare's `FunctionUtils.toDouble` keeps fractional days only when its
@@ -100,7 +90,7 @@ export function toDouble(
  */
 
 export function toBoolean(input: XPathRuntimeValue): boolean {
-	const v = unpackXPathRuntimeValue(input);
+	const v = unpackForConversion(input, "boolean");
 	if (typeof v === "boolean") return v;
 	if (typeof v === "number") return Math.abs(v) > 1.0e-12 && !Number.isNaN(v);
 	if (isXPathDate(v)) return true;
@@ -140,7 +130,21 @@ export function toDate(input: XPathRuntimeValue): XPathDate | null {
 
 /** Thrown where Core's `FunctionUtils.toDate` throws
  * `XPathTypeMismatchException`. */
-export class XPathDateConversionError extends Error {}
+export class XPathDateConversionError extends Error {
+	readonly #coreMessage: string;
+
+	constructor(message: string, coreMessage = message) {
+		super(message);
+		this.#coreMessage = coreMessage;
+	}
+
+	inFunction(name: string) {
+		return coreXPathException(
+			new Error(`The XPath ${name}() value is invalid in Preview.`),
+			this.#coreMessage,
+		);
+	}
+}
 
 /**
  * `FunctionUtils.toDate`: unpack, then
@@ -160,7 +164,7 @@ export class XPathDateConversionError extends Error {}
 export function toDateRounding(
 	input: XPathRuntimeValue,
 ): XPathDate | "" | number | null {
-	const v = unpackXPathRuntimeValue(input);
+	const v = unpackForConversion(input, "date");
 	if (typeof v === "number") {
 		const days = javaToInt(v);
 		if (Number.isNaN(days)) return days;
@@ -180,12 +184,18 @@ export function toDateRounding(
 		if (v.length === 0) return "";
 		const parsed = XPathDate.parse(v);
 		if (parsed === null) {
-			throw new XPathDateConversionError("converting string to date");
+			throw new XPathDateConversionError(
+				"converting string to date",
+				`converting string ${v} to date`,
+			);
 		}
 		return parsed;
 	}
 	if (isXPathDate(v)) return v.rounded();
-	throw new XPathDateConversionError("converting unexpected type to date");
+	throw new XPathDateConversionError(
+		"converting unexpected type to date",
+		"converting unexpected type java.lang.Boolean to date",
+	);
 }
 
 /**
@@ -219,8 +229,10 @@ export function compareEqual(
 	bInput: XPathRuntimeValue,
 	epoch: DayNumberEpoch,
 ): boolean {
-	const a = unpackXPathRuntimeValue(aInput);
-	const b = unpackXPathRuntimeValue(bInput);
+	// XPathEqExpr unpacks only nodesets before choosing the comparison.
+	// The chosen conversion supplies the error for Java null and Object[].
+	const a = isXPathNodeSet(aInput) ? unpackXPathRuntimeValue(aInput) : aInput;
+	const b = isXPathNodeSet(bInput) ? unpackXPathRuntimeValue(bInput) : bInput;
 	if (typeof a === "boolean" || typeof b === "boolean")
 		return toBoolean(a) === toBoolean(b);
 	if (typeof a === "number" || typeof b === "number")

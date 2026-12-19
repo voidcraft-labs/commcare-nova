@@ -10,6 +10,7 @@ import {
 } from "@/lib/domain";
 import {
 	ancestorPath,
+	and,
 	arith,
 	between,
 	coalesce,
@@ -30,6 +31,7 @@ import {
 	literal,
 	multiSelectAll,
 	multiSelectAny,
+	or,
 	prop,
 	relationStep,
 	selfPath,
@@ -1567,6 +1569,215 @@ async function expectCaseCalculationFailure(
 	}
 }
 
+test("a mixed column tests only the chosen if branch but evaluates every coalesce argument", async ({
+	db,
+}) => {
+	const ctx = { ...context(db, "UTC"), deviceCaseCalculation: true as const };
+	const first = term(literal("shown"));
+	const fails: Expression = {
+		kind: "call",
+		fn: "count-selected",
+		args: [term(literal(5))],
+	};
+	const display = (expression: Expression) =>
+		db
+			.selectNoFrom(compileRecordColumnValue(expression, ctx).as("shown"))
+			.executeTakeFirstOrThrow();
+	expect(await display(ifExpr(eq(first, first), first, fails))).toEqual({
+		shown: "shown",
+	});
+	await expect(display(coalesce(first, fails))).rejects.toMatchObject({
+		code: "22023",
+	});
+});
+
+test("a reached column evaluates failing coalesce arguments, empty indexes and ordered conditions", async ({
+	db,
+}) => {
+	await seed(db);
+	await db
+		.updateTable("cases")
+		.set({ case_name: "Ada" })
+		.where("case_id", "=", CHILD)
+		.execute();
+	const name = term(prop("visit", "case_name"));
+	const ada = eq(name, literal("Ada"));
+	const shown = term(literal("shown"));
+	const suffix = term(literal("!"));
+	const cut: Expression = {
+		kind: "call",
+		fn: "substr",
+		args: [name, term(literal(0)), term(literal(-99))],
+	};
+	const checksum: Expression = {
+		kind: "call",
+		fn: "checksum",
+		args: [term(literal("verhoeff")), name],
+	};
+	const countNumber: Expression = {
+		kind: "call",
+		fn: "count-selected",
+		args: [term(literal(5))],
+	};
+	const one = term(literal(1));
+	const index: Expression = {
+		kind: "call",
+		fn: "index-of",
+		args: [term(literal("")), cut],
+	};
+	const invalid = eq(cut, shown);
+	const yes = eq(one, one);
+	const no = eq(one, term(literal(2)));
+	const examples: [Expression, string][] = [
+		[concat(shown, index, suffix), "22011"],
+		[and(invalid, no), "22011"],
+		[or(invalid, yes), "22011"],
+		[ifExpr(and(invalid, no), shown, suffix), "22011"],
+		[ifExpr(or(invalid, yes), shown, suffix), "22011"],
+		// The substring makes concat read UTF-16 units. The checksum takes
+		// the plain text path and sits between two nonempty values.
+		[concat(coalesce(shown, cut), suffix), "22011"],
+		[concat(coalesce(shown, checksum, shown), suffix), "22023"],
+		[arith("+", coalesce(one, countNumber), one), "22023"],
+		[ifExpr(eq(coalesce(shown, cut), shown), shown, suffix), "22011"],
+	];
+	for (const [reading, projection] of [
+		["casedb", "display"],
+		["casedb", "text"],
+		["results", "display"],
+	] as const) {
+		const ctx: ExpressionCompileContext = {
+			...context(db, "UTC", reading),
+			...(projection === "display" && { deviceCaseCalculation: true }),
+		};
+		const read = (expression: Expression, id: string) =>
+			db
+				.selectFrom("cases as c")
+				.where("c.case_id", "=", id)
+				.select(
+					sql<string>`(${compileRecordColumnValue(expression, ctx, projection)})::text`.as(
+						"value",
+					),
+				)
+				.executeTakeFirstOrThrow();
+		for (const [body, code] of examples) {
+			const column = ifExpr(ada, body, term(literal(2)));
+			expect(await read(column, SECOND)).toEqual({ value: "2" });
+			await sql`savepoint nested_fallback`.execute(db);
+			try {
+				await expect(read(column, CHILD)).rejects.toMatchObject({ code });
+			} finally {
+				await sql`rollback to savepoint nested_fallback`.execute(db);
+				await sql`release savepoint nested_fallback`.execute(db);
+			}
+		}
+		// Evaluating each argument still leaves an inner if lazy.
+		expect(await read(ifExpr(and(no, invalid), suffix, shown), CHILD)).toEqual({
+			value: "shown",
+		});
+		expect(await read(ifExpr(or(yes, invalid), shown, suffix), CHILD)).toEqual({
+			value: "shown",
+		});
+		const safe = concat(coalesce(shown, ifExpr(ada, name, cut)), suffix);
+		expect(await read(safe, CHILD)).toEqual({ value: "shown!" });
+	}
+});
+
+test("prints a mixed choice inside string and concat before sorting or displaying the column", async ({
+	db,
+}) => {
+	const zero = term(literal(0));
+	const text = (value: string) => term(literal(value));
+	const one = term(literal(1));
+	const yes = eq(one, one);
+	const no = eq(one, zero);
+	const string = (value: Expression): Expression => ({
+		kind: "call",
+		fn: "string",
+		args: [value],
+	});
+	const half = (start: number): Expression => ({
+		kind: "call",
+		fn: "substr",
+		args: [text("A😀B"), term(literal(start)), term(literal(start + 1))],
+	});
+	const nan = arith("div", zero, zero);
+	const examples: [Expression, string][] = [
+		[
+			concat(text("Found: "), ifExpr(yes, text("one other"), zero)),
+			"Found: one other",
+		],
+		[concat(text("Found: "), ifExpr(no, text("one other"), zero)), "Found: 0"],
+		[string(ifExpr(yes, no, zero)), "false"],
+		[string(coalesce(nan, text("Pending"))), "Pending"],
+		[concat(half(0), coalesce(nan, text("Pending"))), "APending"],
+		[concat(ifExpr(yes, half(1), zero), half(2)), "😀"],
+		[concat(string(coalesce(nan, half(1))), half(2)), "😀"],
+	];
+	for (const reading of ["casedb", "results"] as const) {
+		const ctx = context(db, "UTC", reading);
+		const row = await db
+			.selectNoFrom(
+				examples.flatMap(([expression], index) => [
+					compileRecordColumnValue(expression, {
+						...ctx,
+						deviceCaseCalculation: true,
+					}).as(`shown_${index}`),
+					compileRecordColumnValue(expression, ctx, "text").as(
+						`ordered_${index}`,
+					),
+				]),
+			)
+			.executeTakeFirstOrThrow();
+		for (const [index, [expression, expected]] of examples.entries()) {
+			expect(row[`shown_${index}`], JSON.stringify(expression)).toBe(expected);
+			expect(row[`ordered_${index}`], JSON.stringify(expression)).toBe(
+				expected,
+			);
+		}
+	}
+});
+
+test("a mixed column keeps printable non-finite numbers but never orders NaN in its result or guard", async ({
+	db,
+}) => {
+	const num = (value: number) => term(literal(value));
+	const divide = (value: number) => arith("div", num(value), num(0));
+	const nan = divide(0);
+	const pending = term(literal("pending"));
+	const choose = (value: Expression) =>
+		ifExpr(eq(num(1), num(1)), value, pending);
+	const examples: [Expression, string][] = [
+		[choose(gt(nan, num(-1))), "false"],
+		[choose(gte(nan, nan)), "false"],
+		[ifExpr(gt(nan, num(-1)), num(1), pending), "pending"],
+		[choose(gt(divide(1), num(1))), "true"],
+		[choose(gt(num(-1), divide(-1))), "true"],
+		[choose(nan), "NaN"],
+		[choose(divide(1)), "Infinity"],
+		[choose(divide(-1)), "-Infinity"],
+		[coalesce(nan, pending), "pending"],
+		[coalesce(dateCoerce(nan), pending), "pending"],
+		[coalesce(term(literal("NaN")), num(9)), "NaN"],
+	];
+	const sort = context(db, "UTC");
+	const display = { ...sort, deviceCaseCalculation: true as const };
+	const row = await db
+		.selectNoFrom(
+			examples.flatMap(([expression], index) => [
+				compileRecordColumnValue(expression, display).as(`shown_${index}`),
+				compileRecordColumnValue(expression, sort, "text").as(
+					`ordered_${index}`,
+				),
+			]),
+		)
+		.executeTakeFirstOrThrow();
+	for (const [index, [expression, expected]] of examples.entries()) {
+		expect(row[`shown_${index}`], JSON.stringify(expression)).toBe(expected);
+		expect(row[`ordered_${index}`], JSON.stringify(expression)).toBe(expected);
+	}
+});
+
 test("reads JSONObject strings through record slots and composed case expressions", async ({
 	db,
 }) => {
@@ -1955,6 +2166,168 @@ test("calculated case columns keep Core numeric results in lists and Search Deta
 		expect(columns.map(({ uuid }) => row.calculated[uuid])).toEqual(
 			cases.map(([, result]) => result),
 		);
+	}
+});
+
+test("columns display and order by the date and time text held on the device", async ({
+	db,
+}) => {
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: "actor",
+		ownerId: "owner",
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	// Retained text from before a property was typed stays on the result
+	// node. Casting the two valid times would tie them and put A before B.
+	const retained = testUuid("visit-with-retained-time");
+	const visits = [
+		[CHILD, "A", "10:00:00.000Z", "waiting", "waiting"],
+		[SECOND, "B", "10:00:00", "waiting", "review"],
+		[retained, "C", "waiting", "10:00:00.000Z", "yesterday"],
+	] as const;
+	await db
+		.insertInto("cases")
+		.values(
+			visits.map(([id, name, clock, otherClock, day]) =>
+				makeCaseRow({
+					app_id: APP,
+					project_id: PROJECT,
+					case_type: "visit",
+					case_id: id,
+					case_name: name,
+					modified_on: INSTANT,
+					properties: JSON.stringify({
+						clock,
+						other_clock: otherClock,
+						day,
+						attempt_at: "2026-09-29T23:57:00.123-07:00",
+						tags: id === CHILD ? ["blue", "red"] : [],
+					}),
+				}),
+			),
+		)
+		.execute();
+	const schemas = new Map(SCHEMAS);
+	const visit = schemas.get("visit");
+	if (!visit) throw new Error("No visit type.");
+	schemas.set("visit", {
+		...visit,
+		properties: [
+			...visit.properties,
+			{ name: "clock", label: proseText("Time"), data_type: "time" },
+			{
+				name: "other_clock",
+				label: proseText("Other time"),
+				data_type: "time",
+			},
+			{ name: "day", label: proseText("Day"), data_type: "date" },
+			{ name: "tags", label: proseText("Tags"), data_type: "multi_select" },
+		],
+	});
+	const fallback = (name: string) =>
+		calculatedColumn(
+			testUuid(`held-search-${name}`),
+			name,
+			coalesce(term(prop("visit", name)), term(literal("missing"))),
+		);
+	const time = fallback("clock");
+	const clock = term(prop("visit", "clock"));
+	const bare = calculatedColumn(testUuid("bare-clock"), "Time", clock);
+	// Both alternatives are Time properties, with no literal or mixed
+	// result to force a text projection.
+	const selected = calculatedColumn(
+		testUuid("chosen-clock"),
+		"Chosen time",
+		ifExpr(
+			eq(prop("visit", "case_name"), literal("B")),
+			clock,
+			term(prop("visit", "other_clock")),
+		),
+	);
+	const date = fallback("day");
+	const moment = fallback("attempt_at");
+	const modified = fallback("last_modified");
+	const tags = calculatedColumn(
+		testUuid("held-search-tags"),
+		"Tags",
+		coalesce(term(prop("visit", "tags")), term(literal(0))),
+	);
+	const columns = [bare, selected, time, date, moment, modified, tags];
+	// The first displayed field supplies the implicit ascending text order.
+	// Web Apps also supplies the submitted Search prompts to its calculation.
+	for (const [reading, key] of [
+		[CASEDB_READING, selected],
+		[SEARCH_READING, bare],
+		[SEARCH_READING, selected],
+		[SEARCH_READING, time],
+		[SEARCH_READING, date],
+	] as const) {
+		const resultSearchAnswers =
+			reading === SEARCH_READING ? new Map() : undefined;
+		const displayed = [key, ...columns.filter((column) => column !== key)];
+		const rows = await store.query({
+			appId: APP,
+			caseType: "visit",
+			caseTypeSchemas: schemas,
+			reading,
+			bindings: { viewerTimeZone: "America/Los_Angeles" },
+			calculated: displayed.map((column) => ({
+				...column,
+				resultSearchAnswers,
+			})),
+			sort: [key.expression, term(prop("visit", "case_id"))].map(
+				(expression) => ({
+					kind: "expression" as const,
+					expression,
+					...(resultSearchAnswers &&
+						expression === key.expression && {
+							resultColumnUuid: key.uuid,
+							resultSearchAnswers,
+						}),
+					comparator: "text" as const,
+					direction: "asc" as const,
+					blanks: "first" as const,
+				}),
+			),
+		});
+		const expectedOrder =
+			key === selected ? [SECOND, retained, CHILD] : [SECOND, CHILD, retained];
+		expect(
+			rows.map((row) => row.case_id),
+			key.header,
+		).toEqual(expectedOrder);
+		const cells = Object.fromEntries(
+			rows.map((row) => [row.case_id, row.calculated]),
+		);
+		expect(cells).toMatchObject({
+			[SECOND]: {
+				[bare.uuid]: "10:00:00",
+				[selected.uuid]: "10:00:00",
+				[time.uuid]: "10:00:00",
+				[date.uuid]: "review",
+				[tags.uuid]: "0",
+			},
+			[CHILD]: {
+				[bare.uuid]: "10:00:00.000Z",
+				[selected.uuid]: "waiting",
+				[time.uuid]: "10:00:00.000Z",
+				[date.uuid]: "waiting",
+				[tags.uuid]: "blue red",
+				[moment.uuid]: "2026-09-30T06:57:00.123000Z",
+				[modified.uuid]:
+					reading === SEARCH_READING
+						? "2026-09-30T06:57:00.123000Z"
+						: "2026-09-30",
+			},
+			[retained]: {
+				[bare.uuid]: "waiting",
+				[selected.uuid]: "10:00:00.000Z",
+				[time.uuid]: "waiting",
+				[date.uuid]: "yesterday",
+			},
+		});
 	}
 });
 

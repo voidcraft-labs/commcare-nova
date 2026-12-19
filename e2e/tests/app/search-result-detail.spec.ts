@@ -93,8 +93,11 @@ test("a new Details calculation can use a menu's Search text prompt", {
 	await page.getByRole("option", { name: prompt.label, exact: true }).click();
 	await expect(answer).toContainText(prompt.label);
 	await expect(
-		page.getByRole("textbox", { name: "Text outside Search results" }),
+		page.getByRole("textbox", { name: "Saved alternative" }),
 	).toHaveValue("");
+	await expect(
+		page.getByText(/Choosing None restores this text/),
+	).toBeVisible();
 	await saved;
 });
 

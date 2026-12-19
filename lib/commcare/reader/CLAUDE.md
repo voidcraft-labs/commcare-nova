@@ -572,11 +572,27 @@ For a worker field, the reader keeps the worker's text comparison and
 records the change from `date` to `plain` on first publish. A same-named
 menu property keeps its own type. The same rule covers hidden sort fields.
 
+Calculated case columns and device list filters bind HQ's `cond` through the
+nested `if` syntax they publish. This gives repeated equality tests against
+one subject the same `switch` on the first reading and on the re-read.
+Save to Case keeps its own `cond` call.
+
+When several slots address the same list, `expressions/index.ts::sitesOf`
+resolves the member positions on its settled collections. A Results
+calculation and the ordinary calculation in the same column share that
+column position and keep separate paths. Binding replaces expressions
+in place and rechecks the identity before writing into the draft.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in
 (`coalesce(seen, now()) > now()` compares `seen` with `now()`), and the known type of a branch
-beside it, since record branches agree on one type. A type one comparison gives a property
+beside it where record branches must agree on one type. A calculated case column can
+display alternatives of different types. A property keeps its own type even beside
+a numeric fallback when the column displays the choice directly or through
+`concat` and `string` (`columnOutputPathIndex`). This applies to both the ordinary
+and Search calculations. The tests that choose an alternative and typed operands
+still supply their own evidence. A type one comparison gives a property
 reaches every node that reads it: `if(c, age, 3) = weight` types `age` by the `3`, then
 `weight` by the branch node `age` and `3` then type (`comparedTypes.ts::comparedTypes` scans
 again over what it found until it finds nothing new). A property of the case a menu above chose
@@ -596,8 +612,10 @@ that position admits under which every slot reading it binds, passes its checker
 source (`comparedTypes.ts::requiredTypes`, `expressions/index.ts::withRequiredTypes`), every
 position that reads the property deciding the order together (`comparedTypes.ts::mergedCandidates`:
 the type a list's numeric sort tells first, then each position's own order, of the types every
-position admits); two
-untyped properties ordered against each other take one type in the same try, since the checker
+position admits). A numeric sort on a calculated column can type a bare property.
+Where a column selects among alternatives, the comparator applies to the result
+and gives no storage type to properties supplied as individual alternatives.
+Two untyped properties ordered against each other take one type in the same try, since the checker
 admits neither alone, and so do the properties of an ordering whose two sides, a branch node among
 them, give only untyped properties (`comparedTypes.ts::orderedProperties`, a date tried before a
 number, `seen >= coalesce(seen)` among them), two untyped properties compared, each side itself or
@@ -676,8 +694,9 @@ For an unwritten property, a device test against a number literal alone
 suggests a number. Leave it as Text if another test needs its exact text
 and no ordering, writer or other position requires a number.
 Keep the links between unwritten properties compared for equality or
-returned by different branches until all record slots have contributed
-their evidence. For example, a list filter can compare `code = 1` and
+returned by branches that need one type until all record slots have
+contributed their evidence. Directly displayed alternatives supply no
+such link. A list filter can compare `code = 1` and
 `code = backup` while a column tests `code = 'waiting'`. Both properties
 stay Text. An inferred number must not become a requirement on another
 property before the reader has seen the column.
@@ -1761,20 +1780,65 @@ session datum that uses that detail is supplied by the preceding query from the 
 Long, keyed registration returns, other instances and wider result queries stay held. Running
 Preview projects the marked property only from a completed Search result set.
 
+CommCare counts the root at `current()/../../results` even on a local case.
+Keep both arms of a saved roster test. Only an actual query can supply
+the returned records and prompt instance. Check the menu and each
+selection that reaches its layout. A hidden Search action can leave a
+standalone list without its query even with automatic launch enabled.
+For Details expanded above a form, only the selecting Basic menu’s own
+inline query remains available. Check the menu that owns the expanded
+fields, including a fallback to the selecting menu’s own Details. A
+borrowed layout cannot read another menu’s answers even if the prompt
+names match. Locate a missing query on the original calculated field.
+Fixed text and branches that never read the query still work.
+An inline owner's ordinary calculation can hold a prompt when the author
+adds a Results calculation. Bind both parts of the saved roster choice
+against that owner. Core uses only the Results arm above a form, so the
+borrowing menu need not supply the prompt in the saved alternative. Check
+its availability again if an edit makes the alternative active. A separate
+Search still supplies no answer to an ordinary calculation.
+Keep a nonempty sort override distinct from both calculations. HQ's
+`FormattedDetailColumn.sort_node` evaluates it directly. The normal
+column sort binds `$calculated_property` first, and Core's
+`EvaluationContext.setVariable` folds whitespace-only text to blank.
+The ordinary half of a Search column cannot establish that an override
+is redundant. For an ordinary conditional with the same calculation,
+check the possible outputs before removing the override. Keep the
+format-owned sort exception where HQ ignores the override.
+Judge each saved field separately even when Results and Details share
+one calculation. An Advanced choice can open Results and skip confirmation
+when the next list is narrowed by the selected case. A named tile runs
+the calculations in its slots and its sort fields, including the default
+order on a field outside the slots. Apply the same rule when another
+menu borrows the tile without its query.
+On a named tile the authored sort can stay on a later field. HQ uses
+the first short field with exactly the same stored text for the sort.
+Locate a missing query there before adding any guards. A named field
+that reads a submitted answer keeps its Search formula claim even if
+the document stores that answer in the ordinary calculation.
+
 A calculated column over a menu's Search instances reads as a search-only result calculation on
 the Short detail of a menu whose search launches by itself, and on both details of a standalone
 search (`caseList/columns.ts::readColumn`). The Long detail of a menu whose forms read its search
 can open from another route (a registration's return, another menu's tile or form), so there
-only a formula over the answers alone reads as one, the shape an ordinary calculation would
-print identically (`lib/domain/searchResultDetail.ts::readsOnlySearchAnswers`, tested on the
-wire before the formula is parsed); one that reads the results stays held. A column showing that
+only a formula over the answers alone reads as one. An ordinary calculation can also
+hold that formula (`lib/domain/searchResultDetail.ts::readsOnlySearchAnswers`, tested on the
+wire before the formula is parsed). One that reads the results stays held. A column showing that
 one formula on both details joins into one column (`details.ts::sameProposal`). On such a menu
 the reading then settles a column over the answers alone to the shape an edit stores
 (`caseList/index.ts::settleSearchAnswerColumns`, `canonicalSearchAnswerColumn`): search-only
 where it can run, ordinary where a sort, a tile or a case list menu item keeps it from running.
-When that step moves a formula, the comparison with HQ follows its original
-slot for the spelling of each read. Both screens must still reproduce the
-source with the unchanged expression tree. A column with separate ordinary
+On Android a separate Search can open local cases first. Offer Web Apps only
+for a column that needs that Search, even with a saved alternative. An inline
+Search supplies the returned cases. Android still lacks submitted answers.
+For an explicit `string(answer)`, Results prints the answer node directly
+inside the call. The ordinary slot adds an empty-rows guard there. Compare
+the saved field against the slot that will print it. List a new guard in
+review only when the publish adds it. Check the implicit order first when
+it preserves the saved field and sort, including after a hidden field.
+Keep the locations of guards with the projection that determined them.
+Both screens must reproduce the source with the unchanged expression tree.
+A column with separate ordinary
 and Search calculations keeps each spelling on its own branch.
 When Results and Details share a calculation, each saved field owns its
 XPath uses and any change listed in review. A calculation or mapping

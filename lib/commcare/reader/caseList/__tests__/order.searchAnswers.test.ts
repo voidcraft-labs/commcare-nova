@@ -2,10 +2,12 @@ import { expect, it } from "vitest";
 import { buildDoc, caseListConfig, editDoc } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { simpleSearchInputDef } from "@/lib/domain/modules";
+import { contentRunsOn } from "@/lib/domain/platformUses";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "../../index";
+import { sameXPathText } from "../../syntaxCompare";
 import { uuid } from "./fixtures";
-import type { AppJson } from "./listReading";
+import type { AppJson, Detail } from "./listReading";
 
 const rows = "instance('search-input:results:inline')/input/field";
 const village = `${rows}[@name = 'village']`;
@@ -79,7 +81,8 @@ async function readAnswers(
 	first: string,
 	second: string,
 	sorts: readonly number[],
-	layout: "ordinary" | "named-tile" | "listed" = "ordinary",
+	layout: "ordinary" | "named-tile" | "listed" | "hidden-first" = "ordinary",
+	edit?: (short: Detail, menu: AppJson["modules"][number]) => void,
 ) {
 	const listed = layout === "listed";
 	const body = searchList(listed);
@@ -94,6 +97,7 @@ async function readAnswers(
 			// These stay ordinary calculations even without a sort.
 			...(listed && { optimization: "cache" }),
 		});
+	if (layout === "hidden-first") short.columns[0].format = "invisible";
 	if (layout === "named-tile") {
 		short.case_tile_template = "icon_text_grid";
 		const cells = [
@@ -111,6 +115,7 @@ async function readAnswers(
 			}));
 	}
 	short.sort_elements = sorts.map(positionalSort);
+	edit?.(short, body.modules[0]);
 	const result = readHqApp(
 		await inputFor(body, { recordDialect: recordDialectRoundTrip }),
 	);
@@ -156,6 +161,224 @@ it.each([
 		`_cc_calculated_${position}`,
 	]);
 });
+
+it.each([
+	["1 = 1", `string(${guarded})`, ["web-apps"]],
+	["case_name = 'Ada'", guarded, ["web-apps", "android"]],
+	["case_name = 'Ada'", `string(${guarded})`, ["web-apps", "android"]],
+] as const)(
+	"keeps the platform rule for a sorted inline Search column using %s and %s",
+	async (guard, answer, platforms) => {
+		const field = `if(${guard}, ${answer}, 2)`;
+		const result = await readAnswers(field, "string-length(case_name)", [1]);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const { doc, facts } = result.draft;
+		expect(contentRunsOn(doc)).toEqual(platforms);
+		const column = doc.modules[doc.moduleOrder[0]].caseListConfig?.columns[1];
+		expect(column).toMatchObject({
+			kind: "calculated",
+			expression: { kind: "if" },
+			sort: { direction: "asc" },
+		});
+		expect(column).not.toHaveProperty("searchResultCalculation");
+		const back = (exportedBody(doc) as AppJson).modules[0].case_details.short;
+		expect(sameXPathText(field, String(back.columns[1].field))).toBe(true);
+		expect(back.sort_elements).toMatchObject([{ field: "_cc_calculated_1" }]);
+		expect(
+			facts.rewrites.some((entry) => entry.id === "empty-rows-guard"),
+		).toBe(false);
+	},
+);
+
+it.each([false, true])(
+	"discloses the guard added to string(answer) only for the ordinary slot, sorted %s",
+	async (sorted) => {
+		const formula = (answer: string) =>
+			`if(case_name = 'Ada', string(${answer}), 2)`;
+		const result = await readAnswers(
+			formula(village),
+			"'Local'",
+			sorted ? [1] : [],
+		);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const { doc, facts } = result.draft;
+		const back = (exportedBody(doc) as AppJson).modules[0].case_details.short;
+		expect(
+			sameXPathText(
+				formula(sorted ? guarded : village),
+				String(back.columns[1].field),
+			),
+		).toBe(true);
+		expect(
+			facts.rewrites
+				.filter((entry) => entry.id === "empty-rows-guard")
+				.map((entry) => entry.pointer),
+		).toEqual(sorted ? ["/modules/0/case_details/short/columns/1/field"] : []);
+	},
+);
+
+it.each([
+	["implicit", village],
+	["authored", guarded],
+] as const)(
+	"preserves the %s sort and string(answer) spelling after a hidden field",
+	async (sort, answer) => {
+		const field = `if(case_name = 'Ada', string(${answer}), 2)`;
+		const result = await readAnswers(
+			field,
+			"string-length(case_name)",
+			[1],
+			"hidden-first",
+		);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const { doc, facts } = result.draft;
+		const column = doc.modules[doc.moduleOrder[0]].caseListConfig?.columns[1];
+		if (sort === "implicit") {
+			expect(column).toMatchObject({
+				searchResultCalculation: { searchOnly: true },
+			});
+			expect(column?.sort).toBeUndefined();
+		} else {
+			expect(column).toMatchObject({ sort: { direction: "asc" } });
+			expect(column).not.toHaveProperty("searchResultCalculation");
+		}
+		const back = (exportedBody(doc) as AppJson).modules[0].case_details.short;
+		expect(back.sort_elements).toMatchObject([{ field: "_cc_calculated_1" }]);
+		expect(sameXPathText(field, String(back.columns[1].field))).toBe(true);
+		expect(
+			facts.rewrites.some((entry) => entry.id === "empty-rows-guard"),
+		).toBe(false);
+	},
+);
+
+it("keeps the ordinary answer guard when a case list menu item rules out Results even without the sort", async () => {
+	const field = `string(${guarded})`;
+	const result = await readAnswers(
+		field,
+		"'Local'",
+		[1],
+		"hidden-first",
+		(_, menu) => {
+			menu.case_list = { show: true, label: { en: "Directory" } };
+		},
+	);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const { doc, facts } = result.draft;
+	const menu = doc.modules[doc.moduleOrder[0]];
+	expect(menu.caseListMenuItem).toBeDefined();
+	const column = menu.caseListConfig?.columns[1];
+	expect(column).toMatchObject({
+		kind: "calculated",
+		expression: { kind: "call", fn: "string" },
+	});
+	expect(column?.sort).toBeUndefined();
+	expect(column).not.toHaveProperty("searchResultCalculation");
+	const back = (exportedBody(doc) as AppJson).modules[0].case_details.short;
+	expect(back.columns[1].field).toBe(field);
+	expect(back.sort_elements).toMatchObject([{ field: "_cc_calculated_1" }]);
+	expect(facts.rewrites.some((entry) => entry.id === "empty-rows-guard")).toBe(
+		false,
+	);
+});
+
+it("keeps the guard on the later answer in an implicit Results calculation", async () => {
+	// Results guards only the last answer. The ordinary calculation
+	// would add a guard inside every string() before reaching that one.
+	const values = Array.from({ length: 12 }, () => `string(${village})`);
+	const field = `concat(${values.join(", ' / ', ")}, ' / ', ${guarded})`;
+	const result = await readAnswers(field, "'Local'", [1], "hidden-first");
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const { doc, facts } = result.draft;
+	const column = doc.modules[doc.moduleOrder[0]].caseListConfig?.columns[1];
+	expect(column).toMatchObject({
+		searchResultCalculation: { searchOnly: true },
+	});
+	expect(column?.sort).toBeUndefined();
+	const back = (exportedBody(doc) as AppJson).modules[0].case_details.short;
+	expect(back.columns[1].field).toBe(field);
+	expect(back.sort_elements).toMatchObject([{ field: "_cc_calculated_1" }]);
+	expect(facts.rewrites.some((entry) => entry.id === "empty-rows-guard")).toBe(
+		false,
+	);
+});
+
+it("recognizes the implicit Results calculation under its translated piece's new key", async () => {
+	const field = (key: string) => `concat($${key}, ' ', string(${village}))`;
+	const result = await readAnswers(
+		field("greeting"),
+		"'Local'",
+		[1],
+		"hidden-first",
+		(short) => {
+			Object.assign(short.columns[1], {
+				format: "translatable-enum",
+				enum: [{ key: "greeting", value: { en: "Hello" } }],
+			});
+		},
+	);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const { doc, facts } = result.draft;
+	const column = doc.modules[doc.moduleOrder[0]].caseListConfig?.columns[1];
+	expect(column).toMatchObject({
+		searchResultCalculation: { searchOnly: true },
+		texts: [{ label: "Hello" }],
+	});
+	expect(column?.sort).toBeUndefined();
+	const back = (exportedBody(doc) as AppJson).modules[0].case_details.short;
+	const keys = back.columns[1].enum;
+	if (!Array.isArray(keys)) throw new Error("Missing translated wording");
+	expect(keys).toMatchObject([
+		{ key: expect.any(String), value: { en: "Hello" } },
+	]);
+	expect(back.columns[1].field).toBe(field(keys[0].key));
+	expect(back.sort_elements).toMatchObject([{ field: "_cc_calculated_1" }]);
+	expect(facts.rewrites.some((entry) => entry.id === "empty-rows-guard")).toBe(
+		false,
+	);
+});
+
+it.each([
+	["keeps distinct", guarded, village, false],
+	["stops a real collision between", village, guarded, true],
+] as const)(
+	"%s a hidden calculation and the sorted answer",
+	async (_, hidden, visible, stops) => {
+		const result = await readAnswers(
+			`string(${visible})`,
+			"'Local'",
+			[1],
+			"hidden-first",
+			(short) => {
+				Object.assign(short.columns[0], {
+					field: `string(${hidden})`,
+					useXpathExpression: true,
+				});
+			},
+		);
+		if (stops) {
+			expect(result).toMatchObject({
+				kind: "account",
+				findings: [{ detail: { reason: "search-answer-sort-placement" } }],
+			});
+			return;
+		}
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		const { doc, facts } = result.draft;
+		const back = (exportedBody(doc) as AppJson).modules[0].case_details.short;
+		expect(back.columns.slice(0, 2).map(({ field }) => field)).toEqual([
+			`string(${hidden})`,
+			`string(${visible})`,
+		]);
+		expect(back.sort_elements).toMatchObject([{ field: "_cc_calculated_1" }]);
+		expect(
+			facts.rewrites.some((entry) => entry.id === "empty-rows-guard"),
+		).toBe(false);
+	},
+);
 
 it("keeps the default sort on an invisible first answer", async () => {
 	const body = searchList();

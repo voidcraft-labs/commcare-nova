@@ -38,11 +38,14 @@ import { availableDetailTabs } from "@/lib/domain/detailTabs";
 import {
 	and,
 	arith,
+	coalesce,
 	concat,
 	count,
 	dateLiteral,
+	type Expression,
 	eq,
 	gt,
+	ifExpr,
 	input,
 	literal,
 	lt,
@@ -60,6 +63,7 @@ import {
 	tableColumn,
 	tableLookup,
 	term,
+	today,
 	whenInput,
 } from "@/lib/domain/expression";
 import {
@@ -76,6 +80,7 @@ import {
 	f,
 } from "../../../__tests__/docHelpers";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
+import { workerListFor } from "../../workerModule";
 import { validateCaptureSubmissionProjection } from "../captureSubmissionValidation";
 import {
 	caseRowToFormPreload,
@@ -86,6 +91,7 @@ import {
 	buildCaseOperationProgramFromDoc,
 	readCaseData,
 	readCases,
+	readDetailRecordsPage,
 	readFilterPreview,
 	resetSampleCases,
 	SAMPLE_CASE_DEFAULT_COUNT,
@@ -96,6 +102,7 @@ import { previewCaseStoreOrder } from "../caseListOrder";
 import { previewAsMe } from "../identity";
 import type { SearchInputValues } from "../runtimeBindings";
 import { searchDraftKey } from "../searchDraftKeys";
+import { serverPreviewDataRefusalOf } from "../serverDataRefusal";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -2828,6 +2835,260 @@ describe("readCaseData", () => {
 		expect(Number(result.row.calculated[calculatedUuid])).toBe(30);
 	});
 
+	it("keeps ordinary and Results comparisons distinct on the same case", async () => {
+		const modified = prop("patient", "last_modified");
+		const same = ifExpr(
+			eq(modified, modified),
+			term(literal("Z")),
+			term(literal("A")),
+		);
+		const rank = ifExpr(
+			eq(prop("patient", "case_name"), literal("Alice")),
+			same,
+			term(literal("M")),
+		);
+		const regular = testUuid("regular-day");
+		const guarded = testUuid("guarded-instant");
+		const direct = testUuid("direct-instant");
+		const doc = assertAdmittedPreviewDoc(
+			buildDoc({
+				appId: APP_ID,
+				caseTypes: [PATIENT_CASE_TYPE],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseSearchConfig: { formsReadSearch: true },
+						caseListConfig: {
+							columns: [
+								plainColumn(NAME_COLUMN_UUID, "case_name", "Name"),
+								calculatedColumn(regular, "Regular", rank),
+								{
+									...calculatedColumn(
+										guarded,
+										"Guarded",
+										term(literal("Default")),
+									),
+									searchResultCalculation: { expression: rank },
+								},
+								{
+									...calculatedColumn(direct, "Direct", term(literal(""))),
+									searchResultCalculation: {
+										expression: rank,
+										searchOnly: true,
+									},
+								},
+							],
+							contextAboveForm: { kind: "line", expression: same },
+							searchInputs: [
+								simpleSearchInputDef(
+									testUuid("find-patient"),
+									"query",
+									"Name",
+									"text",
+									"case_name",
+								),
+							],
+						},
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [f({ id: "note", kind: "text" })],
+							},
+						],
+					},
+				],
+			}),
+		);
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const config = menu.caseListConfig;
+		if (!config) throw new Error("Missing list");
+		const store = makeStore(PROJECT_A, OWNER_A);
+		await seedSchema(store, doc, "patient");
+		for (const [id, name] of [
+			[ALICE_CASE_ID, "Alice"],
+			[BOB_CASE_ID, "Bob"],
+		]) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: id,
+					case_type: "patient",
+					case_name: name,
+					status: "open",
+					modified_on: new Date("2026-09-30T06:57:00.123Z"),
+					properties: {},
+				},
+			});
+		}
+		const common = {
+			appId: APP_ID,
+			caseType: "patient",
+			caseListConfig: config,
+			caseTypeSchemas: buildCaseTypeMap(doc),
+			bindings: { viewerTimeZone: "America/Los_Angeles" },
+		};
+		const indexed = {
+			...common,
+			reading: SEARCH_READING,
+			searchResultStorage: "indexed" as const,
+			searchPopulation: {
+				heldBy: { ownerIds: [OWNER_A] },
+				request: { maximum: 500 },
+			},
+			resultSearchAnswers: new Map(),
+		};
+		const local = { ...common, reading: CASEDB_READING };
+		// Both sources supply a day. Only the Results slot prints a
+		// comparison of numeric clock fields. Missing fields yield NaN.
+		const expected = { [regular]: "Z", [guarded]: "A", [direct]: "A" };
+		for (const read of [indexed, local]) {
+			for (const column of [regular, guarded]) {
+				const order = previewCaseStoreOrder(
+					{ ...menu, caseType: "patient" },
+					doc,
+					config,
+					"en",
+					{ picks: [{ column, reversed: false }], thenListOrder: false },
+					"case",
+					"web-apps",
+				);
+				const result = await readCases(store, {
+					...read,
+					tileGrouping: "flat",
+					order,
+				});
+				if (result.kind !== "rows") throw new Error(result.kind);
+				expect(
+					result.rows.find((row) => row.case_id === ALICE_CASE_ID)?.calculated,
+				).toMatchObject(expected);
+				expect(result.rows.map((row) => row.case_name)).toEqual(
+					column === regular ? ["Bob", "Alice"] : ["Alice", "Bob"],
+				);
+			}
+		}
+		const selected = { caseId: ALICE_CASE_ID, ancestorDepth: 0 };
+		const line = await readCaseData(store, {
+			...indexed,
+			...selected,
+			contextModuleUuid: menu.uuid,
+			pinned: "line",
+			searchPopulation: { heldBy: { ownerIds: [OWNER_A] } },
+		});
+		if (line.kind !== "row") throw new Error(line.kind);
+		expect(line.row.calculated[menu.uuid]).toBe("Z");
+		const advanced = workerListFor(menu, "form-selection");
+		const detail = await readCaseData(store, {
+			...local,
+			...selected,
+			caseListConfig: advanced?.caseListConfig,
+		});
+		if (detail.kind !== "row") throw new Error(detail.kind);
+		expect(detail.row.calculated).toMatchObject(expected);
+	});
+
+	it("shows the modification day or XML timestamp in a line above the form and supplies the raw named tile slot text", async () => {
+		const modified = term(prop("patient", "last_modified"));
+		const isAlice = eq(prop("patient", "case_name"), literal("Alice"));
+		const changed = testUuid("changed");
+		const selected = testUuid("selected-clock");
+		const calculated = testUuid("calculated-clock");
+		const doc = assertAdmittedPreviewDoc(
+			buildDoc({
+				appId: APP_ID,
+				caseTypes: [PATIENT_CASE_TYPE],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseSearchConfig: { formsReadSearch: true },
+						caseListConfig: {
+							columns: [
+								plainColumn(NAME_COLUMN_UUID, "case_name", "Name"),
+								calculatedColumn(changed, "Changed", modified),
+								calculatedColumn(
+									selected,
+									"Selected",
+									ifExpr(isAlice, modified, now()),
+								),
+								calculatedColumn(
+									calculated,
+									"Calculated",
+									ifExpr(isAlice, now(), modified),
+								),
+							],
+							contextAboveForm: { kind: "line", expression: modified },
+							searchInputs: [
+								simpleSearchInputDef(
+									testUuid("find-patient"),
+									"query",
+									"Name",
+									"text",
+									"case_name",
+								),
+							],
+						},
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [f({ id: "note", kind: "text" })],
+							},
+						],
+					},
+				],
+			}),
+		);
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const store = makeStore(PROJECT_A, OWNER_A);
+		await seedSchema(store, doc, "patient");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: ALICE_CASE_ID,
+				case_type: "patient",
+				case_name: "Alice",
+				status: "open",
+				modified_on: new Date("2026-09-30T06:57:00.123Z"),
+				properties: {},
+			},
+		});
+		for (const searchResultStorage of ["indexed", "xml"] as const) {
+			const read = {
+				appId: APP_ID,
+				caseType: "patient",
+				caseId: ALICE_CASE_ID,
+				ancestorDepth: 0,
+				contextModuleUuid: menu.uuid,
+				caseListConfig: menu.caseListConfig,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+				bindings: { viewerTimeZone: "America/Los_Angeles" },
+				reading: SEARCH_READING,
+				searchPopulation: { heldBy: { ownerIds: [OWNER_A] } },
+				searchResultStorage,
+			};
+			const result = await readCaseData(store, { ...read, pinned: "line" });
+			if (result.kind !== "row") throw new Error(result.kind);
+			expect(result.row.calculated[menu.uuid]).toBe(
+				searchResultStorage === "indexed"
+					? "2026-09-30"
+					: "2026-09-30T06:57:00.123000Z",
+			);
+			if (searchResultStorage === "xml") {
+				// Raw slots and Quick Filter read these values directly. Both
+				// branches are datetime, but only now() holds a Core Date.
+				const detail = await readCaseData(store, read);
+				if (detail.kind !== "row") throw new Error(detail.kind);
+				expect(detail.row.calculated).toMatchObject({
+					[changed]: "2026-09-30T06:57:00.123000Z",
+					[selected]: "2026-09-30T06:57:00.123000Z",
+					[calculated]: expect.any(Date),
+				});
+			}
+		}
+	});
+
 	it("projects a session-backed Details value every device holds as blank before Preview knows it", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);
 		const blueprint = buildBlueprint([PATIENT_CASE_TYPE]);
@@ -4729,6 +4990,340 @@ describe("a Details tab that lists records", () => {
 			"lookup data belongs to another Project",
 		);
 	});
+
+	it.each([
+		"direct",
+		"Date in if",
+		"Date first in coalesce",
+		"Date last in coalesce",
+		"nested mixed coalesce",
+		"nested text coalesce",
+		"middle coalesce",
+		"index-of on an empty sequence",
+		"join on an empty sequence",
+		"later page",
+	] as const)(
+		"reaches a submitted inline Search answer only on the selected patient's matching visit (%s)",
+		async (variant) => {
+			const query = testUuid("patient-query");
+			const status = testUuid("visit-status");
+			const visitName = testUuid("visit-name");
+			const tabId = testUuid("patient-visits");
+			const laterPage = variant === "later page";
+			const datePrompt =
+				variant === "Date in if" ||
+				variant === "Date first in coalesce" ||
+				variant === "Date last in coalesce";
+			const field = datePrompt
+				? ({
+						name: "visit_day",
+						label: "Visit day",
+						data_type: "date",
+					} as const)
+				: ({ name: "district", label: "District", data_type: "text" } as const);
+			const submitted = datePrompt ? "2024-02-29" : "West";
+			const matches = eq(prop("visit", "case_name"), literal("Ada"));
+			const answer = term(input(query));
+			const plain = variant === "direct" || laterPage;
+			const first = term(literal("ok"));
+			const suffix = term(literal("!"));
+			const empty = term(literal(""));
+			const onMatch = (): Expression => {
+				switch (variant) {
+					case "Date in if":
+						return answer;
+					case "Date first in coalesce":
+						return coalesce(answer, today());
+					case "Date last in coalesce":
+						return coalesce(today(), answer);
+					case "index-of on an empty sequence":
+						return concat(
+							first,
+							{ kind: "call", fn: "index-of", args: [empty, answer] },
+							suffix,
+						);
+					case "join on an empty sequence":
+						return concat(
+							first,
+							{
+								kind: "call",
+								fn: "join",
+								args: [
+									answer,
+									{ kind: "call", fn: "distinct-values", args: [empty] },
+								],
+							},
+							suffix,
+						);
+					default:
+						return plain ? answer : concat(coalesce(first, answer), suffix);
+				}
+			};
+			const expression =
+				variant === "middle coalesce"
+					? concat(
+							coalesce(
+								first,
+								ifExpr(matches, answer, term(literal("unused"))),
+								term(literal("last")),
+							),
+							suffix,
+						)
+					: ifExpr(
+							matches,
+							onMatch(),
+							datePrompt
+								? today()
+								: term(
+										literal(variant === "nested text coalesce" ? "other" : 2),
+									),
+						);
+			const doc = assertAdmittedPreviewDoc(
+				buildDoc({
+					appId: APP_ID,
+					caseTypes: [
+						{ name: "patient", properties: [field] },
+						VISIT_CASE_TYPE,
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseSearchConfig: { formsReadSearch: true },
+							caseListConfig: {
+								columns: [
+									plainColumn(NAME_COLUMN_UUID, "case_name", "Name"),
+									...(laterPage
+										? [
+												plainColumn(visitName, "case_name", "Visit", {
+													notOnList: true,
+													visibleInList: false,
+												}),
+											]
+										: []),
+									{
+										...calculatedColumn(status, "Status", expression),
+										rowField: true,
+										notOnList: true,
+										visibleInList: false,
+									},
+								],
+								searchInputs: [
+									simpleSearchInputDef(
+										query,
+										datePrompt ? "visit_day" : "query",
+										field.label,
+										field.data_type,
+										field.name,
+										{ mode: datePrompt ? exactMode() : startsWithMode() },
+									),
+								],
+								detailTabs: [
+									{
+										uuid: testUuid("patient-info"),
+										title: "Patient",
+										startColumnUuid: NAME_COLUMN_UUID,
+									},
+									{
+										uuid: tabId,
+										title: "Visits",
+										startColumnUuid: laterPage ? visitName : status,
+										rowSource: { kind: "children", caseType: "visit" },
+									},
+								],
+							},
+							forms: [
+								{
+									name: "Add visit",
+									type: "followup",
+									fields: [
+										f({
+											id: "visit_name",
+											kind: "text",
+											caseWrite: { caseType: "visit", property: "case_name" },
+										}),
+									],
+								},
+							],
+						},
+						{
+							name: "Visits",
+							caseType: "visit",
+							caseListMenuItem: {},
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [],
+						},
+					],
+				}),
+			);
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const store = makeStore(PROJECT_A, OWNER_A);
+			await seedSchema(store, doc, "patient");
+			await seedSchema(store, doc, "visit");
+			// The parent's name and the matching child's name choose opposite arms.
+			// The first page reads one extra row, so Ada must come third.
+			const cases = [
+				["p1", "Ada"],
+				["p2", "Bob"],
+				["v1", "Bob", "p1"],
+				["v2", "Ada", "p2"],
+				...(laterPage
+					? [
+							["v3", "Aaron", "p2"],
+							["v4", "Abel", "p2"],
+						]
+					: []),
+			];
+			for (const [case_id, case_name, parent] of cases) {
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id,
+						case_name,
+						status: "open",
+						...(parent
+							? { case_type: "visit", parent_case_id: parent, properties: {} }
+							: {
+									case_type: "patient",
+									properties: { [field.name]: submitted },
+								}),
+					},
+				});
+			}
+			const snapshot = {
+				restoreScope: { ownerIds: [OWNER_A] },
+				...(await store.readCaseDatabasePatch({
+					appId: APP_ID,
+					caseIds: cases.map(([id]) => id),
+				})),
+			};
+			async function visits(
+				caseId: string,
+				platform: "android" | "web-apps",
+				offset = 0,
+				value = submitted,
+			) {
+				const selected = {
+					appId: APP_ID,
+					caseType: "patient",
+					reading: SEARCH_READING,
+					caseTypeSchemas: buildCaseTypeMap(doc),
+					bindings: { searchInputs: new Map([[query, value]]) },
+				};
+				const opening = await readCaseData(store, {
+					...selected,
+					caseId,
+					ancestorDepth: 0,
+					caseListConfig: menu.caseListConfig,
+					detailResultSnapshot: snapshot,
+				});
+				if (opening.kind !== "row")
+					throw new Error("Missing selected patient.");
+				expect(opening.row.calculated).not.toHaveProperty(status);
+				return readDetailRecordsPage(store, {
+					doc,
+					module: menu,
+					language: "eng",
+					platform,
+					selected,
+					resultSnapshot: snapshot,
+					row: opening.row,
+					tabId,
+					offset,
+					limit: laterPage ? 1 : 40,
+				});
+			}
+			if (datePrompt) {
+				// The viewer's day is UTC here. pg returns a date at local
+				// midnight. Allow the run to cross UTC midnight.
+				const viewerDay = () => {
+					const instant = new Date();
+					return new Date(
+						instant.getUTCFullYear(),
+						instant.getUTCMonth(),
+						instant.getUTCDate(),
+					);
+				};
+				const before = viewerDay();
+				const checkDay = async (
+					patient: "p1" | "p2",
+					platform: "android" | "web-apps",
+					expected: "today" | Date | null,
+					value = submitted,
+				) => {
+					const page = await visits(patient, platform, 0, value);
+					if (page?.kind !== "cases") throw new Error("Missing visit rows.");
+					expect(page.rows.map((row) => row.case_id)).toEqual([
+						patient === "p1" ? "v1" : "v2",
+					]);
+					const day = page.rows[0].calculated[status];
+					if (expected === "today")
+						expect([before, viewerDay()]).toContainEqual(day);
+					else expect(day).toEqual(expected);
+				};
+				await checkDay("p1", "android", "today");
+				await checkDay("p1", "web-apps", "today");
+				await checkDay(
+					"p2",
+					"web-apps",
+					variant === "Date last in coalesce" ? "today" : new Date(2024, 1, 29),
+				);
+				await checkDay(
+					"p2",
+					"web-apps",
+					variant === "Date in if" ? null : "today",
+					"",
+				);
+			} else {
+				await expect(visits("p1", "android")).resolves.toMatchObject({
+					kind: "cases",
+					rows: [
+						{
+							case_id: "v1",
+							calculated: {
+								[status]:
+									variant === "middle coalesce"
+										? "ok!"
+										: variant === "nested text coalesce"
+											? "other"
+											: "2",
+							},
+						},
+					],
+				});
+				if (laterPage) {
+					await expect(visits("p2", "web-apps")).resolves.toMatchObject({
+						kind: "cases",
+						hasMore: true,
+						rows: [
+							{
+								case_id: "v3",
+								case_name: "Aaron",
+								calculated: { [status]: "2" },
+							},
+						],
+					});
+				}
+				await expect(
+					visits("p2", "web-apps", laterPage ? 2 : 0),
+				).resolves.toMatchObject({
+					kind: "cases",
+					rows: [
+						{ case_id: "v2", calculated: { [status]: plain ? "West" : "ok!" } },
+					],
+				});
+			}
+			await expect(
+				visits("p2", "android").catch((error: unknown) => {
+					throw serverPreviewDataRefusalOf(error) ?? error;
+				}),
+			).rejects.toMatchObject({
+				reason: { kind: "search-answers-not-loaded" },
+			});
+		},
+	);
 
 	it("uses the sealed Results records and indices while a tab over casedb uses the restore", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);

@@ -53,8 +53,9 @@ import type {
 	RelationPath,
 	RelationStep,
 } from "@/lib/domain/expression/types";
+import { UnrepresentableSearchResultTextError } from "./errors";
 import type { LookupTableSchemas } from "./sql/compileLookup";
-import type { TermBindings } from "./sql/compileTerm";
+import type { SearchResultStorage, TermBindings } from "./sql/compileTerm";
 import type {
 	CaseIndicesTable,
 	CasesTable,
@@ -83,6 +84,9 @@ export type CalculatedColumn = (
 ) & {
 	/** The worker’s submitted values, available only to this Results column. */
 	readonly resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
+	/** The Results arm of a roster test printed on a local case. It has
+	 * the same printed comparisons but no submitted answers. */
+	readonly localResultCalculation?: true;
 };
 
 /** One value a case list reads off another case (`QueryArgs.related`). */
@@ -199,6 +203,42 @@ export interface SearchResultInstance extends DeviceCaseDatabase {
 	readonly selectableIds?: readonly string[];
 	readonly indexedSupportingIds?: readonly string[];
 }
+
+/** Apply after joining any UTF-16 halves. A decoded JSON property can
+ * include U+0000, which neither a Postgres sort key nor a saved App Test
+ * observation can hold. Refuse it even in a display-only field. */
+export function presentSearchResultText(text: string): string {
+	if (text.includes("\0")) throw new UnrepresentableSearchResultTextError();
+	return text.toWellFormed();
+}
+
+/** A long string shared across the sort, such as joined case names, travels
+ * once. A number in a cell's pieces is an index into that column's text. */
+export type SearchSortCell = string | readonly (number | string)[];
+export type ReadSearchSortCell = (cell: CalculatedValue) => string | null;
+export interface SearchSortColumn {
+	readonly cells: Readonly<Record<string, SearchSortCell>>;
+	readonly shared: readonly string[];
+	/** A companion chooses the page after ordering. Keep any dictionary
+	 * local to this read and expand cells only for the rows it returns. */
+	readonly deferDisplay?: (read: ReadSearchSortCell) => void;
+	/** AsyncEntity compares these diagnostics without normalizing them. */
+	readonly failedIds?: readonly string[];
+	/** Large columns continue in case order. Each batch owns its cells and
+	 * failures and keeps the same append-only dictionary for this field. */
+	readonly next?: () => SearchSortColumn;
+}
+/** A device may need to evaluate a Results field over its full response
+ * before the store can order the eligible cases. Consume each field once,
+ * including all its batches, before requesting the next. The callback and
+ * its iterator do no I/O in the transaction. */
+export type SearchSortValues = Iterable<
+	readonly [uuid: string, column: SearchSortColumn]
+>;
+export type ProjectSearchSort = (
+	instance: SearchResultInstance,
+	caseIds: readonly string[],
+) => SearchSortValues;
 
 export interface DeviceCaseDatabase {
 	readonly rows: readonly CaseRow[];
@@ -330,9 +370,19 @@ export type CaseUpdateArgs = {
 export type SortKey = {
 	readonly showOwner?: "name";
 	/** Core's AsyncEntity normalizes a sort value before testing for a
-	 * blank or applying the comparator. Template fallbacks stay raw. */
+	 * blank or applying the comparator. Template fallbacks and error
+	 * diagnostics stay raw. */
 	readonly normalizeSort?: true;
 } & (
+	| {
+			/** A device field over the captured Search response. A distance
+			 * order has its own metres value beside the displayed coordinates. */
+			readonly kind: "projected-search";
+			readonly valueId: string;
+			readonly comparator: "text" | "integer" | "decimal";
+			readonly direction: "asc" | "desc";
+			readonly blanks: "first" | "last";
+	  }
 	| {
 			readonly kind: "expression";
 			readonly expression: DomainExpression;
@@ -344,6 +394,11 @@ export type SortKey = {
 				/** A Web Apps deferred field read only if earlier keys tie. */
 				deferredWait?: true;
 			};
+			/** A completed Search orders this field by its displayed value.
+			 * Only Web Apps has a submitted prompt instance. */
+			readonly resultColumnUuid?: Uuid;
+			readonly resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
+			readonly localResultCalculation?: true;
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
@@ -517,6 +572,7 @@ export type AndroidCalloutRecordKey =
 /** The server-verified result instance retained by the worker’s open Details. */
 export interface DetailSearchSnapshot extends DeviceCaseDatabase {
 	readonly restoreScope: RestoreScope;
+	readonly searchResultStorage?: SearchResultStorage;
 }
 
 /** The record population on a Details tab is read beneath one selected case. */
@@ -570,6 +626,8 @@ export interface DetailFixtureRow {
 
 export interface QueryArgs {
 	appId: string;
+	/** The device's storage for a completed Search, shared by display and ordering. */
+	searchResultStorage?: SearchResultStorage;
 	/** A single open Details identity from a server-verified Search response. */
 	detailResultSnapshot?: DetailSearchSnapshot;
 	/** The server-verified submission journal of the current device run. */
@@ -926,7 +984,8 @@ export type CountArgs =
  * it back. `JsonValue` covers `null` / string / number / boolean /
  * arrays / nested objects; `Date` covers Postgres's `date` /
  * `timestamptz` deserialization (per-OID typed deserializers, NOT
- * ISO strings).
+ * ISO strings). An XML Results column that can select a Date or
+ * `last_modified` keeps the Date or HQ's timestamp text respectively.
  *
  * Numerics are returned as strings by pg's arbitrary-precision
  * decimal deserializer; integers come back as numbers. Both fit
@@ -1447,6 +1506,7 @@ export interface CaseStore extends SchemaCaseStore {
 			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
+		projectSort?: ProjectSearchSort,
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
 	/** The native case-fixture query reads the supplied identities and their

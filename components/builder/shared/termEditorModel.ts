@@ -822,9 +822,29 @@ export const LITERAL_SHAPE_TYPE: Record<LiteralShape, ScalarType> = {
 	time: "time",
 };
 
-/** Initial draft for a shape the mounted editor has not visited yet.
- *  Typed builders carry the intended temporal qualifier; returning to
- *  a visited shape restores its cached draft instead. */
+/** In a column ordered by distance even a text-shaped value, such as
+ * "Yes or no", can be unusable as coordinates. Check its actual seed
+ * when the source menu opens. A cached draft can have a different
+ * verdict from that seed after an edit elsewhere in the formula. */
+export function literalShapeAdmission(
+	shape: LiteralShape,
+	constraint: SlotConstraint,
+	admit: (next: Expression) => ExpressionChangeAdmission | undefined,
+	draft?: Literal,
+): ExpressionChangeAdmission {
+	if (!constraintAdmitsType(constraint, LITERAL_SHAPE_TYPE[shape]))
+		return { admitted: false, reason: reasonFor(constraint) };
+	if (draft || (constraint.columnOutput && constraint.accepts !== "any"))
+		return (
+			admit(wrapTerm(draft ?? buildLiteralForShape(shape))) ?? {
+				admitted: true,
+			}
+		);
+	return { admitted: true };
+}
+
+/** Starting value for a new shape or one whose draft no longer fits.
+ * Typed builders carry the intended temporal qualifier. */
 export function buildLiteralForShape(shape: LiteralShape): Literal {
 	switch (shape) {
 		case "text":

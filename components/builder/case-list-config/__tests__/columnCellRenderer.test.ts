@@ -604,14 +604,19 @@ describe("case-list Preview cell formatting", () => {
 		},
 	);
 
-	it("renders a Search result's built-in case dates as HQ's results row writes them", () => {
-		// A fresh browse reads both dates from the restore. A Search result
-		// preserves the clock for its last modification.
+	it("keeps the modification clock only in XML Results and their Quick Filter", () => {
 		const instant = new Date("2026-09-30T06:57:00.123Z");
-		const row = { ...makeRow({}), opened_on: instant, modified_on: instant };
+		const row = {
+			...makeRow({ userid: "local" }),
+			opened_on: instant,
+			modified_on: instant,
+			deviceLocalModifiedOn: true as const,
+			owner_id: "remote",
+		};
 		const results: ColumnDisplayContext = {
 			...EMPTY_CONTEXT,
 			reading: "results",
+			searchResultStorage: "xml",
 		};
 		const opened = plainColumn(COLUMN_UUID, "date_opened", "Opened");
 		expect(projectColumnDisplay(opened, row, results)).toEqual({
@@ -631,11 +636,24 @@ describe("case-list Preview cell formatting", () => {
 			kind: "value",
 			text: "2026-09-30T06:57:00.123000Z",
 		});
-		// The same row in a fresh browse uses the day from the restore.
-		expect(projectColumnDisplay(opened, row, EMPTY_CONTEXT)).toEqual({
+		expect(filterKeepsRow([modified], row, "06:57", results)).toBe(true);
+		const indexed: ColumnDisplayContext = {
+			...results,
+			searchResultStorage: "indexed",
+		};
+		expect(projectColumnDisplay(modified, row, indexed)).toEqual({
 			kind: "value",
 			text: "2026-09-30",
 		});
+		expect(filterKeepsRow([modified], row, "06:57", indexed)).toBe(false);
+		expect(filterKeepsRow([modified], row, "2026-09-30", indexed)).toBe(true);
+		// Rounding the modification date must leave the Results owner intact.
+		const owner = plainColumn(COLUMN_UUID, "owner_id", "Owner");
+		expect(projectColumnDisplay(owner, row, indexed).text).toBe("remote");
+		// Only the device's own record can use the local submission day.
+		expect(projectColumnDisplay(modified, row, EMPTY_CONTEXT).text).toBe(
+			"2026-09-29",
+		);
 	});
 
 	it("infers calendar display for calculated metadata on this record and a parent, keeping custom datetimes distinct", () => {
@@ -695,11 +713,19 @@ describe("case-list Preview cell formatting", () => {
 				expect(resolveCalculatedTemporalType(column, context, "casedb")).toBe(
 					property === "attempt_at" ? "datetime" : "date",
 				);
-				// A results row holds `date_opened` as HQ's UTC day and
-				// `last_modified` as HQ's datetime text.
+				// Only an XML result holds the modification timestamp.
 				expect(resolveCalculatedTemporalType(column, context, "results")).toBe(
 					property === "date_opened" ? "date" : "datetime",
 				);
+				expect(
+					resolveCalculatedTemporalType(
+						column,
+						context,
+						"results",
+						false,
+						"indexed",
+					),
+				).toBe(property === "attempt_at" ? "datetime" : "date");
 			}
 		}
 	});

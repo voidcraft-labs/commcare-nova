@@ -44,6 +44,13 @@ export function inferStructuralTemporalType(
 				return resolveTerm?.(expression.term);
 			if (expression.term.value === null) return "neutral";
 			return asTemporalType(expression.term.data_type);
+		case "project":
+			return expression.of.kind === "cases" &&
+				expression.of.source === "search-results" &&
+				expression.value.kind === "prop" &&
+				isCalendarCaseProperty(expression.value.property)
+				? resolveTerm?.(expression.value)
+				: undefined;
 		case "if":
 			return agreedTemporalType([
 				inferStructuralTemporalType(expression.then, resolveTerm),
@@ -99,12 +106,27 @@ function agreedTemporalType(
  *
  *   - `casedb`: a device evaluating over its casedb, where both are the
  *     worker's calendar date (Core's `DateData`).
- *   - `results`: a device evaluating over HQ's search results instance,
- *     where `date_opened` is HQ's UTC calendar date of `opened_on` and
- *     `last_modified` is HQ's datetime text.
+ *   - `results`: direct XML carries HQ's UTC calendar date of `opened_on`
+ *     and `last_modified` as datetime text. Indexed Results instead hold
+ *     both as Core dates.
  *   - `search`: HQ's search itself, which reads both as instants.
  */
 export type CaseReading = "casedb" | "results" | "search";
+
+/** How the device holds returned cases, independent of the server's index. */
+export type SearchResultStorage = "xml" | "indexed";
+
+/** Formplayer can load a Results instance into Core case storage.
+ * CaseChildElement then returns DateData for both standard dates.
+ * Without an explicit storage mode a Results read keeps HQ's XML shape. */
+export function holdsCaseDates(
+	reading: CaseReading,
+	storage?: SearchResultStorage,
+): boolean {
+	return (
+		reading === "casedb" || (reading === "results" && storage === "indexed")
+	);
+}
 
 /**
  * What a read's predicate stands for (`CaseReading`): the filter of a
@@ -165,12 +187,13 @@ export function caseQueryReadingFor(
 export function readingCaseMetadataType(
 	property: string,
 	reading: CaseReading,
+	storage?: SearchResultStorage,
 ): TemporalType | undefined {
 	if (!isCalendarCaseProperty(property))
 		return reading === "search" && property === "closed_on"
 			? "datetime"
 			: undefined;
-	if (reading === "casedb") return "date";
+	if (holdsCaseDates(reading, storage)) return "date";
 	if (reading === "results")
 		return property === "date_opened" ? "date" : "datetime";
 	return "datetime";
@@ -180,17 +203,21 @@ export function readingCaseMetadataType(
  * admission types when validating the expression; only infer the resulting
  * value shape through its value branches, with the reading's classes for the
  * standard metadata properties. A datetime comparison in an if-condition must
- * not invalidate an otherwise admitted date-valued result. Mixed
- * date/datetime branches keep their authored datetime result type. */
+ * not invalidate an otherwise admitted date-valued result. A mixed output
+ * is already display text, even if the current reading drops both clocks. */
 export function resolveCaseListTemporalType(
 	expression: Expression,
 	context: TypingContext,
 	reading: CaseReading,
+	storage?: SearchResultStorage,
 ): TemporalType | undefined {
-	const authored = scalarDataType(typeOf(expression, context)?.data);
+	const result = typeOf(expression, context);
+	if (result && "mixedColumnOutput" in result && result.mixedColumnOutput)
+		return undefined;
+	const authored = scalarDataType(result?.data);
 	const portable = inferStructuralTemporalType(expression, (term) => {
 		if (term.kind === "prop" || term.kind === "form-case") {
-			const metadata = readingCaseMetadataType(term.property, reading);
+			const metadata = readingCaseMetadataType(term.property, reading, storage);
 			if (metadata !== undefined) return metadata;
 		}
 		return asTemporalType(

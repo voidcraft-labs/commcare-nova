@@ -111,6 +111,7 @@ import {
 	schemaForDataType,
 } from "@/lib/domain/expression/jsonSchema";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { ownRecordValue } from "@/lib/domain/records";
 import {
 	caseDatetimeValue,
@@ -160,7 +161,11 @@ import {
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { compileDetailCaseCollection } from "../sql/compileDetailCaseCollection";
 import { compileDetailPlaceCollection } from "../sql/compileDetailPlaceCollection";
-import { rowEffects } from "../sql/compileExpression";
+import {
+	compileMixedRecordColumnValue,
+	compileSharedSearchSort,
+	rowEffects,
+} from "../sql/compileExpression";
 import { compileLookupCollection } from "../sql/compileLookup";
 import type {
 	CaseIndicesTable,
@@ -208,6 +213,7 @@ import type {
 	MigrationReport,
 	ParkedValueEntry,
 	PrivateCaseColumn,
+	ProjectSearchSort,
 	QueryArgs,
 	RelatedRead,
 	ResetSampleDataArgs,
@@ -243,6 +249,11 @@ import {
 	indexedSearchCondition,
 	searchPopulationIds,
 } from "./searchPopulation";
+import {
+	type ProjectedColumn,
+	prepareSearchSort,
+	type SearchSortProjection,
+} from "./searchSort";
 import {
 	compileOrderCalculation,
 	displayedRows,
@@ -682,15 +693,35 @@ function searchPopulationWithRestoreMessage(where: "query" | "count"): string {
 	});
 }
 
+/** Test the display fields only after the tab has selected its rows.
+ * In particular, a child of another case cannot reach a missing prompt
+ * read here. OFFSET 0 keeps PostgreSQL from pushing that test into the
+ * collection's own WHERE. The outer query keeps the identical row shape. */
+function visibleDetailRows<Schema, Table extends keyof Schema, Row>(
+	rows: SelectQueryBuilder<Schema, Table, Row>,
+	rowAlias: string,
+	reads: readonly RelatedRead[] | undefined,
+	context: ExpressionCompileContext,
+) {
+	if (!reads) return rows;
+	const selected = context.bindings.searchInputsNotLoaded
+		? (context.db
+				.selectFrom(rows.offset(sql.lit(0)).as(rowAlias))
+				.selectAll(rowAlias) as unknown as typeof rows)
+		: rows;
+	return selected.where(detailRecordsHaveValues(reads, context));
+}
+
 /** Core's Entity field validity excludes empty text, but retains zero and false. */
 function detailRecordsHaveValues(
 	reads: readonly RelatedRead[],
 	context: ExpressionCompileContext,
 ) {
 	const values = reads.map(({ expression, showOwner, display }) => {
-		const raw = compileDeviceTextExpression(
+		const raw = compileRecordColumnValue(
 			expression,
 			showOwner ? { ...context, showColumnOwnerName: true } : context,
+			"text",
 		);
 		const shown =
 			display === "distance"
@@ -698,9 +729,53 @@ function detailRecordsHaveValues(
 				: raw;
 		return sql<boolean>`coalesce(cast(${shown} as text), '') <> ''`;
 	});
+	// Android loads every field of a records tab before removing blank
+	// rows. An earlier nonempty field must not hide a later prompt read,
+	// even on a row beyond the requested page. Only collect the booleans.
+	if (context.bindings.searchInputsNotLoaded && values.length > 1)
+		return sql<boolean>`array_position(array[${sql.join(values)}], true) is not null`;
 	return values.length
 		? sql<boolean>`(${sql.join(values, sql` or `)})`
 		: sql<boolean>`false`;
+}
+
+/** The SQL clock carrier is private to the columns that requested it.
+ * A genuine one-item selection elsewhere must stay a selection. */
+function displayCalculation(
+	column: NonNullable<QueryArgs["calculated"]>[number],
+	context: ExpressionCompileContext,
+	clocks: Set<string>,
+	projection: "display" | "fixture" = "display",
+) {
+	if ("deviceText" in column)
+		return compileDeviceTextExpression(column.expression, context);
+	if (column.resultSearchAnswers || column.localResultCalculation)
+		context = {
+			...context,
+			printedCaseRoot: "results",
+			...(column.resultSearchAnswers && {
+				bindings: {
+					...context.bindings,
+					searchInputs: column.resultSearchAnswers,
+				},
+			}),
+		};
+	if (projection === "display" && !("kind" in column))
+		return compileExpression(column.expression, context);
+	return compileRecordColumnValue(
+		column.expression,
+		context,
+		projection,
+		() => {
+			clocks.add(column.uuid);
+		},
+	);
+}
+
+function displayedValue(value: unknown, heldClock?: boolean): CalculatedValue {
+	if (heldClock && Array.isArray(value))
+		return typeof value[0] === "string" ? new Date(value[0]) : null;
+	return value as CalculatedValue;
 }
 
 export class PostgresCaseStore implements CaseStore {
@@ -1056,9 +1131,6 @@ export class PostgresCaseStore implements CaseStore {
 					: [],
 			),
 		);
-		const calculated = (args.calculated ?? []).filter(
-			(column) => !ordered.has(column.uuid) && !isDeferredWait(column),
-		);
 		const distances = new Map(
 			(args.sort ?? []).flatMap((key) =>
 				key.kind === "distance" && key.mode !== "display"
@@ -1122,6 +1194,7 @@ export class PostgresCaseStore implements CaseStore {
 		// reading holds it; under an effective Search that is the results
 		// instance, not the query that chose the rows.
 		ctx.indexedResultIds = indexedResultIds;
+		ctx.searchResultStorage = args.searchResultStorage;
 		// Each row a relation walks is kept only if the Search delivered it.
 		// The delivered IDs are a set the planner hashes once for the read
 		// (a hashed subplan or a semi-join), never a list each walked row
@@ -1132,13 +1205,17 @@ export class PostgresCaseStore implements CaseStore {
 				(qb as { where(condition: ReturnType<typeof sql<boolean>>): QB }).where(
 					sql<boolean>`${sql.ref(`${alias}.case_id`)} in (select delivered.id from unnest(${ids}::text[]) as delivered(id))`,
 				);
-		if (resultIds !== undefined)
+		if (resultIds !== undefined) {
 			ctx.restrictToRestoreScope = onlyDeliveredCases(resultIds);
+		}
 		if (detail?.deviceCaseMetadata) ctx.deviceCaseMetadata = true;
 		const deviceGroups = (args.restoreScope ?? args.searchPopulation?.heldBy)
 			?.groups;
 		const exprCtx: ExpressionCompileContext = {
 			...expressionContextFor({ ...ctx, reading: args.reading.columns }),
+			// An ordinary column, independent sort, context line or tab test
+			// prints against casedb even when Search supplies the current case.
+			printedCaseRoot: "casedb",
 			...(heldBy && { restrictWorkerToRestore: heldBy.restrictEachRow }),
 			...(detail?.sealedResults && {
 				sealedSearchResults: detail.sealedResults,
@@ -1158,6 +1235,41 @@ export class PostgresCaseStore implements CaseStore {
 					),
 				}),
 		};
+
+		// Web Apps reads the submitted prompts in the Results template.
+		// A mixed field is already the text its sort compares. Share it with
+		// the display, retaining native display types for other calculations.
+		const resultSorts = new Map<string, ProjectedColumn>();
+		for (const key of args.sort ?? []) {
+			if (
+				key.kind !== "expression" ||
+				!key.resultColumnUuid ||
+				!key.resultSearchAnswers ||
+				resultSorts.has(key.resultColumnUuid)
+			)
+				continue;
+			const context: ExpressionCompileContext = {
+				...exprCtx,
+				printedCaseRoot: "results",
+				bindings: {
+					...exprCtx.bindings,
+					searchInputs: key.resultSearchAnswers,
+				},
+				deviceCaseCalculation: true,
+			};
+			const shared = compileSharedSearchSort(key.expression, context);
+			if (shared) resultSorts.set(key.resultColumnUuid, shared);
+			else {
+				const value = compileMixedRecordColumnValue(key.expression, context);
+				if (value) resultSorts.set(key.resultColumnUuid, { value });
+			}
+		}
+		const calculated = (args.calculated ?? []).filter(
+			(column) =>
+				!ordered.has(column.uuid) &&
+				!resultSorts.has(column.uuid) &&
+				!isDeferredWait(column),
+		);
 
 		// Calculated-column aliases are EMITTED with a fixed prefix so
 		// they cannot collide with any `cases` column the
@@ -1285,7 +1397,9 @@ export class PostgresCaseStore implements CaseStore {
 		// out of every read unless the caller opts in — the running app
 		// never sees a case whose data is waiting on review. Dismissal
 		// is the release valve, so archived entries hold nothing.
-		if (args.includeHeld !== true && detail === undefined) {
+		// A sealed Search freezes the case values. A later hold still
+		// prevents the worker from opening that case in Details.
+		if (args.includeHeld !== true) {
 			qb = qb.where(({ not, exists, selectFrom }) =>
 				not(
 					exists(
@@ -1361,6 +1475,7 @@ export class PostgresCaseStore implements CaseStore {
 
 		// Project each calculated column under its prefixed alias, and each
 		// value read off another case as the text a device holds for it.
+		const clocks = new Set<string>();
 		for (const column of calculated) {
 			// Sort by can replace the list's order. NodeEntityFactory still
 			// evaluates independent waits for every result before paging.
@@ -1380,33 +1495,19 @@ export class PostgresCaseStore implements CaseStore {
 				);
 				continue;
 			}
-			const columnContext =
-				!("resultSearchAnswers" in column) ||
-				column.resultSearchAnswers === undefined
-					? exprCtx
-					: {
-							...exprCtx,
-							bindings: {
-								...exprCtx.bindings,
-								searchInputs: column.resultSearchAnswers,
-							},
-						};
 			const calculationContext = {
-				...columnContext,
+				...exprCtx,
 				deviceCaseCalculation: true as const,
 			};
-			const expr =
-				"deviceText" in column
-					? compileDeviceTextExpression(column.expression, calculationContext)
-					: "kind" in column
-						? compileRecordColumnValue(column.expression, calculationContext)
-						: compileExpression(column.expression, calculationContext);
+			const expr = displayCalculation(column, calculationContext, clocks);
 			display.push(expr.as(aliasFor(column.uuid)));
 		}
 		for (const [id, expression] of distances) {
+			// Quick Filter reads the same coordinates as the sort, including
+			// the fallback a formula chooses before joining its text.
 			display.push(
 				compileCaseDistance(
-					compileDeviceTextExpression(expression, exprCtx),
+					compileRecordColumnValue(expression, exprCtx, "text"),
 					exprCtx.bindings.viewerLocation,
 				).as(aliasFor(id)),
 			);
@@ -1439,13 +1540,14 @@ export class PostgresCaseStore implements CaseStore {
 		// alias (`__nova_calc__<uuid>`) with the consumer-facing key
 		// (the column's `uuid`) so the loop body needs no extra
 		// string ops per row.
-		const calcAliases = [
+		const calcAliases: SortProjection[] = [
 			...calculated,
 			...related,
 			...Array.from(distances.keys(), (uuid) => ({ uuid })),
 		].map((c) => ({
 			alias: aliasFor(c.uuid),
 			uuid: c.uuid,
+			heldClock: clocks.has(c.uuid),
 		}));
 
 		return {
@@ -1458,6 +1560,7 @@ export class PostgresCaseStore implements CaseStore {
 			creator,
 			display,
 			eagerSortValues,
+			resultSorts,
 		};
 	}
 
@@ -1604,20 +1707,7 @@ export class PostgresCaseStore implements CaseStore {
 				ids,
 				supporting,
 			);
-			return read(
-				{
-					...device,
-					...(args.datumOrder && {
-						leadingOrder: sql<number>`array_position(${ids}::text[], c.case_id)`,
-					}),
-				},
-				tx,
-				{
-					tx,
-					primary: ids,
-					supporting,
-				},
-			);
+			return read(device, tx, { tx, primary: ids, supporting });
 		};
 		return transaction === undefined
 			? this.dataTransaction(resolve, true)
@@ -1630,8 +1720,12 @@ export class PostgresCaseStore implements CaseStore {
 		request: CaseSearchRequest,
 		ids: readonly string[],
 		supporting: SearchSupportingCases,
+		eligibleIds?: readonly string[],
 	) {
-		const test = request.resultCondition;
+		// The datum has already tested these IDs. Narrow only the listed
+		// rows, keeping the original response for positions and calculations.
+		const test =
+			eligibleIds === undefined ? request.resultCondition : undefined;
 		const nodeTest = test !== undefined && needsCaseDatumNodeTest(test);
 		const device = this.buildCaseSelect(
 			{
@@ -1653,11 +1747,17 @@ export class PostgresCaseStore implements CaseStore {
 		// A primary hit can itself carry an author-written property of
 		// that name. Core unpacks its text and converts it to boolean.
 		const qb = device.qb
-			.where(sql<boolean>`c.case_id = any(${ids}::text[])`)
+			.where(sql<boolean>`c.case_id = any(${eligibleIds ?? ids}::text[])`)
 			.where(
 				sql<boolean>`coalesce(c.properties ->> 'commcare_is_related_case', '') = ''`,
 			);
-		return { ...device, qb };
+		return {
+			...device,
+			qb,
+			...(args.datumOrder && {
+				leadingOrder: sql<number>`array_position(${ids}::text[], c.case_id)`,
+			}),
+		};
 	}
 
 	/** Resolve the exact primary hits, including the order returned to the
@@ -1750,6 +1850,7 @@ export class PostgresCaseStore implements CaseStore {
 			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
+		projectSort?: ProjectSearchSort,
 	): Promise<SearchResultsPage> {
 		if (grouping !== undefined && args.datumOrder)
 			throw new Error(
@@ -1762,11 +1863,14 @@ export class PostgresCaseStore implements CaseStore {
 				}),
 			);
 		return this.withCaseSelect(args, async (built, tx, response) => {
-			if (response === undefined)
+			const request = args.searchPopulation?.request;
+			if (response === undefined || request === undefined)
 				throw new Error("A search result page requires a completed request.");
 			const primaryCount = response.primary.length;
 			const instance =
-				capture === true || capture === "instance-and-offered-primary-ids"
+				projectSort !== undefined ||
+				capture === true ||
+				capture === "instance-and-offered-primary-ids"
 					? await this.readSearchInstanceByIds(
 							response.tx,
 							args.appId,
@@ -1793,6 +1897,28 @@ export class PostgresCaseStore implements CaseStore {
 				limit === undefined || total === 0
 					? 0
 					: Math.min(offset, Math.floor((total - 1) / limit) * limit);
+			// Android projects sort values for the whole eligible list. A
+			// condition that draws also needs one set across the count, the
+			// page and any grouped page adjustment, even without a device sort.
+			const eligible = built.qb.clearSelect();
+			const condition = request.resultCondition;
+			const caseIds =
+				projectSort || (condition && drawsPerCaseRowCheck(condition))
+					? (await eligible.select("c.case_id").execute()).map(
+							(row) => row.case_id,
+						)
+					: undefined;
+			const selection =
+				caseIds && condition
+					? this.buildSearchResultCaseSelect(
+							response.tx,
+							args,
+							request,
+							response.primary,
+							response.supporting,
+							caseIds,
+						)
+					: built;
 			if (grouping && limit !== undefined) {
 				const pageAt = (groupOffset: number) =>
 					this.readCaseGroups(
@@ -1802,7 +1928,7 @@ export class PostgresCaseStore implements CaseStore {
 							groupLimit: limit,
 							groupOffset,
 						},
-						built,
+						selection,
 						tx,
 					);
 				let page = await pageAt(offset);
@@ -1819,14 +1945,30 @@ export class PostgresCaseStore implements CaseStore {
 					grouped: page,
 				};
 			}
-			const counted = await built.qb
-				.clearSelect()
-				.select((eb) => eb.fn.countAll<string>().as("total"))
-				.executeTakeFirstOrThrow();
-			const totalRows = Number(counted.total);
+			const totalRows =
+				caseIds?.length ??
+				Number(
+					(
+						await eligible
+							.select((eb) => eb.fn.countAll<string>().as("total"))
+							.executeTakeFirstOrThrow()
+					).total,
+				);
+			const prepared =
+				projectSort && instance && caseIds?.length
+					? await prepareSearchSort(
+							response.tx,
+							projectSort(instance, caseIds),
+							selection.creator,
+						)
+					: undefined;
 			const position = clamp(totalRows);
 			const rows = totalRows
-				? await this.readCasePage({ ...args, offset: position }, built)
+				? await this.readCasePage(
+						{ ...args, offset: position },
+						prepared ? { ...selection, creator: prepared.creator } : selection,
+						prepared?.projected,
+					)
 				: [];
 			return {
 				primaryCount,
@@ -2082,6 +2224,7 @@ export class PostgresCaseStore implements CaseStore {
 						...localOptions,
 						restoreScope: undefined,
 						searchPopulation: { heldBy: resultSnapshot.restoreScope },
+						searchResultStorage: resultSnapshot.searchResultStorage,
 					}
 				: localOptions;
 			const selectedCase = this.buildCaseSelect(
@@ -2125,27 +2268,22 @@ export class PostgresCaseStore implements CaseStore {
 				const aliasFor = (uuid: string) => `__nova_calc__${uuid}`;
 				const regular = args.calculated ?? [];
 				const related = args.related ?? [];
-				let rows = query.selectAll(rowAlias);
+				const rows = visibleDetailRows(
+					query.selectAll(rowAlias),
+					rowAlias,
+					args.visibleWhenAny,
+					rowContext,
+				);
 				// What the detail shows of each row: computed only for the rows
 				// the page holds (`sortKeys.ts::sortedPage`).
 				const display: AliasedExpression<unknown, string>[] = [];
+				const clocks = new Set<string>();
 				for (const column of regular) {
 					const calculationContext = {
 						...rowContext,
 						deviceCaseCalculation: true as const,
 					};
-					const value =
-						"deviceText" in column
-							? compileDeviceTextExpression(
-									column.expression,
-									calculationContext,
-								)
-							: "kind" in column
-								? compileRecordColumnValue(
-										column.expression,
-										calculationContext,
-									)
-								: compileExpression(column.expression, calculationContext);
+					const value = displayCalculation(column, calculationContext, clocks);
 					display.push(value.as(aliasFor(column.uuid)));
 				}
 				for (const column of related) {
@@ -2165,10 +2303,6 @@ export class PostgresCaseStore implements CaseStore {
 							: value;
 					display.push(shown.as(aliasFor(column.uuid)));
 				}
-				if (args.visibleWhenAny)
-					rows = rows.where(
-						detailRecordsHaveValues(args.visibleWhenAny, rowContext),
-					);
 				// Each sort value is computed only for a row the detail shows
 				// (`sortKeys.ts::sortedBy`), its tie-breaks after it.
 				const id = sql.ref(`${rowAlias}.case_id`);
@@ -2196,6 +2330,7 @@ export class PostgresCaseStore implements CaseStore {
 				const calculated = [...regular, ...related].map(({ uuid }) => ({
 					uuid,
 					alias: aliasFor(uuid),
+					heldClock: clocks.has(uuid),
 				}));
 				return this.restoreDecimalMetadata(
 					exprCtx.db,
@@ -2228,21 +2363,17 @@ export class PostgresCaseStore implements CaseStore {
 						: compileLookupCollection(source, exprCtx);
 				const id = sql.ref(`${rowAlias}.id`);
 				const order = sql.ref(`${rowAlias}.order_key`);
-				let rows = query.select(
+				const rows = query.select(
 					sql<string>`concat(${order}, ':', ${id})`.as("record_id"),
 				);
 				// What the detail shows of each row: computed only for the rows
 				// the page holds (`sortKeys.ts::sortedPage`).
+				const clocks = new Set<string>();
 				const display = calculated.map((column) =>
-					("deviceText" in column
-						? compileDeviceTextExpression(column.expression, rowContext)
-						: compileExpression(column.expression, rowContext)
-					).as(`__nova_calc__${column.uuid}`),
+					displayCalculation(column, rowContext, clocks, "fixture").as(
+						`__nova_calc__${column.uuid}`,
+					),
 				);
-				if (args.visibleWhenAny)
-					rows = rows.where(
-						detailRecordsHaveValues(args.visibleWhenAny, rowContext),
-					);
 				// Each sort value is computed only for a row the detail shows
 				// (`sortKeys.ts::sortedBy`), its tie-breaks after it.
 				const sorted = sortedBy(args.sort, rowContext, selected.caseType, {
@@ -2257,8 +2388,12 @@ export class PostgresCaseStore implements CaseStore {
 				>;
 				const page = sortedPage({
 					statement: exprCtx.db,
-					filtered: filtered
-						.selectAll()
+					filtered: visibleDetailRows(
+						filtered.selectAll(),
+						rowAlias,
+						args.visibleWhenAny,
+						rowContext,
+					)
 						.select(sorted.columns)
 						.offset(sql.lit(0)),
 					sorted,
@@ -2277,7 +2412,10 @@ export class PostgresCaseStore implements CaseStore {
 					calculated: Object.fromEntries(
 						calculated.map(({ uuid }) => [
 							uuid,
-							(row[`__nova_calc__${uuid}`] ?? null) as CalculatedValue,
+							displayedValue(
+								row[`__nova_calc__${uuid}`] ?? null,
+								clocks.has(uuid),
+							),
 						]),
 					),
 				}));
@@ -2381,7 +2519,11 @@ export class PostgresCaseStore implements CaseStore {
 					);
 				return this.withCaseSelect(
 					query,
-					({ qb, exprCtx, heldBy, datumPosition, creator }, _db, search) => {
+					(
+						{ qb, exprCtx, heldBy, datumPosition, creator, resultSorts },
+						_db,
+						search,
+					) => {
 						// The authored order's values are computed only where the
 						// ordinal reads them, so no sort value is computed for a
 						// snapshot or a datum's order, and only for a row the
@@ -2391,6 +2533,7 @@ export class PostgresCaseStore implements CaseStore {
 							!(query.datumOrder && (search || datumPosition)) &&
 							query.sort !== undefined
 								? sortedBy(query.sort, exprCtx, query.caseType, {
+										resultSorts,
 										trailing: [sql.ref("c.opened_on"), sql.ref("c.case_id")],
 									})
 								: undefined;
@@ -2590,7 +2733,9 @@ export class PostgresCaseStore implements CaseStore {
 			creator,
 			display,
 			eagerSortValues,
+			resultSorts,
 		}: CaseSelect,
+		projected?: SearchSortProjection,
 	): Promise<CaseRowWithCalculated[]> {
 		// Each sort value is a hidden column of the filtered read, so it is
 		// computed only for the rows the list holds; the query around it
@@ -2609,6 +2754,8 @@ export class PostgresCaseStore implements CaseStore {
 							args.limit !== undefined && {
 								filterWholeList: sql<boolean>`count(*) over () <= ${args.limit}`,
 							}),
+						projected,
+						resultSorts,
 						// Creation time and then the case ID end the order, so it
 						// is total and every page of one list is a window of one
 						// order: no row shows on two pages or on none.
@@ -2650,7 +2797,7 @@ export class PostgresCaseStore implements CaseStore {
 					filtered: rows.select(sorted.columns).offset(sql.lit(0)),
 					sorted,
 					rows: PAGE_ROWS,
-					display,
+					display: [...display, ...sorted.sharedDisplay(PAGE_ROWS)],
 					limit: args.limit,
 					offset: args.offset,
 				}).execute();
@@ -2682,7 +2829,8 @@ export class PostgresCaseStore implements CaseStore {
 					.selectFrom(
 						sorted.inputs(base.select(sorted.columns).offset(sql.lit(0))),
 					)
-					.selectAll(SORTED_ROWS);
+					.selectAll(SORTED_ROWS)
+					.select(sorted.sharedDisplay(SORTED_ROWS));
 				for (const part of sorted.terms)
 					qb = qb.orderBy(part.expression, part.direction);
 				return qb.execute();
@@ -3398,7 +3546,8 @@ export class PostgresCaseStore implements CaseStore {
 	 *   - numeric -> string (arbitrary-precision decimal)
 	 *   - boolean -> boolean
 	 *   - date / timestamptz -> Date object (NOT ISO string)
-	 *   - jsonb -> object / array
+	 *   - jsonb -> object / array. A marked calculated clock restores
+	 *     its selected Date while keeping XML timestamp text verbatim.
 	 * The contract test for the date arm at
 	 * `lib/case-store/__tests__/storeContract.ts` pins the Date shape; the
 	 * renderer in `DisplayPreview.tsx` discriminates on `instanceof Date`
@@ -3416,7 +3565,7 @@ export class PostgresCaseStore implements CaseStore {
 		const sortPeers: Record<string, string> = {};
 		const invalidWaits: string[] = [];
 		const replayLimits: string[] = [];
-		for (const { alias, uuid, peerAlias } of calcAliases) {
+		for (const { alias, uuid, peerAlias, heldClock } of calcAliases) {
 			// `Object.hasOwn` guards against the rare case where Postgres
 			// elides the alias from the row; the explicit guard keeps the
 			// map clean of `undefined`-typed slots. A missing alias is
@@ -3426,9 +3575,10 @@ export class PostgresCaseStore implements CaseStore {
 			// filteredComparison keeps a failure reason beside the value.
 			const comparison =
 				peerAlias && Array.isArray(projected) ? projected : undefined;
-			calculatedMap[uuid] = (
-				comparison ? comparison[0] : projected
-			) as CalculatedValue;
+			calculatedMap[uuid] = displayedValue(
+				comparison ? comparison[0] : projected,
+				heldClock,
+			);
 			// A partial page carries internal partition IDs between comparisons.
 			// Only a complete list exposes peers and captured failures to Quick Filter.
 			if (
@@ -3494,6 +3644,7 @@ export class PostgresCaseStore implements CaseStore {
 			calcAliases,
 			display,
 			eagerSortValues,
+			resultSorts,
 			creator,
 		}: CaseSelect,
 		db: Kysely<Database>,
@@ -3541,6 +3692,7 @@ export class PostgresCaseStore implements CaseStore {
 			.select(selectedKeys.as(GROUP_CONNECTIONS_ALIAS));
 		const sorted = args.sort?.length
 			? sortedBy(args.sort, exprCtx, args.caseType, {
+					resultSorts,
 					// Ascending and descending dense ranks add to the number
 					// of groups plus one, whatever the number of cases in each.
 					...(args.filterBeforeSort && {
@@ -3592,6 +3744,9 @@ export class PostgresCaseStore implements CaseStore {
 		//
 		// `max(group ordinal)` is the group count precisely because the
 		// rank is dense; Postgres has no `count(distinct …) over ()`.
+		const shown = sorted
+			? [...display, ...sorted.sharedDisplay(PAGE_ROWS)]
+			: display;
 		const paged = await sql<Record<string, unknown>>`
 	${withCtes} selected as (${withoutCtes(selected)}),
 	matched as (select *, ${groupKey} as ${sql.ref(GROUP_KEY_ALIAS)} from selected),
@@ -3610,7 +3765,7 @@ export class PostgresCaseStore implements CaseStore {
 			bool_or(${ambiguous}) over () as ${sql.ref(GROUP_AMBIGUITY_ALIAS)}
 		from ordinal
 	)
-	select ${sql.ref(PAGE_ROWS)}.*${display.length > 0 ? sql`, ${sql.join(display)}` : sql``}
+	select ${sql.ref(PAGE_ROWS)}.*${shown.length > 0 ? sql`, ${sql.join(shown)}` : sql``}
 	from totals as ${sql.ref(PAGE_ROWS)}
 	where ${sql.ref(GROUP_ORDINAL_ALIAS)} > ${args.groupOffset}
 		and ${sql.ref(GROUP_ORDINAL_ALIAS)} <= ${args.groupOffset + args.groupLimit}

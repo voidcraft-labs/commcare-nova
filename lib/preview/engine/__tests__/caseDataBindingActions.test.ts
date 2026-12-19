@@ -4868,18 +4868,30 @@ describe("loadCaseDataAction session projection", () => {
 		{
 			read: "from its browse list",
 			search: false,
+			device: webAppsDevice(),
+			storage: undefined,
 			reading: { filter: "casedb", columns: "casedb" },
 			population: "restoreScope",
 		},
 		{
-			read: "from its search's Results",
+			read: "from indexed Web Apps Results",
 			search: true,
+			device: webAppsDevice(),
+			storage: "indexed",
+			reading: { filter: "search", columns: "results" },
+			population: "searchPopulation",
+		},
+		{
+			read: "from Android Results",
+			search: true,
+			device: androidDevice(),
+			storage: "xml",
 			reading: { filter: "search", columns: "results" },
 			population: "searchPopulation",
 		},
 	] as const)(
 		"reads a case chosen $read in a module with a Search action the way that read stands for",
-		async ({ search, reading, population }) => {
+		async ({ search, device, storage, reading, population }) => {
 			const { getSession } = await import("@/lib/auth-utils");
 			const { withProjectContext } = await import("@/lib/case-store");
 			vi.mocked(getSession).mockResolvedValueOnce({
@@ -4927,10 +4939,13 @@ describe("loadCaseDataAction session projection", () => {
 				candidate.blueprint,
 				candidate.moduleUuid,
 				search,
+				undefined,
+				device,
 			);
 
 			const queryArg = appCaseQueryArg(query);
 			expect(queryArg?.reading).toEqual(reading);
+			expect(queryArg?.searchResultStorage).toBe(storage);
 			expect(queryArg).toHaveProperty(population);
 		},
 	);

@@ -1517,7 +1517,8 @@ export interface CaseListReading {
 	readonly calculationTextKeys: ReadonlyMap<TranslationUnitId, string>;
 	/** The registration of the list filter, where the short detail holds one. */
 	readonly filter?: number;
-	/** Whether every column and key was read: false where a finding stands on the list. */
+	/** Whether the columns and keys needed to settle the list were read.
+	 * A refused override on a known column still allows that settlement. */
 	readonly whole: boolean;
 	/** The stored columns of each detail an inert row dropped, by index: no build writes them. */
 	readonly dropped: {

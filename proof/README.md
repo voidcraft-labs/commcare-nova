@@ -5894,10 +5894,13 @@ decoded text and child order.
   defaulted prompts; and automatic and explicit registration links. Nothing is set aside: Nova declares an instance only where something reads it. A search
   with no input and no filter sends the same `match-all()` `_xpath_query` on
   both paths (finding 53), so it is compared whole, and each session sends
-  it. `SearchRuntimeTest` (eight methods) parses
+  it. `SearchRuntimeTest` parses
   both paths: entity nodesets exclude related rows and wrong case types, the
   inline open-case filter and parent selection hold, and remote search keeps
-  its different status behavior. Detail templates read a typed supporting
+  its different status behavior. A fallback can leave a Results predicate
+  unread. A conversion or count consumes that path immediately. A leading
+  attribute comparison on the whole response can read its right operand
+  from the displayed case. Detail templates read a typed supporting
   parent and refuse the same id under another case type. `PostRequest`
   evaluates claim parameters and relevance for single, parent and multiple
   selections. `CommCareSession` selects the query and

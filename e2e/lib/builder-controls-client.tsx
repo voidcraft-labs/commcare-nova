@@ -603,19 +603,20 @@ function ListExpressionFixture({ kind }: { kind: string }) {
 			term(literal("second")),
 			term(literal("third")),
 		] as const;
-		return kind === "concat"
-			? concat(...parts)
-			: kind === "coalesce"
-				? coalesce(...parts)
-				: switchExpr(
-						term(prop("patient", "age")),
-						[
-							switchCase(literal(1), term(literal(10))),
-							switchCase(literal(2), term(literal(20))),
-							switchCase(literal(3), term(literal(30))),
-						],
-						term(literal(0)),
-					);
+		if (kind === "concat") return concat(...parts);
+		if (kind === "coalesce") return coalesce(...parts);
+		const choice = switchExpr(
+			term(prop("patient", "age")),
+			[
+				switchCase(literal(1), term(literal(10))),
+				switchCase(literal(2), term(literal(20))),
+				switchCase(literal(3), term(literal(30))),
+			],
+			term(literal(0)),
+		);
+		return kind === "switch-operand"
+			? arith("+", choice, term(literal(1)))
+			: choice;
 	});
 	const fixture = expressionEditorFixture(
 		"calculated-column",
@@ -682,10 +683,12 @@ function OptionalConditionFixture() {
 }
 
 function DiagnosticFixture({ kind }: { kind: string }) {
+	// A column can display either result. Arithmetic needs both to be numbers.
+	const choice = ifExpr(matchAll(), term(literal(1)), term(literal("text")));
 	const [value, setValue] = useState<Expression>(() =>
 		kind === "arith-error"
 			? arith("+", term(literal("bad number")), term(literal(1)))
-			: ifExpr(matchAll(), term(literal(1)), term(literal("text"))),
+			: arith("+", choice, term(literal(2))),
 	);
 	const [valid, setValid] = useState<boolean | undefined>();
 	const fixture = expressionEditorFixture(
@@ -705,7 +708,11 @@ function DiagnosticFixture({ kind }: { kind: string }) {
 				currentCaseType="patient"
 				onValidityChange={setValid}
 			/>
-			<Button onClick={() => setValue(term(literal(1)))}>
+			<Button
+				onClick={() =>
+					setValue(kind === "if-error" ? choice : term(literal(1)))
+				}
+			>
 				Load corrected value
 			</Button>
 			<output aria-label="Expression validity">{String(valid)}</output>
@@ -2532,6 +2539,7 @@ createRoot(root).render(
 			<OptionalConditionFixture />
 		) : scenario === "concat" ||
 			scenario === "coalesce" ||
+			scenario === "switch-operand" ||
 			scenario === "switch" ? (
 			<ListExpressionFixture kind={scenario} />
 		) : scenario === "literal" ? (

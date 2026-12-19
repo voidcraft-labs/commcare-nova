@@ -50,6 +50,10 @@ import { RESERVED_SCALAR_COLUMN_BY_PROPERTY } from "@/lib/case-store/sql/dataTyp
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain";
 import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
+import {
+	holdsCaseDates,
+	type SearchResultStorage,
+} from "@/lib/domain/expression/temporalType";
 import { ownRecordValue } from "@/lib/domain/records";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import type {
@@ -239,23 +243,27 @@ export function caseRowDisplaySourceValue(
 	row: CaseRow,
 	field: string,
 	reading?: "casedb" | "results",
+	storage?: SearchResultStorage,
 ): JsonValue | Date | string | null | undefined {
 	const raw = rawCaseRowValue(row, field);
-	if (reading === "casedb") {
+	if (reading && holdsCaseDates(reading, storage)) {
+		// A Search reads fresh HQ dates even if the device has a local edit.
 		if (field === "date_opened")
 			return (
-				deviceCaseDate(row.opened_on, row.deviceLocalOpenedOn)?.toISOString() ??
-				""
+				deviceCaseDate(
+					row.opened_on,
+					reading === "casedb" ? row.deviceLocalOpenedOn : undefined,
+				)?.toISOString() ?? ""
 			);
 		if (field === "last_modified")
 			return (
 				deviceCaseDate(
 					row.modified_on,
-					row.deviceLocalModifiedOn,
+					reading === "casedb" ? row.deviceLocalModifiedOn : undefined,
 				)?.toISOString() ?? ""
 			);
-		return restoredCaseValue(row, field, raw);
 	}
+	if (reading === "casedb") return restoredCaseValue(row, field, raw);
 	if (reading === "results") {
 		if (field === "owner_id") return row.owner_id || row.modified_by || "";
 		if (typeof raw === "number" && row.decimalProperties?.includes(field))
@@ -296,8 +304,9 @@ export function caseRowDisplayValue(
 	row: CaseRow,
 	field: string,
 	reading?: "results" | "casedb",
+	storage?: SearchResultStorage,
 ): string {
-	const value = caseRowDisplaySourceValue(row, field, reading);
+	const value = caseRowDisplaySourceValue(row, field, reading, storage);
 	if (value instanceof Date) return timestampDisplayValue(value);
 	if (value === undefined) return "";
 	return jsonValueToString(value);

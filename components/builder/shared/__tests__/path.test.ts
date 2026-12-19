@@ -12,6 +12,7 @@ import {
 	ANY_TYPE,
 	arith,
 	coalesce,
+	concat,
 	dateAdd,
 	double,
 	eq,
@@ -351,6 +352,89 @@ describe("focused expression constraints mirror inline branch rules", () => {
 		);
 		expect(switchThen).toEqual(new Set(["int", "decimal", ANY_TYPE]));
 		expect(switchFallback).toEqual(new Set(["int", "decimal", ANY_TYPE]));
+	});
+
+	const column: RuleNavigationContext = {
+		...expressionEditorFixture("calculated-column", {
+			caseTypes: CASE_TYPES,
+			currentCaseType: "patient",
+			knownInputs: [],
+		}).context,
+		rootFamily: "expression",
+	};
+
+	it("keeps displayed results independent through nested choices and edits a displayed comparison as a condition", () => {
+		const score = term(prop("patient", "score"));
+		const number = term(literal(2));
+		const text = term(literal("02"));
+		const comparison = eq(score, number);
+		const root = ifExpr(
+			comparison,
+			switchExpr(
+				score,
+				[switchCase(literal(1), coalesce(text, number))],
+				comparison,
+			),
+			number,
+		);
+		const at = (...path: (string | number)[]) =>
+			locateRuleNode(root, path, column);
+		const branch = ["if", "then", "switch", "cases", 0, "then"];
+		const fallback = ["if", "then", "switch", "fallback"];
+		for (const location of [
+			at("if", "else"),
+			at(...branch),
+			at(...branch, "values", 0),
+			at(...branch, "values", 1),
+		])
+			expect(location?.constraint).toMatchObject({
+				accepts: "any",
+				columnOutput: true,
+			});
+		expect(at(...fallback)?.node).toEqual({
+			family: "predicate",
+			value: comparison,
+		});
+		expect(at(...fallback, "right")?.constraint.accepts).toEqual(
+			new Set(["int", "decimal", ANY_TYPE]),
+		);
+		expect(
+			at("if", "then", "switch", "on")?.constraint.columnOutput,
+		).toBeUndefined();
+		expect(at("if", "cond")?.node.family).toBe("predicate");
+	});
+
+	it("keeps printed choices editable through joined text and string conversions only on the output path", () => {
+		const score = term(prop("patient", "score"));
+		const comparison = eq(score, literal(1));
+		const text = term(literal("Found"));
+		const printed = concat(text, {
+			kind: "call",
+			fn: "string",
+			args: [ifExpr(comparison, comparison, term(literal(0)))],
+		});
+		const path = ["parts", 1, "call", "args", 0, "if"];
+		expect(locateRuleNode(printed, [...path, "then"], column)?.node).toEqual({
+			family: "predicate",
+			value: comparison,
+		});
+		expect(
+			locateRuleNode(printed, [...path, "else"], column)?.constraint,
+		).toEqual({ accepts: "any", columnOutput: true });
+		expect(
+			locateRuleNode(printed, [...path, "cond", "right"], column)?.constraint
+				.accepts,
+		).toEqual(new Set(["int", "decimal", ANY_TYPE]));
+		const tested = concat(text, {
+			kind: "call",
+			fn: "string",
+			args: [ifExpr(comparison, term(literal(1)), term(literal(0)))],
+		});
+		const guard = ifExpr(eq(tested, text), printed, text);
+		expect(
+			locateRuleNode(guard, ["if", "cond", "left", ...path, "else"], column)
+				?.constraint.accepts,
+		).toEqual(new Set(["int", "decimal", ANY_TYPE]));
 	});
 
 	it("narrows date-add's starting value to the parent's exact temporal type", () => {

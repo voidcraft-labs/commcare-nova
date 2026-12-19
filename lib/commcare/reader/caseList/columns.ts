@@ -135,7 +135,7 @@ export const COLUMN_CLAIMS = defineClaims("caseList.columns", {
 		`${A}inline-search-result-own-text-property`,
 		"schema:DetailColumn.field",
 	),
-	inlineResultOwnPropertyUnavailable: refuse(
+	unavailableCalculation: refuse(
 		`${A}usexpathexpression-field-xpath-outside-valueexpression`,
 		"schema:DetailColumn.field",
 	),
@@ -2100,6 +2100,7 @@ function readColumn(
 		const result = readSearchResultFormula(field.text, {
 			roster: "results",
 			inputInstance: options.calculatedSearchInputInstance,
+			inlineAnswers: options.standaloneResultCalculation === false,
 			// A standalone search's results detail and the list of a menu whose forms read its
 			// search show only what it found. The Details of such a menu can also open from
 			// another route (a registration's return, another menu's tile or form), so there a

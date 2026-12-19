@@ -78,6 +78,7 @@ import {
 	ifExpr,
 	input,
 	insideRowQuery,
+	isConditionArm,
 	literal,
 	now,
 	prop,
@@ -92,6 +93,7 @@ import {
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
 import { platformPickerLine } from "@/lib/domain/platforms";
+import { PredicateFocusBoundary } from "../cards/ChildPredicateEditor";
 import {
 	hasCountableRelation,
 	relatedSearchCount,
@@ -221,6 +223,10 @@ function termSourceLabel(value: ExpressionOfKind<"term">) {
  * footer; passes a kind-replacing menu in the kebab.
  */
 export function ExpressionPicker(props: ExpressionPickerProps) {
+	// A displayed yes or no can itself be a comparison or another rule.
+	// Reuse its condition controls, whose operands have their own constraints.
+	if (props.constraint?.columnOutput && isConditionArm(props.value))
+		return <PredicateFocusBoundary {...props} constraint={ANY_CONSTRAINT} />;
 	// A property of the case chosen in a menu is a keyed casedb read, edited
 	// in the value's own source menu beside the case itself.
 	const chosenRead = readChosenCaseProperty(props.value);

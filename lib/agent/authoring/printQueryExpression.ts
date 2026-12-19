@@ -40,6 +40,7 @@ import { quoteAuthoringLiteral as quote } from "./expressionSyntax";
 import type { CaseChangePathStep } from "./queryExpressions";
 
 export interface QueryPrintContext {
+	readonly columnOutput?: boolean;
 	caseChangePath?(
 		node: CaseChangePathStep["node"],
 	): readonly CaseChangePathStep[];
@@ -571,7 +572,21 @@ export function queryPrinter(
 			),
 		);
 	}
+	/** A Boolean literal and a constant condition have distinct trees. In
+	 *  displayed values true()/false() are literals, all()/any() conditions. */
+	function columnOutput(value: Expression): string {
+		if (value.kind === "match-all") return "all()";
+		if (value.kind === "match-none") return "any()";
+		if (isConditionArm(value)) return predicate(value);
+		return expressionAt(value, columnOutput);
+	}
 	function printValue(value: Expression): string {
+		return expressionAt(value, expression);
+	}
+	function expressionAt(
+		value: Expression,
+		result: (value: Expression) => string,
+	): string {
 		if (
 			value.kind === "match" &&
 			value.mode === "starts-with" &&
@@ -593,6 +608,8 @@ export function queryPrinter(
 				return call(value.kind);
 			case "call":
 				if (value.fn === "cond") return tableCall(value);
+				if (value.fn === "string")
+					return call(value.fn, ...value.args.map(result));
 				if (
 					(caseNodeTest &&
 						value.fn !== "number" &&
@@ -605,8 +622,7 @@ export function queryPrinter(
 					value.fn === "max" ||
 					value.fn === "join" ||
 					value.fn === "string-length" ||
-					value.fn === "normalize-space" ||
-					value.fn === "string"
+					value.fn === "normalize-space"
 				)
 					return call(value.fn, ...value.args.map(expression));
 				if (value.fn === "number")
@@ -657,15 +673,15 @@ export function queryPrinter(
 			case "negate":
 				return `-(${expression(value.value)})`;
 			case "concat":
-				return call(value.kind, ...value.parts.map(expression));
+				return call(value.kind, ...value.parts.map(result));
 			case "coalesce":
-				return call(value.kind, ...value.values.map(expression));
+				return call(value.kind, ...value.values.map(result));
 			case "if":
 				return call(
 					value.kind,
 					testOperand(value.cond),
-					expression(value.then),
-					expression(value.else),
+					result(value.then),
+					result(value.else),
 				);
 			case "switch":
 				return call(
@@ -673,9 +689,9 @@ export function queryPrinter(
 					expression(value.on),
 					...value.cases.flatMap((entry) => [
 						term(entry.when),
-						expression(entry.then),
+						result(entry.then),
 					]),
-					expression(value.fallback),
+					result(value.fallback),
 				);
 			case "count":
 				if (!isRelationPath(value.via))
@@ -1061,7 +1077,7 @@ export function queryPrinter(
 		return expression(unit);
 	}
 	return {
-		value: expression,
+		value: context.columnOutput && !caseNodeTest ? columnOutput : expression,
 		predicate,
 		term,
 		relationship: relation,

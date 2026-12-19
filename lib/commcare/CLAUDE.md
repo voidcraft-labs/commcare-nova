@@ -2571,7 +2571,8 @@ at every site:
   alone) is `SEARCH_RESULTS_READ_INVALID` reason `order`, because HQ orders
   results by relevance, and a `@case_type` the search cannot return is the
   same code, reason `other-type`. In a results row `date_opened` is the UTC
-  day and `last_modified` HQ's instant. `session.ts::SEARCH_RESULTS_CAP` (500,
+  day. XML holds `last_modified` as HQ's instant. Indexed Web Apps results
+  expose its UTC day through a case instance. `session.ts::SEARCH_RESULTS_CAP` (500,
   `case_search/const.py::CASE_SEARCH_MAX_RESULTS`) is the most a device
   receives, and Preview reads the same number. Text naming
   `instance('results')`, the remote search's instance, is a parse refusal.

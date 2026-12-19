@@ -46,7 +46,7 @@ export async function readSearchResultsSnapshot(
 	read: SearchRead,
 	readsHitScore = false,
 ): Promise<SearchResultsSnapshot> {
-	const { searchPopulation, searchResultStorage, ...base } = read;
+	const { searchPopulation, ...base } = read;
 	const instance = await store.readSearchResultInstance(
 		runningCaseSelectionQuery({
 			...base,
@@ -67,7 +67,7 @@ export async function readSearchResultsSnapshot(
 	return searchResultsSnapshotFromInstance(
 		instance,
 		readsHitScore,
-		searchResultStorage === "indexed" ? true : undefined,
+		read.searchResultStorage === "indexed" ? true : undefined,
 	);
 }
 
@@ -140,6 +140,7 @@ export function detailSearchSnapshot(
 ): import("@/lib/case-store/store").DetailSearchSnapshot {
 	return {
 		restoreScope,
+		searchResultStorage: snapshot.indexed ? "indexed" : "xml",
 		rows: snapshot.rows.map((row) => ({
 			app_id: appId,
 			project_id: projectId,

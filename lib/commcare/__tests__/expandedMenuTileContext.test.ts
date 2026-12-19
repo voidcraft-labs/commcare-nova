@@ -12,9 +12,17 @@
 
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { caseListConfig } from "@/lib/__tests__/docHelpers";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { retireCaseFormContextTile } from "@/lib/doc/caseFormContextMutations";
+import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
+import {
+	columnExpressionOptions,
+	mutationCommitVerdict,
+} from "@/lib/doc/commitVerdicts";
+import { columnSearchPlacement } from "@/lib/doc/hooks/useEntity";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { appliedBatch } from "@/lib/doc/mutations";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
@@ -22,6 +30,18 @@ import {
 	formContextPatch,
 	resolveCaseFormContext,
 } from "@/lib/domain/caseFormContext";
+import {
+	ancestorPath,
+	count,
+	input,
+	literal,
+	prop,
+	relationStep,
+	slotContext,
+	term,
+} from "@/lib/domain/expression";
+import { calculatedColumn, simpleSearchInputDef } from "@/lib/domain/modules";
+import { proseText } from "@/lib/domain/prose";
 
 /** The fixture's menu that shows another menu's tile expanded above its forms, with no fallback
  *  line, and that source menu. */
@@ -52,6 +72,274 @@ function contextFindings(doc: BlueprintDoc) {
 		error.code.includes("CONTEXT"),
 	);
 }
+
+/** The tile itself reads ordinary case fields. Only its expansion can
+ * reach the field that was calculated on Search results. */
+function searchDetails(
+	layout: "borrowed" | "own" | "fallback",
+	value: "prompt" | "answer" | "results" | "fixed" | "row",
+	search: "separate" | "inline" = "separate",
+) {
+	const { doc, menu, source } = expandedMenuTile(layout === "fallback");
+	const prompt = testUuid("visit-prompt");
+	const field = calculatedColumn(
+		testUuid("visit-detail"),
+		"Visit information",
+		term(literal("Local visit")),
+		{ notOnList: true, visibleInList: false },
+	);
+	if (value === "prompt")
+		field.searchResultDetail = { inputUuid: prompt, prefix: "[", suffix: "]" };
+	else if (value === "fixed") field.searchResultDetail = { text: "Visit" };
+	else
+		field.searchResultCalculation = {
+			expression:
+				value === "results"
+					? count({ kind: "cases", source: "search-results", where: [] })
+					: value === "answer"
+						? term(input(prompt))
+						: term(prop("visit", "case_name")),
+		};
+	const app = produce(doc, (draft) => {
+		draft.appSettings.runsOnlyOn = "web-apps";
+		const owner = draft.modules[layout === "borrowed" ? source : menu];
+		const config = owner.caseListConfig;
+		if (!config?.tile) throw new Error("Expected a tiled case list.");
+		if (layout === "own") {
+			config.tile.persistOnForms = true;
+			config.contextAboveForm = { kind: "own-tile", expandDetails: true };
+		}
+		owner.caseSearchConfig =
+			search === "inline" ? { formsReadSearch: true } : {};
+		config.searchInputs.push(
+			simpleSearchInputDef(prompt, "name", "Name", "text", "case_name"),
+		);
+		config.columns.push(field);
+		config.listColumnOrder.push(field.uuid);
+		config.detailColumnOrder.push(field.uuid);
+	});
+	return { app, menu, source, field, prompt };
+}
+
+describe("a separate Search and Details above a form", () => {
+	it("keeps a saved alternative until removing Results would expose an unprovided answer", () => {
+		const { app, source, field, prompt } = searchDetails(
+			"borrowed",
+			"row",
+			"inline",
+		);
+		const baseline = mutationCommitVerdict(app, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!baseline.ok) throw new Error(JSON.stringify(baseline.findings));
+		const placement = columnSearchPlacement(app, source, field);
+		const slot = {
+			entity: "module",
+			uuid: source,
+			slot: "case_list_column_expression",
+			member: { columnUuid: field.uuid },
+		} as const;
+		const local = slotContext(app, slot);
+		if (!local) throw new Error("Missing saved alternative.");
+		const answer = term(input(prompt));
+		const saved = { ...field, expression: answer };
+		const check = columnExpressionOptions(
+			field,
+			placement,
+		).candidateEditVerdict;
+		expect(check?.(answer, local, undefined)).toEqual({ ok: true });
+		const change = mutationCommitVerdict(
+			app,
+			columnSnapshotMutations(source, field, saved),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!change.ok) throw new Error(JSON.stringify(change.findings));
+		const { searchResultCalculation: _result, ...active } = saved;
+		expect(
+			columnSearchPlacement(
+				change.nextDoc,
+				source,
+				saved,
+			).columnPlacementIssue?.(active),
+		).toContain("Search");
+		const restore = mutationCommitVerdict(
+			change.nextDoc,
+			columnSnapshotMutations(source, saved, active),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(restore).toMatchObject({
+			ok: false,
+			findings: expect.arrayContaining([
+				expect.objectContaining({ code: "CASE_FORM_CONTEXT_INVALID" }),
+			]),
+		});
+	});
+	it.each([
+		["borrowed", "prompt"],
+		["own", "results"],
+		["fallback", "answer"],
+	] as const)("refuses %s Details reading the Search %s", (layout, value) => {
+		const { app, menu } = searchDetails(layout, value);
+		expect(contextFindings(app)).toMatchObject([
+			{
+				code: "CASE_FORM_CONTEXT_INVALID",
+				location: { moduleUuid: menu },
+				message: expect.stringContaining("Search"),
+			},
+		]);
+	});
+
+	it("allows a tile without the expansion that reads a prompt", () => {
+		const { app, menu } = searchDetails("borrowed", "prompt");
+		const collapsed = produce(app, (draft) => {
+			const context = draft.modules[menu].caseListConfig?.contextAboveForm;
+			if (context?.kind !== "menu-tile") throw new Error("Expected a tile.");
+			delete context.expandDetails;
+		});
+		expect(contextFindings(collapsed)).toEqual([]);
+	});
+
+	it.each(["fixed", "row"] as const)(
+		"allows a %s value that needs no Search instance",
+		(value) => {
+			expect(contextFindings(searchDetails("borrowed", value).app)).toEqual([]);
+		},
+	);
+});
+
+describe("an inline Search and Details above a form", () => {
+	it.each(["missing", "supplied", "collapsed"] as const)(
+		"checks a saved alternative needing search rows on every expansion (other borrower %s)",
+		(other) => {
+			const { app, menu, source, field } = searchDetails(
+				"borrowed",
+				"row",
+				"inline",
+			);
+			const second = testUuid("other-borrower");
+			const doc = produce(app, (draft) => {
+				const visit = draft.caseTypes?.find((type) => type.name === "visit");
+				if (!visit) throw new Error("Missing visit type.");
+				visit.parent_type = "household";
+				draft.caseTypes?.push({
+					name: "household",
+					properties: [
+						{ name: "case_name", label: proseText("Name"), data_type: "text" },
+					],
+				});
+				draft.modules[second] = {
+					uuid: second,
+					id: "directory",
+					name: "Directory",
+					caseType: "visit",
+					caseListMenuItem: {},
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						contextAboveForm: {
+							kind: "menu-tile",
+							moduleUuid: source,
+							...(other !== "collapsed" && { expandDetails: true as const }),
+						},
+					},
+				};
+				draft.moduleOrder.push(second);
+				draft.formOrder[second] = [];
+				for (const uuid of [menu, second]) {
+					if (uuid === second && other !== "supplied") continue;
+					const borrower = draft.modules[uuid];
+					borrower.caseSearchConfig = { formsReadSearch: true };
+					borrower.caseListConfig?.searchInputs.push(
+						simpleSearchInputDef(
+							testUuid(`query-${uuid}`),
+							"visit",
+							"Visit",
+							"text",
+							"case_name",
+						),
+					);
+				}
+			});
+			const baseline = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!baseline.ok) throw new Error(JSON.stringify(baseline.findings));
+			const expression = term(
+				prop("visit", "case_name", ancestorPath(relationStep("parent"))),
+			);
+			const saved = { ...field, expression };
+			const change = mutationCommitVerdict(
+				doc,
+				columnSnapshotMutations(source, field, saved),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!change.ok) throw new Error(JSON.stringify(change.findings));
+			const { searchResultCalculation: _result, ...active } = saved;
+			const placement = columnSearchPlacement(change.nextDoc, source, saved);
+			const reason = placement.columnPlacementIssue?.(active);
+			const restore = mutationCommitVerdict(
+				change.nextDoc,
+				columnSnapshotMutations(source, saved, active),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (other === "missing") {
+				expect(reason).toContain("search results");
+				expect(restore).toMatchObject({
+					ok: false,
+					findings: expect.arrayContaining([
+						expect.objectContaining({
+							code: "CASE_FORM_CONTEXT_INVALID",
+							location: expect.objectContaining({ moduleUuid: second }),
+							message: reason,
+						}),
+					]),
+				});
+			} else {
+				if (!restore.ok) throw new Error(JSON.stringify(restore.findings));
+				expect(reason).toBeUndefined();
+			}
+		},
+	);
+
+	it.each([
+		["absent", "answer"],
+		["differently named", "results"],
+		["identically named", "answer"],
+	] as const)("refuses a borrowed %s query for a Search %s", (query, value) => {
+		const { app, menu } = searchDetails("borrowed", value, "inline");
+		const selecting = produce(app, (draft) => {
+			if (query === "absent") return;
+			const chooser = draft.modules[menu];
+			chooser.caseSearchConfig = { formsReadSearch: true };
+			if (query === "differently named") chooser.searchResultsName = "visits";
+			// Even the same request key belongs to a different prompt here.
+			chooser.caseListConfig?.searchInputs.push(
+				simpleSearchInputDef(
+					testUuid("select-visit"),
+					"name",
+					"Name",
+					"text",
+					"case_name",
+				),
+			);
+		});
+		expect(contextFindings(selecting)).toMatchObject([
+			{
+				code: "CASE_FORM_CONTEXT_INVALID",
+				location: { moduleUuid: menu },
+				message: expect.stringContaining("Search"),
+			},
+		]);
+	});
+
+	it.each([
+		["own", "answer"],
+		["fallback", "results"],
+		["borrowed", "row"],
+	] as const)("allows %s Details reading the %s", (layout, value) => {
+		const { app } = searchDetails(layout, value, "inline");
+		expect(contextFindings(app)).toEqual([]);
+	});
+});
 
 describe("another menu's tile expanded above the forms", () => {
 	it("stores no switch for the menu's own tile when the author chooses it", () => {

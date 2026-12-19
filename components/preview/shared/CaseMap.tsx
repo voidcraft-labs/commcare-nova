@@ -54,8 +54,19 @@ export function CaseMap({
 	);
 	const geometry = useMemo(() => {
 		if (!offered || !open) return [];
-		return caseMapRows(platform, fields, rows, context.reading);
-	}, [offered, open, fields, rows, platform, context.reading]);
+		return caseMapRows(platform, fields, rows, {
+			reading: context.reading,
+			searchResultStorage: context.searchResultStorage,
+		});
+	}, [
+		offered,
+		open,
+		fields,
+		rows,
+		platform,
+		context.reading,
+		context.searchResultStorage,
+	]);
 	useEffect(() => {
 		const host = container.current;
 		if (!offered || !open || !host || !googleMapsConfigured()) return;

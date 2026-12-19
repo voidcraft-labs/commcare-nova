@@ -724,11 +724,14 @@ for (const { kind, row, remove, add, key } of [
 			);
 			expect(appended[key]).toHaveLength(2);
 			if (kind === "switch") {
+				// The match compares an age. The column can display any result.
+				expect(appended.cases[0]).toEqual(remaining.cases[0]);
 				expect(appended.cases[1].when).toEqual({ kind: "literal", value: 0 });
 				expect(appended.cases[1].then).toEqual({
 					kind: "term",
-					term: { kind: "literal", value: 0 },
+					term: { kind: "literal", value: null },
 				});
+				await expect(page.getByText("No value", { exact: true })).toBeVisible();
 				expect(appended.on).toEqual(remaining.on);
 				expect(appended.fallback).toEqual(remaining.fallback);
 			}
@@ -737,6 +740,29 @@ for (const { kind, row, remove, add, key } of [
 		}
 	});
 }
+test("switch choices inside arithmetic start with a numeric result", async ({
+	page,
+}) => {
+	await page.goto(`${peer.origin}/?scenario=switch-operand`);
+	const list = page.getByLabel("Authored list");
+	const before = JSON.parse(await list.innerText());
+	await page.getByRole("button", { name: "Add choice", exact: true }).click();
+	const after = JSON.parse(await list.innerText());
+	const added = after.left.cases.at(-1);
+	expect(added.when).toEqual({ kind: "literal", value: 0 });
+	expect(added.then).toEqual({
+		kind: "term",
+		term: { kind: "literal", value: 0 },
+	});
+	expect(after).toEqual({
+		...before,
+		left: {
+			...before.left,
+			cases: [...before.left.cases, added],
+		},
+	});
+});
+
 test("clearing an invalid optional condition retires its validity and adding starts valid", async ({
 	page,
 }) => {
@@ -766,9 +792,19 @@ for (const { kind, message } of [
 		await expect(page.getByLabel("Expression validity")).toHaveText("false");
 		await expect(page.getByText(message, { exact: true })).toHaveCount(1);
 		await expect(page.getByText(message, { exact: true })).toBeVisible();
+		if (kind === "if-error") {
+			await expect(
+				page.getByText("Choose a number", { exact: true }),
+			).toHaveCount(0);
+		}
 		await page.getByRole("button", { name: "Load corrected value" }).click();
 		await expect(page.getByLabel("Expression validity")).toHaveText("true");
 		await expect(page.getByText(message, { exact: true })).toHaveCount(0);
+		if (kind === "if-error") {
+			// Displaying the same choice directly keeps both authored values.
+			await expect(page.getByLabel("Number value")).toHaveValue("1");
+			await expect(page.getByLabel("Text value")).toHaveValue("text");
+		}
 	});
 }
 test("property search keeps full labels readable and selects the exact information identity", async ({

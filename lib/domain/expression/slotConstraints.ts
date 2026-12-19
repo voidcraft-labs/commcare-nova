@@ -16,6 +16,7 @@
 // checker's verdicts into per-slot descriptors.
 
 import type { CasePropertyDataType } from "@/lib/domain/casePropertyTypes";
+import type { ExpressionContext } from "./context";
 import {
 	isValueStorageAssignable,
 	isWriteAssignable,
@@ -34,6 +35,7 @@ import {
 	TEXT_SHAPED_TYPES,
 	type ValueExpressionResultClass,
 	valueExpressionKindResultClass,
+	wholeExpressionPosition,
 } from "./typeChecker";
 import type { ComparisonKind, Expression, MatchMode } from "./types";
 
@@ -53,14 +55,27 @@ import type { ComparisonKind, Expression, MatchMode } from "./types";
  */
 export interface SlotConstraint {
 	readonly accepts: ReadonlySet<ResolvedType> | "any";
+	/** The owner can explain a narrower requirement than the types alone. */
+	readonly reason?: string;
 	readonly nonEmpty?: boolean;
 	readonly termOnly?: boolean;
+	/** Inherited by alternatives a detail template prints, including in text. */
+	readonly columnOutput?: true;
 }
 
 /** The unconstrained slot — the additive default while plumbing, and
  *  the constraint for a Predicate-clause slot (a Predicate has no result
  *  type to narrow). */
 export const ANY_CONSTRAINT: SlotConstraint = { accepts: "any" };
+
+export function outputSlotConstraint(
+	ctx: ExpressionContext,
+	constraint: SlotConstraint = ANY_CONSTRAINT,
+): SlotConstraint {
+	return wholeExpressionPosition(ctx) === "column-output"
+		? { ...constraint, columnOutput: true }
+		: constraint;
+}
 
 // ── Type sets the factories draw on (built from the checker's rules) ──
 
@@ -231,9 +246,14 @@ export function doubleOperandConstraint(): SlotConstraint {
 	return { accepts: TEXT_OR_NUMERIC_TYPES };
 }
 
-/** A `concat` part: any value (everything coerces to text). */
-export function concatPartConstraint(): SlotConstraint {
-	return { accepts: "any" };
+const PRINTED_VALUE: SlotConstraint = { accepts: "any", columnOutput: true };
+
+/** A `concat` part or `string` argument can have any scalar type. Only
+ * the column's permission to print unlike alternatives passes through. */
+export function printedValueConstraint(
+	result: SlotConstraint = ANY_CONSTRAINT,
+): SlotConstraint {
+	return result.columnOutput ? PRINTED_VALUE : ANY_CONSTRAINT;
 }
 
 /** A `date-add` / `format-date` date operand: date or datetime. */
@@ -286,6 +306,7 @@ export function branchConstraint(
 	resultConstraint: SlotConstraint,
 	...siblingTypes: readonly (ResolvedType | undefined)[]
 ): SlotConstraint {
+	if (resultConstraint.columnOutput) return resultConstraint;
 	const concreteSiblingTypes = siblingTypes.filter(
 		(type): type is ResolvedType => type !== undefined && type !== ANY_TYPE,
 	);
@@ -427,6 +448,7 @@ const FRIENDLY_TYPE: Partial<Record<ResolvedType, string>> = {
 /** A short "needs X" phrase from a constraint's accept-set, for a
  *  disabled choice. `"any"` (unconstrained) returns a generic line. */
 export function reasonFor(c: SlotConstraint): string {
+	if (c.reason !== undefined) return c.reason;
 	if (c.accepts === "any") return "Not available here";
 	const names = new Set<string>();
 	for (const t of c.accepts) {

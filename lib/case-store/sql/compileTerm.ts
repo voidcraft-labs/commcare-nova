@@ -68,7 +68,9 @@ import {
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	type CaseReading,
+	holdsCaseDates,
 	readingCaseMetadataType,
+	type SearchResultStorage,
 } from "@/lib/domain/expression/temporalType";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type {
@@ -173,6 +175,10 @@ export interface TermBindings {
 	selectedCaseRowId?: string;
 	/** Search-input values keyed by immutable authored identity. */
 	searchInputs?: ReadonlyMap<Uuid, TermBindingValue>;
+	/** Android can display a completed Search's records without loading
+	 * its prompt instance. Any reached prompt read then fails, including
+	 * a test for presence. */
+	searchInputsNotLoaded?: true;
 	/** Prompts with an answer node, for callers that also bind absent
 	 * prompts to empty text for scalar reads. Otherwise map membership
 	 * gives presence, including a bound blank or null. */
@@ -276,6 +282,8 @@ export interface TermBindings {
 	chosenCaseIds?: Readonly<Record<string, string>>;
 }
 
+export type { SearchResultStorage } from "@/lib/domain/expression/temporalType";
+
 /**
  * Compile context shared across the term / predicate / expression
  * / relation-path stack. The term compiler reads its own subset
@@ -286,6 +294,11 @@ export interface TermCompileContext {
 	readonly operandPosition?: RecordQueryContext["operandPosition"];
 	/** Search results made from index hits omit any same-key custom metadata. */
 	indexedResultIds?: readonly string[];
+	/** Core's leading attribute tests and standard dates depend on this storage. */
+	searchResultStorage?: SearchResultStorage;
+	/** The slot used to print a calculation. The case supplying the row
+	 * can come from the other instance, even within the same list. */
+	readonly printedCaseRoot?: "casedb" | "results";
 	readonly showColumnOwnerName?: boolean;
 	readonly restrictWorkerToRestore?: <QB>(query: QB, alias: string) => QB;
 	readonly workerGroupNames?: string;
@@ -407,6 +420,17 @@ export interface TermCompileContext {
 	bindings: TermBindings;
 }
 
+const SEARCH_ANSWERS_NOT_LOADED = "nova_search_answers_not_loaded";
+
+export function isSearchAnswersNotLoadedError(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		"code" in error &&
+		error.code === "22P02" &&
+		error.message.endsWith(`"${SEARCH_ANSWERS_NOT_LOADED}"`)
+	);
+}
+
 /** A predicate on a related case evaluates again for each enclosing row,
  * even when two listed cases reach the same related case. */
 export function nestedCaseAnchor(ctx: TermCompileContext, anchorAlias: string) {
@@ -461,15 +485,27 @@ export function holdsMultipleChoices(
 	);
 }
 
-/** SQL has typed runtime bindings and row schemas, without an authored slot. */
+/** SQL has typed runtime bindings and row schemas, without an authored slot.
+ * Plan printed instant expressions before the device chooses a storage
+ * format. Reading those expressions uses the device's actual held values. */
 export function recordQueryContextFor(
 	ctx: TermCompileContext,
+	stage: "held" | "printed" = "held",
 ): RecordQueryContext {
 	return recordQueryContext({
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		currentCaseType: ctx.currentCaseType,
 		operandPosition: ctx.operandPosition,
-		caseRoot: ctx.reading === "search" ? undefined : ctx.reading,
+		caseRoot:
+			ctx.reading === "search"
+				? undefined
+				: stage === "printed"
+					? (ctx.printedCaseRoot ?? ctx.reading)
+					: ctx.reading,
+		...(stage === "held" &&
+			holdsCaseDates("results", ctx.searchResultStorage) && {
+				indexedSearchDates: true,
+			}),
 		lookupTables: new Map(
 			[...(ctx.lookupTableSchemas ?? [])].map(([tableId, columns]) => [
 				tableId as LookupTableId,
@@ -623,6 +659,16 @@ export function compileTerm(
 				return eb.cast(eb.val(term.value), "text");
 			return compileLiteral(term);
 		case "input":
+			if (ctx.bindings.searchInputsNotLoaded) {
+				// A row-dependent expression keeps PostgreSQL from evaluating
+				// the cast while planning a branch the worker never reaches.
+				// No part of the row enters the error text.
+				const fixture = ctx.lookupRowScope?.rowAlias ?? ctx.locationRowAlias;
+				const id = sql.ref(
+					fixture ? `${fixture}.id` : `${ctx.anchorAlias}.case_id`,
+				);
+				return sql<string>`(${SEARCH_ANSWERS_NOT_LOADED}::text || left(coalesce(${id}::text, ''), 0))::integer::text`;
+			}
 			return compileBoundRef(
 				term.searchInputUuid,
 				ctx.bindings.searchInputs,
@@ -1233,9 +1279,10 @@ function compilePropertyRef(
  *   (`proof/native/core/RestoredCaseDayRuntimeTest.java`). The signed
  *   submission projection supplies the device's date when that case was
  *   edited locally.
- * - `results`: `date_opened` is the UTC calendar date of `opened_on`, the
- *   text HQ's results instance carries (`json_format_date`); `last_modified`
- *   stays its instant.
+ * - `results`: HQ sends `date_opened` as a UTC date and `last_modified`
+ *   as a timestamp. When Formplayer indexes those rows, Core's
+ *   BulkCaseInstanceXmlParser parses both into CaseChildElement dates.
+ *   These are fresh remote records, with no unsynced edits.
  * - `search`: both stay instants, as HQ's `_create_system_datetime_query`
  *   compares them.
  */
@@ -1244,17 +1291,13 @@ function compileReadingDate(
 	property: string,
 	ctx: TermCompileContext,
 ): AliasableExpression<unknown> {
-	if (!isCalendarPropertyUnder(ctx.reading, property)) return value;
+	if (
+		readingCaseMetadataType(property, ctx.reading, ctx.searchResultStorage) !==
+		"date"
+	)
+		return value;
 	// Both dates in a fresh device snapshot read as the day of HQ's UTC text.
 	return eb.cast(eb.fn<Date>("timezone", [eb.val("UTC"), value]), "date");
-}
-
-/** Whether a reading holds this standard property as a calendar date. */
-function isCalendarPropertyUnder(
-	reading: CaseReading,
-	property: string,
-): boolean {
-	return readingCaseMetadataType(property, reading) === "date";
 }
 
 /**
@@ -2208,6 +2251,7 @@ export function boundComparandValue(
 	};
 	switch (term.kind) {
 		case "input":
+			if (ctx.bindings.searchInputsNotLoaded) return undefined;
 			return bound(term.searchInputUuid, ctx.bindings.searchInputs);
 		case "session-user":
 			if (term.source === "worker-record") return undefined;

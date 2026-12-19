@@ -21,6 +21,7 @@ import {
 	leastAuthoredArity,
 	literal,
 	offeredCalls,
+	printedValueConstraint,
 	type ScalarType,
 	type SlotConstraint,
 	term,
@@ -57,6 +58,7 @@ export function callRow(fn: CallFunction): FunctionRow {
 export function functionArguments(
 	fn: CallFunction,
 	count: number,
+	result: SlotConstraint = ANY_CONSTRAINT,
 ): readonly ArgumentUse[] {
 	const row = callRow(fn);
 	return Array.from({ length: count }, (_, index): ArgumentUse => {
@@ -65,6 +67,12 @@ export function functionArguments(
 		// the value after the first that holds, or the last.
 		if (fn === "cond" && index % 2 === 0 && index < count - 1)
 			return { kind: "condition", name };
+		if (fn === "string" && count === 1)
+			return {
+				kind: "value",
+				name,
+				constraint: printedValueConstraint(result),
+			};
 		const type = row.paramTypes?.[index];
 		return {
 			kind: "value",
