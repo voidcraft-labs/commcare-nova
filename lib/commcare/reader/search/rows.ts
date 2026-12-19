@@ -151,9 +151,9 @@ const PRESENCE_CLAIMS = defineClaims("search.rows.presence", {
 	presence: take(`${S}clause-chosen-at-runtime-by-input-presence`, ROW_VALUE),
 });
 
-/** The surface use a row's presence test makes (`surfaceUses.ts::csqlUses`), which the row's
- *  value holds, not its key. */
-const PRESENCE_USE = "csql-key:_xpath_query";
+/** The request key is stored at `property`. An input presence test
+ * (`surfaceUses.ts::csqlUses`) is a separate use inside `defaultValue`. */
+const QUERY_KEY = "csql-key:_xpath_query";
 
 /** A held row's comparison HQ's search runs by its own conversion of the value, which Nova's own
  *  rules would type otherwise (`csqlRead.ts::holdsHqConvertedComparison`): a part of the row's
@@ -1819,7 +1819,7 @@ function claimRowUses(
 	const detail = { name: "_xpath_query" };
 	const first = new Set<string>();
 	for (const use of uses) {
-		if (use.key === PRESENCE_USE) {
+		if (use.key === QUERY_KEY) {
 			row.takePart("defaultValue", "presence", PRESENCE_CLAIMS.presence);
 			continue;
 		}
@@ -2030,18 +2030,21 @@ export function classifySearchRows(
 			// under where that is another of its own (an operator, a function).
 			if ("claim" in read) {
 				claimed.add(read.claim.key);
-				for (const key of new Set([
-					"schema:DefaultCaseSearchProperty.defaultValue",
-					read.claim.key,
-				]))
-					claimRowKey(
-						ctx,
-						site,
-						read.claim.entryId,
+				const { entryId, key, detail } = read.claim;
+				claimRowKey(ctx, site, entryId, ROW_VALUE, place, detail);
+				// The request key already holds the row's structural claim.
+				// Record a refusal of that key beside it, on the exact row
+				// whose condition cannot supply the request.
+				if (key === QUERY_KEY)
+					ctx.accounting.claimEntryClass(
+						{ json: row.cursor, key: "property" },
+						entryId,
 						key,
 						place,
-						read.claim.detail,
+						detail,
 					);
+				else if (key !== ROW_VALUE)
+					claimRowKey(ctx, site, entryId, key, place, detail);
 			} else
 				ctx.accounting.circumstance("unrecognized", place, {
 					name: "schema:DefaultCaseSearchProperty.defaultValue",

@@ -786,13 +786,31 @@ it("keeps an inactive inline answer in the request after placing the row and pub
 	expect(rows).toHaveLength(1);
 	expect(rows[0].property).toBe("_xpath_query");
 	expect(sameXPathText(String(rows[0].defaultValue), value)).toBe(true);
-	row.defaultValue = value.replace("false()", "true()");
-	expect(await findingsOf(source)).toEqual([
-		[
-			"case-search/xpath-query-condition-nova-s-checker-refuses",
-			"_xpath_query",
-			expect.anything(),
-		],
+	// Only the second row tries to read an answer that this route lacks.
+	config(source).default_properties = [
+		row,
+		{ ...row, defaultValue: value.replace("false()", "true()") },
+	];
+	const stopped = readHqApp(await inputFor(source), { claims: "full" });
+	const code = "case-search/xpath-query-condition-nova-s-checker-refuses";
+	expect(stopped.defects).toEqual([]);
+	if (stopped.kind !== "account")
+		throw new Error("The active query must stop.");
+	expect(stopped.findings).toMatchObject([
+		{ code, standing: "fix-in-hq", detail: { name: "_xpath_query" } },
+	]);
+	expect(
+		[...stopped.claims.records()].filter(
+			(record) => record.entry === code && record.key !== null,
+		),
+	).toEqual([
+		{
+			artifact: "app.json",
+			where: "/modules/0/search_config/default_properties/1/property",
+			key: "csql-key:_xpath_query",
+			entry: code,
+			standing: "fix-in-hq",
+		},
 	]);
 });
 

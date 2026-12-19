@@ -360,7 +360,11 @@ def _journey(author, worker, observe, *, base=BASE):
         name = f"case-reads-{worker}-{phase}"
         [menu] = operations.held_app(state, app_id).modules
         [held] = menu.forms
-        assert same(menu.case_details.short.filter, MEMBER_FILTER), menu.case_details.short.filter
+        condition = menu.case_details.short.filter
+        # The tree comparator only tokenizes ASCII names. Check the exact key
+        # before comparing the operators, literals and worker-visible spelling.
+        assert condition.count("Ωprobe") == 1 and "greek_probe" not in condition, condition
+        assert same(condition.replace("Ωprobe", "greek_probe"), MEMBER_FILTER.replace("Ωprobe", "greek_probe")), condition
         assert (menu.unique_id, held.unique_id, held.xmlns) == (module.unique_id, form.unique_id, form.xmlns)
         loads = {"/data/loaded": key, "/data/absent": MISSING}
         if phase == "hq":
