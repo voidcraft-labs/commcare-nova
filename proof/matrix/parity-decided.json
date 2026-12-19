@@ -500,6 +500,7 @@
 	"hq-large-media": [],
 	"hq-legacy-related-case-text": [],
 	"hq-legacy-search-group-wording": [
+		"hq-legacy-search-group-wording/check-reads-the-original-answer",
 		"hq-legacy-search-group-wording/heading-key-with-a-line-break",
 		"hq-legacy-search-group-wording/heading-key-xml-cannot-carry",
 		"hq-legacy-search-group-wording/heading-name-with-a-line-break",

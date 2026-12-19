@@ -1632,6 +1632,11 @@ A change that holds one removes its line.
   change to that same ID. This includes a later block that changes the
   type without writing the index again. Keep the opening type filter on
   a lookup distinct from the record's final type.
+  Index the form's binds once by parsed path. Each block reads only
+  its own branch in source order, including later binds on the same
+  node. Preserve exact spellings for refused index names. Matching
+  guarded and unguarded links reuses the case ID selector of each
+  earlier type change and charges the comparisons to the work meter.
   The first read, `catalogAsRead` and the read of later HQ
   changes must agree, including when only that guard names the type.
   Compare a fixed type on a guard with the type Nova would emit after

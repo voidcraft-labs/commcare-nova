@@ -192,6 +192,7 @@ import {
 	refusedCaseManagement,
 	repeatOfField,
 } from "./basicActions";
+import { caseBinds } from "./caseBinds";
 import { conditionQuestionPath } from "./conditions";
 import { hasPendingOpeningAssignment } from "./openingAssignments";
 import {
@@ -1361,47 +1362,7 @@ function authoredCaseGroup(xform: ReadXForm, block: ReadSaveToCaseBlock) {
 		return role.field;
 }
 
-/** Each bind of a form with the steps of its path, read once per form, since every block of the
- *  form looks among the same binds. */
-const BIND_STEPS = new WeakMap<
-	readonly Element[],
-	ReadonlyMap<Element, readonly string[] | undefined>
->();
-
-function bindSteps(xform: ReadXForm) {
-	const binds = xform.parsed.binds;
-	const read = BIND_STEPS.get(binds);
-	if (read !== undefined) return read;
-	const paths = new Map<Element, readonly string[] | undefined>();
-	for (const element of binds)
-		paths.set(element, pathSteps(element.attribs.nodeset ?? ""));
-	BIND_STEPS.set(binds, paths);
-	return paths;
-}
-
-/** The binds of `form` on paths under `prefix`, by path relative to it. */
-function bindsUnder(
-	xform: ReadXForm,
-	prefix: readonly string[],
-): Map<string, Element> {
-	const root = xform.parsed.dataRoot.name;
-	const out = new Map<string, Element>();
-	for (const [element, steps] of bindSteps(xform)) {
-		if (steps === undefined || steps[0] !== "/" || steps[1] !== root) continue;
-		const path = steps.slice(2);
-		if (
-			path.length < prefix.length ||
-			!prefix.every((step, i) => path[i] === step)
-		)
-			continue;
-		const key = path.slice(prefix.length).join("/");
-		if (!out.has(key)) out.set(key, element);
-	}
-	return out;
-}
-
-/** Binds of an exact XML index leaf, even when its name cannot be parsed as
- * a portable XPath. A refusal never uses this path as a new expression. */
+/** Exact raw identity also works for a refused index name outside the grammar. */
 function sourceIndexBinds(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
@@ -1409,33 +1370,7 @@ function sourceIndexBinds(
 ): readonly Element[] {
 	const root = xform.parsed.dataRoot.name;
 	const path = `/${[root, ...block.path, "case", "index", identifier].join("/")}`;
-	return xform.parsed.binds.filter(
-		({ attribs }) => attribs.nodeset?.trim() === path,
-	);
-}
-
-/** Each bind under `prefix` after the first on its node (`bindsUnder` holds
- *  the first), which the xform stage reads as no bind of its node
- *  (`xform/model.ts::readBinds`): a block that holds one is no block Nova
- *  writes, and it stands under the block's finding. */
-function laterBindsUnder(
-	xform: ReadXForm,
-	prefix: readonly string[],
-): Element[] {
-	const first = new Set(bindsUnder(xform, prefix).values());
-	const root = xform.parsed.dataRoot.name;
-	const paths = bindSteps(xform);
-	return xform.parsed.binds.filter((element) => {
-		if (first.has(element)) return false;
-		const steps = paths.get(element);
-		if (steps === undefined || steps[0] !== "/" || steps[1] !== root)
-			return false;
-		const path = steps.slice(2);
-		return (
-			path.length >= prefix.length &&
-			prefix.every((step, i) => path[i] === step)
-		);
-	});
+	return caseBinds(xform.parsed).source(path);
 }
 
 function setvaluesUnder(
@@ -1480,7 +1415,7 @@ function droppedBindSetting(
 		attribute !== "required"
 	)
 		return;
-	const path = bindSteps(xform).get(element);
+	const path = caseBinds(xform.parsed).steps(element);
 	if (path?.[0] !== "/" || path[1] !== xform.parsed.dataRoot.name) return;
 	const last = path.at(-1) ?? "";
 	const onAttribute = last.startsWith("@");
@@ -2078,8 +2013,11 @@ function laterOwnerGuardIsHeld(
 			),
 	);
 	if (guard === undefined) return false;
-	const calculation = bindsUnder(xform, guard.path).get("case/@case_id")
-		?.attribs.calculate;
+	const calculation = caseBinds(xform.parsed).first([
+		...guard.path,
+		"case",
+		"@case_id",
+	])?.attribs.calculate;
 	const root = parse(calculation);
 	if (
 		calculation === undefined ||
@@ -2154,8 +2092,12 @@ function caseTypeChoiceGuard(
 	const label = guard.element.attribs["vellum:case_type"];
 	if (label !== "" && (label !== primary || block.repeat !== null))
 		return undefined;
-	const calculate = bindsUnder(xform, guard.path).get("case/update/case_type")
-		?.attribs.calculate;
+	const calculate = caseBinds(xform.parsed).first([
+		...guard.path,
+		"case",
+		"update",
+		"case_type",
+	])?.attribs.calculate;
 	if (label === primary && literalOf(calculate) === primary) return "restore";
 	return calculate !== undefined &&
 		sameXPathText(
@@ -2183,8 +2125,12 @@ function hasCalculatedCreateTypeGuard(
 			(guard) =>
 				guard.element.attribs["vellum:case_type"] === "" &&
 				bindReadsCalculatedCaseType(
-					bindsUnder(xform, guard.path).get("case/update/case_type")?.attribs
-						.calculate,
+					caseBinds(xform.parsed).first([
+						...guard.path,
+						"case",
+						"update",
+						"case_type",
+					])?.attribs.calculate,
 					[...guard.path, "case", "update", "case_type"],
 					[...block.path, "case", "create", "case_type"],
 					xform.parsed.dataRoot.name,
@@ -2249,7 +2195,7 @@ function createIdHasConsumers(
 	}
 	for (const block of xform.saveToCaseBlocks) {
 		if (block === producer || ownGuards.has(block)) continue;
-		for (const [path, bind] of bindsUnder(xform, block.path)) {
+		for (const [path, bind] of caseBinds(xform.parsed).under(block.path)) {
 			const from = [...block.path, ...path.split("/")];
 			if (
 				usesId(from, bind.attribs.calculate) ||
@@ -2463,7 +2409,7 @@ function readBlock(
 	const parts = new Map(
 		children(caseElement).map((child) => [localName(child), child]),
 	);
-	const binds = bindsUnder(xform, block.path);
+	const binds = caseBinds(xform.parsed).under(block.path);
 	const bindAt = (key: string) => binds.get(key);
 	const calc = (key: string) => bindAt(key)?.attribs.calculate;
 	const failBind = (
@@ -3622,7 +3568,7 @@ function openingBlockCanBeOmitted(
 	casePath: readonly string[],
 ): boolean {
 	for (let length = 1; length <= casePath.length; length++) {
-		const bind = bindsUnder(xform, casePath.slice(0, length)).get("");
+		const bind = caseBinds(xform.parsed).first(casePath.slice(0, length));
 		const relevant = bind?.attribs.relevant;
 		if (relevant !== undefined && !isCall(relevant, "true")) return true;
 	}
@@ -4116,7 +4062,11 @@ function readGuardTargetPath(
 		otherProperties.length > 0
 	)
 		return undefined;
-	const bind = bindsUnder(xform, guard.path).get("case/@case_id");
+	const bind = caseBinds(xform.parsed).first([
+		...guard.path,
+		"case",
+		"@case_id",
+	]);
 	const calculate = ungroup(parse(bind?.attribs.calculate));
 	if (
 		calculate?.kind !== "call" ||
@@ -4151,7 +4101,8 @@ function textGuardReadsRename(
 	const guard = guardBeside(xform, block, guards, "text");
 	if (!guard) return false;
 	const condition = parse(
-		bindsUnder(xform, guard.path).get("case/@case_id")?.attribs.calculate,
+		caseBinds(xform.parsed).first([...guard.path, "case", "@case_id"])?.attribs
+			.calculate,
 	);
 	if (!condition) return false;
 	const path = [...block.path, "case", "update", "case_name"].join("/");
@@ -4180,7 +4131,8 @@ function blockRequiresCreatedOwner(
 ): boolean {
 	const calculation = ungroup(
 		parse(
-			bindsUnder(xform, other.path).get("case/@case_id")?.attribs.calculate,
+			caseBinds(xform.parsed).first([...other.path, "case", "@case_id"])
+				?.attribs.calculate,
 		),
 	);
 	if (
@@ -4292,7 +4244,12 @@ function heldRetypeGuardType(
 	xform: ReadXForm,
 	guard: ReadSaveToCaseBlock,
 ): { kind: "fixed" | "skipped"; caseType: string } | undefined {
-	const bind = bindsUnder(xform, guard.path).get("case/update/case_type");
+	const bind = caseBinds(xform.parsed).first([
+		...guard.path,
+		"case",
+		"update",
+		"case_type",
+	]);
 	const tree = ungroup(parse(bind?.attribs.calculate));
 	const type =
 		tree?.kind === "call" && tree.name === "if" && tree.args.length === 3
@@ -4330,7 +4287,12 @@ function independentGuardType(
 	guard: ReadSaveToCaseBlock,
 	operation: NonNullable<BlockRead["proposal"]>,
 ) {
-	const bind = bindsUnder(xform, guard.path).get("case/update/case_type");
+	const bind = caseBinds(xform.parsed).first([
+		...guard.path,
+		"case",
+		"update",
+		"case_type",
+	]);
 	const text = bind?.attribs.calculate;
 	if (bind === undefined || text === undefined) return undefined;
 	const tree = ungroup(parse(text));
@@ -4538,7 +4500,7 @@ function keyedRetypeWithoutGuardTarget(
 		read.condition !== undefined ||
 		read.block.path.length !== 2 ||
 		read.segments.join("/") !== "operations/block" ||
-		bindsUnder(xform, [scope]).get("")?.attribs.relevant !== undefined
+		caseBinds(xform.parsed).first([scope])?.attribs.relevant !== undefined
 	)
 		return false;
 	const targetPath = read.target.path;
@@ -4567,7 +4529,7 @@ function keyedRetypeWithoutGuardTarget(
 			)
 		)
 			return false;
-		const binds = bindsUnder(xform, guard.path);
+		const binds = caseBinds(xform.parsed).under(guard.path);
 		const id = binds.get("case/@case_id")?.attribs.calculate;
 		return (
 			id !== undefined &&
@@ -4660,7 +4622,7 @@ function sourceGroupConditions(
 			(role.field.kind !== "group" && role.field.kind !== "section")
 		)
 			continue;
-		const relevant = bindsUnder(xform, steps).get("")?.attribs.relevant;
+		const relevant = caseBinds(xform.parsed).first(steps)?.attribs.relevant;
 		if (relevant === undefined || isCall(relevant, "true")) continue;
 		result.push({ path, never: isCall(relevant, "false") });
 	}
@@ -4968,6 +4930,11 @@ function matchIndexChecks(
 	);
 }
 
+type EarlierChange = TypeEffect & {
+	readonly at: readonly string[];
+	readonly selector: () => FormSyntax | undefined;
+};
+
 /** A guard counts only the selectors it protects, in index order. Match
  * the complete saved selector, including the case type at form opening
  * (which may differ from the label written after a retype). */
@@ -4976,13 +4943,18 @@ function retainMixedIndexLookups(
 	proposal: NonNullable<BlockRead["proposal"]>,
 	guards: readonly ReadSaveToCaseBlock[],
 	held: ReadonlySet<string> | undefined,
-	earlierChanges: ReadonlyMap<string, readonly TypeEffect[]>,
+	earlierChanges: ReadonlyMap<string, readonly EarlierChange[]>,
+	binds: ReadonlyMap<string, Element>,
 ): NonNullable<BlockRead["proposal"]> {
 	const lookups = proposal.links.filter(isIndexLookup);
 	if (lookups.length < 2) return proposal;
 	const guard = guardBeside(xform, proposal.block, guards, "type");
 	if (!guard) return proposal;
-	const bind = bindsUnder(xform, guard.path).get("case/@case_id");
+	const bind = caseBinds(xform.parsed).first([
+		...guard.path,
+		"case",
+		"@case_id",
+	]);
 	const calculation = ungroup(parse(bind?.attribs.calculate));
 	if (calculation?.kind !== "call" || !calculation.args[0]) return proposal;
 	const guardBind = [...guard.path, "case", "@case_id"];
@@ -4993,7 +4965,6 @@ function retainMixedIndexLookups(
 		if (selector) checks.push(selector);
 	}
 	if (checks.length === 0 || checks.length >= lookups.length) return proposal;
-	const binds = bindsUnder(xform, proposal.block.path);
 	// A check asserts the destination type. A link may submit another
 	// label for exactly the same lookup, including an empty label. That
 	// label is only eligible if the same ID changed type before this block.
@@ -5008,13 +4979,11 @@ function retainMixedIndexLookups(
 		chargeWork("visit", preceding.length);
 		const changes = preceding.filter((change) => {
 			if (!enclosingCaseEffect(change.block, proposal.block)) return false;
-			const idBind = bindsUnder(xform, change.block.path).get("case/@case_id");
-			const id = parse(idBind?.attribs.calculate);
+			const id = change.selector();
 			if (!id) return false;
-			const at = [...change.block.path, "case", "@case_id"];
 			return (
-				sameAtGeneratedBinds(id, at, selector, path) ||
-				sameAtGeneratedBinds(id, at, selector, path, true)
+				sameAtGeneratedBinds(id, change.at, selector, path) ||
+				sameAtGeneratedBinds(id, change.at, selector, path, true)
 			);
 		});
 		const types = changes.length
@@ -5283,7 +5252,12 @@ export function readSaveToCaseBlocks(
 		// requires that owner: when the condition is false the guard's case ID
 		// is blank, and Core refuses the submission. Its owner condition is the
 		// refusal's value, so the expression stage never holds it.
-		const ownerBind = bindsUnder(xform, block.path).get("case/create/owner_id");
+		const ownerBind = caseBinds(xform.parsed).first([
+			...block.path,
+			"case",
+			"create",
+			"owner_id",
+		]);
 		const ownerCondition = ownerBind?.attribs.relevant;
 		if (
 			read.proposal.kind === "create" &&
@@ -5554,7 +5528,7 @@ export function readSaveToCaseBlocks(
 			}
 			candidate.read = read;
 		}
-		const binds = bindsUnder(xform, read.block.path);
+		const binds = caseBinds(xform.parsed).under(read.block.path);
 		if (read.rename !== undefined && read.shared === undefined) {
 			const calculate = binds.get("case/update/case_name")?.attribs.calculate;
 			const rawRename =
@@ -5836,7 +5810,7 @@ export function readSaveToCaseBlocks(
 		...(knownIds?.values() ?? []),
 	]);
 	const counts = new Map<string, number>();
-	const earlierChanges = new Map<string, TypeEffect[]>();
+	const earlierChanges = new Map<string, EarlierChange[]>();
 	for (const { read } of proposed) {
 		const shared = read === sharedCandidate?.read;
 		const own =
@@ -5897,7 +5871,7 @@ export function readSaveToCaseBlocks(
 		const guardedScalars = guardKindsBeside(xform, read.block, guards).includes(
 			"text",
 		);
-		const sourceBinds = bindsUnder(xform, read.block.path);
+		const sourceBinds = caseBinds(xform.parsed).under(read.block.path);
 		const writes = own
 			? read.writes.map(({ answerAsIs, condition, ...row }) =>
 					answerAsIs === undefined
@@ -5946,6 +5920,7 @@ export function readSaveToCaseBlocks(
 			guards,
 			ctx.input.held?.guardedIndexLinks.get(priorUpdate ?? uuid),
 			earlierChanges,
+			sourceBinds,
 		);
 		reading.proposals.push({ ...guarded, writes, uuid, id, action });
 		if (
@@ -5961,7 +5936,18 @@ export function readSaveToCaseBlocks(
 			// any separate condition on the type leaf intact. The final
 			// comparison still requires the inherited condition on the wire.
 			const { condition: _inherited, ...applied } = read;
-			changes.push(applied);
+			// A later block may check several links against this ID. Read its
+			// selector once, and only when an enclosing type change can apply.
+			const calculate = sourceBinds.get("case/@case_id")?.attribs.calculate;
+			let idSyntax: FormSyntax | null | undefined;
+			changes.push({
+				...applied,
+				at: [...read.block.path, "case", "@case_id"],
+				selector: () => {
+					if (idSyntax === undefined) idSyntax = parse(calculate) ?? null;
+					return idSyntax ?? undefined;
+				},
+			});
 			earlierChanges.set(read.target.caseType, changes);
 		}
 		if (read.block.authoredScopeLength !== undefined) {
@@ -6205,7 +6191,7 @@ function refuseBlock(xform: ReadXForm, failed: FailedBlock): void {
 	if (at === undefined)
 		xform.cursor.refuseSubtree(block.element, claim, place, detail);
 	else xform.cursor.refuseSubtreeAt(block.element, at, claim, place, detail);
-	for (const [key, bind] of bindsUnder(xform, block.path)) {
+	for (const [key, bind] of caseBinds(xform.parsed).under(block.path)) {
 		if (key.includes("@")) reachElement(xform, bind, failed);
 		else
 			for (const attribute of Object.keys(bind.attribs))
@@ -6227,7 +6213,7 @@ function refuseBlock(xform: ReadXForm, failed: FailedBlock): void {
 	)
 		for (const bind of sourceIndexBinds(xform, block, detail.name))
 			reachElement(xform, bind, failed);
-	for (const bind of laterBindsUnder(xform, block.path))
+	for (const bind of caseBinds(xform.parsed).later(block.path))
 		reachElement(xform, bind, failed);
 	for (const setvalue of setvaluesUnder(xform, block.path))
 		reachElement(xform, setvalue, failed);
@@ -6420,7 +6406,7 @@ function claimAccepted(
 		binds: ReadonlyMap<RegionKey, Claim<"derived">>,
 		fallback: Claim<"derived">,
 	) => {
-		for (const [key, bind] of bindsUnder(xform, prefix)) {
+		for (const [key, bind] of caseBinds(xform.parsed).under(prefix)) {
 			if (key.includes("@")) {
 				claimWhole(bind, binds, fallback);
 				continue;
@@ -6529,7 +6515,9 @@ function claimAccepted(
 		if (failedIn !== undefined) {
 			const { claim } = failedIn;
 			if (container === "selected-cases" || container === "selected-case") {
-				for (const [key, attributeBind] of bindsUnder(xform, node.path))
+				for (const [key, attributeBind] of caseBinds(xform.parsed).under(
+					node.path,
+				))
 					if (key.startsWith("@") && !key.includes("/"))
 						reachElement(xform, attributeBind, failedIn);
 				for (const one of iterationSetvalues(xform, node))
@@ -6589,7 +6577,9 @@ function claimAccepted(
 			// `@count`, `item/@index`, `item/@id`), which test 4 holds to the
 			// emitter's with the wrapper.
 			if (container === "selected-cases" || container === "selected-case") {
-				for (const [key, attributeBind] of bindsUnder(xform, node.path))
+				for (const [key, attributeBind] of caseBinds(xform.parsed).under(
+					node.path,
+				))
 					if (key.startsWith("@") && !key.includes("/"))
 						claimWhole(attributeBind, REGION.rows, fallback);
 				for (const one of iterationSetvalues(xform, node))
@@ -8652,7 +8642,7 @@ export function settleSaveToCase(ctx: ReadContext, form: DraftForm): void {
 		ctx.accounting.finding(claim, one.place);
 		const xform = form.xform;
 		if (xform !== null)
-			for (const bind of laterBindsUnder(xform, one.block.path))
+			for (const bind of caseBinds(xform.parsed).later(one.block.path))
 				xform.cursor.refuseSubtree(bind, claim, one.place);
 	}
 	const failed = [
@@ -8892,7 +8882,7 @@ export function scalarFieldsOfRefusedBlocks(
 	if (xform === null) return out;
 	const root = xform.parsed.dataRoot.name;
 	for (const block of REFUSED_BLOCKS.get(form) ?? []) {
-		const binds = bindsUnder(xform, block.path);
+		const binds = caseBinds(xform.parsed).under(block.path);
 		for (const key of SCALAR_ROW_KEYS) {
 			const text = binds.get(key)?.attribs.calculate;
 			if (text === undefined) continue;
