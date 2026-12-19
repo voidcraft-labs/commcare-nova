@@ -445,7 +445,11 @@ export function platformFeatureUses(
 				value.ref.entity === "module" &&
 				(isSearchChoiceSlot(value.ref.slot) ||
 					readsCurrentSearchAnswers(value.ref.slot)) &&
-				reachesSearchAnswer(value.expression, "earlier")
+				reachesSearchAnswer(
+					value.expression,
+					"earlier",
+					slotSite(value.ref.slot) === "server-search",
+				)
 			) {
 				const context = slotContext(doc, value.ref, options.lookupTables);
 				if (

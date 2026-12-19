@@ -22,11 +22,13 @@ import {
 	advancedSearchInputDef,
 	hiddenSearchInputDef,
 	lookupTableIdSchema,
+	platformFeatureUses,
 	type SearchInputDef,
 	type SelectSearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	and,
 	count,
 	dateLiteral,
 	type Expression,
@@ -38,6 +40,7 @@ import {
 	literal,
 	matchAll,
 	matchesPattern,
+	matchNone,
 	or,
 	prop,
 	sessionContext,
@@ -1839,6 +1842,67 @@ it("uses the named parent Search for child choices, validation and filter decisi
 			...filter,
 			platforms: ["android"],
 		}).errors,
+	).toContainEqual(expect.objectContaining(refusal));
+	// Core must assemble every operand of an HQ query. A true first
+	// operand does not prevent the second one reading the earlier answer.
+	const always = eq(literal(1), literal(1));
+	const never = eq(literal(1), literal(2));
+	const named = eq(prop("member", "case_name"), previous);
+	const stale = gt(
+		count(term({ kind: "search-field-nodes", unavailable: "standalone" })),
+		literal(0),
+	);
+	const onAndroid = (expression: Expression) =>
+		checkExpression(expression, { ...filter, platforms: ["android"] }).errors;
+	const allClauses = or(always, named);
+	expect(onAndroid(allClauses)).toContainEqual(
+		expect.objectContaining(refusal),
+	);
+	expect(onAndroid(and(never, named))).toContainEqual(
+		expect.objectContaining(refusal),
+	);
+	expect(onAndroid(or(always, stale))).toContainEqual(
+		expect.objectContaining({
+			code: "search-answer-unavailable",
+			reason: "unavailable-search-instance",
+		}),
+	);
+	const withClauses = editDoc(doc, (draft) => {
+		const list = draft.modules[child].caseListConfig;
+		if (!list) throw new Error("Missing child list");
+		list.searchCondition = allClauses;
+	});
+	expect(
+		platformFeatureUses(withClauses, {
+			features: new Set(["earlier-search-answers"]),
+		}),
+	).toContainEqual(
+		expect.objectContaining({
+			site: expect.objectContaining({
+				kind: "expression",
+				ref: expect.objectContaining({ slot: "case_search_filter" }),
+			}),
+		}),
+	);
+	const clauseValues = await evaluateSearchCsqlRuntime({
+		doc: withClauses,
+		moduleUuid: child,
+		caseListConfig: { ...config, searchCondition: allClauses },
+		answers: new Map(),
+		session,
+		caseDatabase: null,
+		earlierSearchAnswers: new Map([[parent, { cohort: "Pilot" }]]),
+	});
+	expect(Object.values(clauseValues?.segments ?? {})).toContain("Pilot");
+	// A single device condition and the device choice of a clause DO
+	// short-circuit. A server decision has to send both clauses.
+	const ordinary = eq(prop("member", "case_name"), literal("Nadia"));
+	expect(onAndroid(ifExpr(or(always, stale), ordinary, named))).toEqual([]);
+	expect(onAndroid(ifExpr(and(matchNone(), stale), named, ordinary))).toEqual(
+		[],
+	);
+	expect(
+		onAndroid(ifExpr(or(ordinary, always), ordinary, named)),
 	).toContainEqual(expect.objectContaining(refusal));
 	expect(
 		checkExpression(pilot, {

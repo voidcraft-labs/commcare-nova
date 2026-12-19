@@ -1962,7 +1962,10 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 					? (effectiveFilterForEmission(node, "case-datum") ?? {
 							kind: "match-all",
 						})
-					: simplifyForEmission(node);
+					: simplifyForEmission(
+							node,
+							printsCsqlAlone(context) ? "case-search" : undefined,
+						);
 			return sameJson(simplified, node) ? undefined : simplified;
 		},
 	},

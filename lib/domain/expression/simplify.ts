@@ -1,5 +1,6 @@
 import {
 	and,
+	ifExpr,
 	isMatchAll,
 	isMatchNone,
 	matchAll,
@@ -8,17 +9,32 @@ import {
 	or,
 } from "./builders";
 import { caseDatumTestAlwaysBoolean } from "./caseDatumNodeTest";
+import { readsSearchRow } from "./csqlPositions";
 import { literalInstantText } from "./instantOperand";
 import { mapExpressionAst } from "./mapAst";
 import type { Expression } from "./types";
+
+type FilterSlot = "case-datum" | "case-search";
+
 /** Record emission's boolean simplifier. Authored trees remain untouched. */
 export function simplifyForEmission(
 	expression: Expression,
-	slot?: "case-datum",
+	slot?: FilterSlot,
 ): Expression {
 	return mapExpressionAst(expression, {
 		mapExpression: (node) => {
 			switch (node.kind) {
+				case "if":
+					// The device evaluates this test as one XPath before sending
+					// the chosen clause to HQ. Keep its short-circuit order and
+					// any dormant reads it guards, even beside a fixed Boolean.
+					if (slot === "case-search" && !readsSearchRow(node.cond))
+						return ifExpr(
+							node.cond,
+							simplifyForEmission(node.then, slot),
+							simplifyForEmission(node.else, slot),
+						);
+					return undefined;
 				case "and":
 					return simplifyLogical(node.clauses, "and", slot);
 				case "or":
@@ -62,7 +78,7 @@ export function simplifyForEmission(
 function simplifyLogical(
 	clauses: readonly Expression[],
 	kind: "and" | "or",
-	slot: "case-datum" | undefined,
+	slot: FilterSlot | undefined,
 ): Expression {
 	// Removing an identity from `number and true()` could expose the number
 	// as the result of a native XPath bracket, changing which rows it selects.
@@ -91,7 +107,7 @@ function simplifyLogical(
 }
 export function effectiveFilterForEmission(
 	filter: Expression | undefined,
-	slot?: "case-datum",
+	slot?: FilterSlot,
 ): Expression | undefined {
 	if (filter === undefined) return undefined;
 	const simplified = simplifyForEmission(filter, slot);

@@ -434,6 +434,14 @@ The checker follows Core's lazy boolean and conditional operators and blocks
 any edit that could reach it. An answer entered by a worker can change and
 cannot prove that a branch is permanently disabled.
 
+For a Search filter or advanced field, distinguish a device expression from
+the clauses it supplies to HQ. The device constructs every branch of an
+HQ `and`, `or` or row-dependent choice before HQ tests any rows. A known
+true comparison in an `or` cannot make the next clause's answer available
+on Android. Only a branch removed before emission, a choice the device
+makes between clauses or a short-circuit within one device XPath can
+avoid the read. Use the emitted filter's CSQL positions for that decision.
+
 Android drops a named Search's answers when it keeps its results. Use
 `androidNeedsEarlierSearchAnswers` both at the gate and when detecting
 what a document can run. Choices, requirements, device query clauses
@@ -1072,7 +1080,10 @@ multi-clause lists stay as written, because a multi-clause `and` holding
 `match-all` is a meaningful editing state. Emission-time simplification
 (`simplify.ts::simplifyForEmission`) drops every boolean identity at every
 depth, recursing through every nested condition position (`count.where`,
-`if.cond`, every `where`). Never call it from the construction or doc layer.
+`if.cond`, every `where`). Search has one exception. When the device
+chooses between clauses, keep its `if` test intact. It may short-circuit
+before a read whose source is unavailable. Simplify HQ's logical clauses
+and both branches as usual. Never call it from the construction or doc layer.
 
 `effectiveFilterForEmission` simplifies a `caseListConfig.filter` and folds an
 all-true result to `undefined`; it is the single home of "match-all means no

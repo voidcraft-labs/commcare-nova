@@ -107,6 +107,18 @@ function foldedCountBound(
 	return { kind: "term", term: { kind: "literal", value: threshold } };
 }
 
+/** The bound may come from a previous menu's named Search. Resolve it
+ * with the same suppliers the request used, even if a local prompt has
+ * exactly the same name. */
+function countBound(value: Expression, types: ExpressionContext) {
+	return classifySubcaseCountBound(
+		value,
+		types.profile.searchInputs,
+		undefined,
+		types.searchChoiceSuppliers,
+	);
+}
+
 export interface CsqlRuntimeValues {
 	/** Each runtime segment's value, as text, by segment key. */
 	readonly segments: Readonly<Record<string, string>>;
@@ -278,7 +290,7 @@ class Fold {
 					right: foldedCountBound(
 						raw,
 						node.searchCountRuntime,
-						classifySubcaseCountBound(node.right, types.profile.searchInputs),
+						countBound(node.right, types),
 					),
 				};
 			}
@@ -390,10 +402,7 @@ class Fold {
 			parent.left.via.kind === "subcase" &&
 			child.value !== parent.left
 		) {
-			const bound = classifySubcaseCountBound(
-				child.value,
-				types.profile.searchInputs,
-			);
+			const bound = countBound(child.value, types);
 			if (bound.kind === "runtime-input") {
 				const text = this.segment(child.path);
 				if (text !== undefined) return foldedCountBound(text, "number", bound);

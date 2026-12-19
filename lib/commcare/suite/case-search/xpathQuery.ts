@@ -458,11 +458,14 @@ export function composeXPathQueryClauses(
 	const hoisted: XPathQueryClause[] = [];
 	const trailing: XPathQueryClause[] = [];
 	for (const source of sources) {
-		// `effectiveFilterForEmission` drops boolean identities at every
-		// depth and folds an all-true source to `undefined`. Without it a
+		// Drop boolean identities from HQ's clauses, keeping the device
+		// tests that choose between them. Without this pass a
 		// `match-all` conjunct (a filter the builder seeded with `matchAll()`
 		// and left untouched) would emit a literal `match-all() and …` prefix.
-		const effective = effectiveFilterForEmission(source.expression);
+		const effective = effectiveFilterForEmission(
+			source.expression,
+			"case-search",
+		);
 		if (effective === undefined) continue;
 		if (effective.kind === "match-none")
 			return [

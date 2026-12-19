@@ -43,6 +43,7 @@ import { patients, uuid } from "../../caseList/__tests__/fixtures";
 import { closedCodes, readLists } from "../../caseList/__tests__/listReading";
 import * as expressions from "../../expressions";
 import { readHqApp } from "../../index";
+import { sameXPathText } from "../../syntaxCompare";
 import type { ReadRewrite } from "../../types";
 
 type JsonObject = Record<string, unknown>;
@@ -744,6 +745,56 @@ it.each([
 		});
 	},
 );
+
+it("keeps an inactive inline answer in the request after placing the row and publishing", async () => {
+	const source = exportedBody(
+		patients([plainColumn(uuid(1), "case_name", "Name")], {
+			searchInputs: [
+				simpleSearchInputDef(uuid(2), "village", "Village", "text", "village"),
+			],
+			search: {},
+		}),
+	);
+	const config = (app: JsonObject) =>
+		(app.modules as JsonObject[])[0].search_config as JsonObject;
+	const value = `if(false() and count(instance('search-input:results:inline')/input/field) > 0, "village = 'missing'", "village != 'missing'")`;
+	const row = { property: "_xpath_query", defaultValue: value };
+	config(source).default_properties = [row];
+	const { doc } = await readsBack(source, "village");
+	const condition =
+		doc.modules[doc.moduleOrder[0]].caseListConfig?.searchCondition;
+	expect(condition).toMatchObject({
+		kind: "if",
+		cond: {
+			kind: "and",
+			clauses: [
+				{ kind: "match-none" },
+				{
+					left: {
+						via: {
+							term: {
+								kind: "search-field-nodes",
+								unavailable: { inline: "inline" },
+							},
+						},
+					},
+				},
+			],
+		},
+	});
+	const rows = config(published(doc)).default_properties as JsonObject[];
+	expect(rows).toHaveLength(1);
+	expect(rows[0].property).toBe("_xpath_query");
+	expect(sameXPathText(String(rows[0].defaultValue), value)).toBe(true);
+	row.defaultValue = value.replace("false()", "true()");
+	expect(await findingsOf(source)).toEqual([
+		[
+			"case-search/xpath-query-condition-nova-s-checker-refuses",
+			"_xpath_query",
+			expect.anything(),
+		],
+	]);
+});
 
 it("retains a disabled check on an old inline Search but stops if it becomes reachable", async () => {
 	const stale =

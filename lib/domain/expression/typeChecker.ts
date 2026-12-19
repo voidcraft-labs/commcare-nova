@@ -1430,7 +1430,11 @@ export function checkExpression(
 	const slot = ctx.slot;
 	if (
 		readsCurrentSearchAnswers(slot.slot) &&
-		reachesSearchAnswer(expression, "unavailable")
+		reachesSearchAnswer(
+			expression,
+			"unavailable",
+			slotSite(slot.slot) === "server-search" && !ctx.runsOnDevice,
+		)
 	)
 		errors.unshift(
 			refusal(

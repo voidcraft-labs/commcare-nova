@@ -180,6 +180,27 @@ describe("simplifyForEmission — recursion through nested Expression slots", ()
 });
 
 describe("effectiveFilterForEmission — folds the always-true result to undefined", () => {
+	it("preserves the device decision while simplifying both possible Search clauses", () => {
+		const decision = and(
+			matchNone(),
+			gt(count(term(input(testUuid("earlier")))), literal(0)),
+		);
+		const request = ifExpr(decision, and(matchAll(), a), or(matchNone(), b));
+		expect(effectiveFilterForEmission(request, "case-search")).toEqual(
+			ifExpr(decision, a, b),
+		);
+		expect(
+			effectiveFilterForEmission(and(request, matchNone()), "case-search"),
+		).toEqual(matchNone());
+		// A condition over the case stays in HQ's query.
+		expect(
+			effectiveFilterForEmission(
+				ifExpr(and(matchNone(), a), b, c),
+				"case-search",
+			),
+		).toEqual(ifExpr(matchNone(), b, c));
+	});
+
 	it("returns undefined for an absent filter", () => {
 		// Accepting `Expression | undefined` folds the absent-filter case
 		// in, so callers don't repeat the `=== undefined` guard.

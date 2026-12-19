@@ -1,28 +1,59 @@
-import { partAnswerBy } from "../answers";
-import { expressionChildren } from "./children";
+import { partAnswer, partAnswerBy } from "../answers";
+import { expressionChildPath, expressionChildren } from "./children";
 import { calculationTruth } from "./clockCalculation";
 import type { ExpressionContext } from "./context";
+import { csqlPositionAt, csqlPositions } from "./csqlPositions";
 import { readsCurrentSearchAnswers } from "./profiles";
-import { type Expression, isSearchChoiceSlot, type Term } from "./types";
+import { effectiveFilterForEmission } from "./simplify";
+import {
+	type CheckPath,
+	type Expression,
+	isSearchChoiceSlot,
+	type Term,
+} from "./types";
+import { slotSite } from "./vocabulary/sites";
+import { walkExpressionTerms } from "./walk";
 
-/** QueryPrompt and the query builder evaluate only the selected branch.
+type Source = "unavailable" | "earlier";
+function sourceOf(node: Expression | Term): Source | undefined {
+	if (node.kind === "search-field-nodes" && node.unavailable)
+		return "unavailable";
+	if (
+		(node.kind === "search-field-nodes" || node.kind === "input") &&
+		node.supplier !== undefined
+	)
+		return "earlier";
+	return undefined;
+}
+
+// Most requests refer only to the current prompts. Never simplify them or
+// derive a second set of CSQL positions just to rule out another source.
+const answerSources = partAnswer(
+	"Search answer sources",
+	(root: Expression) => {
+		const sources = { earlier: false, unavailable: false };
+		walkExpressionTerms(root, (term) => {
+			const key = sourceOf(term);
+			if (key) sources[key] = true;
+		});
+		return sources;
+	},
+);
+
+/** A single XPath evaluates only the selected branch.
  * A menu can retain an old source in a disabled branch, but changing the
  * guard must never make a worker reach that source. Only fixed truth can
  * rule out an operand. A field that happens to be empty today cannot. */
 export const reachesSearchAnswer = partAnswerBy(
 	"reachable Search answers",
-	(source: "unavailable" | "earlier") => source,
-	(root: Expression, source: "unavailable" | "earlier"): boolean => {
+	(source: Source, query: boolean) => [source, query],
+	(root: Expression, source: Source, query: boolean): boolean => {
+		if (!answerSources(root)[source]) return false;
 		// Carry fixed truth up once with the result, even for nested logical
 		// operands. Disabled aliases are retained on the document, never used.
 		type Result = "reached" | boolean | undefined;
 		function reaches(node: Expression | Term): boolean {
-			if (node.kind === "search-field-nodes")
-				return source === "unavailable"
-					? node.unavailable !== undefined
-					: node.supplier !== undefined;
-			if (node.kind === "input")
-				return source === "earlier" && node.supplier !== undefined;
+			if (sourceOf(node) === source) return true;
 			return expressionChildren(node).some((child) =>
 				child.kind === "expression"
 					? visit(child.value) === "reached"
@@ -79,7 +110,41 @@ export const reachesSearchAnswer = partAnswerBy(
 			}
 			return calculationTruth(node);
 		}
-		return visit(root) === "reached";
+		if (!query) return visit(root) === "reached";
+
+		// HQ's logical operators combine clauses in a string. The device
+		// constructs every clause before HQ evaluates any of them. Only a
+		// runtime subtree or a device choice between clauses can skip work.
+		// Use the same simplified tree and positions as the request writer.
+		const effective = effectiveFilterForEmission(root, "case-search");
+		if (!effective) return false;
+		const positions = csqlPositions(effective);
+		function request(node: Expression, path: CheckPath): boolean {
+			if (csqlPositionAt(positions, path) === "runtime")
+				return visit(node) === "reached";
+			if (node.kind === "if") {
+				const branch = (slot: "cond" | "then" | "else") =>
+					expressionChildPath("if", { kind: "operand", slot }, path);
+				if (csqlPositionAt(positions, branch("cond")) === "runtime") {
+					const guard = visit(node.cond);
+					if (guard === "reached") return true;
+					if (guard !== undefined) {
+						const chosen = guard ? "then" : "else";
+						return request(node[chosen], branch(chosen));
+					}
+					return (
+						request(node.then, branch("then")) ||
+						request(node.else, branch("else"))
+					);
+				}
+			}
+			return expressionChildren(node, path).some((child) =>
+				child.kind === "expression"
+					? request(child.value, child.path)
+					: child.kind === "term" && reaches(child.value),
+			);
+		}
+		return request(effective, []);
 	},
 );
 
@@ -95,6 +160,10 @@ export function androidNeedsEarlierSearchAnswers(
 		(isSearchChoiceSlot(slot) || readsCurrentSearchAnswers(slot)) &&
 		(slot !== "search_input_validation_rule" ||
 			context.validatesOnSearchOpening === true) &&
-		reachesSearchAnswer(root, "earlier")
+		reachesSearchAnswer(
+			root,
+			"earlier",
+			slotSite(slot) === "server-search" && !context.runsOnDevice,
+		)
 	);
 }

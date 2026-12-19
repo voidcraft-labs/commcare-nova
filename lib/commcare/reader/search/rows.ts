@@ -722,7 +722,9 @@ export function filterConditionsOfAFieldAreItsOwn(
 						(one) => one.uuid === first.uuid,
 					);
 					if (input?.kind !== "advanced") return;
-					const own = topLevel(effectiveFilterForEmission(input.predicate));
+					const own = topLevel(
+						effectiveFilterForEmission(input.predicate, "case-search"),
+					);
 					const [lead, ...others] = [
 						...own.slice(0, at),
 						clause,
@@ -781,7 +783,7 @@ export function fieldConditionsOfAnotherFieldAreItsOwn(
 		for (const field of config.searchInputs) {
 			if (field.kind !== "advanced") continue;
 			for (const clause of topLevel(
-				effectiveFilterForEmission(field.predicate),
+				effectiveFilterForEmission(field.predicate, "case-search"),
 			)) {
 				const reads = inputReads(clause);
 				const first = config.searchInputs.find((input) =>
@@ -844,7 +846,7 @@ export function fieldConditionsOverOtherFieldsAreTheFilters(
 		for (const field of config.searchInputs) {
 			if (field.kind !== "advanced") continue;
 			for (const clause of topLevel(
-				effectiveFilterForEmission(field.predicate),
+				effectiveFilterForEmission(field.predicate, "case-search"),
 			)) {
 				const reads = inputReads(clause);
 				const first = config.searchInputs.find((input) =>
@@ -902,7 +904,7 @@ export function fieldConditionsReadingNoFieldAreTheFilters(
 		for (const field of config.searchInputs) {
 			if (field.kind !== "advanced") continue;
 			for (const clause of topLevel(
-				effectiveFilterForEmission(field.predicate),
+				effectiveFilterForEmission(field.predicate, "case-search"),
 			)) {
 				if (
 					inputReads(clause).length > 0 ||
@@ -960,7 +962,9 @@ export function fieldConditionsReadingNoFieldAreTheSearchs(
 			let search = searchConditionOf(list);
 			for (const input of list.searchInputs) {
 				if (input.kind !== "advanced") continue;
-				const own = topLevel(effectiveFilterForEmission(input.predicate));
+				const own = topLevel(
+					effectiveFilterForEmission(input.predicate, "case-search"),
+				);
 				const wide = own.filter((clause) => !readsSearchField(clause));
 				if (wide.length === 0) continue;
 				for (const clause of wide) search = joinedFilter(search, clause);

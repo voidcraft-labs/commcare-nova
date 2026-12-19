@@ -65,7 +65,7 @@ export function csqlPredicateRepresentability(
 	const slots: EffectivePredicateSlot[] = [];
 	const filter = searchConditionOf(mod.caseListConfig);
 	if (filter !== undefined) {
-		const effective = effectiveFilterForEmission(filter);
+		const effective = effectiveFilterForEmission(filter, "case-search");
 		const context = slotContext(
 			doc,
 			{
@@ -94,7 +94,10 @@ export function csqlPredicateRepresentability(
 	for (let index = 0; index < inputs.length; index += 1) {
 		const input = inputs[index];
 		if (input.kind !== "advanced") continue;
-		const effective = effectiveFilterForEmission(input.predicate);
+		const effective = effectiveFilterForEmission(
+			input.predicate,
+			"case-search",
+		);
 		if (effective === undefined) continue;
 		const context = slotContext(
 			doc,
