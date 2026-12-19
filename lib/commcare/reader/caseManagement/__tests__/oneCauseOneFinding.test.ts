@@ -676,7 +676,10 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 		expect(new Set(rows.map((row) => row.key))).toEqual(
 			new Set(["mug:SaveToCase"]),
 		);
-		expect(rows.some((row) => row.where.endsWith("/mk[1]"))).toBe(true);
+		// The two instance elements carry the form's own XML namespace.
+		expect(rows.map((row) => row.where)).toContainEqual(
+			expect.stringMatching(/\}nova_operations\[1\]\/\{[^}]+\}mk\[1\]$/u),
+		);
 	});
 
 	it.each([
@@ -751,6 +754,10 @@ describe("a Save to Case change the gate refuses, as its one finding", () => {
 				(row) => row.entry === test.entry,
 			);
 			expect(expected.size).toBeGreaterThan(1);
+			// An extra type changes the editor's computed save references.
+			// That JSON map is covered by the same refusal without a bind key.
+			if (test.attribute === "type")
+				expected.add("case_references_data/save null");
 			expect(
 				new Set(
 					rows.map(
