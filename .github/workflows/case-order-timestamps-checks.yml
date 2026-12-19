@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=e81736ed80c34b1b21cbe6ede147fe21e090c97c
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "17bd530a01abd3445958389bef6439bfa7f27c2f"
+          test "$(git write-tree)" = "f78b6858fe3757d0b51befd847a2d3cb0c8733bd"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -74,16 +74,16 @@ jobs:
           candidate=$(git rev-parse HEAD)
           git switch --detach "$candidate^"
           trap 'git restore --source=HEAD --staged --worktree -- . && git switch --detach "$candidate" && git diff --exit-code HEAD' EXIT
-          git show 09baee7bdc33f8e9ad537e2579a85d2a75548f52:.github/topic-changes.patch | git apply --index
-          test "$(git write-tree)" = 55a82c48d52b507d2d09fb9745dae5bacd3c2c21
+          git show 1e8a555990f303f4c9627890cc2ee3ec9a377a25:.github/topic-changes.patch | git apply --index
+          test "$(git write-tree)" = 17bd530a01abd3445958389bef6439bfa7f27c2f
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a calculated day and a quoted bound|a missing leap day fails' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a calculated day and a quoted bound|a missing leap day fails|a missing leap day cannot' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
-          grep -q 'a calculated day and a quoted bound' "$RUNNER_TEMP/earlier.log"
+          grep -q 'a missing leap day cannot' "$RUNNER_TEMP/earlier.log"
           grep -q 'a missing leap day fails' "$RUNNER_TEMP/earlier.log"
           grep -q 'AssertionError' "$RUNNER_TEMP/earlier.log"
       - name: Check clock fields and nested wait limits
@@ -140,7 +140,7 @@ jobs:
         run: |
           set -euo pipefail
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "17bd530a01abd3445958389bef6439bfa7f27c2f"
+          test "$(git write-tree)" = "f78b6858fe3757d0b51befd847a2d3cb0c8733bd"
           node proof/run.mjs --workers 1 proof/native/test_core_runtime.py -k "InstantOrderingRuntimeTest or RestoredCaseDayRuntimeTest"
       - name: Seal the run's output
         if: ${{ !cancelled() }}
