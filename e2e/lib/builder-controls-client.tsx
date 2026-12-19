@@ -697,12 +697,13 @@ function DiagnosticFixture({ kind }: { kind: string }) {
 		column ? "calculated-column" : "global-condition",
 		EDITOR_VOCABULARY,
 	);
+	const Editor = column ? ExpressionCardEditor : PredicateCardEditor;
 	return (
 		<BlueprintDocProvider
 			initialDoc={toPersistableDoc(fixture.doc)}
 			appId="native-editor"
 		>
-			<ExpressionCardEditor
+			<Editor
 				expressionContext={fixture.context.expressionContext}
 				value={value}
 				onChange={setValue}
