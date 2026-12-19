@@ -7939,8 +7939,9 @@ def _missing_search_answers(text, supplied):
 
 def _search_supplied_names(at, config):
     """CaseSearch.get_instance_name and the parent selections in get_select_chain_with_sessions."""
-    names = {"results:" + (config.get("instance_name") or "inline") if config.get("inline_search") else "results"}
     module = at.nearest(*MODULES)
+    # entries.py uses the standalone storage instance while the inline preference is dormant.
+    names = {"results:" + (config.get("instance_name") or "inline") if module and _inline_search(module) else "results"}
     seen = set()
     while module and (module.get("parent_select") or {}).get("active"):
         parent = module["parent_select"].get("module_id")
@@ -9042,7 +9043,7 @@ def inline_search_result_own_text_property(use, manifest):
     at, _, kind, module = _detail_of(use)
     return (kind == "short" and module.get("doc_type") == "Module"
             and (id(module), kind) not in at.app.advanced_restored_details
-            and _own_inline_property(use))
+            and _own_inline_property(use) and distance_without_coordinates(use, manifest) is False)
 
 
 def _own_inline_property(use):
@@ -9430,7 +9431,8 @@ def _standalone_result_list_text(use, *, web_apps):
 
 
 def standalone_result_list_text(use, manifest):
-    return _standalone_result_list_text(use, web_apps=True) and _search_action_visible(_detail_of(use)[3]) is True
+    return (_standalone_result_list_text(use, web_apps=True) and _search_action_visible(_detail_of(use)[3]) is True
+            and distance_without_coordinates(use, manifest) is False)
 
 
 def standalone_result_list_without_web_apps(use, manifest):
@@ -9543,7 +9545,7 @@ def case_row_alternatives(use):
         if placement is False:
             return "search-calculation-without-query"
         if placement is True and detail.get("case_tile_template") == "custom":
-            return "calculated-lifting-into-value-expression"
+            return _displayed_calculation(use)
     if kind != "short" or not module.get("case_type") or not isinstance(at.value, str):
         return None
     is_filter = at.key == "filter" and at.owner is detail
@@ -9556,17 +9558,11 @@ def case_row_alternatives(use):
     if not tree:
         return None
 
-    if not is_filter and distance_without_coordinates(use, None):
-        # Displaying both alternatives is safe. Sorting by one that isn't
-        # a location is a refusal, so don't claim this field as held too.
-        return None
-
     if isinstance(module.get("search_config") or {}, dict):
         # HQ's CaseDBXMLGenerator can omit whole containers that a restored
         # case always has. An empty default CaseSearch offers no such route.
         if not is_filter and _direct_case_child_count(tree):
-            return ("calculated-outside-value-expression" if _offers_search(module)
-                    else "calculated-lifting-into-value-expression")
+            return "calculated-outside-value-expression" if _offers_search(module) else _displayed_calculation(use)
         if (is_filter and tree[0] == "binary" and tree[1] in ("=", "!=", ">", ">=", "<", "<=")
                 and tree[3][0] == "number"):
             if _direct_case_child_count(tree[2]):
@@ -9592,10 +9588,26 @@ def case_row_alternatives(use):
             if not is_filter and _column_property_name(wait[1]):
                 return "calculated-outside-value-expression"
 
+    types, mixed_positions = _case_row_types(tree, _case_properties(use), is_filter)
+    if None in types or not mixed_positions:
+        return None
+    if "operand" in mixed_positions:
+        return None if is_filter else "calculated-outside-value-expression"
+    return "lifts-into-predicate" if is_filter else _displayed_calculation(use)
+
+
+def _displayed_calculation(use):
+    # A field Core can print is not necessarily usable as a point. Leave
+    # an unresolved distance order undecided even when display is proven.
+    if distance_without_coordinates(use, None) is False:
+        return "calculated-lifting-into-value-expression"
+    return None
+
+
+def _case_row_types(tree, properties, is_filter):
     # XPathArithExpr, XPathConcatFunc and XPathStringFunc convert the
     # selected object, including when a guard tests the converted result.
     mixed_positions = set()
-    properties = _case_properties(use)
 
     def alternatives(node, displayed):
         if node[0] in ("number", "text"):
@@ -9629,11 +9641,7 @@ def case_row_alternatives(use):
             return values
         return {None}
 
-    if None in alternatives(tree, True) or not mixed_positions:
-        return None
-    if "operand" in mixed_positions:
-        return None if is_filter else "calculated-outside-value-expression"
-    return "lifts-into-predicate" if is_filter else "calculated-lifting-into-value-expression"
+    return alternatives(tree, True), mixed_positions
 
 
 def outside_row_predicate(use, manifest):
@@ -9652,7 +9660,8 @@ def search_result_calculation(use, manifest):
     """A custom tile uses an ordinary expression. A named tile's saved Search formula has its
     own field claim even when editing will keep its answer in the ordinary calculation."""
     return (_search_calculation_placement(use) is True
-            and _detail_of(use)[1].get("case_tile_template") != "custom")
+            and _detail_of(use)[1].get("case_tile_template") != "custom"
+            and distance_without_coordinates(use, manifest) is False)
 
 
 def _reads_search_response(node, instances):
@@ -10841,7 +10850,7 @@ def distance_without_coordinates(use, manifest):
     A status label is valid display text. With Distance, Core's GeoPointData
     instead needs two to four numbers. A text property can hold a point.
     """
-    at, column, detail, kind, _ = _column(use)
+    at, column, detail, kind, module = _column(use)
     if (kind != "short" or column is None or not column.get("useXpathExpression") or _format(column) != "plain"
             or at.key != "field" or not isinstance(at.value, str)):
         return False
@@ -10866,6 +10875,16 @@ def distance_without_coordinates(use, manifest):
     if not winning or winning.get("type") != "distance":
         return False
 
+    tree = expression_tree(at.value)
+    if not tree:
+        return None
+    if _direct_case_child_count(tree):
+        # On a Search row the children themselves are unavailable.
+        return True if module and not _offers_search(module) else None
+
+    # A numeric operation produces one number, even if its operand can
+    # also be text. Establish the whole expression before using its type.
+    search = "instance" in at.value and _search_calculation_placement(use) is True
     properties = {**_case_properties(use), "case_name": "text"}
 
     def invalid(node, *, known_name=None, excluded=()):
@@ -10898,12 +10917,26 @@ def distance_without_coordinates(use, manifest):
             return None
         if _case_condition_type(node, properties) in ("number", "boolean"):
             return True
+        if (node[0] == "negative" or _scalar_column_conversion(node)
+                or (node[0] == "binary" and node[1] in {"+", "-", "*", "div", "mod"})):
+            if search:
+                return True
+            types, mixed = _case_row_types(node, properties, is_filter=False)
+            if types == {"number"} and "operand" not in mixed:
+                return True
+        if search and _call_of(node, "count", 1):
+            return True
         if prop := _column_property_name(node):
             return properties.get(prop) not in (None, "text", "geopoint")
         return None
 
-    tree = expression_tree(at.value)
-    return invalid(tree) if tree else None
+    if search and (arms := _search_column_arms(tree)):
+        # The search result and the local fallback share one sort.
+        results = [invalid(arm) for arm in arms]
+        if True in results:
+            return True
+        return None if None in results else False
+    return invalid(tree)
 
 
 def distance_on_translated_calculation(use, manifest):

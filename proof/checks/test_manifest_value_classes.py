@@ -4986,6 +4986,8 @@ def _search_and_menus():
             answer_check(accepted, f"""if(false(), {has_answer("search-input:results:inline")}, true())"""),
             answer_check(accepted, f"""true() or {has_answer("search-input:results:inline")}"""),
             answer_check(refused, has_answer("search-input:results"), inline_search=True, auto_launch=True),
+            answer_check(accepted, has_answer("search-input:results"), required=True, inline_search=True, auto_launch=False),
+            answer_check(refused, has_answer("search-input:results:inline"), required=True, inline_search=True, auto_launch=False),
             answer_check(accepted, has_answer("search-input:results:inline"), inline_search=True, auto_launch=True),
             answer_check(accepted, has_answer("search-input:results:visits"),
                          inline_search=True, auto_launch=True, instance_name="visits"),
@@ -4998,6 +5000,8 @@ def _search_and_menus():
             answer_filter(accepted, f"""false() and {has_answer("search-input:results:inline")}"""),
             answer_filter(refused, f"""true() and {has_answer("search-input:results:inline")}"""),
             answer_filter(refused, has_answer("search-input:results"), inline_search=True, auto_launch=True),
+            answer_filter(accepted, has_answer("search-input:results"), inline_search=True, auto_launch=False),
+            answer_filter(refused, has_answer("search-input:results:inline"), inline_search=True, auto_launch=False),
             answer_filter(accepted, has_answer("search-input:results")),
             answer_filter(accepted, has_answer("search-input")),
             answer_filter(accepted, "regex(instance('commcaresession')/session/context/username, '')"),
@@ -6766,6 +6770,8 @@ def _search_and_menus():
             distance_shape(accepted, "'pending'", sort_type="plain", later={"type": "distance", "field": "'pending'"}),
             distance_shape(refused, "if(case_name = 'Ada', '1 2', 'pending')"),
             distance_shape(refused, "if(case_name = 'Ada', 2, case_name = 'Bo')"),
+            distance_shape(refused, "count(*)"),
+            distance_shape(refused, "if(case_name = 'Ada', 2, 'pending') + 1"),
             distance_shape(refused, "concat('pending', ' 2')"),
             distance_shape(accepted, "if(case_name = 'Ada', '1 2', '')"),
             distance_shape(accepted, "'0x1p2  -9e3 0 5'"),
@@ -6775,6 +6781,7 @@ def _search_and_menus():
             distance_shape(accepted, "'pending'", field="_cc_calculated_1"),
             distance_shape(accepted, "gps"),
             distance_shape(unsettled, "unrecognized(gps)"),
+            distance_shape(unsettled, "unrecognized(gps) + 1"),
         ),
         "menus-and-case-lists/distance-on-a-translated-calculated-field": (
             order_shape(refused, "type", _column("gps", "translatable-enum", useXpathExpression=True),
@@ -11654,6 +11661,11 @@ def test_inline_result_own_text_property_positive_classifier(
     }
     field, = _app_uses(_app([menu]), manifest, "schema:DetailColumn.field")
     assert classes.inline_search_result_own_text_property(field, manifest) is expected
+    if expected and sorted_column:
+        menu["case_details"][position]["sort_elements"][0]["type"] = "distance"
+        field, = _app_uses(_app([menu]), manifest, "schema:DetailColumn.field")
+        assert classes.distance_without_coordinates(field, manifest) is None
+        assert not classes.inline_search_result_own_text_property(field, manifest)
 
 
 def _standalone_result_detail_app(prompt, guarded=True):
@@ -11833,6 +11845,42 @@ def test_compound_search_calculation_requires_the_route_and_all_answer_nodes(
         body["cloudcare_enabled"] = False
     field, = _app_uses(body, manifest, "schema:DetailColumn.field")
     assert classes.search_result_calculation(field, manifest) is expected
+
+
+def test_distance_sort_needs_more_than_a_displayable_calculation(manifest):
+    def decisions(formula, *, search, sort):
+        order = {"doc_type": "SortElement", "field": "_cc_calculated_0", "type": sort}
+        menu = _detail_module(
+            columns=[_column(formula, useXpathExpression=True)],
+            short={"doc_type": "Detail", "sort_elements": [order]},
+        )
+        if search:
+            menu["search_config"] = _search_module(auto_launch=True, properties=[_prompt("village")])["search_config"]
+        source = {**_app([menu]), "cloudcare_enabled": True}
+        field, = _app_uses(source, manifest, "schema:DetailColumn.field")
+        if sort == "distance":
+            assert not classes.standalone_result_list_text(field, manifest)
+        return (classes.distance_without_coordinates(field, manifest),
+                classes.case_row_alternatives(field), classes.search_result_calculation(field, manifest))
+
+    answer = "instance('search-input:results')/input/field[@name = 'village']"
+    count = "count(instance('results')/results/case)"
+    assert decisions(answer, search=True, sort="distance") == (None, None, False)
+    for search, expressions in (
+        (False, ("count(*)", "if(case_name = 'Ada', 2, 'pending') + 1")),
+        (True, (count, f"if(case_name = 'Ada', string({answer}), 2) + 1",
+                f"if(count(current()/../../results) > 0, {count}, case_name)")),
+    ):
+        held = (False, None if search else "calculated-lifting-into-value-expression", search)
+        for formula in expressions:
+            assert decisions(formula, search=search, sort="plain") == held, formula
+            assert decisions(formula, search=search, sort="distance") == (True, None, False), formula
+        # The sort sees the converted string. Knowing the nested operand's
+        # type alone cannot establish whether that string gives coordinates.
+        label = (f"string(if(case_name = 'Ada', {answer}, case_name))" if search
+                 else "string(if(case_name = 'Ada', 2, 'pending'))")
+        assert decisions(label, search=search, sort="plain") == held
+        assert decisions(label, search=search, sort="distance") == (None, None, False)
 
 
 def test_standalone_returned_case_calculation():
