@@ -492,10 +492,12 @@ When you publish to the project space the table came from, Nova can update value
 If the connection can't update an assignment, you can prepare the assignment
 in CommCare HQ and review the updated source in Nova.
 
-When you publish back to the original table after taking it over, Nova stops
-if you changed which columns are indexed. Changing an index through an HQ
-workbook replaces the table and its row IDs, even if you include every saved
-row ID. Other apps may use that same table.
+When you take over a table and Nova keeps its original row IDs, changing
+which columns are indexed stops the next publish to that table. This also
+applies to a table Nova created and updates row by row, even when you add
+its first index. Changing an index through an HQ workbook replaces the
+table and its row IDs, even if you include every saved row ID. Other apps
+may use that same table.
 
 You can restore the original index settings in Project data and publish your
 other changes. If some apps need a different index, **Create a separate table**

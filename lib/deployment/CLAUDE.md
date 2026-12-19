@@ -2935,6 +2935,16 @@ resources, not to a workbook's rules
 table tagged `types` or holding a value a workbook would trim stands
 `same-equal`.
 
+Adding the first index can make a JSON table ineligible for the JSON
+resources. This does not authorize a workbook to replace the table. Even
+a global table with no retained policy can have a ledger of native row IDs.
+Before offering adoption or discard, preflight checks every workbook against
+this Project's JSON destinations on the target. A matching tag, the same
+remote table under a changed tag, or an unresolved create for that tag
+stops the workbook. The check runs again under the local table locks before
+the upload. A rejected create alone claims no table. An unused new tag can
+still go to a new table.
+
 An exact ownership transfer can establish a JSON destination for the original
 HQ table. The ownership transaction records each Nova row UUID with its HQ
 row ID, rank, and verified content. For a table with native indexes or verified

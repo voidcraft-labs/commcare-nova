@@ -1152,6 +1152,40 @@ describe("a workbook and the hand-back of a table it carries", () => {
 });
 
 describe("outbound lookup authority", () => {
+	it.each(["applied", "review", "not-applied"] as const)(
+		"rechecks a workbook after a JSON create on its tag is %s",
+		async (kind) => {
+			const birth = await born();
+			const tableId = (await localTable("facilities")).id;
+			const captured = await planned(birth, tableId);
+			const admitted = await admitLookupJsonWrite(birth.scope, TARGET, {
+				...captured,
+				tableId,
+				expectedRevision: null,
+				entry: {
+					kind: "create-table",
+					tag: "facilities",
+					definitionDigest: createHash("sha256")
+						.update("facilities")
+						.digest("hex"),
+				},
+			});
+			if (admitted.kind !== "admitted") throw Error("Expected a JSON write");
+			await settleLookupJsonWrite(
+				{ projectId: PROJECT, ...TARGET, tableId },
+				admitted.operationId,
+				kind === "applied" ? { kind, remoteId: "a".repeat(32) } : { kind },
+				{ writeIds: admitted.writeIds, answered: true },
+			);
+			const workbook = await admitWorkbookWrite(birth.scope, TARGET, captured);
+			if (workbook.kind === "admitted")
+				await settleRemoteWrites(workbook.writeIds, { kind: "settled" });
+			expect(workbook.kind).toBe(
+				kind === "not-applied" ? "admitted" : "changed",
+			);
+			expect(await openWrites()).toBe(0);
+		},
+	);
 	it.each([false, true])(
 		"holds stale global bytes and prior receipts when the chosen table now has assigned workers (observed %s)",
 		async (observedOnly) => {

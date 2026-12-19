@@ -71,6 +71,7 @@ import { compileCcz } from "@/lib/commcare/compiler";
 import { decrypt, encrypt } from "@/lib/commcare/encryption";
 import { APP_SHELL_KEYS, expandDoc } from "@/lib/commcare/expander";
 import { parseHqAppSource, readHqAppSource } from "@/lib/commcare/hq/appSource";
+import { toHqLookupTable } from "@/lib/commcare/hq/lookupTables";
 import type { AssetManifest } from "@/lib/commcare/multimedia/assetWirePath";
 import { lookupSessionApp } from "@/lib/commcare/reader/caseList/__tests__/lookupSessionApp";
 import {
@@ -113,7 +114,10 @@ import { attachmentUrlTarget } from "../attachmentTarget";
 import { resolveDownloadTarget } from "../downloadTarget";
 import { getEntryPointLink } from "../entryPointLinks";
 import { firstPublishForUpload } from "../firstPublishApp";
-import { ABSENT_RESOURCE_DIGEST } from "../hqResourceBaseline";
+import {
+	ABSENT_RESOURCE_DIGEST,
+	lookupDefinitionDigest,
+} from "../hqResourceBaseline";
 import { checkInstallationPublish } from "../installationProfilePublish";
 import {
 	pendingLookupRewrites,
@@ -5183,7 +5187,7 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 		});
 	}, 20_000);
 
-	it("puts a table given a new export tag there as a new table, and names the one under the old tag as left behind", async () => {
+	it("leaves the old tag behind and refuses to replace the new JSON table when an editor adds its first index", async () => {
 		const doc = await seed(await typesDocument());
 		await withPeer(async (peer) => {
 			const hq = jsonLookupPeer(peer);
@@ -5206,22 +5210,30 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				.where("project_id", "=", PROJECT)
 				.executeTakeFirstOrThrow();
 			const table = await getLookupTable(admin, tableId);
-			await updateLookupTableTag(admin, {
+			const retagged = await updateLookupTableTag(admin, {
 				tableId,
 				expectedTableRevision: table.tableRevision,
 				tag: "kinds",
 			});
 
 			hq.writes.length = 0;
-			serve(peer, SOURCE, "source-after-create-then-update");
+			/* The app stays unchanged through the retag, its read-back and any
+			 * subsequent preflight that reaches the app after checking the table. */
+			const source = retainedPublishRead("source-after-create-then-update");
+			request(peer, SOURCE)
+				.reply(source.status, retainedBodyText(source), {
+					headers: { ...source.headers },
+				})
+				.persist();
 			accepted(peer, 200);
-			serve(peer, SOURCE, "source-after-create-then-update");
 			const again = await publish(doc);
 			expect(again.landed ? null : again.refusal).toBeNull();
-			const created = [...hq.tables.values()].find((t) => t.tag === "kinds");
+			expect((await readAppBaseline(SCOPE, TARGET))?.origin).toBe("push");
+			const kinds = [...hq.tables.values()].find((t) => t.tag === "kinds");
+			const created = toHqLookupTable(kinds) ?? fail();
 			expect(hq.writes).toEqual([
 				"POST /a/clinic/api/lookup_table/v1/",
-				`PUT /a/clinic/api/lookup_table/v1/${created?.id}/`,
+				`PUT /a/clinic/api/lookup_table/v1/${created.id}/`,
 				"POST /a/clinic/api/lookup_table_item/v2/",
 				"POST /a/clinic/api/lookup_table_item/v2/",
 			]);
@@ -5235,13 +5247,66 @@ describe("a table only CommCare HQ's JSON resources can carry", () => {
 				view.active.filter((resource) => resource.kind === "lookup-table"),
 			).toEqual([
 				expect.objectContaining({
-					remoteId: created?.id,
+					remoteId: created.id,
 					pushedIdentity: "kinds",
 				}),
 			]);
 			expect(leftBehindResources(view, new Map())).toEqual([
 				expect.objectContaining({ kind: "lookup-table", remoteId: old?.id }),
 			]);
+
+			/* The spaces in “ Clinic ” alone required JSON under the new tag.
+			 * Removing them makes the rows fit a workbook, but adding an index
+			 * would replace the table and its row IDs, even after a discard. */
+			const [code, name] = table.columns;
+			await withAppTx(async (tx) =>
+				applyLookupAuthoringBatchInTransaction(
+					tx,
+					await authorizeLookupWriteInTransaction(tx, editorScope, "edit"),
+					{
+						operationId: v7(),
+						updateTables: [
+							{
+								tableId,
+								expectedTableRevision: retagged.tableRevision,
+								columnOperations: [
+									{ kind: "update", columnId: code.id, indexed: true },
+								],
+								rowOperations: [
+									{
+										kind: "patch",
+										rowId: table.rows[0].id,
+										changes: [
+											{ kind: "cell", columnId: name.id, value: "Clinic" },
+										],
+									},
+								],
+							},
+						],
+					},
+				),
+			);
+			const before = allRequests(peer).length;
+			const stopped = refusal(
+				await publish(doc, [
+					{
+						kind: "lookup-table",
+						novaResourceId: tableId,
+						observedDigest: lookupDefinitionDigest(created),
+					},
+				]),
+			);
+			const writes = allRequests(peer)
+				.slice(before)
+				.filter((request) => !request.startsWith("GET "));
+			expect(stopped, JSON.stringify({ writes })).toMatchObject({
+				phase: "preflight",
+				failure: {
+					code: "hq_table_content_unsupported",
+					details: [expect.stringContaining("different indexed columns")],
+				},
+			});
+			expect(writes).toEqual([]);
 		});
 	});
 

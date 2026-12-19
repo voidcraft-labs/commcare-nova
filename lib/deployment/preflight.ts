@@ -186,8 +186,7 @@ import {
 import {
 	type LookupJsonRetainedPolicy,
 	readLookupJsonDestination,
-	readLookupJsonDestinationTableIds,
-	readRetainedLookupDestinationTableIds,
+	readLookupJsonDestinations,
 } from "./lookupJsonLedger";
 import {
 	type LookupJsonLocalRow,
@@ -741,6 +740,10 @@ function blockedOutcome(
 export const LOOKUP_CONTENT_UNSUPPORTED_MESSAGE =
 	"Nova can't keep everything CommCare HQ holds in this app's lookup tables yet, so it stopped before sending anything: publishing over them would remove it. You can give a table a new export tag in Project data, and Nova then publishes its own table and leaves CommCare HQ's as it is.";
 
+function indexChangeMessage(name: string): string {
+	return `“${name}” has different indexed columns in Nova and CommCare HQ. Changing the index through a workbook would replace the table and its row IDs. You can restore the original index in Project data.`;
+}
+
 /** "1 lookup table" / "3 lookup tables", counted for a sentence. */
 function describeTableCount(count: number): string {
 	return count === 1 ? "1 lookup table" : `${count} lookup tables`;
@@ -1027,6 +1030,10 @@ export async function runDeploymentPreflight(
 	const compiledIdentity =
 		input.compiledIdentity ?? (await readTargetIdentity(input.access, target));
 	const targetExport = exportIdentityOf(input.doc, compiledIdentity);
+	const jsonDestinations = await readLookupJsonDestinations(await getAppDb(), {
+		projectId: input.access.projectId,
+		...target,
+	});
 	const boundary = await prepareExportBoundary({
 		mode: "hq-upload",
 		streamMedia: true,
@@ -1075,14 +1082,8 @@ export async function runDeploymentPreflight(
 		/* A table Nova already put there through the JSON resources keeps
 		 * going that way, since a workbook would replace the rows its ledger
 		 * names. */
-		jsonDestinationTableIds: await readLookupJsonDestinationTableIds(
-			await getAppDb(),
-			{ projectId: input.access.projectId, ...target },
-		),
-		retainedJsonTableIds: await readRetainedLookupDestinationTableIds(
-			await getAppDb(),
-			{ projectId: input.access.projectId, ...target },
-		),
+		jsonDestinationTableIds: jsonDestinations.tableIds,
+		retainedJsonTableIds: jsonDestinations.retainedTableIds,
 		/* A table the Project put there by a workbook stays in one: the JSON
 		 * resources cannot take over rows that carry no Nova identity. */
 		workbookLookupTags: await readWorkbookLookupTags(input.access, target),
@@ -1277,11 +1278,39 @@ export async function runDeploymentPreflight(
 		 * comparison and before any conflict, so it never shows a discard or
 		 * an adoption offer: neither keeps that content, and a new export tag
 		 * settles both. */
-		if (!plan.ok && "unsupported" in plan) {
-			const lines = plan.unsupported.map(
-				(table) =>
-					`The table ${nameByTableId.get(table.tableId) ?? table.tag} holds ${describeUnsupportedLookupContent(table.holds)} in CommCare HQ.`,
+		const remoteIds = new Map(hqTables.map((table) => [table.tag, table.id]));
+		/* A first index can make an ordinary JSON table ineligible for JSON.
+		 * The resulting workbook is still not allowed to replace the ledger's
+		 * table, even after a discard or an adoption. Check every file. */
+		const lines = sentTables.flatMap(({ tableId, tag }) => {
+			const conflict = jsonDestinations.workbookConflict(
+				tableId,
+				tag,
+				remoteIds.get(tag),
 			);
+			if (!conflict) return [];
+			const name = nameByTableId.get(tableId) ?? tag;
+			if (conflict === "pending")
+				return [
+					`Nova still needs to check whether CommCare HQ created “${tag}”. You can retry the original publish before sending “${name}”.`,
+				];
+			if (
+				conflict === "original" &&
+				boundary.prepared.lookupNaming
+					?.tableFor(tableId)
+					.columns.some((column) => column.index === "indexed")
+			)
+				return [indexChangeMessage(name)];
+			return [
+				`Sending “${name}” as a workbook would replace row IDs Nova uses in CommCare HQ. You can choose a new export tag in Project data.`,
+			];
+		});
+		if (lines.length || (!plan.ok && "unsupported" in plan)) {
+			if (!plan.ok && "unsupported" in plan)
+				for (const table of plan.unsupported)
+					lines.push(
+						`The table ${nameByTableId.get(table.tableId) ?? table.tag} holds ${describeUnsupportedLookupContent(table.holds)} in CommCare HQ.`,
+					);
 			checks.push({
 				id: "project-data",
 				title: "Project data",
@@ -1337,6 +1366,7 @@ export async function runDeploymentPreflight(
 		if (archiveBinding === undefined) return dataAccessLost();
 		const authority: WorkbookAuthority = {
 			grant,
+			workbookRemoteIds: remoteIds,
 			connectionDigest: credResult.connectionDigest,
 			grantBinding: archiveBinding,
 			tables: plannedWorkbookTables(
@@ -1728,9 +1758,7 @@ export async function runDeploymentPreflight(
 						retainedPolicy.indexedFieldSequence,
 					)
 				) {
-					unsupported.push(
-						`“${name}” has different indexed columns in Nova and CommCare HQ. Changing the index through a workbook would replace the table and its row IDs. You can restore the original index in Project data.`,
-					);
+					unsupported.push(indexChangeMessage(name));
 					continue;
 				}
 				if (

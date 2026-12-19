@@ -25,6 +25,8 @@ export type WorkbookTableIntent = {
 
 export interface WorkbookAuthority {
 	grant: ProjectDataGrant;
+	/** IDs by tag from the target inventory. Only a workbook can replace one. */
+	workbookRemoteIds?: ReadonlyMap<string, string>;
 	connectionDigest: string;
 	grantBinding: string;
 	tables: ReadonlyMap<string, WorkbookTableIntent>;

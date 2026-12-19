@@ -684,63 +684,71 @@ describe("Manage in Nova, and the publish after it", () => {
 		);
 	});
 
-	it("stops before sending anything where the index was changed in Nova on a table that keeps CommCare HQ's index", async () => {
-		/* The table goes on through CommCare HQ's JSON resources, which cannot
-		 * set an index (`lookupJson.ts`): sending its rows would leave CommCare
-		 * HQ's table indexed as it was, not as the author set it. */
-		const indexed = { ...facilities, indexedNamesInRestore: ["code"] };
-		const { doc, copy } = await seedApp(indexed);
-		await withManagedPeer(async (peer) => {
-			serveTransferEvidence(peer, DOMAIN, indexed);
-			expect(
-				await manageLookupTableInNova(
-					ADMIN_LOOKUP,
-					copy.tableId,
-					await reviewDigestOf(copy.tableId),
-				),
-			).toMatchObject({ ok: true });
-		});
-		const loaded = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
-		await h
-			.db()
-			.transaction()
-			.execute(async (tx) =>
-				applyLookupAuthoringBatchInTransaction(
-					tx,
-					await authorizeLookupWriteInTransaction(tx, EDITOR_LOOKUP, "edit"),
-					{
-						updateTables: [
-							{
-								tableId: copy.tableId,
-								expectedTableRevision: loaded.tableRevision,
-								columnOperations: [
-									{
-										kind: "update",
-										columnId: copy.columns.name,
-										indexed: true,
-									},
-								],
-							},
+	it.each([
+		{ change: "the first", original: [] },
+		{ change: "another", original: ["code"] },
+	])(
+		"stops before sending anything when adding $change index to a table taken over from HQ",
+		async ({ original }) => {
+			/* The table goes on through CommCare HQ's JSON resources, which cannot
+			 * set an index (`lookupJson.ts`): sending its rows would leave CommCare
+			 * HQ's table indexed as it was, not as the author set it. */
+			const source = { ...facilities, indexedNamesInRestore: original };
+			const { doc, copy } = await seedApp(source);
+			await withManagedPeer(async (peer) => {
+				serveTransferEvidence(peer, DOMAIN, source);
+				expect(
+					await manageLookupTableInNova(
+						ADMIN_LOOKUP,
+						copy.tableId,
+						await reviewDigestOf(copy.tableId),
+					),
+				).toMatchObject({ ok: true });
+			});
+			const loaded = await getLookupTable(EDITOR_LOOKUP, copy.tableId);
+			await h
+				.db()
+				.transaction()
+				.execute(async (tx) =>
+					applyLookupAuthoringBatchInTransaction(
+						tx,
+						await authorizeLookupWriteInTransaction(tx, EDITOR_LOOKUP, "edit"),
+						{
+							updateTables: [
+								{
+									tableId: copy.tableId,
+									expectedTableRevision: loaded.tableRevision,
+									columnOperations: [
+										{
+											kind: "update",
+											columnId: copy.columns.name,
+											indexed: true,
+										},
+									],
+								},
+							],
+						},
+					),
+				);
+			await withManagedPeer(async (peer) => {
+				serveAdoptedTable(peer, DOMAIN, source);
+				expect(refusal(await publish(doc))).toMatchObject({
+					phase: "preflight",
+					failure: {
+						code: "hq_table_content_unsupported",
+						details: [
+							"“facilities” has different indexed columns in Nova and CommCare HQ. Changing the index through a workbook would replace the table and its row IDs. You can restore the original index in Project data.",
 						],
 					},
-				),
-			);
-		await withManagedPeer(async (peer) => {
-			serveTableList(peer, DOMAIN, [indexed], HOST, true);
-			expect(refusal(await publish(doc))).toMatchObject({
-				phase: "preflight",
-				failure: {
-					code: "hq_table_content_unsupported",
-					details: [
-						"“facilities” has different indexed columns in Nova and CommCare HQ. Changing the index through a workbook would replace the table and its row IDs. You can restore the original index in Project data.",
-					],
-				},
+				});
+				expect(
+					publishRequests(peer).filter(
+						(request) => !request.startsWith("GET "),
+					),
+				).toEqual([]);
 			});
-			expect(
-				publishRequests(peer).filter((request) => !request.startsWith("GET ")),
-			).toEqual([]);
-		});
-	});
+		},
+	);
 
 	it("pushes the table as adopted by the person who took it over, at that moment", async () => {
 		const { doc, copy } = await seedApp();
