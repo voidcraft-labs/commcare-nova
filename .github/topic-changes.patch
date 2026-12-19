@@ -237,11 +237,70 @@ index bd0519efc..1255e1b41 100644
  test("a typed date supplies its displayed day to a UTC midnight comparison", async () => {
  	const { check } = await fixture();
  	const day = dateCoerce(term(datetimeLiteral("1500-12-25T05:00:00Z")));
+diff --git a/lib/case-store/sql/__tests__/operandBinding.test.ts b/lib/case-store/sql/__tests__/operandBinding.test.ts
+index 45b993a7f..da5225753 100644
+--- a/lib/case-store/sql/__tests__/operandBinding.test.ts
++++ b/lib/case-store/sql/__tests__/operandBinding.test.ts
+@@ -239,11 +239,18 @@ function compiled(expression: SqlExpression<unknown>): CompiledSql {
+ 	return db.selectNoFrom(sql`${expression}`.as("v")).compile();
+ }
+ 
+-/** How many times `operand`'s own SQL stands in `query`, parameters aside. */
++/** Ignore parameter numbers, but retain which property each read names.
++ * A mapping can test a note and then sort on a stored date. Both leaves
++ * read as text, so erasing their keys would count either read twice. */
+ function embeddings(query: CompiledSql, operand: CompiledSql): number {
+ 	const text = (of: CompiledSql) =>
+ 		of.sql
+-			.replace(/\$\d+/g, "$")
++			.replace(/\$(\d+)/g, (_, index: string) => {
++				const value = of.parameters[Number(index) - 1];
++				return typeof value === "string" && (PROPERTIES as readonly string[]).includes(value)
++					? `$${value}`
++					: "$";
++			})
+ 			.replace(/^select /, "")
+ 			.replace(/ as "v"$/, "");
+ 	return text(query).split(text(operand)).length - 1;
+@@ -609,6 +616,18 @@ describe.each(["Asia/Kolkata", "America/New_York", "UTC"])(
+ 			},
+ 		);
+ 
++		it("reads each of the mapping condition and the mapped date once", () => {
++			const key = sortKeysOver(read("born")).find(key =>
++				key.kind === "case-mapping" && key.rows.some(row => row.match === "condition"),
++			);
++			if (!key) throw new Error("Expected a conditional mapping.");
++			const query = orderedBy(key, ctx);
++			for (const property of ["born", "note"]) {
++				const operand = compiled(compileDeviceTextExpression(read(property), ctx));
++				expect(embeddings(query, operand), property).toBe(1);
++			}
++		});
++
+ 		it("reads a text property once where a number is compared with it", () => {
+ 			for (const number of [5, 2026, 1.5])
+ 				expectBounded(
 diff --git a/lib/case-store/sql/__tests__/readings.postgres.test.ts b/lib/case-store/sql/__tests__/readings.postgres.test.ts
-index 73af9ab32..e7573e169 100644
+index 73af9ab32..20b640569 100644
 --- a/lib/case-store/sql/__tests__/readings.postgres.test.ts
 +++ b/lib/case-store/sql/__tests__/readings.postgres.test.ts
-@@ -802,6 +802,69 @@ for (const retained of [
+@@ -46,12 +46,14 @@ import {
+ } from "@/lib/domain/expression/temporalType";
+ import type { Expression } from "@/lib/domain/expression/types";
+ import { proseText } from "@/lib/domain/prose";
++import { calculatedDeviceText } from "@/lib/preview/engine/caseListFilterFields";
+ import { up as migrateSubmittedPropertyValues } from "../../migrations/20261210020000_submitted_property_values";
+ import { nativeSearchPropertyText } from "../../postgres/nativeSearchMatching";
+ import { PostgresCaseStore } from "../../postgres/store";
+ import { HeuristicCaseGenerator } from "../../sample/heuristic";
+ import {
+ 	compileExpression,
++	compileRecordColumnValue,
+ 	type ExpressionCompileContext,
+ } from "../compileExpression";
+ import { compilePredicate } from "../compilePredicate";
+@@ -802,6 +804,110 @@ for (const retained of [
  	});
  }
  
@@ -308,11 +367,52 @@ index 73af9ab32..e7573e169 100644
 +	}
 +});
 +
++test("a case day matches a quoted year by spelling and keeps it in a calculated column", async ({db}) => {
++	const caseType: CaseType = {
++		name: "visit",
++		properties: ["observed", "expected"].map(name => ({
++			name, label: proseText(name), data_type: "date",
++		})),
++	};
++	const observed = term(prop("visit", "observed"));
++	const quoted = dateLiteral("0021-06-15");
++	const selected = coalesce(observed, term(dateLiteral("2000-01-01")));
++	const match = switchExpr(selected,
++		[switchCase(quoted, term(literal("padded")))], term(literal("other")));
++	for (const reading of ["casedb", "results"] as const) {
++		const ctx: ExpressionCompileContext = {
++			...context(db, "UTC", reading),
++			devicePropertyTypes: { visit: { observed: "date", expected: "date" } },
++			caseTypeSchemas: new Map([["visit", caseType]]),
++		};
++		const rows = await sql<{
++			column_value: Parameters<typeof calculatedDeviceText>[0];
++			direct: boolean; selected: boolean; paired: boolean; member: boolean; branch: string;
++		}>`select
++			${compileRecordColumnValue(selected, ctx)} as column_value,
++			${compilePredicate(eq(observed, quoted), ctx)} as direct,
++			${compilePredicate(eq(selected, quoted), ctx)} as selected,
++			${compilePredicate(eq(observed, prop("visit", "expected")), ctx)} as paired,
++			${compilePredicate(isIn(selected, quoted, dateLiteral("2000-01-01")), ctx)} as member,
++			${compileExpression(match, ctx)} as branch
++			from unnest(array['21-06-15','0021-06-15']) with ordinality raw(v, n)
++			cross join lateral jsonb_populate_record(null::cases, jsonb_build_object(
++				'case_type', 'visit', 'properties', jsonb_build_object('observed', raw.v, 'expected', '0021-06-15'))) c
++			order by raw.n`.execute(db);
++		expect(rows.rows.map(({column_value, ...rest}) => ({
++			...rest, shown: calculatedDeviceText(column_value, "date"),
++		})), reading).toEqual([
++			{shown: "21-06-15", direct: false, selected: false, paired: false, member: false, branch: "other"},
++			{shown: "0021-06-15", direct: true, selected: true, paired: true, member: true, branch: "padded"},
++		]);
++	}
++});
++
  test("reads the opaque case-id by its runtime value and keeps the restored owner distinct from Search", async ({
  	db,
  }) => {
 diff --git a/lib/case-store/sql/compileExpression.ts b/lib/case-store/sql/compileExpression.ts
-index 8945b2f2e..6c211248b 100644
+index 8945b2f2e..2e46ffc6f 100644
 --- a/lib/case-store/sql/compileExpression.ts
 +++ b/lib/case-store/sql/compileExpression.ts
 @@ -209,7 +209,7 @@ import {
@@ -333,7 +433,7 @@ index 8945b2f2e..6c211248b 100644
  }
  
  /** A quoted date or clock reaches the device as written. The storage
-@@ -1003,16 +1003,16 @@ function quotedTemporal(term: Literal) {
+@@ -1003,23 +1003,23 @@ function quotedTemporal(term: Literal) {
  	);
  }
  
@@ -347,17 +447,29 @@ index 8945b2f2e..6c211248b 100644
 +function needsScalarProjection(
  	expr: DomainExpression,
  	ctx: ExpressionCompileContext,
- 	mode: "choices" | "device-text",
+-	mode: "choices" | "device-text",
++	mode: "choices" | "device-text" | "stored-day",
  ): boolean {
  	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1])
 -		return returnsChoicesOrInstant(expr.args[1], ctx, mode);
 +		return needsScalarProjection(expr.args[1], ctx, mode);
  	if (expr.kind === "term" && expr.term.kind === "literal")
  		return (
- 			expr.term.data_type === "multi_select" ||
-@@ -1028,17 +1028,17 @@ function returnsChoicesOrInstant(
+-			expr.term.data_type === "multi_select" ||
++			(mode !== "stored-day" && expr.term.data_type === "multi_select") ||
+ 			(mode === "device-text" && quotedTemporal(expr.term))
+ 		);
+ 	if (expr.kind === "term" && expr.term.kind === "field")
+-		return holdsMultipleChoices(expr.term, ctx);
++		return mode !== "stored-day" && holdsMultipleChoices(expr.term, ctx);
+ 	if (expr.kind === "term" && expr.term.kind === "prop") {
+ 		if (
+ 			mode === "device-text" &&
+@@ -1027,18 +1027,25 @@ function returnsChoicesOrInstant(
+ 		)
  			return true;
  		const data = storedTextDataType(expr.term, ctx);
++		if (mode === "stored-day") return data === "date";
  		return (
 -			data === "multi_select" || (mode === "device-text" && data === "datetime")
 +			data === "multi_select" || (mode === "device-text" && (data === "datetime" || data === "date"))
@@ -365,6 +477,12 @@ index 8945b2f2e..6c211248b 100644
  	}
  	if (expr.kind === "project") {
  		const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
++		if (mode === "stored-day") {
++			if (data !== "date") return false;
++			const chosen = readChosenCaseProperty(expr);
++			return (ctx.reading === "results" && !!singleSearchResultProperty(expr)) ||
++				(!!chosen && !RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(chosen.property));
++		}
  		return (
 -			data === "multi_select" || (mode === "device-text" && data === "datetime")
 +			data === "multi_select" || (mode === "device-text" && (data === "datetime" || data === "date"))
@@ -376,7 +494,43 @@ index 8945b2f2e..6c211248b 100644
  	);
  }
  
-@@ -2030,7 +2030,7 @@ function compileCaseNodeTestValue(
+@@ -1238,8 +1245,12 @@ export function compileDeviceComparison(
+ ): Expression<SqlBool> | undefined {
+ 	if (ctx.reading === "search") return undefined;
+ 	const mixed = mixedCaseScalars(left, ctx) || mixedCaseScalars(right, ctx);
++	// A quoted year and a case year can name the same day and still be
++	// distinct to XPathEqExpr. Keep date ordering on its typed path.
+ 	const calendar =
+-		returnsCalculatedDay(left, ctx) || returnsCalculatedDay(right, ctx);
++		returnsCalculatedDay(left, ctx) || returnsCalculatedDay(right, ctx) ||
++		(operator === "=" && (needsScalarProjection(left, ctx, "stored-day") ||
++			needsScalarProjection(right, ctx, "stored-day")));
+ 	if (
+ 		!mixed &&
+ 		!calendar &&
+@@ -1257,6 +1268,21 @@ export function compileDeviceComparison(
+ 	const a = instantOperand(left, types);
+ 	const b = instantOperand(right, types);
+ 	const plan = comparisonPlan(operator === "=" ? "eq" : "lt", a, b);
++	if (calendar && plan === "bare" && operator === "=" &&
++		left.kind === "term" && right.kind === "term") {
++		// A restored day and a quoted day are already strings. A common
++		// property filter needs neither JSON tags nor numeric coercion.
++		const dayText = (value: Extract<DomainExpression, {kind: "term"}>) => {
++			const term = value.term;
++			if (term.kind === "literal" && typeof term.value === "string")
++				return eb.val(term.value);
++			if (term.kind === "prop" && storedTextDataType(term, ctx) === "date")
++				return compileStoredText(term, ctx);
++		};
++		const lhs = dayText(left);
++		const rhs = dayText(right);
++		if (lhs && rhs) return sql<SqlBool>`coalesce(${lhs}, '') = coalesce(${rhs}, '')`;
++	}
+ 	if ((mixed || calendar) && plan === "bare")
+ 		return compileHeldComparison(left, operator, right, ctx);
+ 	// A restored day has no clock on the device. Keep the typed
+@@ -2030,7 +2056,7 @@ function compileCaseNodeTestValue(
  				(d) =>
  					sql`case when ${d} = 'NaN' then jsonb_build_array(${d})
  						when ${unroundableDay(d)} then jsonb_build_object('unroundedDay', ${d})
@@ -385,7 +539,7 @@ index 8945b2f2e..6c211248b 100644
  			);
  		const text = heldComparisonText(expr, ctx, scalar === "date");
  		if (text !== undefined) return sql`to_jsonb((${text})::text)`;
-@@ -2166,6 +2166,12 @@ function unroundableDay(day: AliasableExpression<unknown>) {
+@@ -2166,6 +2192,12 @@ function unroundableDay(day: AliasableExpression<unknown>) {
  	return sql`(right(${day}, 6) = '-02-29' and not pg_input_is_valid(${day}, 'date'))`;
  }
  
@@ -398,7 +552,16 @@ index 8945b2f2e..6c211248b 100644
  /** A non-final fallback skips a day when dateAdd cannot rebuild midnight.
   * Preserve the original moment and the worker's offset through selection. */
  function fallbackDayClock(
-@@ -3144,7 +3150,7 @@ export function compileDeviceTextExpression(
+@@ -3030,6 +3062,8 @@ export function compileRecordColumnValue(
+ ): AliasableExpression<unknown> {
+ 	const day = deviceCalculatedDayText(expr, ctx);
+ 	if (day !== undefined) return day;
++	if (ctx.reading !== "search" && needsScalarProjection(expr, ctx, "stored-day"))
++		return compileDeviceTextExpression(expr, ctx);
+ 	return canReturnNumericCaseText(expr, ctx)
+ 		? caseScalarText(expr, ctx)
+ 		: compileExpression(expr, ctx);
+@@ -3144,7 +3178,7 @@ export function compileDeviceTextExpression(
  	if (
  		ctx.reading !== "search" &&
  		selectedValues(expr).some((value) =>
@@ -407,7 +570,7 @@ index 8945b2f2e..6c211248b 100644
  		)
  	)
  		return caseScalarTextValue(selectedDeviceScalar(expr, ctx));
-@@ -3164,6 +3170,17 @@ export function compileDeviceTextExpression(
+@@ -3164,6 +3198,17 @@ export function compileDeviceTextExpression(
  		if (expr.term.data_type === "multi_select")
  			return caseScalarText(expr, ctx);
  	}
@@ -425,7 +588,7 @@ index 8945b2f2e..6c211248b 100644
  	const compiled = compileReadingText(expr, ctx);
  	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
  	if (
-@@ -3211,6 +3228,19 @@ function keepsCalculatedNumberText(
+@@ -3211,6 +3256,19 @@ function keepsCalculatedNumberText(
  	);
  }
  
@@ -445,7 +608,7 @@ index 8945b2f2e..6c211248b 100644
  /** Keep the source of a final case leaf when saving to a typed property.
   * A selection carries the chosen branch's provenance. Arithmetic, casts and
   * worker answers supply new values and undergo normal destination validation. */
-@@ -3220,7 +3250,21 @@ function compileCaseCopyWrite(
+@@ -3220,7 +3278,21 @@ function compileCaseCopyWrite(
  ): AliasableExpression<unknown> {
  	const bound = submittedBinding(expr, ctx);
  	if (bound) return bound;
@@ -467,7 +630,7 @@ index 8945b2f2e..6c211248b 100644
  	if (text !== undefined) return eb.fn("to_jsonb", [text]);
  	if (expr.kind === "call" && expr.fn === "cond")
  		return compileCond(expr.args, ctx, compileCaseCopyWrite);
-@@ -3327,19 +3371,20 @@ export function compileSubmissionValue(
+@@ -3327,19 +3399,20 @@ export function compileSubmissionValue(
  	const outputContext = savedAsText
  		? { ...ctx, submissionLiteralText: true as const }
  		: ctx;
@@ -493,7 +656,7 @@ index 8945b2f2e..6c211248b 100644
  			return compileCaseCopyWrite(expr, outputContext);
  	}
  	// A calculated answer already carries the lexical form written by Core's
-@@ -3411,7 +3456,7 @@ function submittedTextOutput(
+@@ -3411,7 +3484,7 @@ function submittedTextOutput(
  		return bindOnce(
  			"submitted_day",
  			deviceDayText(formattingDay(value, ctx)),
@@ -502,7 +665,17 @@ index 8945b2f2e..6c211248b 100644
  		);
  	if (value.kind !== "term") return;
  	const term = value.term;
-@@ -6363,7 +6408,7 @@ function compileCommCareDateToken(
+@@ -5658,7 +5731,8 @@ function switchDispatch(
+ 	if (selected !== undefined) return selected;
+ 	const held =
+ 		mixedCaseScalars(on, ctx) ||
+-		(ctx.reading !== "search" && returnsCalculatedDay(on, ctx));
++		(ctx.reading !== "search" && (returnsCalculatedDay(on, ctx) ||
++			needsScalarProjection(on, ctx, "stored-day")));
+ 	if (ctx.caseDatumPosition !== undefined || held) {
+ 		const subject = () =>
+ 			compileCaseNodeTestValue(on, ctx, held ? "comparison" : undefined);
+@@ -6363,7 +6437,7 @@ function compileCommCareDateToken(
  		case "Y":
  			return calendar ? sql`left(${calendar},-4)` : toChar("YYYY");
  		case "y":

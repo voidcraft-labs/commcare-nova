@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           base=ea1b01d18575cbe347264eb173cd0e5bdf394fa0
           git apply --index "$RUNNER_TEMP/changes.patch"
-          test "$(git write-tree)" = "c75fea85a8d01c7a58faf3952c04d73e96d96384"
+          test "$(git write-tree)" = "edff3995615592742cdfc2707b7bfc3f33f7d828"
           git diff --cached --check
           echo 'staged=true' >> "$GITHUB_OUTPUT"
           npx lefthook install
@@ -77,7 +77,7 @@ jobs:
           paths=(lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/commcare/__tests__/instantDraws.ts lib/preview/xpath/__tests__/dateFormatting.test.ts lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts)
           git restore --source="$candidate" --staged --worktree -- "${paths[@]}"
           result=0
-          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a restored date keeps|keeps a short year only|replays a calculated date with a short' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
+          NO_COLOR=1 npm test -- --maxWorkers=2 "${paths[@]}" -t 'a case day matches a quoted year' > "$RUNNER_TEMP/earlier.log" 2>&1 || result=$?
           grep -E ' FAIL | Tests  |AssertionError:|Error: |Expected:|Received:|message:' "$RUNNER_TEMP/earlier.log" | cut -c1-300 | sed -n '1,115p'
           test "$result" -eq 1
           grep -q ' FAIL ' "$RUNNER_TEMP/earlier.log"
@@ -90,7 +90,7 @@ jobs:
           lib/case-store/sql/__tests__/coreDayNumber.postgres.test.ts
           lib/preview/xpath/__tests__/dateFormatting.test.ts
           lib/preview/engine/__tests__/formWorkerHistory.test.ts
-          lib/preview/engine/__tests__/workerHistoryReplay.test.ts
+          lib/case-store/sql/__tests__/functionVectors.postgres.test.ts
           lib/commcare/__tests__/temporalPrintPaths.test.ts
           lib/case-store/sql/__tests__/instantDraws.postgres.test.ts
           lib/case-store/__tests__/followupTouch.postgres.test.ts
