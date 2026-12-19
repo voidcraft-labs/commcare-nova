@@ -177,6 +177,8 @@ import {
 	buildAndroidDeepLinkVisitBlueprint,
 	buildFormRefusedBlueprint,
 	buildHereColumnBlueprint,
+	buildMixedColumnBlueprint,
+	buildPinnedSearchBlueprint,
 	buildPreviewAndroidMediaBlueprint,
 	buildRegisterFromListBlueprint,
 	buildSearchChoiceBlueprint,
@@ -188,6 +190,8 @@ import {
 	formRefusedRoute,
 	HERE_COLUMN_SEED,
 	hereColumnRoute,
+	MIXED_COLUMN_SEED,
+	PINNED_SEARCH_SEED,
 	PREVIEW_ANDROID_MEDIA_SEED,
 	previewAndroidMediaRoute,
 	REGISTER_FROM_LIST_SEED,
@@ -2250,6 +2254,50 @@ export async function createSmokeBuilders(
 				},
 			});
 			return { hereColumn: { appId, route: hereColumnRoute(appId) } };
+		},
+		"mixed-column": async () => {
+			const seed = MIXED_COLUMN_SEED;
+			const appId = await seedRuntimeApp(
+				seed.appName,
+				buildMixedColumnBlueprint,
+			);
+			const otherCases = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				SEED.viewerUserId,
+			);
+			for (const patient of seed.patients) {
+				const store = "anotherWorker" in patient ? otherCases : caseStore;
+				await store.insert({
+					appId,
+					row: {
+						case_type: seed.caseType,
+						case_name: patient.name,
+						status: "open",
+						properties: { booking: patient.booking },
+					},
+				});
+			}
+			return { appId };
+		},
+		"pinned-search": async () => {
+			const seed = PINNED_SEARCH_SEED;
+			const appId = await seedRuntimeApp(
+				seed.appName,
+				buildPinnedSearchBlueprint,
+			);
+			// One case on the second page, in the list's default name order.
+			for (let index = 1; index <= 51; index++)
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: seed.caseType,
+						case_name: `Patient ${String(index).padStart(2, "0")}`,
+						status: "open",
+						properties: {},
+					},
+				});
+			return { appId };
 		},
 		"sort-by": async () => {
 			const seed = SORT_BY_SEED;

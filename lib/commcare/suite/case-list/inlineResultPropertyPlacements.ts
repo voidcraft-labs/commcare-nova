@@ -49,7 +49,8 @@ export function inlineResultPropertyColumnSupported(
 		column.showAs !== undefined ||
 		column.rowField !== undefined ||
 		column.loadBehavior !== undefined ||
-		column.searchResultDetail !== undefined
+		column.searchResultDetail !== undefined ||
+		column.searchResultCalculation !== undefined
 	)
 		return false;
 

@@ -134,6 +134,7 @@ import {
 	appTestFormEntryRead,
 	appTestNeedsSearchAgain,
 	appTestRecords,
+	appTestRouteLists,
 	appTestSearchAfterClear,
 	appTestSearchWorld,
 	appTestStartingSearch,
@@ -219,7 +220,7 @@ function appTestEntryCases(
 
 /**
  * What the search of a menu whose forms read the search returned to a form of
- * it that reads it: the latest search this session ran on that module's records,
+ * it that reads it: the latest search on that menu along the current route,
  * read again unpaged and capped as Preview's form reads it
  * (`searchResultsSnapshot.ts`). A form reached without that search has none
  * to read, which the device never allows.
@@ -236,10 +237,8 @@ async function appTestCompletedSearch(
 		new AppTestActionError(
 			`${runtimeMessage(context.language, "searchResultsRefusalTitle")}. ${runtimeMessage(context.language, "searchResultsRefusalBody")}`,
 		);
-	for (let index = state.history.length - 1; index >= 0; index--) {
-		const prior = state.history[index];
-		if (prior.kind === "form" || prior.kind === "home") break;
-		if (prior.kind !== "records" || prior.moduleUuid !== supplier) continue;
+	for (const { frame: prior, index } of appTestRouteLists(state)) {
+		if (prior.moduleUuid !== supplier) continue;
 		if (
 			prior.searchAnswers === undefined &&
 			prior.registeredCaseId === undefined
@@ -606,6 +605,7 @@ async function observeScreen(
 				screen.moduleUuid,
 				"list",
 				searchedReading(read.searched),
+				read.completedSearch,
 			);
 			const mapFields =
 				read.result?.kind === "rows"

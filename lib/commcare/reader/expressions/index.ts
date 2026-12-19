@@ -22,8 +22,8 @@ import type {
 	LookupDefinitionIndex,
 } from "@/lib/domain/expression/context";
 import {
-	searchInputOf,
-	searchInputPositions,
+	caseListMemberOf,
+	caseListMemberPosition,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import {
@@ -85,6 +85,7 @@ import {
 } from "../../lookup/naming";
 import { CASE_LIST_LOOKUP_COUNT_DATA_NAME } from "../../sessionContext";
 import { inventoryIndex } from "../../surface/inventory";
+import { invalidMixedDistanceResult } from "../../validator/rules/case-list/sortPropertyOwnership";
 import {
 	formDisplayCondition,
 	moduleDisplayCondition,
@@ -200,6 +201,11 @@ export interface ExpressionReadEnv {
 	 *  (`caseList/order.ts::SortReading.numericColumns`), by column: the type of the number the
 	 *  column gives. */
 	readonly numericSortColumns?: ReadonlyMap<Uuid, "int" | "double">;
+	/** The answer column whose saved sort already comes from Results, if any. */
+	readonly implicitAnswer?: (
+		doc: BlueprintDoc,
+		moduleUuid: Uuid,
+	) => Uuid | undefined;
 	/** Each registration is a value a device works out inside a search row's text
 	 *  (`csqlRead.ts::bindDevice`), never a slot's whole source, so none of its top-level
 	 *  conjuncts is a row of the search (`folds.ts::conjunctsPrintAsRows`). */
@@ -384,7 +390,7 @@ function namedElement(element: unknown, ref: SlotContextRef): boolean {
 function slotHolder(
 	doc: BlueprintDocShape,
 	ref: SlotContextRef,
-	searchPosition: number | undefined,
+	site: SlotSite,
 ): { readonly holder: Holder; readonly key: string } | undefined {
 	const owner =
 		ref.entity === "field"
@@ -410,13 +416,19 @@ function slotHolder(
 			if (segment.endsWith("[]")) {
 				const list = (holder as Holder)[segment.slice(0, -2)];
 				if (!Array.isArray(list)) holder = undefined;
-				else if (segment === "searchInputs[]")
+				else if (
+					segment === "searchInputs[]" ||
+					segment === "columns[]" ||
+					segment === "calculatedSorts[]" ||
+					segment === "mapping[]"
+				) {
+					const position =
+						segment === "mapping[]" ? site.rowPosition : site.position;
 					holder =
-						searchPosition !== undefined &&
-						namedElement(list[searchPosition], ref)
-							? list[searchPosition]
+						position !== undefined && namedElement(list[position], ref)
+							? list[position]
 							: undefined;
-				else if (ref.slot === "android_app_input")
+				} else if (ref.slot === "android_app_input")
 					holder = list.filter((element) => element?.name === ref.member.name)[
 						ref.member.occurrence
 					];
@@ -462,10 +474,58 @@ function proseTemplate(
 	return ref.slot === "option_label" ? option?.label : option?.extended_text;
 }
 
+/** Binding only replaces expressions. Remember positions on each settled
+ * collection, then verify the named member again when writing the draft. */
+type SlotSite = {
+	readonly kind: "slot";
+	readonly position?: number;
+	readonly rowPosition?: number;
+};
+
+function slotSite(doc: BlueprintDoc, ref: SlotContextRef): SlotSite {
+	if (ref.entity !== "module" || !("member" in ref)) return { kind: "slot" };
+	const config = doc.modules[ref.uuid]?.caseListConfig;
+	if ("searchInputUuid" in ref.member)
+		return {
+			kind: "slot",
+			position: caseListMemberPosition(
+				config?.searchInputs,
+				ref.member.searchInputUuid,
+			),
+		};
+	if (ref.slot === "case_list_sort_expression")
+		return {
+			kind: "slot",
+			position: caseListMemberPosition(
+				config?.calculatedSorts,
+				ref.member.sortUuid,
+			),
+		};
+	if ("columnUuid" in ref.member) {
+		const position = caseListMemberPosition(
+			config?.columns,
+			ref.member.columnUuid,
+		);
+		const column =
+			position === undefined ? undefined : config?.columns[position];
+		if (
+			"rowUuid" in ref.member &&
+			(column?.kind === "id-mapping" || column?.kind === "image-map")
+		)
+			return {
+				kind: "slot",
+				position,
+				rowPosition: caseListMemberPosition(column.mapping, ref.member.rowUuid),
+			};
+		return { kind: "slot", position };
+	}
+	return { kind: "slot" };
+}
+
 /** Where each registration's tree is written: a slot, or the part of a
  *  prose template the i-th registration under that template names. */
 type Site =
-	| { readonly kind: "slot"; readonly searchPosition?: number }
+	| SlotSite
 	| { readonly kind: "translation" }
 	| { readonly kind: "prose"; readonly part: number };
 
@@ -477,23 +537,8 @@ function sitesOf(
 	return pending.map((registration) => {
 		const ref = registration.ref;
 		if (!isProseSlotRef(ref)) {
-			// Binding replaces expressions without moving fields. Remember
-			// the position on the settled list before writing into any draft.
-			let searchPosition: number | undefined;
-			if (
-				ref.entity === "module" &&
-				"member" in ref &&
-				"searchInputUuid" in ref.member
-			) {
-				const inputs = doc.modules[ref.uuid]?.caseListConfig?.searchInputs;
-				if (!inputs) return undefined;
-				searchPosition = searchInputPositions(inputs).get(
-					ref.member.searchInputUuid,
-				);
-			}
-			return slotHolder(doc, ref, searchPosition) === undefined
-				? undefined
-				: { kind: "slot", searchPosition };
+			const site = slotSite(doc, ref);
+			return slotHolder(doc, ref, site) === undefined ? undefined : site;
 		}
 		if (registration.translatedOutput === true) return { kind: "translation" };
 		const key = JSON.stringify(ref);
@@ -560,7 +605,7 @@ function written(
 			)
 				continue;
 			if (site.kind === "slot") {
-				const held = slotHolder(draft, registration.ref, site.searchPosition);
+				const held = slotHolder(draft, registration.ref, site);
 				if (held !== undefined) held.holder[held.key] = tree;
 				continue;
 			}
@@ -598,8 +643,9 @@ function registrationName(
 			return extra?.name || "Lookup value";
 		}
 		if (ref.slot === "case_list_sort_expression") {
-			const sort = config?.calculatedSorts?.find(
-				(rule) => rule.uuid === ref.member.sortUuid,
+			const sort = caseListMemberOf(
+				config?.calculatedSorts,
+				ref.member.sortUuid,
 			);
 			return sort?.label ?? "Default order";
 		}
@@ -607,9 +653,7 @@ function registrationName(
 			ref.slot === "case_list_column_expression" ||
 			ref.slot === "case_list_mapping_condition"
 		) {
-			const column = config?.columns.find(
-				(candidate) => candidate.uuid === ref.member.columnUuid,
-			);
+			const column = caseListMemberOf(config?.columns, ref.member.columnUuid);
 			if (column !== undefined) return column.header;
 		} else if ("member" in ref && "parameterUuid" in ref.member) {
 			const parameterUuid = ref.member.parameterUuid;
@@ -618,7 +662,7 @@ function registrationName(
 			);
 			if (parameter) return parameter.name;
 		} else if ("member" in ref && "searchInputUuid" in ref.member) {
-			const input = searchInputOf(
+			const input = caseListMemberOf(
 				config?.searchInputs,
 				ref.member.searchInputUuid,
 			);
@@ -1647,6 +1691,26 @@ export function* readExpressionsSteps(
 			});
 			continue;
 		}
+		const ref = registration.ref;
+		if (
+			ref.entity === "module" &&
+			ref.slot === "case_list_column_expression" &&
+			caseListMemberOf(
+				checked.modules[ref.uuid]?.caseListConfig?.columns,
+				ref.member.columnUuid,
+			)?.sort?.comparator === "distance" &&
+			invalidMixedDistanceResult(candidate, context) !== undefined
+		) {
+			outcomes.set(index, {
+				kind: "refused",
+				resolution: {
+					kind: "entry",
+					entryId: slotDefault(checked, ref, () => M3),
+					reason: "validator:CASE_LIST_DISTANCE_NEEDS_LOCATION",
+				},
+			});
+			continue;
+		}
 		if (judgment.kind === "unprintable") {
 			// The emitter refuses what the gate refuses: the checker above, or
 			// a display condition a device cannot evaluate.
@@ -2104,9 +2168,8 @@ function withComparedTypes(
 		const bound = bindSlot(doc, registration, env, new Set());
 		if (bound.kind !== "bound") return;
 		found.push(...comparedTypes(bound.bound.candidate, context, untyped));
-		// A list that orders by a calculated column as a number tells the
-		// number's type: the column's value takes it, and a number position
-		// in it tries it first.
+		// A numeric comparator tells a bare property's type, and a number
+		// position in the calculation tries it first.
 		const ref = registration.ref;
 		const sorted =
 			ref.entity === "module" && ref.slot === "case_list_column_expression"

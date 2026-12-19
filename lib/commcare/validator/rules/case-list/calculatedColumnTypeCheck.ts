@@ -20,6 +20,7 @@ import {
 	resolveSearchResultDetailRoute,
 	searchResultCalculationCanRun,
 } from "@/lib/domain/searchResultDetail";
+import { searchResultPlacementCheck } from "@/lib/domain/searchResultPlacements";
 import {
 	inlineResultPropertyColumnSupported,
 	inlineResultPropertyPlacementsSupported,
@@ -41,6 +42,7 @@ export function calculatedColumnTypeCheck(
 	const columns = mod.caseListConfig?.columns ?? [];
 
 	const errors: ValidationError[] = [];
+	const placementAvailable = searchResultPlacementCheck(doc);
 	let inlineResultPlacements: boolean | undefined;
 
 	for (let index = 0; index < columns.length; index++) {
@@ -96,6 +98,24 @@ export function calculatedColumnTypeCheck(
 			}
 		}
 		if (column.kind !== "calculated") continue;
+		if (!placementAvailable(mod, column)) {
+			const branch = column.searchResultCalculation
+				? "searchResultCalculation.expression"
+				: "expression";
+			errors.push(
+				validationError(
+					"CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
+					"module",
+					"A form or case list can show this column without running its Search. You can use a property of the selected case instead.",
+					{ moduleUuid, moduleName: mod.name },
+					{
+						columnUuid: column.uuid,
+						slot: `caseListConfig.columns[${index}].${branch}`,
+						registrySlot: "case_list_column_expression",
+					},
+				),
+			);
+		}
 		if (column.inlineResultProperty) {
 			inlineResultPlacements ??= inlineResultPropertyPlacementsSupported(
 				doc,
@@ -147,7 +167,7 @@ export function calculatedColumnTypeCheck(
 					validationError(
 						"CASE_LIST_CALCULATED_COLUMN_TYPE_ERROR",
 						"module",
-						"This calculation uses submitted Search answers. Keep it on a compatible Results or Details screen, with a value for cases opened outside Search.",
+						"This calculation needs Search to open first. You can show it on the results list or the selected case’s Details without using it to sort cases or fill a tile.",
 						location,
 						details,
 					),

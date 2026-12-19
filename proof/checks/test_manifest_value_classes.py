@@ -11615,7 +11615,8 @@ def test_standalone_result_detail_positive_classifier(manifest, prompt, guarded,
 @pytest.mark.parametrize(("route", "second", "guarded", "expected"), [
     ("results", "district", False, True),
     ("details", "district", True, True),
-    ("details", "district", False, False),
+    ("details", "district", False, True),
+    ("browse-item", "district", False, False),
     ("results", "not_offered", False, False),
     ("details", "not_offered", True, False),
     ("default_search", "district", False, True),
@@ -11637,12 +11638,116 @@ def test_compound_search_calculation_requires_the_route_and_all_answer_nodes(
     detail["columns"][0]["field"] = expression
     if route == "default_search":
         module["search_config"]["default_search"] = True
+    elif route == "browse-item":
+        module["case_list"] = {"doc_type": "CaseList", "show": True}
     elif route == "inline":
         module["search_config"]["inline_search"] = True
     elif route == "android":
         body["cloudcare_enabled"] = False
     field, = _app_uses(body, manifest, "schema:DetailColumn.field")
     assert classes.search_result_calculation(field, manifest) is expected
+
+
+@pytest.mark.parametrize("kind", ["short", "long"])
+def test_search_calculation_checks_the_operands_of_arithmetic(manifest, kind):
+    body = _standalone_result_detail_app("village")
+    pair = body["modules"][0]["case_details"]
+    detail = pair.pop("long")
+    pair[kind] = detail
+    answer = "instance('search-input:results')/input/field[@name = 'village']"
+    for function, numeric in (("string", False), ("count", True)):
+        choice = f"if(case_name = 'Ada', {function}({answer}), 2)"
+        for formula, held in ((choice, True), (f"{choice} + 1", numeric), (f"1 - {choice}", numeric)):
+            detail["columns"][0]["field"] = formula
+            field, = _app_uses(body, manifest, "schema:DetailColumn.field")
+            assert classes.search_result_calculation(field, manifest) is held, formula
+
+
+def test_hidden_search_action_decides_the_live_field_and_preserves_the_dead_answer():
+    from proof.checks import parity
+
+    held = parity.SEARCH_RESULT_CALCULATION
+    unavailable = "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression"
+    field = "/modules/0/case_details/short/columns/0/field"
+    answer = "instance('search-input:results')/input/field[@name = 'village']"
+    base = _standalone_result_detail_app("village")
+    pair = base["modules"][0]["case_details"]
+    pair["short"] = pair.pop("long")
+    pair["short"]["columns"][0]["field"] = "case_name"
+
+    def decisions(button, expression):
+        source = deepcopy(base)
+        module = source["modules"][0]
+        module["search_config"]["search_button_display_condition"] = button
+        module["case_details"]["short"]["columns"][0]["field"] = (
+            f"if(count(current()/../../results) > 0, {expression}, case_name)"
+        )
+        return [
+            (one.use.where, entry.id, one.standing)
+            for one in parity.added_uses(base, source, entries=(held, unavailable))
+            for entry in one.entries if entry.id in (held, unavailable)
+        ]
+
+    mixed = f"if(case_name = 'Ada', string({answer}), 2)"
+    assert decisions("1 = 1", mixed) == [(field, held, manifest_usage.HELD)]
+    assert decisions("1 = 0", mixed) == [(field, unavailable, manifest_usage.HELD_NEW)]
+    for test in ("1 = 0", "2 = 0", "not(1 = 1)"):
+        assert decisions("1 = 0", f"if({test}, string({answer}), case_name)") == [(field, held, manifest_usage.HELD)]
+    assert decisions("1 = 0", f"if(2 + 1 = 0, string({answer}), case_name)") == []
+    assert decisions("1 = 0", "case_name") == [(field, held, manifest_usage.HELD)]
+    # A dead arm is still parsed and bound. Its unknown prompt proves neither supported content nor placement.
+    assert decisions("1 = 0", f"if(false(), string({answer.replace('village', 'unknown')}), 2)") == []
+
+
+def test_hidden_search_refuses_prompt_text_but_keeps_fixed_detail_text(manifest):
+    app = _standalone_result_detail_app("village")
+    menu = app["modules"][0]
+    menu["search_config"]["search_button_display_condition"] = "1 = 0"
+    pair = menu["case_details"]
+    pair["short"] = deepcopy(pair["long"])
+    pair["short"]["columns"][0]["field"] = "instance('search-input:results')/input/field[@name = 'village']"
+    fields = _app_uses(app, manifest, "schema:DetailColumn.field")
+    assert len(fields) == 2
+    for field in fields:
+        assert not classes.standalone_result_list_text(field, manifest)
+        assert not classes.standalone_result_detail_text(field, manifest)
+        assert not classes.search_result_calculation(field, manifest)
+        assert classes.case_row_alternatives(field) == "calculated-outside-value-expression"
+    del pair["short"]
+    pair["long"]["columns"][0]["field"] = "if(count(current()/../../results) > 0, 'Found', 'Local')"
+    field, = _app_uses(app, manifest, "schema:DetailColumn.field")
+    assert classes.standalone_result_detail_fixed_text(field, manifest)
+    assert classes.case_row_alternatives(field) is None
+
+
+def test_advanced_manual_choice_uses_the_list_and_only_the_confirmation_it_opens(manifest):
+    menu = _search_module(
+        auto_launch=True, inline_search=True, properties=[_prompt("village")],
+        search_button_display_condition="1 = 0",
+    )
+    menu["unique_id"] = "directory"
+    answer = "instance('search-input:results:inline')/input/field[@name = 'village']"
+    formula = f"if(case_name = 'Ada', string({answer}), 2)"
+    menu["case_details"] = {
+        "doc_type": "DetailPair",
+        **{kind: {"doc_type": "Detail", "columns": [_column(formula, useXpathExpression=True)]}
+           for kind in ("short", "long")},
+    }
+
+    def recognized(loads, opens=()):
+        app = _advanced_app(loads, opens, modules_before=(menu,))
+        app["cloudcare_enabled"] = True
+        fields = _app_uses(app, manifest, "schema:DetailColumn.field")
+        assert len(fields) == 2
+        return {field.where.split("/")[-4] for field in fields if classes.search_result_calculation(field, manifest)}
+
+    # An inline query runs independently of the Search action's visibility.
+    assert recognized([_load("other")]) == {"short", "long"}
+    chosen = _load("chosen", details_module="directory")
+    assert recognized([chosen]) == set()
+    narrowed = [chosen, _load("next", case_index=_index("chosen"))]
+    assert recognized(narrowed) == {"long"}
+    assert recognized(narrowed, [_open("child", case_indices=[_index("chosen")])]) == set()
 
 
 @pytest.mark.parametrize(("result", "expected"), [

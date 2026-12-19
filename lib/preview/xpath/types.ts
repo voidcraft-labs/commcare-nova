@@ -1,8 +1,8 @@
+import { isCoreCalendarDate } from "@/lib/domain/calendarDate";
 import {
 	coreDaysSinceEpoch,
 	coreRoundDay,
 	type DayNumberEpoch,
-	isCoreCalendarDate,
 	type JavaLocalFields,
 	javaCalendarDate,
 	javaCalendarDays,
@@ -261,9 +261,22 @@ export interface XPathFormText {
 	>;
 }
 
+/** Invariant paths and calls, shared only across one Search response. */
+export type XPathResultSlot = { value?: XPathRuntimeValue; failure?: Error };
+export type XPathResultCache = ReadonlyMap<string, XPathResultSlot>;
+
 /** Context for evaluating XPath expressions within a form. */
 export interface EvalContext {
 	observeVolatile?: ObserveVolatile;
+	/** Invariant values belong to one Search response. The counters track
+	 * changes within one row's evaluation, including nested predicates. */
+	result?: {
+		readonly cache?: XPathResultCache;
+		observations: number;
+		caseVersion: number;
+		observe(offset: number, path: string): void;
+	};
+	inResultFallback?: boolean;
 	/** The form's own text, for `jr:itext` and `jr:choice-name`. Absent
 	 * outside a form, where Core installs neither handler. */
 	formText?: XPathFormText;

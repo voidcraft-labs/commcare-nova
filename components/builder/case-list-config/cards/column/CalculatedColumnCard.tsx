@@ -36,6 +36,7 @@ import {
 	SelectValue,
 } from "@/components/shadcn/select";
 import { deepEqual } from "@/lib/doc/deepEqual";
+import { columnExpressionOptions } from "@/lib/doc/hooks/predicateVerdicts";
 import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
 import { useModule } from "@/lib/doc/hooks/useEntity";
 import type { Column } from "@/lib/domain";
@@ -46,8 +47,11 @@ import {
 	walkExpressionNodes,
 } from "@/lib/domain/expression";
 import {
+	readsSearchInstance,
 	resolveSearchResultDetailText,
+	searchResultAlwaysReadsAnswer,
 	searchResultCalculationCanRun,
+	searchResultCalculationNeedsWebApps,
 } from "@/lib/domain/searchResultDetail";
 import { asUuid } from "@/lib/domain/uuid";
 import type { ColumnEditContext } from "../../columnEditorSchemas";
@@ -76,27 +80,36 @@ export function CalculatedColumnCard({
 }: CalculatedColumnCardProps) {
 	const appSettings = useAppSettings();
 	const module = useModule(ctx.moduleUuid);
+	const expressionOptions = columnExpressionOptions(value, ctx.searchPlacement);
 	const searchResult = value.searchResultDetail;
 	const resultCalculation = value.searchResultCalculation;
-	const proposedResult = {
-		...value,
-		searchResultCalculation: { expression: value.expression },
-	};
-	const canAddResultCalculation =
+	const needsSearch =
+		ctx.searchPlacement?.opensWithoutInlineSearch &&
+		readsSearchInstance(value.expression);
+	const cannotRestore =
+		needsSearch ||
+		(ctx.searchPlacement?.activeInlineSearch &&
+			appSettings.runsOnlyOn !== "web-apps" &&
+			searchResultAlwaysReadsAnswer(value.expression));
+	// The imported property spelling would override a new Results formula.
+	const { inlineResultProperty: _inlineResultProperty, ...ordinary } = value;
+	const canOffer = (calculation: NonNullable<typeof resultCalculation>) =>
 		module &&
-		appSettings.runsOnlyOn === "web-apps" &&
-		searchResultCalculationCanRun(module, proposedResult);
+		searchResultCalculationCanRun(module, {
+			...ordinary,
+			searchResultCalculation: calculation,
+		}) &&
+		(appSettings.runsOnlyOn === "web-apps" ||
+			!searchResultCalculationNeedsWebApps(module, calculation));
+	const proposedResult = { expression: value.expression };
+	const canAddResultCalculation =
+		!resultCalculation && !needsSearch && canOffer(proposedResult);
 	const searchOnlyCalculation =
 		resultCalculation === undefined
 			? undefined
 			: { ...resultCalculation, searchOnly: true as const };
 	const canLimitToSearch =
-		module &&
-		searchOnlyCalculation &&
-		searchResultCalculationCanRun(module, {
-			...value,
-			searchResultCalculation: searchOnlyCalculation,
-		});
+		searchOnlyCalculation && canOffer(searchOnlyCalculation);
 	const searchPrompt =
 		searchResult && "prefix" in searchResult ? searchResult : undefined;
 	const boundPromptUuid =
@@ -141,7 +154,6 @@ export function CalculatedColumnCard({
 			: undefined;
 	const usesDefaultHeader = value.header.trim() === "";
 	const setHeader = (header: string) => onChange({ ...value, header });
-	const { inlineResultProperty: _inlineResultProperty, ...ordinary } = value;
 	const setExpression = (expression: Expression) =>
 		onChange({
 			...(deepEqual(expression, value.expression) ? value : ordinary),
@@ -349,11 +361,19 @@ export function CalculatedColumnCard({
 									</>
 								)}
 								{!onList && (
-									<BlurCommitTextInput
-										ariaLabel="Text outside Search results"
-										value={localText ?? ""}
-										onCommit={(text) => setExpression(term(literal(text)))}
-									/>
+									<>
+										<div className={INSPECTOR_LABEL_CLS}>Saved alternative</div>
+										<BlurCommitTextInput
+											ariaLabel="Saved alternative"
+											value={localText ?? ""}
+											onCommit={(text) => setExpression(term(literal(text)))}
+										/>
+										<p className="text-xs text-nova-text-muted">
+											Choosing None restores this text.
+											{searchPrompt &&
+												" If the worker skips the prompt, only the text around the answer appears."}
+										</p>
+									</>
 								)}
 							</div>
 						)}
@@ -362,12 +382,19 @@ export function CalculatedColumnCard({
 			{searchResult === undefined && !resultCalculation?.searchOnly && (
 				<div className="space-y-3 rounded-lg border border-white/[0.04] bg-nova-deep/30 p-3.5">
 					<div className={INSPECTOR_LABEL_CLS}>
-						{resultCalculation ? "Calculation outside Search" : "Calculation"}
+						{resultCalculation ? "Saved alternative" : "Calculation"}
 					</div>
+					{resultCalculation && (
+						<p className="text-xs text-nova-text-muted">
+							CommCare uses the Search calculation even for local cases.
+							Removing the Search calculation restores this value.
+						</p>
+					)}
 					{ctx.moduleUuid === undefined ? (
 						<p role="status">This field is no longer available.</p>
 					) : (
 						<ExpressionSlotEditor
+							{...expressionOptions}
 							slot={{
 								entity: "module",
 								uuid: ctx.moduleUuid,
@@ -384,11 +411,13 @@ export function CalculatedColumnCard({
 					)}
 				</div>
 			)}
-			{!resultCalculation && canAddResultCalculation && (
+			{canAddResultCalculation && (
 				<Button
 					type="button"
 					variant="outline"
-					onClick={() => onChange(proposedResult)}
+					onClick={() =>
+						onChange({ ...ordinary, searchResultCalculation: proposedResult })
+					}
 				>
 					Add calculation for Search results
 				</Button>
@@ -399,6 +428,7 @@ export function CalculatedColumnCard({
 						Calculation on Search results
 					</div>
 					<ExpressionSlotEditor
+						{...expressionOptions}
 						slot={{
 							entity: "module",
 							uuid: ctx.moduleUuid,
@@ -430,7 +460,7 @@ export function CalculatedColumnCard({
 								onChange({ ...value, searchResultCalculation: withFallback });
 							}}
 						>
-							Add calculation outside Search
+							Include a saved alternative
 						</Button>
 					) : (
 						canLimitToSearch && (
@@ -439,18 +469,19 @@ export function CalculatedColumnCard({
 								variant="outline"
 								onClick={() =>
 									onChange({
-										...value,
+										...ordinary,
 										searchResultCalculation: searchOnlyCalculation,
 									})
 								}
 							>
-								Use only after Search
+								Publish only the Search calculation
 							</Button>
 						)
 					)}
 					<Button
 						type="button"
 						variant="ghost"
+						disabled={cannotRestore}
 						onClick={() => {
 							const { searchResultCalculation: _removed, ...next } = value;
 							onChange(next);
@@ -458,6 +489,13 @@ export function CalculatedColumnCard({
 					>
 						Remove Search calculation
 					</Button>
+					{cannotRestore && (
+						<p className="text-xs text-nova-text-muted">
+							{needsSearch
+								? "This column can open without Search. You can use a case property in the saved alternative before removing the Search calculation."
+								: "Android can’t read this Search answer. You can use a case property in the saved alternative before removing the Search calculation."}
+						</p>
+					)}
 				</div>
 			)}
 		</div>

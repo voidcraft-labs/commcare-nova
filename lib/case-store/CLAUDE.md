@@ -18,6 +18,53 @@ every atom. CSQL runtime segments and obligations also evaluate over the
 snapshot, and `sql/__tests__/csqlComposition.postgres.test.ts` holds the
 composed search to the same rows.
 
+When Android orders Search results by a calculated Results field,
+`querySearchResults` supplies the captured response and the eligible case IDs
+to a synchronous device calculation. The worker's world loads before the
+transaction. Postgres orders the returned field values, applies the page
+window and returns the same values in the calculated cells. Supporting
+records remain available to the calculation without becoming list entries.
+Long text shared by the sort cells, such as a joined list of results, travels
+once per field. A substring can split a UTF-16 pair. Join any matching
+halves across piece boundaries before presenting lone units as U+FFFD,
+keeping each shared interior once. Postgres reassembles the pieces before
+comparing each value, so blank placement, collation and ties use the
+ordinary sort rules. An optimized Android list keeps the failed cell IDs
+separately. Only those diagnostics bypass normalization, even when a
+successful value has the same spelling. A cached failure can quote a
+whole roster. It shares its text across cells just as a successful
+calculation does. A decoded null character cannot enter a Postgres key
+or a saved App Test observation. Refuse it at the Search projection
+boundary, including in ordinary display fields outside the current page.
+
+Collect sort cells in bounded batches. Small columns fit inline. If
+the values exceed the inline budget, keep the excess in a temporary
+table private to this read in the same transaction. Read by column
+and case ID only among the cases that already passed the query.
+The temporary table cannot add rows or outlive the transaction, even
+in an App Test that makes several reads before rolling back. An
+expression that produces different text for each case still has to
+produce the full text that Postgres compares.
+
+Web Apps evaluates a Results field against the submitted Search prompts
+in Postgres. A mixed field is already the text the comparator reads, so
+the page uses the projected sort value as its displayed cell. Other
+calculated cells keep their native display types.
+
+One Search page uses the same eligible IDs for its count, device sort and
+display. A result condition that draws `random()` or `uuid()` runs once per
+candidate even if a grouped page moves back to the last available group.
+The page query keeps the original server order and the full response for
+calculations. A new Search read evaluates the condition afresh.
+
+In Android Details, a records tab selects its own rows before testing
+their fields. Keep that boundary in SQL. A child of another case cannot
+fail this read. On the selected rows Android evaluates every field before
+discarding blanks or paging. A nonempty first cell cannot short-circuit
+a later read of an unloaded inline Search answer. The failure marker is
+constant and contains no case data. Keep conditional branches lazy and
+evaluate fallback arguments even when the first value is present.
+
 ## Public surface — barrel
 
 `appTestNamespace.ts` is the narrow exception for disposable authoring journeys.
@@ -1297,7 +1344,9 @@ execute` command after a production scan.
    without the value); moving an entry back to review re-holds;
    direct `update()` writes stay possible (the review's own Replace
    path uses them) — the hold is a read-side contract, not a write
-   lock. Because the running app can't reach a held case, the NORMAL
+   lock. Reopening a selected case from a retained Search response still
+   checks its current hold, even though the response supplies the values.
+   Because the running app can't reach a held case, the NORMAL
    flow can't land a newer value in a parked slot — the reason the
    standing union has no occupancy arm. A dismissal round-trip can
    (dismiss releases → a form writes → move-back re-holds); the put

@@ -38,11 +38,14 @@ import { availableDetailTabs } from "@/lib/domain/detailTabs";
 import {
 	and,
 	arith,
+	coalesce,
 	concat,
 	count,
 	dateLiteral,
+	type Expression,
 	eq,
 	gt,
+	ifExpr,
 	input,
 	literal,
 	lt,
@@ -86,6 +89,7 @@ import {
 	buildCaseOperationProgramFromDoc,
 	readCaseData,
 	readCases,
+	readDetailRecordsPage,
 	readFilterPreview,
 	resetSampleCases,
 	SAMPLE_CASE_DEFAULT_COUNT,
@@ -96,6 +100,7 @@ import { previewCaseStoreOrder } from "../caseListOrder";
 import { previewAsMe } from "../identity";
 import type { SearchInputValues } from "../runtimeBindings";
 import { searchDraftKey } from "../searchDraftKeys";
+import { serverPreviewDataRefusalOf } from "../serverDataRefusal";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -4729,6 +4734,275 @@ describe("a Details tab that lists records", () => {
 			"lookup data belongs to another Project",
 		);
 	});
+
+	it.each([
+		"direct",
+		"nested mixed coalesce",
+		"nested text coalesce",
+		"middle coalesce",
+		"index-of on an empty sequence",
+		"join on an empty sequence",
+		"later page",
+	] as const)(
+		"reaches a submitted inline Search answer only on the selected patient's matching visit (%s)",
+		async (variant) => {
+			const query = testUuid("patient-district-query");
+			const status = testUuid("visit-status");
+			const visitName = testUuid("visit-name");
+			const tabId = testUuid("patient-visits");
+			const laterPage = variant === "later page";
+			const matches = eq(prop("visit", "case_name"), literal("Ada"));
+			const answer = term(input(query));
+			const plain = variant === "direct" || laterPage;
+			const first = term(literal("ok"));
+			const suffix = term(literal("!"));
+			const empty = term(literal(""));
+			const onMatch = (): Expression => {
+				switch (variant) {
+					case "index-of on an empty sequence":
+						return concat(
+							first,
+							{ kind: "call", fn: "index-of", args: [empty, answer] },
+							suffix,
+						);
+					case "join on an empty sequence":
+						return concat(
+							first,
+							{
+								kind: "call",
+								fn: "join",
+								args: [
+									answer,
+									{ kind: "call", fn: "distinct-values", args: [empty] },
+								],
+							},
+							suffix,
+						);
+					default:
+						return plain ? answer : concat(coalesce(first, answer), suffix);
+				}
+			};
+			const expression =
+				variant === "middle coalesce"
+					? concat(
+							coalesce(
+								first,
+								ifExpr(matches, answer, term(literal("unused"))),
+								term(literal("last")),
+							),
+							suffix,
+						)
+					: ifExpr(
+							matches,
+							onMatch(),
+							term(literal(variant === "nested text coalesce" ? "other" : 2)),
+						);
+			const doc = assertAdmittedPreviewDoc(
+				buildDoc({
+					appId: APP_ID,
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{ name: "district", label: "District", data_type: "text" },
+							],
+						},
+						VISIT_CASE_TYPE,
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseSearchConfig: { formsReadSearch: true },
+							caseListConfig: {
+								columns: [
+									plainColumn(NAME_COLUMN_UUID, "case_name", "Name"),
+									...(laterPage
+										? [
+												plainColumn(visitName, "case_name", "Visit", {
+													notOnList: true,
+													visibleInList: false,
+												}),
+											]
+										: []),
+									{
+										...calculatedColumn(status, "Status", expression),
+										rowField: true,
+										notOnList: true,
+										visibleInList: false,
+									},
+								],
+								searchInputs: [
+									simpleSearchInputDef(
+										query,
+										"query",
+										"District",
+										"text",
+										"district",
+										{
+											mode: startsWithMode(),
+										},
+									),
+								],
+								detailTabs: [
+									{
+										uuid: testUuid("patient-info"),
+										title: "Patient",
+										startColumnUuid: NAME_COLUMN_UUID,
+									},
+									{
+										uuid: tabId,
+										title: "Visits",
+										startColumnUuid: laterPage ? visitName : status,
+										rowSource: { kind: "children", caseType: "visit" },
+									},
+								],
+							},
+							forms: [
+								{
+									name: "Add visit",
+									type: "followup",
+									fields: [
+										f({
+											id: "visit_name",
+											kind: "text",
+											caseWrite: { caseType: "visit", property: "case_name" },
+										}),
+									],
+								},
+							],
+						},
+						{
+							name: "Visits",
+							caseType: "visit",
+							caseListMenuItem: {},
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [],
+						},
+					],
+				}),
+			);
+			const menu = doc.modules[doc.moduleOrder[0]];
+			const store = makeStore(PROJECT_A, OWNER_A);
+			await seedSchema(store, doc, "patient");
+			await seedSchema(store, doc, "visit");
+			// The parent's name and the matching child's name choose opposite arms.
+			// The first page reads one extra row, so Ada must come third.
+			const cases = [
+				["p1", "Ada"],
+				["p2", "Bob"],
+				["v1", "Bob", "p1"],
+				["v2", "Ada", "p2"],
+				...(laterPage
+					? [
+							["v3", "Aaron", "p2"],
+							["v4", "Abel", "p2"],
+						]
+					: []),
+			];
+			for (const [case_id, case_name, parent] of cases) {
+				await store.insert({
+					appId: APP_ID,
+					row: {
+						case_id,
+						case_name,
+						status: "open",
+						...(parent
+							? { case_type: "visit", parent_case_id: parent, properties: {} }
+							: { case_type: "patient", properties: { district: "West" } }),
+					},
+				});
+			}
+			const snapshot = {
+				restoreScope: { ownerIds: [OWNER_A] },
+				...(await store.readCaseDatabasePatch({
+					appId: APP_ID,
+					caseIds: cases.map(([id]) => id),
+				})),
+			};
+			const selected = {
+				appId: APP_ID,
+				caseType: "patient",
+				reading: SEARCH_READING,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+				bindings: { searchInputs: new Map([[query, "West"]]) },
+			};
+			async function visits(
+				caseId: string,
+				platform: "android" | "web-apps",
+				offset = 0,
+			) {
+				const opening = await readCaseData(store, {
+					...selected,
+					caseId,
+					ancestorDepth: 0,
+					caseListConfig: menu.caseListConfig,
+					detailResultSnapshot: snapshot,
+				});
+				if (opening.kind !== "row")
+					throw new Error("Missing selected patient.");
+				expect(opening.row.calculated).not.toHaveProperty(status);
+				return readDetailRecordsPage(store, {
+					doc,
+					module: menu,
+					language: "eng",
+					platform,
+					selected,
+					resultSnapshot: snapshot,
+					row: opening.row,
+					tabId,
+					offset,
+					limit: laterPage ? 1 : 40,
+				});
+			}
+			await expect(visits("p1", "android")).resolves.toMatchObject({
+				kind: "cases",
+				rows: [
+					{
+						case_id: "v1",
+						calculated: {
+							[status]:
+								variant === "middle coalesce"
+									? "ok!"
+									: variant === "nested text coalesce"
+										? "other"
+										: "2",
+						},
+					},
+				],
+			});
+			if (laterPage) {
+				await expect(visits("p2", "web-apps")).resolves.toMatchObject({
+					kind: "cases",
+					hasMore: true,
+					rows: [
+						{
+							case_id: "v3",
+							case_name: "Aaron",
+							calculated: { [status]: "2" },
+						},
+					],
+				});
+			}
+			await expect(
+				visits("p2", "web-apps", laterPage ? 2 : 0),
+			).resolves.toMatchObject({
+				kind: "cases",
+				rows: [
+					{ case_id: "v2", calculated: { [status]: plain ? "West" : "ok!" } },
+				],
+			});
+			await expect(
+				visits("p2", "android").catch((error: unknown) => {
+					throw serverPreviewDataRefusalOf(error) ?? error;
+				}),
+			).rejects.toMatchObject({
+				reason: { kind: "search-answers-not-loaded" },
+			});
+		},
+	);
 
 	it("uses the sealed Results records and indices while a tab over casedb uses the restore", async () => {
 		const store = makeStore(PROJECT_A, OWNER_A);

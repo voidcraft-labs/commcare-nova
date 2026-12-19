@@ -685,13 +685,15 @@ function combineConditions(
 	ctx: PredicateCompileContext,
 	clauses: Expression<SqlBool>[],
 ): Expression<SqlBool> {
+	const effects = ctx.rowEffects && rowEffects(pred, ctx.rowEffects);
 	if (
 		clauses.length < 2 ||
 		ctx.reading === "search" ||
-		!ctx.rowEffects ||
+		!effects ||
 		!(
-			rowEffects(pred, ctx.rowEffects).waits ||
-			rowEffects(pred, ctx.rowEffects).mayFailClock
+			effects.waits ||
+			effects.mayFailClock ||
+			(ctx.bindings.searchInputsNotLoaded && effects.readsSearchInput)
 		)
 	)
 		return kind === "and" ? eb.and(clauses) : eb.or(clauses);
@@ -1868,7 +1870,7 @@ function compileOrderedComparison(
 			const operand = (value: DomainExpression) =>
 				usesScalar(value) || !isNumberOperand(value, ctx)
 					? orderedCaseNumber(value, context)
-					: sql<number>`(${compileExpression(value, context)})::float8`;
+					: orderedDeviceNumber(compileExpression(value, context));
 			return eb(operand(left), operator, operand(right));
 		}
 	}
@@ -1880,13 +1882,20 @@ function compileOrderedComparison(
 	// (`deviceNumbersEqual`); its arithmetic is binary64, so an exact test
 	// would part `3 * 0.07` from `0.21`.
 	if (
-		operator === "=" &&
 		ctx.reading !== "search" &&
 		isNumberOperand(left, ctx) &&
 		isNumberOperand(right, ctx)
 	)
-		return deviceNumbersEqual(a, b);
+		return operator === "="
+			? deviceNumbersEqual(a, b)
+			: eb(orderedDeviceNumber(a), operator, orderedDeviceNumber(b));
 	return eb(a, operator, b);
+}
+
+// Calculations retain NaN for printing and coalesce. Only at the comparison
+// does it become unordered. Postgres otherwise places it above even Infinity.
+function orderedDeviceNumber(value: Expression<unknown>) {
+	return sql<number>`nullif((${value})::float8, 'NaN'::float8)`;
 }
 
 function isNumberOperand(
@@ -3225,6 +3234,8 @@ function compileWhenInputPresent(
 	pred: Extract<DomainExpression, { kind: "when-input-present" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
+	if (ctx.bindings.searchInputsNotLoaded)
+		return sql<SqlBool>`(${compileTerm(pred.input, ctx)})::boolean`;
 	const answers = ctx.bindings.presentSearchInputs ?? ctx.bindings.searchInputs;
 	if (answers?.has(pred.input.searchInputUuid)) {
 		return compilePredicate(pred.clause, ctx);

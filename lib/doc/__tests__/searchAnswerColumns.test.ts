@@ -385,7 +385,7 @@ describe("the stored shape of a column over the Search answers follows its menu 
 		expect(
 			refused.ok ? [] : refused.findings.map((one) => one.message),
 		).toEqual([
-			"This calculation uses submitted Search answers. Keep it on a compatible Results or Details screen, with a value for cases opened outside Search.",
+			"This calculation needs Search to open first. You can show it on the results list or the selected case’s Details without using it to sort cases or fill a tile.",
 		]);
 	});
 });

@@ -571,6 +571,45 @@ def standalone_search_detail_with_fixed_text(authoring, app_id):
     )
 
 
+def search_result_with_mixed_values(authoring, app_id):
+    """Only the row named Ada needs the submitted answer."""
+    _mixed_search_calculation(authoring, app_id, guarded=True, condition="case_name = 'Ada'")
+
+
+def search_result_with_hidden_action(authoring, app_id):
+    """A local case named Ada can reach the missing answer even with automatic launch."""
+    search_result_with_mixed_values(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/search_config/search_button_display_condition", "1 = 0")
+
+
+def search_result_with_unreachable_answer(authoring, app_id):
+    """HQ retains the same path but the worker always sees the case name."""
+    _mixed_search_calculation(authoring, app_id, guarded=True, condition="1 = 0", otherwise="case_name")
+    ops.set_json(authoring, app_id, "/modules/0/search_config/search_button_display_condition", "1 = 0")
+
+
+def search_result_without_local_value(authoring, app_id):
+    """Android opens local cases before Search. The formula has no ordinary branch."""
+    _mixed_search_calculation(authoring, app_id, guarded=False, condition="case_name = 'Ada'")
+
+
+def search_result_with_fixed_guard(authoring, app_id):
+    """Every row reaches the missing answer even though the formula has two alternatives."""
+    _mixed_search_calculation(authoring, app_id, guarded=True, condition="1 = 1")
+
+
+def _mixed_search_calculation(authoring, app_id, *, guarded, condition, otherwise="2"):
+    village = "instance('search-input:results')/input/field[@name = 'village']"
+    result = f"if({condition}, string({village}), {otherwise})"
+    field = f"if(count(current()/../../results) > 0, {result}, case_name)" if guarded else result
+    ops.set_json(authoring, app_id, "/cloudcare_enabled", True)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/columns/1/field", field)
+    if not guarded:
+        ops.set_json(
+            authoring, app_id, "/modules/0/case_details/long/columns/-", _calculated_column("Village or number", field),
+        )
+
+
 def standalone_search_result_calculation_of_two_answers(authoring, app_id):
     """A long-only field combining a Search result's name with two submitted answers, and the name alone for an
     ordinary case, as ``proof/webapps/test_search.py`` saves it in HQ's Case List page and runs it in Web Apps

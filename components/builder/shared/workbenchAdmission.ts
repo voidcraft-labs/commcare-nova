@@ -1,4 +1,7 @@
-import { expressionEditVerdict } from "@/lib/doc/hooks/predicateVerdicts";
+import {
+	type CandidateEditVerdict,
+	expressionEditVerdict,
+} from "@/lib/doc/hooks/predicateVerdicts";
 import type { Expression, ExpressionContext } from "@/lib/domain/expression";
 import type { EditorPath } from "./path";
 import { replaceRuleNodeAtPath } from "./ruleNavigation";
@@ -10,19 +13,29 @@ export function workbenchExpressionAdmission(
 	path: EditorPath,
 	next: Expression,
 	expressionContext: ExpressionContext,
+	candidateEditVerdict?: CandidateEditVerdict,
 ) {
 	const candidate = replaceRuleNodeAtPath(value, path, {
 		family: "expression",
 		value: next,
 	});
-	return workbenchRuleAdmission(candidate, expressionContext);
+	return workbenchRuleAdmission(
+		candidate,
+		expressionContext,
+		candidateEditVerdict,
+	);
 }
 
 export function workbenchRuleAdmission(
 	candidate: Expression,
 	expressionContext: ExpressionContext,
+	candidateEditVerdict?: CandidateEditVerdict,
 ) {
-	const verdict = expressionEditVerdict(candidate, expressionContext);
+	const verdict = expressionEditVerdict(
+		candidate,
+		expressionContext,
+		candidateEditVerdict,
+	);
 	return verdict.ok
 		? { admitted: true as const }
 		: {

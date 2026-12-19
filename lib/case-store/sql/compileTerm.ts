@@ -173,6 +173,10 @@ export interface TermBindings {
 	selectedCaseRowId?: string;
 	/** Search-input values keyed by immutable authored identity. */
 	searchInputs?: ReadonlyMap<Uuid, TermBindingValue>;
+	/** Android can display a completed Search's records without loading
+	 * its prompt instance. Any reached prompt read then fails, including
+	 * a test for presence. */
+	searchInputsNotLoaded?: true;
 	/** Prompts with an answer node, for callers that also bind absent
 	 * prompts to empty text for scalar reads. Otherwise map membership
 	 * gives presence, including a bound blank or null. */
@@ -407,6 +411,17 @@ export interface TermCompileContext {
 	bindings: TermBindings;
 }
 
+const SEARCH_ANSWERS_NOT_LOADED = "nova_search_answers_not_loaded";
+
+export function isSearchAnswersNotLoadedError(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		"code" in error &&
+		error.code === "22P02" &&
+		error.message.endsWith(`"${SEARCH_ANSWERS_NOT_LOADED}"`)
+	);
+}
+
 /** A predicate on a related case evaluates again for each enclosing row,
  * even when two listed cases reach the same related case. */
 export function nestedCaseAnchor(ctx: TermCompileContext, anchorAlias: string) {
@@ -623,6 +638,16 @@ export function compileTerm(
 				return eb.cast(eb.val(term.value), "text");
 			return compileLiteral(term);
 		case "input":
+			if (ctx.bindings.searchInputsNotLoaded) {
+				// A row-dependent expression keeps PostgreSQL from evaluating
+				// the cast while planning a branch the worker never reaches.
+				// No part of the row enters the error text.
+				const fixture = ctx.lookupRowScope?.rowAlias ?? ctx.locationRowAlias;
+				const id = sql.ref(
+					fixture ? `${fixture}.id` : `${ctx.anchorAlias}.case_id`,
+				);
+				return sql<string>`(${SEARCH_ANSWERS_NOT_LOADED}::text || left(coalesce(${id}::text, ''), 0))::integer::text`;
+			}
 			return compileBoundRef(
 				term.searchInputUuid,
 				ctx.bindings.searchInputs,
@@ -2208,6 +2233,7 @@ export function boundComparandValue(
 	};
 	switch (term.kind) {
 		case "input":
+			if (ctx.bindings.searchInputsNotLoaded) return undefined;
 			return bound(term.searchInputUuid, ctx.bindings.searchInputs);
 		case "session-user":
 			if (term.source === "worker-record") return undefined;

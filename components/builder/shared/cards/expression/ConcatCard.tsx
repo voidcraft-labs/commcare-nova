@@ -27,10 +27,17 @@ import {
 	literal,
 	term,
 } from "@/lib/domain/expression";
+import {
+	type ExpressionChangeAdmission,
+	usePredicateEditContext,
+} from "../../editorContext";
 import type { ExpressionEditContext } from "../../expressionEditorSchemas";
 import { expressionCardSchemas } from "../../expressionEditorSchemas";
 import { appendSlotIndex, type EditorPath } from "../../path";
+import { InlineError } from "../../primitives/CardShell";
 import { ExpressionPicker } from "../../primitives/ExpressionPicker";
+import type { StableListOperation } from "../../stableListIdentity";
+import { useExpressionEdit } from "../../useExpressionEdit";
 import {
 	ReorderableRow,
 	type ReorderKeyboardKey,
@@ -56,13 +63,24 @@ const PART_CONSTRAINT = concatPartConstraint();
 interface ConcatCardProps {
 	readonly value: ExpressionOfKind<"concat">;
 	readonly onChange: (next: Expression) => void;
+	readonly admitReplacement?: (next: Expression) => ExpressionChangeAdmission;
 	readonly path: EditorPath;
 }
 
-export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
+export function ConcatCard({
+	value,
+	onChange,
+	admitReplacement,
+	path,
+}: ConcatCardProps) {
 	const containerKey = useId();
 	const [moveAnnouncement, setMoveAnnouncement] = useState("");
 	const rowIdentity = useStableListIdentity(value.parts);
+	const ctx = usePredicateEditContext();
+	const edit = useExpressionEdit(
+		value,
+		admitReplacement ?? ((next) => ctx.admitExpressionChange?.(path, next)),
+	);
 
 	// Build the next concat from a transformed parts array. Every
 	// code path here guarantees `parts.length >= 1` (the "Add" button
@@ -72,9 +90,20 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 	// signature ties the call together. `concat`'s declared return
 	// type is the precise `ExpressionOfKind<"concat">`
 	// arm: no narrowing cast needed.
-	const apply = (parts: readonly Expression[]): ExpressionOfKind<"concat"> => {
+	const apply = (
+		parts: readonly Expression[],
+		operation: StableListOperation,
+	) => {
 		const [first, ...rest] = parts;
-		return concat(first, ...rest);
+		const next = concat(first, ...rest);
+		// A change to the order of fixed text can select another switch case.
+		if (operation.kind !== "replace" && !edit.allows(next)) {
+			setMoveAnnouncement("");
+			return false;
+		}
+		rowIdentity.stage(parts, operation);
+		onChange(next);
+		return true;
 	};
 
 	const { pendingDrop } = useReorderableList({
@@ -83,12 +112,11 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 		items: value.parts,
 		itemKeys: rowIdentity.keys,
 		onReorder: (next, move) => {
-			rowIdentity.stage(next, {
+			apply(next, {
 				kind: "move",
 				fromIndex: move.fromIndex,
 				toIndex: move.toIndex,
 			});
-			onChange(apply(next));
 		},
 	});
 
@@ -96,32 +124,29 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 		const updated = value.parts.map((part, partIndex) =>
 			partIndex === index ? next : part,
 		);
-		rowIdentity.stage(updated, { kind: "replace" });
-		onChange(apply(updated));
+		apply(updated, { kind: "replace" });
 	};
 
 	const removePart = (index: number) => {
 		// Schema requires non-empty; refuse the last row's removal.
 		if (value.parts.length === 1) return;
 		const filtered = value.parts.filter((_, i) => i !== index);
-		rowIdentity.stage(filtered, {
+		apply(filtered, {
 			kind: "splice",
 			index,
 			deleteCount: 1,
 			insertCount: 0,
 		});
-		onChange(apply(filtered));
 	};
 
 	const append = () => {
 		const next = [...value.parts, term(literal(""))];
-		rowIdentity.stage(next, {
+		apply(next, {
 			kind: "splice",
 			index: value.parts.length,
 			deleteCount: 0,
 			insertCount: 1,
 		});
-		onChange(apply(next));
 	};
 
 	const movePart = (index: number, key: ReorderKeyboardKey) => {
@@ -133,12 +158,12 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 			);
 			return;
 		}
-		rowIdentity.stage(result.items, {
+		const moved = apply(result.items, {
 			kind: "move",
 			fromIndex: result.move.fromIndex,
 			toIndex: result.move.toIndex,
 		});
-		onChange(apply(result.items));
+		if (!moved) return;
 		setMoveAnnouncement(
 			`Value ${index + 1} moved ${towardStart ? "earlier" : "later"}`,
 		);
@@ -205,6 +230,7 @@ export function ConcatCard({ value, onChange, path }: ConcatCardProps) {
 					)}
 				</ReorderableRow>
 			))}
+			<InlineError errors={edit.errors} />
 			<Button
 				type="button"
 				variant="ghost"

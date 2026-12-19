@@ -111,6 +111,7 @@ import {
 import {
 	expressionRowScope,
 	hasCaseCopyOutput,
+	hasMixedColumnOutput,
 	heldTypeOf,
 	scalarDataType,
 	typeOf,
@@ -210,7 +211,11 @@ import {
 	javaWallInstant,
 } from "./javaZone";
 import { caseLeafJsonText, compileStoredDate } from "./restoredCaseText";
-import { LIST_REPLAY_LIMIT, SLEEP_NEGATIVE } from "./sleepWait";
+import {
+	LIST_REPLAY_LIMIT,
+	MAX_LIST_REPLAYS,
+	SLEEP_NEGATIVE,
+} from "./sleepWait";
 import { UUID_TOO_LONG } from "./uuidLength";
 import { resolveViewerTimeZone, sqlViewerTimeZone } from "./viewerTimeZone";
 
@@ -1863,7 +1868,8 @@ type CaseNodeReading =
 	| "fractional"
 	| "unpacked-fractional"
 	| "comparison"
-	| "coerced";
+	| "coerced"
+	| "column";
 
 /** A bare comparison sees a literal's quoted spelling, the device's case
  * or fixture text, and a Date's viewer-local day. A Search result carries
@@ -1983,14 +1989,18 @@ function compileCaseNodeTestValue(
 			inner,
 			unpack && reading === "fractional" ? "unpacked-fractional" : reading,
 		);
-	const comparison = reading === "comparison" || reading === "coerced";
+	const lexical = reading === "comparison" || reading === "column";
+	const comparison = lexical || reading === "coerced";
 	const truth = (value: DomainExpression, inner = ctx) =>
 		compileScalarTest(value, inner, comparison ? "comparison" : undefined);
 	if (comparison && expr.kind === "datetime-coerce")
 		return compileCaseNodeTestValue(expr.value, ctx, "coerced");
 	// The same predicate can stand in a plain WHERE or in a positional
 	// bracket. Let compileComparison apply its held reading in both.
-	if ("heldCoreComparison" in expr && expr.heldCoreComparison)
+	if (
+		(reading === "column" && isConditionArm(expr)) ||
+		("heldCoreComparison" in expr && expr.heldCoreComparison)
+	)
 		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 	if (expr.kind === "eq" || expr.kind === "neq") {
 		// A bracket still compares moments when that is what the printer
@@ -2042,7 +2052,9 @@ function compileCaseNodeTestValue(
 	if (expr.kind === "switch")
 		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
 	if (expr.kind === "coalesce")
-		return compileCoalesce(expr.values, ctx, branch, true);
+		return reading === "column"
+			? compileColumnCoalesce(expr.values, ctx)
+			: compileCoalesce(expr.values, ctx, branch, true);
 	if (expr.kind === "call" && expr.fn === "index-of")
 		return compileCaseIndexOf(expr.args, ctx);
 	// The printer distributes an explicit conversion over if, switch and
@@ -2066,8 +2078,10 @@ function compileCaseNodeTestValue(
 	if (generated) return unpackGeneratedScalar(generated);
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
+	if (reading === "column" && needsScalarProjection(expr, ctx, "device-text"))
+		return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
 	if (
-		reading === "comparison" ||
+		lexical ||
 		(reading === undefined &&
 			ctx.reading !== "search" &&
 			calculatedDay(expr, ctx))
@@ -2744,11 +2758,15 @@ function compileCaseIndexOf(
 		compileCaseSequence(source, ctx, true) ??
 		sql`public.nova_device_selection(${compileCaseTextArgument("index-of", source, ctx)})`;
 	const key = compileCaseUtf16Value(item, ctx);
-	return sql`coalesce((
+	const find = (needle: Expression<unknown>) => sql`coalesce((
 		select jsonb_build_array((position - 1)::float8)
 		from unnest(${sequence}) with ordinality as tokens(token, position)
-		where token = ${key} order by position limit 1
+		where token = ${needle} order by position limit 1
 	), to_jsonb(''::text))`;
+	// XPathIndexOfFunc evaluates the item even for an empty sequence.
+	return ctx.bindings.searchInputsNotLoaded
+		? bindOnce("index_item", key, find)
+		: find(key);
 }
 
 function compileCaseBooleanCall(
@@ -2871,8 +2889,15 @@ function compileCaseJoin(
 	const values =
 		sequence ??
 		sql`ARRAY[${sql.join(members.map((value) => compileCaseUtf16Value(value, ctx)))}]::bytea[]`;
-	return sql`(select coalesce(string_agg(token, ${compileCaseUtf16Value(separator, ctx)} order by position), ''::bytea)
+	const delimiter = compileCaseUtf16Value(separator, ctx);
+	const join = (
+		between: Expression<unknown>,
+	) => sql`(select coalesce(string_agg(token, ${between} order by position), ''::bytea)
 		from unnest(${values}) with ordinality as tokens(token, position))`;
+	// XPathJoinFunc evaluates its separator before inspecting the members.
+	return ctx.bindings.searchInputsNotLoaded
+		? bindOnce("join_separator", delimiter, join)
+		: join(delimiter);
 }
 
 /** Keep the units produced by a rewrite until the whole expression is
@@ -3082,12 +3107,31 @@ export function compileReadingText(
 	]);
 }
 
-/** A calculated column displays the result's actual restored case text.
- * Other results keep the projection the column renderer already consumes. */
+/** A detail template asks for the text of its selected value. Carry each
+ * alternative in its own native class until after selection (in particular,
+ * coalesce skips a numeric NaN but keeps the word "NaN"). The same text
+ * supplies the column's sort key before the list is paged. */
+export function compileMixedRecordColumnValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (
+		ctx.reading !== "search" &&
+		selectedValues(expr).length > 0 &&
+		hasMixedColumnOutput(expr, recordQueryContextFor(ctx))
+	)
+		return caseScalarTextValue(compileCaseNodeTestValue(expr, ctx, "column"));
+}
+
 export function compileRecordColumnValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	projection: "display" | "text" | "fixture" = "display",
 ): AliasableExpression<unknown> {
+	const mixed = compileMixedRecordColumnValue(expr, ctx);
+	if (mixed) return mixed;
+	if (projection === "text") return compileDeviceTextExpression(expr, ctx);
+	if (projection === "fixture") return compileExpression(expr, ctx);
 	const day = deviceCalculatedDayText(expr, ctx);
 	if (day !== undefined) return day;
 	if (
@@ -3185,7 +3229,9 @@ function compileTextOperand(
  * order. Every value reads as `compileReadingText` gives it, except:
  *
  * - A quoted literal keeps its spelling even with a storage type.
- *
+ * - A custom Search result date or time: the XML node holds the original
+ *   text, even for a retained value that no longer parses as a date. A
+ *   timestamp, and the case's own metadata, still use HQ's formatting.
  * - A multi select: Nova stores its tokens as a JSON array, and a device
  *   reads them joined by one space, so the order compares that text, blank
  *   when no token is selected. A stored value that is not an array reads as
@@ -3246,8 +3292,16 @@ export function compileDeviceTextExpression(
 		)
 			return compileChosenCaseProperty(chosen, ctx, "stored-text");
 	}
-	const compiled = compileReadingText(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	if (
+		ctx.reading === "results" &&
+		(data === "date" || data === "time") &&
+		expr.kind === "term" &&
+		expr.term.kind === "prop" &&
+		!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(expr.term.property)
+	)
+		return compileStoredText(expr.term, ctx);
+	const compiled = compileReadingText(expr, ctx);
 	if (
 		data === "datetime" &&
 		expr.kind === "term" &&
@@ -4698,6 +4752,9 @@ export interface RowEffects {
 	readonly clock?: boolean;
 	readonly mayFailClock?: boolean;
 	readonly converts?: boolean;
+	/** An argument can reach a Search answer, even inside a row-dependent
+	 * condition or value. The binding decides whether the answer is loaded. */
+	readonly readsSearchInput: boolean;
 	readonly waits: boolean;
 	readonly draws: RowEffect;
 	/** A wait which is not known to be nonnegative. */
@@ -4721,13 +4778,15 @@ function eitherEffect(left: RowEffect, right: RowEffect): RowEffect {
 function selectedEffects(
 	select: (ctx: ExpressionCompileContext) => Expression<unknown>,
 	arms: readonly RowEffects[],
-	mayFail: boolean,
+	selector: RowEffects,
 ): RowEffects {
 	const choose = (key: "draws" | "redrawWait"): RowEffect => {
 		const first = arms[0][key];
 		if (arms.every((arm) => arm[key] === first)) return first;
 		return {
-			mayFail: mayFail || arms.some((arm) => selectorMayFail(arm[key])),
+			mayFail:
+				!!selector.mayFailClock ||
+				arms.some((arm) => selectorMayFail(arm[key])),
 			compile(ctx, read) {
 				const clauses = arms
 					.slice(0, -1)
@@ -4740,6 +4799,8 @@ function selectedEffects(
 		};
 	};
 	return {
+		readsSearchInput:
+			selector.readsSearchInput || arms.some((arm) => arm.readsSearchInput),
 		waits: arms.some((arm) => arm.waits),
 		mayFailWait: arms.some((arm) => arm.mayFailWait),
 		draws: choose("draws"),
@@ -4748,6 +4809,7 @@ function selectedEffects(
 }
 
 const NO_EFFECTS: RowEffects = {
+	readsSearchInput: false,
 	waits: false,
 	mayFailWait: false,
 	draws: false,
@@ -4782,17 +4844,25 @@ function conditionalEffects(
 	// A stable selector can settle the active arm on this case, including
 	// a calendar comparison. The parent must keep that decision behind
 	// any preceding argument that can fail.
-	if (!condition.draws && !condition.waits && yes === no) return yes;
+	if (
+		!condition.draws &&
+		!condition.waits &&
+		!condition.readsSearchInput &&
+		yes === no
+	)
+		return yes;
 	if (!condition.draws && !condition.waits)
 		return selectedEffects(
 			(ctx) =>
 				sql`case when (${ifTest(test, ctx, scalarTest ? compileCondTest : undefined)}) then 0 else 1 end`,
 			[yes, no],
-			!!condition.mayFailClock,
+			condition,
 		);
 	// A changing selector can reach either arm. Do not run an arm's
 	// own conditions speculatively, ahead of this selector.
 	return {
+		readsSearchInput:
+			condition.readsSearchInput || yes.readsSearchInput || no.readsSearchInput,
 		waits: condition.waits || yes.waits || no.waits,
 		mayFailWait: condition.mayFailWait || yes.mayFailWait || no.mayFailWait,
 		draws: Boolean(yes.draws || no.draws) || condition.draws,
@@ -4840,7 +4910,7 @@ function branchEffects(
 					...node.cases.map((arm) => rowEffects(arm.then, cache)),
 					rowEffects(node.fallback, cache),
 				],
-				!!selector.mayFailClock,
+				selector,
 			);
 	}
 }
@@ -4928,6 +4998,7 @@ export function rowEffects(
 	}
 	const pause = node.kind === "call" && CASE_ROW_PAUSE_FUNCTIONS.has(node.fn);
 	const duration = pause ? node.args[0] : undefined;
+	let readsSearchInput = node.kind === "input";
 	let waits = pause;
 	let draws: RowEffect =
 		node.kind === "call" && CASE_ROW_DRAW_FUNCTIONS.has(node.fn);
@@ -4983,6 +5054,7 @@ export function rowEffects(
 			redrawWait = eitherEffect(redrawWait, draw);
 		if (nested.mayFailWait) redrawWait = eitherEffect(redrawWait, drawnGuard);
 		if (guard) drawnGuard = eitherEffect(drawnGuard, draw);
+		readsSearchInput ||= nested.readsSearchInput;
 		waits ||= nested.waits;
 		clock ||= !!nested.clock;
 		mayFailClock ||= !!nested.mayFailClock;
@@ -4990,6 +5062,7 @@ export function rowEffects(
 		mayFailWait ||= nested.mayFailWait;
 	}
 	const effects = {
+		readsSearchInput,
 		waits,
 		draws,
 		mayFailWait,
@@ -5003,9 +5076,29 @@ export function rowEffects(
 	return effects;
 }
 
-// Six doublings allow a single occurrence to run 64 times per row.
-// Stable waits and arguments visited only by the eager pass cost no level.
-const MAX_LIST_REPLAYS = 6;
+function blankCaseScalar(value: AliasableExpression<unknown>) {
+	return sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
+		${value}->>'unroundedDay' is not null or
+		(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`;
+}
+
+/** XpathCoalesceFunc sets evaluateArgsFirst, so even a later argument can
+ * fail the column. Build the array before choosing from it. Draws and waits
+ * are unavailable in this slot, so the second evaluation in evalBody can
+ * reuse each value. The last argument is returned even when it is blank. */
+function compileColumnCoalesce(
+	values: readonly DomainExpression[],
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const candidates = values.map(
+		(value) => sql`(${compileCaseNodeTestValue(value, ctx, "column")})`,
+	);
+	const value = sql.ref("candidate.value");
+	return sql`(select ${value}
+		from unnest(array[${sql.join(candidates)}]::jsonb[]) with ordinality as candidate(value, position)
+		where candidate.position = ${values.length} or not ${blankCaseScalar(value)}
+		order by candidate.position limit 1)`;
+}
 
 function refuseReplay(
 	ctx: ExpressionCompileContext,
@@ -5320,11 +5413,16 @@ function compileCoalescePass(
 		// branch on the second pass, which runs only if this value is needed.
 		const effects = rowEffects(v, cache);
 		const { waits, redrawWait } = effects;
+		// Core can fail on an unloaded prompt in the eager pass. A
+		// supplied prompt carries no such risk, even in a sort selector.
+		const eagerRead =
+			waits || (ctx.bindings.searchInputsNotLoaded && effects.readsSearchInput);
 		// Bind a clock's stable prefix once. A present value there means
 		// the remaining arguments run only on the eager visit, even when
 		// the prefix differs between cases. Pass their full budget along.
 		const replayTail = visit === "prefix" && !!effects.draws;
-		let scope = visit === "prefix" || (waits && !visit) ? ctx : valueContext;
+		let scope =
+			visit === "prefix" || (eagerRead && !visit) ? ctx : valueContext;
 		if (replay && settled)
 			scope = {
 				...scope,
@@ -5396,7 +5494,7 @@ function compileCoalescePass(
 		// fallback must run even when the first argument wins. Keep untyped
 		// literal parameters inside COALESCE for type inference.
 		const mustProject =
-			waits ||
+			eagerRead ||
 			replayTail ||
 			(visit && !(v.kind === "term" && v.term.kind === "literal"));
 		if (index === values.length - 1 && !mustProject && !ctx.deferredWait) {
@@ -5426,9 +5524,7 @@ function compileCoalescePass(
 			break;
 		}
 		const blank = heldValue
-			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
-				${value}->>'unroundedDay' is not null or
-				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
+			? blankCaseScalar(value)
 			: branch === compileCaseCopyWrite || branch === compileSubmittedBranch
 				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf', ${value}->>'submitted', '') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
 				: branch === compileCaseUtf16

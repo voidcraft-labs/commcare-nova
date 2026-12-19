@@ -126,6 +126,7 @@ from proof.checks.manifest_value_classes import (
     later_owner_on_create,
     guarded_save_to_case_type_choice,
     standalone_result_detail_fixed_text,
+    case_row_alternatives,
     search_result_calculation,
     standalone_result_detail_text,
     standalone_result_detail_without_prompt,
@@ -152,6 +153,11 @@ CALCULATED_CREATE_TYPE = "questions/savetocase-calculated-create-type"
 CHOSEN_CREATE_TYPE_WITH_LABEL = "questions/a-case-type-choice-with-its-original-editor-guard-label"
 UNICODE_PRIMARY_ROOT = "questions/answer-root-with-a-non-ascii-name"
 SEARCH_RESULT_CALCULATION = "menus-and-case-lists/standalone-search-result-calculation"
+CASE_ROW_ALTERNATIVES = {
+    "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
+    "menus-and-case-lists/usexpathexpression-field-xpath-lifting-into-valueexpression",
+    "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+}
 SEARCH_DETAIL_PROJECTIONS = {
     SEARCH_RESULT_CALCULATION: search_result_calculation,
     "menus-and-case-lists/standalone-search-result-list-text": standalone_result_list_text,
@@ -1547,6 +1553,16 @@ def added_uses(base_source: dict, variant_source: dict, *, entries=(), variant_e
                 and default_filter_index_fallback(use, held)
             )
         decided.extend(search_detail_uses(found, held, entries))
+        if entries_for_case_rows := CASE_ROW_ALTERNATIVES.intersection(entries):
+            classes = {_entries_by_id(held)[key].value_class: _entries_by_id(held)[key]
+                       for key in entries_for_case_rows}
+            for use in found.uses:
+                if use.key not in {"schema:Detail.filter", "schema:DetailColumn.field"}:
+                    continue
+                entry = classes.get(case_row_alternatives(use))
+                if entry is not None:
+                    standing = manifest_usage.HELD_NEW if entry.disposition == "HELD-NEW" else manifest_usage.HELD
+                    decided.append(Decided(use, standing, (entry,)))
 
         if ADDRESS_CLEARS_TEXT in entries:
             entry = _entries_by_id(held)[ADDRESS_CLEARS_TEXT]
@@ -1738,7 +1754,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         return record.standing == "fix-in-hq", refused
     if standing == manifest_usage.HELD_NEW:
         return record.standing == "not-yet", record.entry in resting
-    exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | {
+    exact = PARENT_PROMPT_SHAPES.keys() | SEARCH_DETAIL_PROJECTIONS.keys() | CASE_ROW_ALTERNATIVES | {
         BASIC_WORKER_WRITE,
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
         NESTED_WORKER_UPDATE, REQUIRED_DATE_RETYPE, RETYPE_DATE_TEXT, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,

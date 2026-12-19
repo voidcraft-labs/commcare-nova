@@ -6,7 +6,7 @@
  * column back on the list, hidden. The rules are accepted when the plan of
  * the read columns writes the stored elements (`caseList/index.ts`).
  */
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, Column, Uuid } from "@/lib/domain";
 import {
 	type CaseListSortKey,
 	caseListOrderPlan,
@@ -36,7 +36,12 @@ import {
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { LookupWireNaming } from "../../lookup/naming";
 import {
+	caseTextKeyVariants,
+	caseTextWireKey,
+} from "../../suite/case-list/calculationText";
+import {
 	caseListOrderOptions,
+	hqExpressionField,
 	isDatePropertySort,
 	moduleCaseListOrderPlan,
 } from "../../suite/case-list/orderPlanOptions";
@@ -58,6 +63,7 @@ import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
 import type { ReadProjectionInputs } from "../projectionInputs";
 import { recordSyntaxKey, sameXPathText } from "../syntaxCompare";
+import { bindCalculationText } from "./calculationText";
 import { joinedColumnTexts } from "./columnJoin";
 import {
 	appCodes,
@@ -76,6 +82,7 @@ import {
 } from "./columns";
 import {
 	type CaseListReading,
+	caseListReadings,
 	displayNames,
 	type JoinedColumn,
 	type JoinedDetails,
@@ -1397,6 +1404,83 @@ export function dateSortDeclarations(
 	return out;
 }
 
+/** Use the same implicit rule while judging the formula and settling its
+ * column. A saved position identifies the first field with its text in HQ,
+ * even when a later column authored that order. */
+export function readImplicitRule(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	inputs: ReadProjectionInputs,
+) {
+	const reading = caseListReadings(ctx).get(moduleUuid);
+	if (!reading || reading.sort.defaulted || reading.sort.kept.length !== 1)
+		return;
+	const element = reading.sort.sources[reading.sort.kept[0]];
+	const type = element?.peek("type");
+	if (
+		type === "int" ||
+		type === "double" ||
+		type === "date" ||
+		type === "distance"
+	)
+		return;
+	return implicitRuleColumn(doc, moduleUuid, inputs.assets !== undefined, {
+		lookupNaming: inputs.lookupNaming,
+		savedAnswerMatches(column, field) {
+			const joined = reading.joined.columns[reading.uuids.indexOf(column.uuid)];
+			const sources = joined?.resultSources;
+			if (
+				!sources ||
+				sources.ordinary !== undefined ||
+				column.kind !== "calculated" ||
+				!column.searchResultCalculation?.searchOnly
+			)
+				return false;
+			const key = element?.peek("field");
+			const match = typeof key === "string" && CALCULATED_FIELD.exec(key);
+			if (!match) return false;
+			const stored = objectMembers(reading.short.peek("columns"));
+			const text = stored?.[Number(match[1])]?.field;
+			if (
+				typeof text !== "string" ||
+				stored?.findIndex((item) => item.field === text) !== joined.short
+			)
+				return false;
+			// The registrations bind HQ's translated variables to piece
+			// identities. Use the same identities for the generated keys.
+			let printed = field;
+			if (column.texts?.length) {
+				const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
+				if (!mod) return false;
+				const wire = hqExpressionField(
+					column,
+					mod,
+					doc,
+					"results",
+					inputs.lookupNaming,
+				);
+				const variants = caseTextKeyVariants(wire, column.texts);
+				const keys = column.texts.map(({ uuid }) =>
+					caseTextWireKey(uuid, variants.get(uuid)),
+				);
+				printed = bindCalculationText(field, keys, column.texts);
+			}
+			const matches = (index: number) => {
+				const { text, alsoText } = ctx.pending.list()[index];
+				return (
+					sameXPathText(text, printed) &&
+					(alsoText === undefined || sameXPathText(alsoText, printed))
+				);
+			};
+			return (
+				matches(sources.result) &&
+				(sources.detail === undefined || matches(sources.detail))
+			);
+		},
+	});
+}
+
 /**
  * The column whose rule is the one a list with no rule takes, where `mod`'s list holds one rule
  * and it is that one: an unsorted list whose first field is hidden from Results orders by its
@@ -1411,7 +1495,17 @@ export function implicitRuleColumn(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	mediaOn: boolean,
-): { readonly column: Uuid; readonly dated: boolean } | undefined {
+	reading?: {
+		readonly lookupNaming?: LookupWireNaming;
+		readonly savedAnswerMatches: (column: Column, field: string) => boolean;
+	},
+):
+	| {
+			readonly column: Uuid;
+			readonly dated: boolean;
+			readonly exactResult?: true;
+	  }
+	| undefined {
 	const mod = menuWithInheritedCaseSettings(doc, moduleUuid);
 	const config = doc.modules[moduleUuid]?.caseListConfig;
 	if (mod === undefined || config === undefined) return undefined;
@@ -1434,33 +1528,45 @@ export function implicitRuleColumn(
 			return caseListOrderPlan(
 				list,
 				properties,
-				caseListOrderOptions(mod, doc, mediaOn),
+				caseListOrderOptions(mod, doc, mediaOn, reading?.lookupNaming),
 			);
 		} catch (error) {
 			rethrowWorkStop(error);
 			return undefined;
 		}
 	};
-	const authored = planOf(config);
-	const unsorted = planOf({
-		...config,
-		columns: config.columns.map((column) => {
-			if (column.uuid !== only.uuid) return column;
-			const { sort: _sort, ...rest } = column;
-			return rest as typeof column;
-		}),
-	});
-	const ruled = authored?.fields.find((field) => field.rule !== undefined);
+	// Compare the actual fields each choice will print. An inline answer
+	// can move between ordinary and Results-only when its sort goes away.
+	const withColumn = (value: typeof only) =>
+		planOf({
+			...config,
+			columns: config.columns.map((column) =>
+				column.uuid === only.uuid ? value : column,
+			),
+		});
+	const sortedAnswer = canonicalSearchAnswerColumn(mod, only);
+	const { sort: _sort, ...rest } = only;
+	const unsorted = withColumn(canonicalSearchAnswerColumn(mod, rest) ?? rest);
 	const implicit = unsorted?.fields.find(
 		(field) => field.rule?.implicit === true && field.rule.written,
 	);
+	if (implicit?.column.uuid !== only.uuid) return;
+	// The ordinary slot may acquire a guard that makes it collide with
+	// an earlier column. That is irrelevant if Results already reproduces
+	// both the saved field and the actual landing of its sort.
+	if (
+		sortedAnswer &&
+		reading?.savedAnswerMatches(implicit.column, implicit.joinText)
+	)
+		return { column: only.uuid, dated: false, exactResult: true };
+	const authored = sortedAnswer ? withColumn(sortedAnswer) : planOf(config);
+	const ruled = authored?.fields.find((field) => field.rule !== undefined);
 	if (
 		authored === undefined ||
-		unsorted === undefined ||
 		authored.carriers.length > 0 ||
 		ruled?.column.uuid !== only.uuid ||
 		ruled.comparator !== "text" ||
-		implicit?.column.uuid !== only.uuid
+		ruled.joinText !== implicit.joinText
 	)
 		return undefined;
 	const dated = isDatePropertySort(ruled.key, mod, effectiveCaseTypes(doc));

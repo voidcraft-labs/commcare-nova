@@ -119,6 +119,20 @@ describe("updateCaseListColumn", () => {
 		expect(
 			stampColumnUuid(changed, TARGET_UUID, undefined, current),
 		).not.toHaveProperty("inlineResultProperty");
+		const result = columnUpdateInputSchema.parse({
+			...body,
+			searchResultCalculation: {
+				expression: term(literal("Returned village")),
+			},
+		});
+		const replaced = stampColumnUuid(result, TARGET_UUID, undefined, current);
+		expect(replaced).toMatchObject({
+			expression: body.expression,
+			searchResultCalculation: {
+				expression: term(literal("Returned village")),
+			},
+		});
+		expect(replaced).not.toHaveProperty("inlineResultProperty");
 	});
 
 	it("keeps each mapping row's identity, and so its translations, when the update omits it", async () => {

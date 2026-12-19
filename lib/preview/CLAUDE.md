@@ -2154,6 +2154,11 @@ repeating a nested fallback or date and time calculation. Show it only
 when the list needs that calculation. If a negative wait failed first,
 keep that reason even when a quick filter reaches the column later.
 The builder can still import, edit, export and publish the formula.
+In Android Results, Core's `XPathNowFunc` and `XPathTodayFunc` read the
+clock again on every visit. Preview and App Tests count actual readings
+inside a reached fallback, separately for each occurrence and predicate
+candidate in a cell. A 65th visit stops the list even if it uses optimized
+loading. Other cells and rows start with their own allowance.
 
 Web Apps keeps the filter on a sort pick (`CloudcareUrl.setSort`).
 The next read takes `filterBeforeSort` without the text. When the entire
@@ -2177,8 +2182,87 @@ draws its wording; an image map holds the `jr://file/commcare/<hash><ext>` path
 of the first entry its value holds, read from the image's media row
 (`components/preview/shared/useImageReference.ts`, over the session's asset
 registry; a row not yet read holds no text); a calculated column holds XPath's
-string of its value (`true`, `false`, a date's ISO day) though the cell reads
-Yes, No or a formatted date; a multi select's raw value is its tokens joined by
+string of its value (`true`, `false`, a date's ISO day) though a typed cell reads
+Yes, No or a formatted date. A calculated column with different scalar result
+types displays that same string in every cell and orders by it, subject to
+the column's chosen comparator. Results and Details resolve the expression
+and slot that supplied each cell (`columnDisplay.ts::calculatedColumnContext`).
+Core takes the positive branch of a saved roster test even for a local
+case. A fixed label or calculation over the case alone therefore uses
+the Results value on both routes. Keep the case's own storage and type
+context. A local row never supplies a missing query or its answers.
+In an app that also runs on Android, Web Apps still evaluates Results
+columns in the case query and keeps the chosen row's calculated values
+for Details. A calculation over returned records can have an empty map of
+submitted answers. Android evaluates against the returned records without
+the submitted answer instance. A Results-only calculation uses the current
+response even when no later screen needs a receipt.
+Keep the device case database separate from that response. An Android
+calculation that reads cases on the device sees the worker's restore
+and pending changes in Results and Details. Neither changes the server
+query, its match count or the cases in the response. A calculation
+over the response alone needs no device case snapshot.
+When a Search calculation supplies the value, the case query skips the
+ordinary formula. An error in that unused formula cannot block the row.
+When a Results field supplies the implicit order or the worker's chosen
+order, its calculation runs before paging. Web Apps uses the submitted
+answers for both the order and the cell, including the distinction between
+an absent answer and an explicitly blank one.
+
+On Android, Preview and App Test load every Search calculation in the
+ordinary list on every eligible case before paging (`EntityLoaderHelper`
+and Core's `NodeEntityFactory.getEntity`). Reaching an unloaded answer
+stops the list even in a field outside the order on a later page.
+Supporting cases remain available to calculations without becoming list
+rows. An automatic selection with no list reads no screen fields.
+For a named tile, use the final short detail to identify both the
+displayed columns and the fields supplying a sort. An unplaced formula
+with neither role cannot stop the list or require a tile receipt.
+A visible Results column with caching or deferred loading selects
+`AsyncEntity` for the whole list (`Detail.shouldOptimize`). Then
+`AsyncEntity.evaluateField` and `evaluateSortData` put Core's
+`XPathException` text in that cell and its sort key. An unloaded
+answer and a nonnegative index beyond the last selection take that
+path. A negative index throws an array access error outside the catch.
+Keep an ordinary calculation failure separate from a missing Search
+answer. A fuzzy filter that reaches a failed sort reports the calculation
+and offers to clear the filter. A Java array in a selection diagnostic
+keeps its class name. The JVM's per-object identity hash is unavailable.
+Preview and App Tests refuse a decoded null character before it can enter
+a sort key or a stored observation.
+Keep Preview limits and unexpected errors outside it too. A failed sort does
+not set the word array that Android's fuzzy filter iterates. A term
+that needs those words stops filtering, even if a later field matches it.
+Keep the failing column identities with the page, since a successful
+formula can show identical text. Details still use the
+ordinary reader. Only the case store orders the rows. It returns the sort
+fields with the page. Preview then checks the remaining ordinary fields
+once on the same eligible cases and keeps only the page's cells. Even a
+formula that transforms a whole roster differently for each case drops
+each off-page value as it goes. An optimized field's translated error
+text can name a table used only in the ordinary formula. The list's lookup
+catalog supplies those names without evaluating that formula.
+
+Android Results bind the worker's current location and detail language
+when a list or Details opens. Keep the original template for errors.
+Preview reuses a deterministic calculation over the same roster once a
+row reaches it. Both values and caught failures live only for that Search
+response. Each cell supplies its own template when formatting the error.
+A filtered case step can read the whole roster, while an unfiltered
+step can bind to the current case. Share a fixed projection such as the
+first case’s name even when no function surrounds it. An invariant call
+keeps its own result and can release its input nodesets. Paths and calls
+that depend on the current case, its
+position, a missing answer or the clock still run in the row's own context.
+During sorting, the evaluator keeps shared text at the boundaries of the
+arguments that produced it. A join of primary cases may overlap a join that
+includes supporting cases. Both travel intact as references in each cell.
+A single scalar passed through `concat` or `join` keeps these boundaries.
+Both functions expand a single nodeset, and `join` also expands a sequence.
+A `translate` with fixed substitution strings can translate each shared
+piece once. Preserve UTF-16 units until the complete cell is formed.
+A transformation that needs its neighbors must see the complete text.
+A multi select's raw value is its tokens joined by
 one space. An independent order calculation has a blank template, so on
 an ordinary list only fuzzy search can match its sort value.
 
@@ -2191,6 +2275,9 @@ neither flag to the detail. This includes a raw named tile slot and an
 Android-only custom tile cell, both stored in the invisible format. A named
 tile rebuilds its slots without those field flags and can retain the detail
 flags. The filter reads the surviving sorts in physical slot order.
+Preview and App Tests pass that same loading decision to Android Search
+columns. A cache flag lost when building a named slot cannot turn a
+failure on a later page into an error in one cell.
 
 `AsyncEntity.getNormalizedField` calls `getSortField` for **every** field.
 That makes an independent calculation's returned value available to a
@@ -2309,9 +2396,18 @@ submitted case changes, when the selected case came from Search.
 
 A signed app test can open a tab by identity, read its projected record rows and
 change pages. The selecting menu and case identify the data even when a different
-menu supplies the display. Older Search receipts remain readable for ordinary
-Details. The worker can run Search again to open a record tab from a receipt
-created before the response was retained.
+menu supplies the display. The signed Details frame keeps the language
+under which its linked response was saved. A worker can switch languages
+and reopen Details. Only the server's read of that exact response uses the
+original language. Form openings still require the matching language.
+Older frames with a response link and no language require a fresh Search.
+An older receipt with only submitted text can still open ordinary Details.
+A hold placed on the selected case prevents a later Details opening, even
+when its earlier values are in the response. Search keeps a response just
+for Details only when it offers a case. After an Android companion
+lookup, seal the primary cases on the final page after filtering and
+ranking. Keep the full response for calculations on those cases. Inline
+forms and lookup arguments may need a response even on an empty page.
 
 **The pinned tile is one rule over the session's held cases**
 (`pinnedCaseTile.ts::previewPinnedCaseTile`, drawn by
@@ -2421,7 +2517,10 @@ Four things the rest of the preview has to know:
   row with the display config attached so calculated cells project exactly as in
   Results; the form's case read stays display-free because it feeds the engine.
   It reads the case where the list that chose it reads its cases
-  (`pinnedCaseTile.ts::pinnedTileSearchReading`): a list whose forms read the
+  (`pinnedCaseTile.ts::pinnedTileSearchReading`). Choosing a case keeps the
+  signed Details receipt for the page that included it, even after paging or
+  sorting. The original submitted Search and form receipt keep their own
+  identities. A list whose forms read the
   search chooses from that search's results (each datum of its entries reads
   `results:inline`, and Formplayer draws the tile from the datum's own nodeset,
   `getPersistentDetail` → `getEntityFromID`), so while its search stands the

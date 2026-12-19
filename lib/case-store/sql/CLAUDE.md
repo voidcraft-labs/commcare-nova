@@ -434,10 +434,10 @@ compares with `=` is equal within Core's 1e-12 (`XPathEqExpr.java::testEquality`
 exact equality. A device compares a literal as printed. An annotation
 cannot quote a number or turn quoted text into a numeric literal in a
 direct test, a membership test or a branch. Core's NaN stays a value in a
-calculated column and a case datum's node test; every other consumer reads it as
-SQL `NULL` (`deviceNumber`), so a comparison with it is false and `coalesce`
-passes over it, where Postgres would order NaN above every number. A `search`
-reading is HQ's arithmetic, on `numeric`, as below.
+calculated column and a case datum's node test. An ordered comparison in
+either still treats NaN as unordered (`orderedDeviceNumber`), including when
+its result is the displayed value. Other consumers read it as SQL `NULL`
+(`deviceNumber`). A `search` reading is HQ's arithmetic, on `numeric`, as below.
 
 Numeric coercion binds its input through `text` before the numeric cast. Inside
 `if`, `switch` and `coalesce`, the operand's text value is also gated by the
@@ -837,8 +837,12 @@ A wide fallback projects whether the next argument is reached and whether
 an earlier value fixes the result for the current case. Each new argument
 adds one decision. Reprinting all prior tests at each argument makes the
 SQL and work per case grow quadratically, including on the second visit.
-Keep the final coalesce fallback inside `COALESCE`, where an unknown bound input
-inherits the preceding SQL type. Switch dispatch retains its authored comparison
+Keep a final fallback that cannot fail inside `COALESCE`, where an unknown
+bound input inherits the preceding SQL type. Core evaluates all arguments
+of a fallback, including a wait and a read of an unloaded Search prompt in
+an Android records tab. Project those arguments eagerly within their own
+conditional branch. Even an empty sequence evaluates the item of `index-of`
+and the separator of `join`. Switch dispatch retains its authored comparison
 context. A numeric question with numeric matches carries an explicit numeric
 cast. A form switch crossing text and numeric classes or testing a numeric
 question against blank uses `caseScalarEquality` for each match. A literal null
@@ -884,6 +888,17 @@ store compiles to CommCare Core's answers to the function vectors
 column, which a device shows as `string()` of the value. The classes it
 settles:
 
+- A calculated column whose alternatives have different scalar types
+  (`hasMixedColumnOutput`) keeps each chosen class until the template reads
+  it as text. `compileRecordColumnValue` supplies that same text for display
+  and ordering. `compileColumnCoalesce` evaluates all its arguments before
+  choosing the first nonblank or the final value, as `XpathCoalesceFunc`
+  does. A numeric NaN is blank and the text `NaN` is present. This slot
+  excludes per-row draws and waits. A custom date or time on a Search
+  result carries its XML text, including a retained unreadable date.
+  Metadata and custom timestamps keep their own HQ formatting.
+  A device filter continues to test the native value before display order
+  and paging.
 - A selection (`coalesce`, `if`, `switch`, `cond`) whose values Core holds
   as a number in one and as text or a yes or no in another compiles through
   the held-class carrier and reads as Core's text of the value it chose
@@ -943,9 +958,11 @@ The one value the case store cannot hold as Core does is half a surrogate
 pair: Core's Java strings can end in one (`id-compress`, `join-chunked` and
 `translate` can split a pair), but Postgres text cannot, so
 `nova_device_utf16_text` presents U+FFFD in its place, the character a
-browser draws for a lone surrogate, and the query goes on. The vector test
-applies that presentation to Core's answer (`presentable`) and nowhere
-else.
+browser draws for a lone surrogate, and the query goes on. Android Search
+values arriving from the evaluator need the same presentation before a
+JSONB cast (`searchSort.ts::presentableSortText`). Paired halves survive even
+when a shared piece ends or starts between them. The vector test applies
+that presentation to Core's answer (`presentable`) and nowhere else.
 
 ## Tenant-scope contract
 

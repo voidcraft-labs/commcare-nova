@@ -2963,6 +2963,14 @@ keeps its identity when the table column is renamed. Hidden ordering fields on
 an ordinary data tab use ascending text order in physical order. Duplicate wire
 fields take the last position assigned to their first occurrence.
 
+A plain calculated column can select values of different scalar types.
+HQ binds the chosen value as `$calculated_property`. Core renders its text
+for that row. Preview preserves the selected value's class until the output
+boundary so a number, a day, a Boolean and a text code each keep their own
+spelling. A device list filter uses the class directly. A Boolean decides
+membership, a number tests the position before sorting and paging, and text
+does not select a row. A separate sort formula retains its own type rules.
+
 A calculated column can read the app’s language value. HQ binds the column’s
 `$lang` variable to `lang.current` in its built locale table. Ordinary
 calculated fields and their sort expressions read the selected language’s
@@ -4797,6 +4805,22 @@ ordinals follow the returned fixture order before list display sorting.
 Preview binds the SQL column to the displayed case and the signed result
 membership and order. Its stored legacy cases with no status restore as open,
 as HQ restores them. Paging uses the same signed result collection.
+
+Core's `CaseDataInstance.hasTemplatePath` and
+`EvaluationContext.expandReference` match the root at its depth.
+On either a local or a returned case, `count(current()/../../results)`
+therefore returns one. A saved alternative behind this test stays in
+the exported formula. A case-only calculation uses its positive branch
+on both routes. Only an actual Search can supply response data.
+On Android a separate Search can open the local list before the query,
+even when automatic launch is on. Both the guarded and unguarded reads
+of the results can then stop the list from opening. Nova offers Web Apps
+only when a column depends on that Search. An inline Search supplies
+results on Android but leaves the submitted answers unloaded.
+`EntityScreen.evaluateAutoLaunch` considers the actions returned by
+`Detail.getCustomActions`, which excludes hidden actions. A layout that
+uses a Search response must account for how the worker opens the list,
+the selected case's Details and any tile that expands above a form.
 
 Publishing records the exact uploaded entry-point manifest. Link generation
 checks the released build's exact profile and suite, target prerequisites,

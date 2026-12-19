@@ -71,7 +71,7 @@ describe("Search result formula scope", () => {
 			).toBeUndefined();
 		},
 	);
-	it("keeps different case-only values for Search and ordinary openings", () => {
+	it("keeps both saved alternatives even when they only read the case", () => {
 		const result = "concat('Found: ', ./case_name)";
 		const local = "concat('Local: ', ./case_name)";
 		expect(

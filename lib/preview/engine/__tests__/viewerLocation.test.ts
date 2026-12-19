@@ -128,6 +128,67 @@ describe("columnsReadHere", () => {
 		expect(columnsReadHere(config([nested]), "list")).toBe(true);
 	});
 
+	it("watches the case calculation that Core selects on either roster", () => {
+		const results = config([
+			{
+				...calculatedColumn(uuid(), "Where I am", term(literal(""))),
+				searchResultCalculation: {
+					expression: {
+						kind: "concat",
+						parts: [{ kind: "here" }, term(literal("!"))],
+					},
+				},
+			},
+		]);
+		const browse = config([
+			{
+				...hereColumn(),
+				searchResultCalculation: { expression: term(literal("Match")) },
+			},
+		]);
+		for (const screen of ["list", "detail"] as const) {
+			expect(columnsReadHere(results, screen)).toBe(true);
+			expect(columnsReadHere(results, screen, undefined, true)).toBe(true);
+			expect(columnsReadHere(browse, screen)).toBe(false);
+			expect(columnsReadHere(browse, screen, undefined, true)).toBe(false);
+		}
+		results.columns[0].notOnList = true;
+		results.columns[0].visibleInList = false;
+		expect(columnsReadHere(results, "list", undefined, true)).toBe(false);
+		expect(columnsReadHere(results, "detail", undefined, true)).toBe(true);
+	});
+
+	it("prints a Search-only position read on restored inline screens but not a separate Search", () => {
+		const search = config([
+			{
+				...calculatedColumn(uuid(), "Where I am", term(literal(""))),
+				searchResultCalculation: {
+					searchOnly: true,
+					expression: { kind: "here" },
+				},
+			},
+		]);
+		for (const screen of ["list", "detail"] as const) {
+			expect(columnsReadHere(search, screen)).toBe(false);
+			expect(columnsReadHere(search, screen, undefined, false, true)).toBe(
+				true,
+			);
+			expect(columnsReadHere(search, screen, undefined, true)).toBe(true);
+		}
+	});
+
+	it("checks just the case line for a position above a form", () => {
+		const cells = config([hereColumn()]);
+		cells.contextAboveForm = {
+			kind: "line",
+			expression: term(literal("Name")),
+		};
+		expect(columnsReadHere(cells, "line")).toBe(false);
+		const line = config([]);
+		line.contextAboveForm = { kind: "line", expression: { kind: "here" } };
+		expect(columnsReadHere(line, "line")).toBe(true);
+	});
+
 	it("requests position only if the named tile keeps the location calculation", () => {
 		const columns = NAMED_TILE_SLOTS.map((_, index) =>
 			plainColumn(uuid(), "case_name", `Name ${index}`),

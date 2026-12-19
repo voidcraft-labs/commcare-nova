@@ -44,6 +44,7 @@ import {
 } from "@/components/shadcn/dropdown-menu";
 import { Input } from "@/components/shadcn/input";
 import { SimpleTooltip } from "@/components/shadcn/tooltip";
+import { calculatedDistanceOffered } from "@/lib/doc/hooks/predicateVerdicts";
 import {
 	useCaseListOrderChoiceRefusal,
 	useCaseListOrderControls,
@@ -1021,9 +1022,12 @@ function CaseOrderingRuleRow({
 	const choices: readonly SortComparison[] =
 		defaultComparison === undefined ? ["distance"] : comparisonOptions;
 	const distanceAvailable =
+		canEdit &&
 		!independent &&
 		(column.sort?.comparator === "distance" ||
-			columnDataType(column, caseType, expressionContext) === "geopoint");
+			(column.kind === "calculated"
+				? calculatedDistanceOffered(column, expressionContext)
+				: columnDataType(column, caseType, expressionContext) === "geopoint"));
 	const alternatives = choices.filter(
 		(choice) =>
 			choice !== defaultComparison &&

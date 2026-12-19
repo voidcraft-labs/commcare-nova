@@ -39,7 +39,8 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   of `session/data/fingerprintquery` anywhere but the plain path in a form; a
   read of a Search's answers in the search results detail outside the reads a
   walk has decided; a tile grouping index name outside one XML name; a list
-  filter or calculated column outside the record vocabulary; and Android
+  filter or calculated column outside the record vocabulary, including
+  arithmetic that needs a number from incompatible alternatives; and Android
   lookup settings outside the fixed text form Nova holds (names stored per
   language, extras outside the supported scope, results keyed by another
   expression, blank localized headings, tiles).

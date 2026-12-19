@@ -21,11 +21,11 @@ import type {
 // re-auth nudge.
 
 import type {
+	CaseRowWithCalculated as CalculatedRow,
 	CalculatedValue,
 	CaseGroup,
 	CasePropertyFailure,
 	CaseRow,
-	CaseRowWithCalculated,
 	ConversionImpact,
 	CreatedChildCaseReceipt,
 	DetailFixtureRow,
@@ -56,10 +56,16 @@ export type {
 	CaseGroup,
 	CasePropertyFailure,
 	CaseRow,
-	CaseRowWithCalculated,
 	CreatedChildCaseReceipt,
 	JsonObject,
 	JsonValue,
+};
+
+export type CaseRowWithCalculated = CalculatedRow & {
+	/** Android's optimized Search fields that failed to evaluate. If a
+	 * field supplies a sort key, Quick Filter cannot use its fuzzy pieces.
+	 * A successful calculation can display the same text. */
+	readonly androidSearchCellErrors?: readonly string[];
 };
 
 /**
@@ -734,3 +740,8 @@ export interface SearchResultDetailOpening {
 	readonly submission: string;
 	readonly receipt: string;
 }
+
+/** A pinned read draws either the tile's cells or the context line. This
+ * applies to every selected case, whether or not a Search supplied it. */
+export type PinnedCaseDisplay =
+	import("@/lib/domain/caseFormContext").ResolvedCaseFormContext["kind"];

@@ -25,6 +25,18 @@ async function openPreview(page: Page, route: string): Promise<void> {
 	await toggle.click();
 }
 
+async function startAndroid(page: Page) {
+	const identity = page.getByRole("button", { name: /^Running as / });
+	await identity.click();
+	await page.getByRole("menuitemradio", { name: /^Android/ }).click();
+	await expect(identity).toHaveAccessibleName(/ on Android\. /);
+	const start = page
+		.locator("main")
+		.getByRole("button", { name: "Start", exact: true });
+	await expect(start).toBeVisible({ timeout: 20_000 });
+	await start.click();
+}
+
 /** Types the near miss into the patients list's filter, which leaves the
  * match only where the project space's fuzzy search is on. */
 async function filterNearMiss(
@@ -71,12 +83,7 @@ async function expectRequiredMarks(
 	await expect(question).toBeVisible({ timeout: 20_000 });
 	await expectMark(marked.webApps);
 
-	await identity.click();
-	await page.getByRole("menuitemradio", { name: /^Android/ }).click();
-	await expect(identity).toHaveAccessibleName(/ on Android\. /);
-	const start = main.getByRole("button", { name: "Start", exact: true });
-	await expect(start).toBeVisible({ timeout: 20_000 });
-	await start.click();
+	await startAndroid(page);
 	await main
 		.getByRole("button", { name: new RegExp(`^${intake.moduleName}`) })
 		.click();
@@ -86,6 +93,57 @@ async function expectRequiredMarks(
 	await expect(question).toBeVisible({ timeout: 20_000 });
 	await expectMark(marked.android);
 }
+
+test("Android keeps Search results available after a fuzzy filter stops on an unloaded answer", {
+	tag: "@seed:kept-baseline",
+}, async ({ scenario, page }) => {
+	const { keptBaseline } = seedFor(scenario, "kept-baseline");
+	const main = page.locator("main");
+	const rows = main
+		.getByRole("list", { name: "Cases", exact: true })
+		.getByRole("listitem");
+	const count = main.locator("[data-results-count]");
+	const filter = main.getByRole("textbox", { name: "Filter results" });
+	const alert = main.getByRole("alert").filter({
+		hasText: "Android couldn’t filter these results",
+	});
+
+	await openPreview(page, keptBaseline.kept.routes.patients);
+	await expect(rows).toHaveCount(2, { timeout: 20_000 });
+	await startAndroid(page);
+	await main.getByRole("button", { name: /^Find patients\b/ }).click();
+	// Forms read this Search, so Android opens it before showing any cases.
+	await expect(rows).toHaveCount(0);
+	await main
+		.getByRole("search", { name: "Search All Cases" })
+		.getByRole("button", { name: "Search All Cases" })
+		.click();
+	await expect(rows).toContainText(["1. Ready", "has not been loaded"]);
+	await expect(count).toHaveText("2 cases");
+
+	// Ada matches before Ben's cached Status needs the missing sort words.
+	await filter.fill("Ready");
+	await expect(alert).toBeVisible();
+	await expect(alert).toContainText("change or clear the filter");
+	await expect(filter).toHaveValue("Ready");
+	await expect(rows).toHaveCount(0);
+	await expect(count).toHaveCount(0);
+
+	// An exact match on the diagnostic needs no fuzzy comparison.
+	await filter.fill("xpath");
+	await expect(rows).toHaveCount(1);
+	await expect(rows).toContainText(KEPT_BASELINE_SEED.other);
+	await expect(count).toHaveText("1 of 2 cases");
+	await expect(alert).toHaveCount(0);
+
+	await filter.fill("Ready");
+	await expect(alert).toBeVisible();
+	await main.getByRole("button", { name: "Clear the filter" }).click();
+	await expect(filter).toHaveValue("");
+	await expect(rows).toContainText(["1. Ready", "has not been loaded"]);
+	await expect(count).toHaveText("2 cases");
+	await expect(alert).toHaveCount(0);
+});
 
 test("Preview and the Publishing card follow what the project space keeps", {
 	tag: "@seed:kept-baseline",

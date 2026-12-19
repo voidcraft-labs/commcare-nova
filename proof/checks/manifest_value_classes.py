@@ -1103,6 +1103,11 @@ class App:
         self.case_types = None  # the document's declared types, or the optional metadata a control retained
 
     @cached_property
+    def advanced_restored_details(self):
+        """Details HQ attaches to Advanced selections over casedb, even for a list that normally runs a query."""
+        return _advanced_restored_details(self)
+
+    @cached_property
     def detail_sources(self):
         """Each named detail's common external instance sources across all built entries and suites."""
         suites = _app_suites(self)
@@ -8830,6 +8835,86 @@ def inline_search_result_own_text_property(use, manifest):
     return canonical is not None and _shape(tree) == _shape(canonical)
 
 
+def _advanced_restored_details(app):
+    """EntriesHelper.get_datum_meta_assertions_advanced selects the named list, otherwise the form's menu
+    for its own type or the first matching menu. Another load under this choice suppresses confirmation,
+    unless an open refers to it last (AdvancedFormActions._action_meta). An expansion replaces confirmation.
+    Read the actual choices once, not the instance declarations added by the XPath of a column itself.
+    """
+    by_type = {}
+    for menu in app.modules:
+        by_type.setdefault(menu.get("case_type"), menu)
+    opened = set()
+
+    def choice(menu, confirms):
+        if not menu:
+            return
+        pair = menu.get("case_details") or {}
+        short = pair.get("short") or {}
+        opened.add((id(menu), "short"))
+        other = app.modules_by_id.get(short.get("persistent_case_tile_from_module"))
+        other_pair = (other or {}).get("case_details") or {}
+        external = (other_pair.get("short") or {}).get("case_tile_template")
+        if external:
+            opened.add((id(other), "short"))
+        if short.get("pull_down_tile"):
+            if external and _columns(other_pair.get("long")):
+                opened.add((id(other), "long"))
+                return
+            if short.get("case_tile_template") and short.get("persist_tile_on_forms"):
+                opened.add((id(menu), "long"))
+                return
+        if confirms:
+            opened.add((id(menu), "long"))
+
+    for menu in app.modules:
+        if menu.get("doc_type") != "AdvancedModule":
+            continue
+        if (menu.get("case_list") or {}).get("show"):
+            choice(menu, True)
+        for form in _forms(menu):
+            loads, opens = _advanced_lists(form)
+            parents = {(load.get("case_index") or {}).get("tag") for load in loads}
+            parents.difference_update(index.get("tag") for action in opens for index in _indices(action, ()))
+            for load in loads:
+                if (load.get("auto_select") or {}).get("mode") or _from_fixture(load):
+                    continue
+                named, case = load.get("details_module"), load.get("case_type")
+                target = app.modules_by_id.get(named) if named else (
+                    menu if case == menu.get("case_type") else by_type.get(case)
+                )
+                choice(target, not load.get("case_tag") or load["case_tag"] not in parents)
+    return opened
+
+
+def _fixed_search_test(tree):
+    """Decide literal booleans and exact integer equalities. Leave other constants undecided."""
+    if _call_of(tree, "true", 0) is not None:
+        return True
+    if _call_of(tree, "false", 0) is not None:
+        return False
+    if negated := _call_of(tree, "not", 1):
+        value = _fixed_search_test(negated[0])
+        return None if value is None else not value
+    if (tree and tree[0] == "binary" and tree[1] in ("=", "!=")
+            and all(term[0] == "number" and abs(term[1]) < 2**53 and float(term[1]).is_integer()
+                    for term in tree[2:])):
+        return (tree[2][1] == tree[3][1]) == (tree[1] == "=")
+    return None
+
+
+def _search_action_visible(module):
+    """Core filters irrelevant actions before checking auto_launch. An inline query needs no action."""
+    if _inline_search(module):
+        return True
+    if module.get("put_in_root"):
+        return False
+    condition = (module.get("search_config") or {}).get("search_button_display_condition")
+    if condition is None or (isinstance(condition, str) and not condition.strip()):
+        return True
+    return _fixed_search_test(expression_tree(condition)) if isinstance(condition, str) else None
+
+
 def _standalone_result_detail_branch(use):
     """One long-only, plain column with the exact standalone Results guard."""
     at, detail, kind, module = _detail_of(use)
@@ -8842,7 +8927,6 @@ def _standalone_result_detail_branch(use):
         (at.nearest("Application") or {}).get("cloudcare_enabled") is not True
         or not isinstance(search, dict)
         or search.get("auto_launch") is not True
-        or search.get("default_search") is True
         or search.get("inline_search") is True
         or search.get("case_search_endpoint_id")
     ):
@@ -8889,17 +8973,20 @@ def _standalone_result_detail_prompt(use):
     return prompt_name, search
 
 
-def standalone_result_detail_text(use, manifest):
+def _standalone_prompt_class(use):
     source = _standalone_result_detail_prompt(use)
     if source is None:
-        return False
+        return None
     name, search = source
     prompts = [prompt for prompt in search.get("properties", ())
                if isinstance(prompt, dict) and prompt.get("name") == name]
-    if len(prompts) != 1:
-        return False
-    prompt = prompts[0]
-    return _result_prompt_exports_answer(prompt)
+    if not prompts:
+        return "unbound"
+    return "offered" if len(prompts) == 1 and _result_prompt_exports_answer(prompts[0]) else None
+
+
+def standalone_result_detail_text(use, manifest):
+    return _standalone_prompt_class(use) == "offered" and _search_action_visible(_detail_of(use)[3]) is True
 
 
 def _result_prompt_exports_answer(prompt):
@@ -8951,7 +9038,7 @@ def _standalone_result_list_text(use, *, web_apps):
         (at.nearest("Application") or {}).get("cloudcare_enabled") is not web_apps
         or not isinstance(search, dict)
         or search.get("auto_launch") is not True
-        or search.get("default_search") is True
+        or (not web_apps and search.get("default_search") is True)
         or search.get("inline_search") is True
         or search.get("case_search_endpoint_id")
         or at.owner.get("format", "plain") != "plain"
@@ -8991,7 +9078,7 @@ def _standalone_result_list_text(use, *, web_apps):
 
 
 def standalone_result_list_text(use, manifest):
-    return _standalone_result_list_text(use, web_apps=True)
+    return _standalone_result_list_text(use, web_apps=True) and _search_action_visible(_detail_of(use)[3]) is True
 
 
 def standalone_result_list_without_web_apps(use, manifest):
@@ -9007,31 +9094,131 @@ def standalone_result_detail_fixed_text(use, manifest):
 
 
 def standalone_result_detail_without_prompt(use, manifest):
-    source = _standalone_result_detail_prompt(use)
-    if source is None:
-        return False
-    name, search = source
-    return not any(isinstance(prompt, dict) and prompt.get("name") == name for prompt in search.get("properties", ()))
+    return _standalone_prompt_class(use) == "unbound" and _search_action_visible(_detail_of(use)[3]) is True
+
+
+def case_row_alternatives(use):
+    """Classify a conditional over the row's name from its HQ expression.
+
+    In a detail template Core prints the selected object. In a nodeset
+    predicate Core tests that object directly. An arithmetic operand needs a
+    number on *both* paths. Leave unrecognized operands undecided.
+    """
+    at, detail, kind, module = _detail_of(use)
+    # Only a fully recognized column on a route that lacks its query is a
+    # placement refusal. An unknown formula is not evidence of that stop.
+    if (kind and at.key == "field" and module.get("search_config") and isinstance(at.value, str)
+            and "instance" in at.value and _search_calculation_placement(use) is False):
+        return "calculated-outside-value-expression"
+    if kind != "short" or not module.get("case_type") or not isinstance(at.value, str):
+        return None
+    is_filter = at.key == "filter" and at.owner is detail
+    if not is_filter and not (
+        at.key == "field" and at.owner.get("doc_type") == "DetailColumn"
+        and at.owner.get("useXpathExpression") is True and at.owner.get("format") == "plain"
+    ):
+        return None
+    tree = expression_tree(at.value)
+    if not tree:
+        return None
+
+    def alternatives(node):
+        if node[0] in ("number", "text"):
+            return {node[0]}
+        if (node[:2] in (["binary", "="], ["binary", "!="])
+                and _bare_read(node[2], "child") == "case_name" and node[3][0] == "text"):
+            return {"boolean"}
+        arms = _call_of(node, "if", 3) or _call_of(node, "cond", 3)
+        if arms and alternatives(arms[0]) == {"boolean"}:
+            return alternatives(arms[1]) | alternatives(arms[2])
+        return {None}
+
+    arithmetic = tree[:2] == ["binary", "+"] and tree[3][0] == "number"
+    kinds = alternatives(tree[2] if arithmetic else tree)
+    if None in kinds or len(kinds) < 2:
+        return None
+    if arithmetic:
+        return None if is_filter else "calculated-outside-value-expression"
+    return "lifts-into-predicate" if is_filter else "calculated-lifting-into-value-expression"
 
 
 def search_result_calculation(use, manifest):
     """Check the worker scope and the actual answer paths of a result calculation."""
+    return _search_calculation_placement(use) is True
+
+
+def _reads_submitted_answer(node, instance):
+    """True for a reachable read, False for no read, None when an unrecognized test could skip it."""
+    def any_read(children):
+        found = False
+        for child in children:
+            value = _reads_submitted_answer(child, instance)
+            if value is True:
+                return True
+            if value is None:
+                found = None
+        return found
+
+    def varies_by_case(test):
+        return (test[:2] in (["binary", "="], ["binary", "!="])
+                and _bare_read(test[2], "child") == "case_name" and test[3][0] == "text")
+
+    if node[0] == "path":
+        if node[1] == f"instance:{instance}":
+            return True
+        return False if any_read(node[3]) is False else None
+    if node[0] == "negative":
+        return _reads_submitted_answer(node[1], instance)
+    if node[0] == "binary":
+        _, op, left, right = node
+        if op not in ("and", "or"):
+            return any_read((left, right))
+        first = _reads_submitted_answer(left, instance)
+        if first is not False:
+            return first
+        test = _fixed_search_test(left)
+        if test == (op == "or"):
+            return False
+        second = _reads_submitted_answer(right, instance)
+        return second if test is not None or varies_by_case(left) or second is False else None
+    if node[0] == "call":
+        args = node[2]
+        if node[1] in ("if", "cond") and len(args) == 3:
+            first = _reads_submitted_answer(args[0], instance)
+            if first is not False:
+                return first
+            test = _fixed_search_test(args[0])
+            if test is not None:
+                return _reads_submitted_answer(args[1] if test else args[2], instance)
+            choices = any_read(args[1:])
+            return choices if varies_by_case(args[0]) or choices is False else None
+        return any_read(args)
+    return False
+
+
+def _search_calculation_placement(use):
+    """True for a supported calculation, False for a proven placement refusal, None otherwise.
+    The separate text templates have their own positive rows and share only the placement refusal.
+    """
     at, detail, kind, module = _detail_of(use)
     if kind is None or at.key != "field" or not isinstance(at.value, str):
-        return False
-    if (standalone_result_detail_text(use, manifest) or standalone_result_list_text(use, manifest)
-            or standalone_result_detail_fixed_text(use, manifest)
-            or standalone_result_detail_without_prompt(use, manifest)):
-        return False
+        return None
     search = module.get("search_config")
     # HQ validates the entire case detail before any roster branch can run (validate_detail_columns).
     if (not isinstance(search, dict) or search.get("auto_launch") is not True or search.get("case_search_endpoint_id")
             or (at.nearest("Application") or {}).get("cloudcare_enabled") is not True
             or at.owner.get("format", "plain") not in {"plain", "markdown"} or not at.owner.get("useXpathExpression")):
-        return False
+        return None
+    visible = _search_action_visible(module)
+    if _standalone_prompt_class(use) or _standalone_result_list_text(use, web_apps=True):
+        # Text without an available query receives this refusal only for a
+        # saved visibility condition. Other failed text bindings stop separately.
+        return False if visible is False and search.get("search_button_display_condition") else None
+    if standalone_result_detail_fixed_text(use, None):
+        return None
     tree = expression_tree(at.value)
     if tree is None:
-        return False
+        return None
     instance = "search-input:results"
     inline = search.get("inline_search") is True
     if inline:
@@ -9040,7 +9227,7 @@ def search_result_calculation(use, manifest):
         if (not _inline_search(module) or detail.get("case_tile_template")
                 or any(tab.get("has_nodeset") for tab in detail.get("tabs", ()))
                 or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z]\w*", name)):
-            return False
+            return None
         instance += f":{name}"
     rows = f"instance('{instance}')/input/field"
     rows_present = expression_tree(f"count({rows}) > 0")
@@ -9056,20 +9243,29 @@ def search_result_calculation(use, manifest):
                  (prompts[0].get("hidden") and not prompts[0].get("appearance")
                   and prompts[0].get("input_") in (None, "")))]
 
-    def admissible(node, *, submitted=False):
+    def admissible(node, *, submitted=False, numeric=False):
         if not isinstance(node, list) or not node:
             return False
         kind, *parts = node
         if kind in ("text", "number"):
-            return True
+            return not numeric or kind == "number"
         if kind == "negative":
-            return admissible(parts[0], submitted=submitted)
+            return admissible(parts[0], submitted=submitted, numeric=True)
         if kind == "binary":
             op, left, right = parts
-            return (op in {"=", "!=", "<", ">", "<=", ">=", "and", "or", "+", "-", "*", "div", "mod"}
-                    and admissible(left, submitted=submitted) and admissible(right, submitted=submitted))
+            arithmetic = op in {"+", "-", "*", "div", "mod"}
+            return ((arithmetic or (not numeric and op in {"=", "!=", "<", ">", "<=", ">=", "and", "or"}))
+                    and admissible(left, submitted=submitted, numeric=arithmetic)
+                    and admissible(right, submitted=submitted, numeric=arithmetic))
         if kind == "call":
             name, args = parts
+            # A mixed choice is a valid display value. Arithmetic requires
+            # a known number on every arm, even on a hidden Details field.
+            if numeric and name in ("if", "cond") and len(args) == 3:
+                return (admissible(args[0], submitted=submitted)
+                        and all(admissible(arg, submitted=submitted, numeric=True) for arg in args[1:]))
+            if numeric and name != "count":
+                return False
             # A guard still reads the submitted query. It cannot supply an answer on the ordinary case route.
             if name == "if" and len(args) == 3 and args[0] == rows_present:
                 return submitted and args[1] in paths and args[2] == ["text", ""]
@@ -9084,7 +9280,7 @@ def search_result_calculation(use, manifest):
                 "true": not args, "false": not args,
             }
             return accepted.get(name, False) and all(admissible(arg, submitted=submitted) for arg in args)
-        if kind != "path":
+        if kind != "path" or numeric:
             return False
         root, _, predicates, steps = parts
         if root == f"instance:{instance}":
@@ -9097,13 +9293,25 @@ def search_result_calculation(use, manifest):
             admissible(predicate, submitted=submitted) for predicate in predicates
         )
 
-    if not inline:
-        outer = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
-        if outer and outer[0] == expression_tree("count(current()/../../results) > 0"):
-            return admissible(outer[1], submitted=True) and admissible(outer[2])
-        if kind != "short" or (module.get("case_list") or {}).get("show") or detail.get("case_tile_template"):
-            return False
-    return any(path in paths for path in _paths(tree)) and admissible(tree, submitted=True)
+    outer = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
+    guarded = outer and outer[0] == expression_tree("count(current()/../../results) > 0")
+    if guarded:
+        # EvaluationContext.expandReference starts at the current root and matches
+        # its depth, including for a local case. The first arm runs on both lists.
+        if not admissible(outer[1], submitted=True) or not admissible(outer[2]):
+            return None
+        tree = outer[1]
+    elif not any(path in paths for path in _paths(tree)) or not admissible(tree, submitted=True):
+        return None
+    elif not inline and ((module.get("case_list") or {}).get("show") or detail.get("case_tile_template")):
+        return None
+    available = (id(module), kind) not in at.app.advanced_restored_details if inline else visible
+    if available is True or not (inline or guarded):
+        return available
+    reads = _reads_submitted_answer(tree, instance)
+    if reads is False:
+        return True
+    return available if reads is True else None
 
 
 def _short_lookup(use):

@@ -1604,6 +1604,45 @@ describe("useCaseCount request identity", () => {
 });
 
 describe("case-data invalidation", () => {
+	it("refetches a pinned tile as Details or a line even without a Search receipt", async () => {
+		vi.mocked(loadCaseDataAction).mockResolvedValue({
+			kind: "row",
+			row: CASE_ROW,
+			ancestors: [],
+		});
+		const store = createBuilderSessionStore({ appId: APP_ID });
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<BuilderSessionContext value={store}>
+				<Doc>{children}</Doc>
+			</BuilderSessionContext>
+		);
+		let pinned: "tile" | "line" | undefined = "tile";
+		const selected = renderHook(
+			() =>
+				useCaseData({
+					appId: APP_ID,
+					caseType: PATIENT.name,
+					caseId: CASE_ROW.case_id,
+					ancestorDepth: 0,
+					deviceScoped: true,
+					pinned,
+				}),
+			{ wrapper },
+		);
+		await waitFor(() => expect(selected.result.current.state.kind).toBe("row"));
+		for (const mode of [undefined, "line"] as const) {
+			pinned = mode;
+			selected.rerender();
+			expect(selected.result.current.state.kind).toBe("loading");
+			await waitFor(() =>
+				expect(selected.result.current.state.kind).toBe("row"),
+			);
+		}
+		expect(
+			vi.mocked(loadCaseDataAction).mock.calls.map((args) => args[22]),
+		).toEqual(["tile", undefined, "line"]);
+	});
+
 	it("masks and refetches the selected row when Preview switches persona", async () => {
 		let resolvePersona: ((value: { kind: "missing" }) => void) | undefined;
 		vi.mocked(loadCaseDataAction)

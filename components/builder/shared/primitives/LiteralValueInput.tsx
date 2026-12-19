@@ -19,14 +19,7 @@
 import { Icon } from "@iconify/react/offline";
 import tablerCheck from "@iconify-icons/tabler/check";
 import tablerChevronDown from "@iconify-icons/tabler/chevron-down";
-import {
-	useCallback,
-	useEffect,
-	useId,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { useId, useMemo, useRef } from "react";
 import { Button } from "@/components/shadcn/button";
 import {
 	DropdownMenu,
@@ -55,6 +48,7 @@ import {
 import { usePredicateEditContext } from "../editorContext";
 import { finiteLiteralDraft, planLiteralDraft } from "../literalDraft";
 import { rebuildLiteralPreservingDataType } from "../literalRebuild";
+import { useExpressionInputDraft } from "../useExpressionInputDraft";
 
 interface LiteralValueInputProps {
 	/** Current literal value, or undefined for "unset". */
@@ -85,10 +79,8 @@ interface LiteralValueInputProps {
 	 */
 	readonly accepts?: ReadonlySet<ScalarType>;
 	/**
-	 * When true, the text widget refuses to commit an empty value:
-	 * an emptied draft reverts to the prior value rather than emitting
-	 * `literal("")`. Used by slots where the empty string is a
-	 * soundness state (a `match` value).
+	 * When true, the text widget keeps an emptied draft with an error
+	 * until corrected. Such slots (e.g. a match) need a nonempty value.
 	 */
 	readonly nonEmpty?: boolean;
 	/** Shows the slot in an error state. */
@@ -312,17 +304,15 @@ function TextInput({
 	invalid,
 	ariaLabel,
 }: ScalarInputProps & { readonly nonEmpty?: boolean }) {
-	const inputRef = useRef<HTMLInputElement>(null);
 	const requiredErrorId = useId();
 	const initial = typeof value?.value === "string" ? value.value : "";
-	const [draft, setDraft] = useState(initial);
-	const [showRequiredError, setShowRequiredError] = useState(false);
-	useEffect(() => {
-		if (initial !== draft && document.activeElement !== inputRef.current) {
-			setDraft(initial);
-			setShowRequiredError(false);
-		}
-	}, [initial, draft]);
+	const {
+		inputRef,
+		draft,
+		edit,
+		finish,
+		showError: showRequiredError,
+	} = useExpressionInputDraft(initial);
 	// Commit gating + qualifier preservation:
 	//   - The no-op `draft === initial` short-circuit keeps a focus
 	//     pulse on an untouched input from re-emitting the AST.
@@ -337,11 +327,11 @@ function TextInput({
 	//   - When the source is undefined (no prior literal), commit
 	//     emits a bare `literal(draft)`: there's no qualifier to
 	//     preserve.
-	const commit = useCallback(() => {
+	const commit = () => {
 		const plan = planLiteralDraft({ value, draft, kind: "text", nonEmpty });
-		setShowRequiredError(plan.kind === "rejected");
+		finish(plan.kind === "rejected");
 		if (plan.kind === "commit") onChange(plan.value);
-	}, [draft, nonEmpty, onChange, value]);
+	};
 	const effectiveInvalid = invalid || showRequiredError;
 
 	return (
@@ -352,10 +342,7 @@ function TextInput({
 				value={draft}
 				onChange={(event) => {
 					const next = event.target.value;
-					setDraft(next);
-					if (showRequiredError && next !== "") {
-						setShowRequiredError(false);
-					}
+					edit(next, showRequiredError && next === "");
 				}}
 				onBlur={commit}
 				autoComplete="off"
@@ -390,32 +377,30 @@ function NumericInput({
 	ariaLabel,
 	integerOnly,
 }: NumericInputProps) {
-	const inputRef = useRef<HTMLInputElement>(null);
 	const numberErrorId = useId();
 	const initial = typeof value?.value === "number" ? String(value.value) : "";
-	const [draft, setDraft] = useState(initial);
-	const [showNumberError, setShowNumberError] = useState(false);
-	useEffect(() => {
-		if (initial !== draft && document.activeElement !== inputRef.current) {
-			setDraft(initial);
-			setShowNumberError(false);
-		}
-	}, [initial, draft]);
+	const {
+		inputRef,
+		draft,
+		edit,
+		finish,
+		showError: showNumberError,
+	} = useExpressionInputDraft(initial);
 	// Commit gating + qualifier preservation: same shape as
 	// `TextInput`'s commit. Decimal empty-input emits a `literal(null)`
 	// preserving the source's qualifier (the type checker treats null
 	// as universally compatible). Every non-empty draft must parse as a
 	// finite number; integers additionally require a whole number before
 	// the qualifier-preserving rebuild runs.
-	const commit = useCallback(() => {
+	const commit = () => {
 		const plan = planLiteralDraft({
 			value,
 			draft,
 			kind: integerOnly ? "int" : "decimal",
 		});
-		setShowNumberError(plan.kind === "rejected");
+		finish(plan.kind === "rejected");
 		if (plan.kind === "commit") onChange(plan.value);
-	}, [draft, integerOnly, onChange, value]);
+	};
 	const effectiveInvalid = invalid || showNumberError;
 
 	return (
@@ -428,15 +413,12 @@ function NumericInput({
 				value={draft}
 				onChange={(event) => {
 					const next = event.target.value;
-					setDraft(next);
-					if (
+					edit(
+						next,
 						showNumberError &&
-						(integerOnly
-							? finiteLiteralDraft(next, true) !== undefined
-							: next.trim() === "" || finiteLiteralDraft(next) !== undefined)
-					) {
-						setShowNumberError(false);
-					}
+							(integerOnly || next.trim() !== "") &&
+							finiteLiteralDraft(next, integerOnly) === undefined,
+					);
 				}}
 				onBlur={commit}
 				autoComplete="off"
@@ -487,19 +469,17 @@ function DateInput({
 	invalid,
 	ariaLabel,
 }: DateInputProps) {
-	const inputRef = useRef<HTMLInputElement>(null);
 	const requiredErrorId = useId();
 	const initial = typeof value?.value === "string" ? value.value : "";
-	const [draft, setDraft] = useState(initial);
-	const [showRequiredError, setShowRequiredError] = useState(false);
+	const {
+		inputRef,
+		draft,
+		edit,
+		finish,
+		showError: showRequiredError,
+	} = useExpressionInputDraft(initial);
 	const inputType =
 		kind === "date" ? "date" : kind === "time" ? "time" : "datetime-local";
-	useEffect(() => {
-		if (initial !== draft && document.activeElement !== inputRef.current) {
-			setDraft(initial);
-			setShowRequiredError(false);
-		}
-	}, [draft, initial]);
 	const effectiveInvalid = invalid || showRequiredError;
 	return (
 		<div>
@@ -510,20 +490,19 @@ function DateInput({
 				required={nonEmpty}
 				onChange={(event) => {
 					const next = event.target.value;
-					setDraft(next);
 					if (
 						!event.currentTarget.validity.valid ||
 						(nonEmpty && next === "")
 					) {
-						setShowRequiredError(true);
+						edit(next, true);
 						return;
 					}
-					setShowRequiredError(false);
+					finish(false);
 					onChange(next);
 				}}
 				onBlur={() => {
 					if (!inputRef.current?.validity.valid || (nonEmpty && draft === "")) {
-						setShowRequiredError(true);
+						finish(true);
 					}
 				}}
 				autoComplete="off"

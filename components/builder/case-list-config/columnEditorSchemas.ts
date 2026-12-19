@@ -28,6 +28,7 @@ import tablerPhone from "@iconify-icons/tabler/phone";
 import tablerPhoto from "@iconify-icons/tabler/photo";
 import tablerTextSize from "@iconify-icons/tabler/text-size";
 import type { ComponentType } from "react";
+import type { ColumnSearchPlacement } from "@/lib/doc/hooks/useEntity";
 import type { CaseProperty, CaseType, UserProperty, Uuid } from "@/lib/domain";
 import {
 	type Column,
@@ -87,8 +88,10 @@ import { newUuid } from "./uuid";
  */
 export interface ColumnEditContext extends ColumnPropertyContext {
 	readonly moduleUuid?: Uuid;
+	readonly searchPlacement?: ColumnSearchPlacement;
 	readonly expressionContextForColumn?: (
 		column: Column,
+		branch?: "search-result",
 	) => import("@/lib/domain/expression").ExpressionContext | undefined;
 	readonly caseTypes: readonly CaseType[];
 	/** The case-type the column reads against. */

@@ -99,7 +99,6 @@ import {
 	input,
 	type Literal,
 	literal,
-	reasonFor,
 	SESSION_USER_FIELD_PATTERN,
 	type SessionContextField,
 	type SlotConstraint,
@@ -155,13 +154,12 @@ import {
 	chosenCaseValueChoices,
 	classifyLiteralShape,
 	computeModeAdmission,
-	constraintAdmitsType,
 	describeLiteralShapeReplacement,
 	describeTermModeReplacement,
 	LITERAL_SHAPE_LABELS,
-	LITERAL_SHAPE_TYPE,
 	type LiteralShape,
 	literalHasMeaningfulContent,
+	literalShapeAdmission,
 	literalsMatch,
 	type ModeAdmission,
 	propertyFilterFor,
@@ -175,6 +173,7 @@ import {
 export { termHasMeaningfulContent } from "../../termEditorModel";
 
 import { planLiteralDraft } from "../../literalDraft";
+import { useExpressionInputDraft } from "../../useExpressionInputDraft";
 
 /** Default Term-arm value: a `term(literal(""))`. The empty literal
  *  renders the typed text input directly; authors who want a different
@@ -736,7 +735,15 @@ function EditableTermCard({
 						setTriggerRef={setSourceTriggerRef}
 						literalShape={literalValue === null ? undefined : literalShape}
 						onLiteralShapeChange={requestLiteralShape}
-						literalConstraint={constraint}
+						admitLiteralShape={(shape) =>
+							literalShapeAdmission(
+								shape,
+								constraint,
+								(next) =>
+									admitReplacement?.(next) ??
+									ctx.admitExpressionChange?.(path, next),
+							)
+						}
 					/>
 					<TermBodyInput
 						term={term}
@@ -932,7 +939,9 @@ interface ModeMenuProps {
 	readonly setTriggerRef: (target: HTMLButtonElement | null) => void;
 	readonly literalShape?: LiteralShape;
 	readonly onLiteralShapeChange: (shape: LiteralShape) => void;
-	readonly literalConstraint: SlotConstraint;
+	readonly admitLiteralShape: (
+		shape: LiteralShape,
+	) => ExpressionChangeAdmission;
 }
 
 function ModeMenu({
@@ -949,7 +958,7 @@ function ModeMenu({
 	setTriggerRef,
 	literalShape,
 	onLiteralShapeChange,
-	literalConstraint,
+	admitLiteralShape,
 }: ModeMenuProps) {
 	const triggerId = useId();
 	const ctx = usePredicateEditContext();
@@ -1171,7 +1180,7 @@ function ModeMenu({
 							<LiteralShapeSubmenu
 								shape={literalShape}
 								onSelect={onLiteralShapeChange}
-								constraint={literalConstraint}
+								admit={admitLiteralShape}
 							/>
 						)}
 						{computedItems !== undefined && (
@@ -1933,11 +1942,11 @@ interface PendingLiteralShapeChange {
 function LiteralShapeSubmenu({
 	shape,
 	onSelect,
-	constraint,
+	admit,
 }: {
 	readonly shape: LiteralShape;
 	readonly onSelect: (shape: LiteralShape) => void;
-	readonly constraint: SlotConstraint;
+	readonly admit: (shape: LiteralShape) => ExpressionChangeAdmission;
 }) {
 	const items: readonly LiteralShape[] = [
 		"text",
@@ -1948,7 +1957,6 @@ function LiteralShapeSubmenu({
 		"datetime",
 		"time",
 	];
-	const reason = reasonFor(constraint);
 	return (
 		<>
 			<div
@@ -1969,14 +1977,11 @@ function LiteralShapeSubmenu({
 				<DropdownMenuSubContent>
 					{items.map((s) => {
 						const isActive = s === shape;
-						const admitted = constraintAdmitsType(
-							constraint,
-							LITERAL_SHAPE_TYPE[s],
-						);
+						const verdict = admit(s);
 						return (
 							<DropdownMenuItem
 								key={s}
-								disabled={!admitted}
+								disabled={!verdict.admitted}
 								onClick={() => onSelect(s)}
 								className={
 									isActive
@@ -1986,9 +1991,9 @@ function LiteralShapeSubmenu({
 							>
 								<span className="flex-1 text-left min-w-0">
 									<div className="break-words">{LITERAL_SHAPE_LABELS[s]}</div>
-									{!admitted && (
+									{!verdict.admitted && (
 										<div className="break-words text-xs text-nova-text-muted">
-											{reason}
+											{verdict.reason}
 										</div>
 									)}
 								</span>
@@ -2112,16 +2117,14 @@ function LiteralTextInput({
 	readonly invalid: boolean;
 }) {
 	const initial = typeof value.value === "string" ? value.value : "";
-	const inputRef = useRef<HTMLInputElement>(null);
 	const requiredErrorId = useId();
-	const [draft, setDraft] = useState(initial);
-	const [showRequiredError, setShowRequiredError] = useState(false);
-	useEffect(() => {
-		if (initial !== draft && document.activeElement !== inputRef.current) {
-			setDraft(initial);
-			setShowRequiredError(false);
-		}
-	}, [initial, draft]);
+	const {
+		inputRef,
+		draft,
+		edit,
+		finish,
+		showError: showRequiredError,
+	} = useExpressionInputDraft(initial);
 	// Commit gating + qualifier preservation:
 	//   - The no-op `draft === initial` short-circuit keeps a focus
 	//     pulse on an untouched input from re-emitting the AST. The
@@ -2134,11 +2137,11 @@ function LiteralTextInput({
 	//     declared `data_type: "single_select"` (or any non-temporal
 	//     qualifier) stays declared after the edit; the bare
 	//     `literal(draft)` rebuild would silently drop it.
-	const commit = useCallback(() => {
+	const commit = () => {
 		const plan = planLiteralDraft({ value, draft, kind: "text", nonEmpty });
-		setShowRequiredError(plan.kind === "rejected");
+		finish(plan.kind === "rejected");
 		if (plan.kind === "commit") onChange(plan.value);
-	}, [draft, nonEmpty, onChange, value]);
+	};
 	const effectiveInvalid = invalid || showRequiredError;
 	return (
 		<div>
@@ -2148,10 +2151,7 @@ function LiteralTextInput({
 				value={draft}
 				onChange={(event) => {
 					const next = event.target.value;
-					setDraft(next);
-					if (showRequiredError && next !== "") {
-						setShowRequiredError(false);
-					}
+					edit(next, showRequiredError && next === "");
 				}}
 				onBlur={commit}
 				autoComplete="off"
@@ -2188,21 +2188,19 @@ function LiteralNumberInput({
 	readonly invalid: boolean;
 }) {
 	const initial = typeof value.value === "number" ? String(value.value) : "";
-	const inputRef = useRef<HTMLInputElement>(null);
 	const numberErrorId = useId();
-	const [draft, setDraft] = useState(initial);
-	const [showNumberError, setShowNumberError] = useState(false);
-	useEffect(() => {
-		if (initial !== draft && document.activeElement !== inputRef.current) {
-			setDraft(initial);
-			setShowNumberError(false);
-		}
-	}, [initial, draft]);
+	const {
+		inputRef,
+		draft,
+		edit,
+		finish,
+		showError: showNumberError,
+	} = useExpressionInputDraft(initial);
 	const planNumber = (next: string) =>
 		planLiteralDraft({ value, draft: next, kind: "decimal", nonEmpty });
 	const commit = () => {
 		const plan = planNumber(draft);
-		setShowNumberError(plan.kind === "rejected");
+		finish(plan.kind === "rejected");
 		if (plan.kind === "commit") onChange(plan.value);
 	};
 	const effectiveInvalid = invalid || showNumberError;
@@ -2215,10 +2213,7 @@ function LiteralNumberInput({
 				value={draft}
 				onChange={(event) => {
 					const next = event.target.value;
-					setDraft(next);
-					if (showNumberError && planNumber(next).kind !== "rejected") {
-						setShowNumberError(false);
-					}
+					edit(next, showNumberError && planNumber(next).kind === "rejected");
 				}}
 				onBlur={commit}
 				autoComplete="off"
@@ -2336,16 +2331,14 @@ function LiteralTypedDateInput({
 	readonly invalid: boolean;
 }) {
 	const initial = typeof value.value === "string" ? value.value : "";
-	const inputRef = useRef<HTMLInputElement>(null);
 	const requiredErrorId = useId();
-	const [draft, setDraft] = useState(initial);
-	const [showRequiredError, setShowRequiredError] = useState(false);
-	useEffect(() => {
-		if (initial !== draft && document.activeElement !== inputRef.current) {
-			setDraft(initial);
-			setShowRequiredError(false);
-		}
-	}, [draft, initial]);
+	const {
+		inputRef,
+		draft,
+		edit,
+		finish,
+		showError: showRequiredError,
+	} = useExpressionInputDraft(initial);
 	const effectiveInvalid = invalid || showRequiredError;
 	return (
 		<div>
@@ -2356,20 +2349,19 @@ function LiteralTypedDateInput({
 				required={nonEmpty}
 				onChange={(event) => {
 					const next = event.target.value;
-					setDraft(next);
 					if (
 						!event.currentTarget.validity.valid ||
 						(nonEmpty && next === "")
 					) {
-						setShowRequiredError(true);
+						edit(next, true);
 						return;
 					}
-					setShowRequiredError(false);
+					finish(false);
 					onChange(next);
 				}}
 				onBlur={() => {
 					if (!inputRef.current?.validity.valid || (nonEmpty && draft === "")) {
-						setShowRequiredError(true);
+						finish(true);
 					}
 				}}
 				autoComplete="off"
@@ -2550,22 +2542,18 @@ function UserFieldInput({
 	readonly onChange: (field: string) => void;
 	readonly invalid: boolean;
 }) {
-	const inputRef = useRef<HTMLInputElement>(null);
 	const helpId = useId();
-	const [draft, setDraft] = useState(value);
-	const [showDraftError, setShowDraftError] = useState(false);
-	useEffect(() => {
-		if (value !== draft && document.activeElement !== inputRef.current) {
-			setDraft(value);
-			setShowDraftError(false);
-		}
-	}, [draft, value]);
+	const {
+		inputRef,
+		draft,
+		edit,
+		finish,
+		showError: showDraftError,
+	} = useExpressionInputDraft(value);
 	const commit = () => {
-		if (!userFieldIsValid(draft)) {
-			setShowDraftError(true);
-			return;
-		}
-		setShowDraftError(false);
+		const rejected = !userFieldIsValid(draft);
+		finish(rejected);
+		if (rejected) return;
 		if (draft !== value) onChange(draft);
 	};
 	const effectiveInvalid = invalid || showDraftError;
@@ -2577,10 +2565,7 @@ function UserFieldInput({
 				value={draft}
 				onChange={(event) => {
 					const next = event.target.value;
-					setDraft(next);
-					if (showDraftError && userFieldIsValid(next)) {
-						setShowDraftError(false);
-					}
+					edit(next, showDraftError && !userFieldIsValid(next));
 				}}
 				onBlur={commit}
 				onKeyDown={(event) => {

@@ -15,6 +15,7 @@ import {
 	parseCommCareDatePattern,
 } from "@/lib/domain/commCareDatePattern";
 import { resolveCommCareDatePattern } from "@/lib/domain/dateFormats";
+import { javaZoneName } from "./coreDays";
 import type { XPathDate } from "./types";
 
 interface DateFields {
@@ -142,6 +143,17 @@ function tokenValue(
 
 function pad(value: number, length: number): string {
 	return String(value).padStart(length, "0");
+}
+
+/** String.valueOf(java.util.Date) in a choice cast or an XPath diagnostic. */
+export function javaDateString(value: XPathDate): string {
+	const local = value.localFields();
+	const day = COMMCARE_DAY_NAMES_SHORT[local.dayOfWeek];
+	const month = COMMCARE_MONTH_NAMES_SHORT[local.month - 1];
+	const time = [local.hour, local.minute, local.second]
+		.map((field) => pad(field, 2))
+		.join(":");
+	return `${day} ${month} ${pad(local.day, 2)} ${time} ${javaZoneName(value.instant())} ${local.year}`;
 }
 
 /**

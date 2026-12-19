@@ -1774,9 +1774,16 @@ const condFold: Fold = {
 			cond.args.length % 2 !== 1
 		)
 			return undefined;
+		// Both slots publish cond as nested if. Bind that spelling now so
+		// repeated equality tests take the same switch fold on the first
+		// reading and when the published column or filter is read again.
+		// A column also needs the entire print compared at every level so
+		// a Search answer guard inside a branch can be checked.
+		if (context.slot.slot === "case_list_column_expression") env.ownReading();
 		if (
-			context.slot.slot === "case_list_filter" &&
-			!context.profile.targets.has("CS")
+			context.slot.slot === "case_list_column_expression" ||
+			(context.slot.slot === "case_list_filter" &&
+				!context.profile.targets.has("CS"))
 		)
 			return api.bind(nestedIf(cond), context);
 		const bound = cond.args.map((arg) => api.bind(arg, context));
@@ -1797,11 +1804,6 @@ const condFold: Fold = {
 		});
 		if (context.slot.slot === "case_operation_write_value")
 			return api.remember({ kind: "call", fn: "cond", args }, node);
-		// A calculated column compares cond as nested if (syntaxCompare).
-		// Withdrawing that spelling for a difference inside a branch would
-		// compare if against cond before the branch's own Search answer guard
-		// can be checked. Keep testing the entire print at every level.
-		if (context.slot.slot === "case_list_column_expression") env.ownReading();
 		let result = args[args.length - 1] as Expression;
 		for (let index = args.length - 3; index >= 0; index -= 2)
 			result = {

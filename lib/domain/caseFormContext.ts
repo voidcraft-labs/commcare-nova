@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { partAnswer } from "./answers";
 import { valueSchema } from "./expression/types";
-import type { Module } from "./modules";
+import type { Column, Module } from "./modules";
 import { type Uuid, uuidSchema } from "./uuid";
 
 export const caseFormContextSchema = z.discriminatedUnion("kind", [
@@ -28,6 +29,14 @@ export interface ResolvedCaseFormContext {
 	kind: "tile" | "line";
 	inlineModuleUuid?: Uuid;
 }
+
+// Many menus can expand the same tile or fall back to their own Details.
+export const hasVisibleDetails = partAnswer(
+	"visible fields in Details",
+	(columns: readonly Column[]) =>
+		columns.some((column) => column.visibleInDetail !== false),
+	{ heldWhileDeriving: true },
+);
 
 /** A form never chooses another case to display its context. The selected
  * case is displayed using a reachable source menu's layout or its own line. */
@@ -63,10 +72,10 @@ export function resolveCaseFormContext(
 	const expand = context?.kind !== "line" && context?.expandDetails;
 	const details =
 		expand &&
-		[source, own].find((candidate) =>
-			candidate?.caseListConfig?.columns.some(
-				(column) => column.visibleInDetail !== false,
-			),
+		[source, own].find(
+			(candidate) =>
+				candidate?.caseListConfig &&
+				hasVisibleDetails(candidate.caseListConfig.columns),
 		);
 	return {
 		kind: "tile",
