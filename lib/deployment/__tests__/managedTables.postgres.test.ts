@@ -732,7 +732,7 @@ describe("Manage in Nova, and the publish after it", () => {
 				failure: {
 					code: "hq_table_content_unsupported",
 					details: [
-						"“facilities” has a different index in Nova than the table CommCare HQ holds. You can set its index back as it was in Project data.",
+						"“facilities” has different indexed columns in Nova and CommCare HQ. Changing the index through a workbook would replace the table and its row IDs. You can restore the original index in Project data.",
 					],
 				},
 			});

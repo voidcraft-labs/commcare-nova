@@ -1729,7 +1729,7 @@ export async function runDeploymentPreflight(
 					)
 				) {
 					unsupported.push(
-						`“${name}” has a different index in Nova than the table CommCare HQ holds. You can set its index back as it was in Project data.`,
+						`“${name}” has different indexed columns in Nova and CommCare HQ. Changing the index through a workbook would replace the table and its row IDs. You can restore the original index in Project data.`,
 					);
 					continue;
 				}
